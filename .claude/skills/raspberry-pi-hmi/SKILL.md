@@ -446,5 +446,14 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   `SDL_AUDIODRIVER=no-such-driver` checks the silent path. Locally under WSL run the HMI binaries through
   `./ci test_hmi` (or with its `hmi_env` LD_LIBRARY_PATH): the unpacked SDL debs need libpulse from
   `build/hmi-cpp-deps`.
+- Sound genre (user, 2026-11-21): Apollo spacecraft / Mission Control for every skin, never video-game blips
+  (no pure sine/square cue; Quindar tones 2525/2475 Hz live inside loop static). All synthesized at startup in
+  `src/audio.cpp` (noise, RBJ biquads, voice-loop channel, cabin reverb, a 16 s seamless ambient loop whose
+  periodic parts are whole cycles per loop); `LinkLost` plays only on the edge into Connecting, never when
+  flight is left for KSC/VAB with the link up.
+- Listen without the HMI: `./ci hmi_audio_previews` writes each cue, `ambient-loop` and a 30 s
+  `telemetry-link-scene` to `build/audio-previews/` and prints peak/RMS (fails at -1 dBFS or clipping; also the
+  `audio_preview` ctest). Measure tones with Goertzel (`tone_share` in tests/test_audio.cpp): a Goertzel bin is
+  1/window Hz wide, so a falling carrier (the ping, 1180 Hz) shows almost nothing 10 Hz off.
 - Signalling a local test instance: `pkill -USR2 -f build/hmi-cpp/ksphmi` also matches the Bash tool's own
   shell (its command line contains the pattern) and kills it; use `pkill -USR2 -x ksphmi`.

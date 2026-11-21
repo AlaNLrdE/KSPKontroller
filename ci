@@ -39,6 +39,8 @@
 #   ./ci hmi_logs [N]        Last N lines (default 60) of the HMI service log on the Pi
 #                            (build_hmi_cpp and test_hmi_cpp are old names of build_hmi and test_hmi)
 #   ./ci hmi_audio_dump      The Pi HMI's last 60 s of sound (SIGUSR2 to ksphmi) as WAV into build/audio-dumps/
+#   ./ci hmi_audio_previews  Build the HMI and render every cockpit sound, the ambient loop and a 30 s scene as WAV
+#                            into build/audio-previews/ (no device, no KSP); prints peak/RMS per file
 #   ./ci sim [ARGS]          Simulated KSP for tests without the game: drives the Arduino (KSPSerialIO protocol)
 #                            and serves the Pi HMI (kRPC protocol); --no-board, --no-krpc, --headless, --port COMx
 #   ./ci test_sim            Simulator tests, including the krpc client against the simulated kRPC server
@@ -1482,6 +1484,23 @@ hmi_audio_dump() {
   log "Audio dump: $file ($(wc -c < "$file" | tr -d ' ') bytes)"
 }
 
+# Offline renders of the cockpit sounds (docs/hmi.rst "Audio"): listen without running the HMI.
+hmi_audio_previews() {
+  local out="$BUILD/audio-previews" bin
+  if hmi_native_windows; then
+    build_hmi_windows
+    bin="$BUILD/hmi-cpp-win/ksphmi_audio_preview.exe"
+  elif is_windows; then
+    hmi_in_wsl hmi_audio_previews; return
+  else
+    build_hmi
+    bin="$BUILD/hmi-cpp/ksphmi_audio_preview"
+  fi
+  mkdir -p "$out"
+  "$bin" "$out"
+  log "Audio previews: $out"
+}
+
 clean() {
   log "Removing build outputs"
   rm -rf "$BUILD" "$PLUGIN_OUT" "$ROOT/KSPSerialIO/KSPSerialIO/obj"
@@ -1528,6 +1547,7 @@ case "${1:-help}" in
   hmi_cross_check)   hmi_cross_env ;;
   hmi_logs)          shift; hmi_logs "$@" ;;
   hmi_audio_dump)    hmi_audio_dump ;;
+  hmi_audio_previews) hmi_audio_previews ;;
   sim)               shift; sim "$@" ;;
   test_sim)          test_sim ;;
   ios_build)         ios_build ;;

@@ -284,9 +284,18 @@ Audio
 -----
 
 The HMI plays its own cockpit sounds (phase 1, user-approved 2026-11-21, mailbox #978/#980), synthesized in
-code at startup in a KSP1 Stock character; no sound files and no SDL2_mixer, so the Pi sysroot needs no new
-package. ``src/audio.cpp`` (``ksphmi_core``, no SDL) holds the logic and ``src/audioout.cpp`` (``ksphmi_ui``)
-the device.
+code at startup; no sound files and no SDL2_mixer, so the Pi sysroot needs no new package. ``src/audio.cpp``
+(``ksphmi_core``, no SDL) holds the logic and ``src/audioout.cpp`` (``ksphmi_ui``) the device.
+
+**Genre.** Every skin sounds like an Apollo-era spacecraft and Mission Control (user, 2026-11-21: the first
+version's blips sounded like a cheap video game). Skins may vary materials, never the genre, and no cue is a
+plain sine or square blip. All sounds are physically inspired synthesis rather than recordings: seeded noise,
+resonant band-pass filters, envelopes, an S-band voice-loop channel (300-3400 Hz after a soft ``tanh``
+saturation) and a small Schroeder cabin reverb (four damped combs, two all-passes). Synthesis was chosen over
+NASA archive clips because the Quindar tones are pure sines by definition (the texture comes from the loop
+static around them), archive recordings carry voices and lossy-codec artefacts, and code is deterministic,
+unit-testable, a few kilobytes and free of licence questions. Everything is computed once at startup (about
+3 MB of float samples, mostly the 16 s ambient loop); the audio callback only adds samples.
 
 .. list-table::
    :header-rows: 1
@@ -295,20 +304,25 @@ the device.
    * - Cue
      - Category
      - When
-   * - radar ping (bright blip)
+   * - radar ping: a soft 1.18 kHz sonar return (noise-excited resonance plus a slightly falling, jittered
+       carrier), two darker echoes at 0.31 and 0.62 s, a faint receiver-hiss bed
      - feedback
      - the waiting screen's LINK SEARCH scan dot completes a turn; softer (0.45) in NoVessel than while
        connecting
-   * - lamp click (soft click)
+   * - lamp click: an annunciator relay tick (strike and bounce through 0.9 / 2.9 / 5.2 kHz resonances),
+       very low level
      - feedback
      - each time the 1 Hz waiting annunciator lights, only while connecting (State::Connecting)
-   * - link acquired (short chord)
+   * - link acquired: squelch opening on band-limited loop static that rises and settles, the 2525 Hz Quindar
+       intro tone (250 ms) over it
      - events
      - once on the edge Connecting/NoVessel to Flight
-   * - link lost (descending tone)
+   * - link lost: the 2475 Hz Quindar release tone (250 ms), then static decaying into a squelch tail
      - alerts
-     - once on the edge Flight to Connecting/NoVessel
-   * - hum (low, continuous)
+     - once on the edge into Connecting from Flight or NoVessel (the link is really gone); leaving flight for
+       the Space Center or an editor keeps the link and plays no link cue
+   * - cabin ambience: ECS fans (filtered pink noise with a noisy blade-pass band), coolant pumps (brown noise
+       with ~4.3 Hz strokes), a faint 400 Hz AC hum with harmonics and slow modulation; a seamless 16 s loop
      - ambient
      - always while audio is on (the category is on by default)
 
@@ -332,7 +346,7 @@ Key            Default    Meaning
 ``alerts``     ``1.0``    link lost
 ``feedback``   ``0.8``    radar ping, lamp click
 ``events``     ``0.7``    link acquired
-``ambient``    ``0.5``    the hum
+``ambient``    ``0.5``    the cabin ambience
 ``device``     ``""``     SDL output device name; ``""`` = the system default
 ``dump_dir``   ``""``     a directory: each run records its whole session as
                           ``ksphmi-audio-YYYYmmdd-HHMMSS.wav`` there
@@ -342,7 +356,15 @@ Key            Default    Meaning
 ``kill -USR2 <pid>`` sets a flag; the frame loop then writes them to ``$XDG_RUNTIME_DIR/ksphmi-audio.wav``
 (``/tmp`` without it) and logs ``audio dump: PATH``. ``./ci hmi_audio_dump`` does that on the Pi over SSH and
 copies the file to ``build/audio-dumps/``. With ``dump_dir`` a background thread appends what is new every
-0.25 s and rewrites the WAV header each time, so the file stays valid if the HMI is killed.
+0.25 s and rewrites the WAV header each time, so the file stays valid if the HMI is killed. Reads copy the ring
+in 16384-sample chunks, so the audio callback never waits for a whole 60 s copy.
+
+**Previews.** ``./ci hmi_audio_previews`` builds the HMI and runs ``ksphmi_audio_preview``, which writes 48 kHz
+mono 16-bit WAV files to ``build/audio-previews/`` without a device or KSP: ``radar-ping``, ``lamp-click``,
+``link-acquired`` and ``link-lost`` (dry, as synthesized), ``ambient-loop`` (one 16 s loop) and
+``telemetry-link-scene`` (30 s through the real ``AudioDirector`` and ``Mixer`` at the default gains: link
+search on the ksp1 waiting screen, link acquired at 13 s, lost at 21 s). It prints peak, RMS and loudest-400 ms
+RMS per file, and fails (also as the ``audio_preview`` ctest) when a file reaches -1 dBFS or clips.
 
 .. _hmi-cockpit:
 

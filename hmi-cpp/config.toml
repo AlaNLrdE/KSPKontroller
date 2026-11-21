@@ -40,7 +40,7 @@ volume = 0.6             # master gain, 0..1
 alerts = 1.0             # link lost
 feedback = 0.8           # radar ping, lamp click
 events = 0.7             # link acquired
-ambient = 0.5            # the low cockpit hum
+ambient = 0.5            # the cabin ambience (fans, pumps, 400 Hz hum)
 device = ""              # SDL output device name; "" = the system default
 dump_dir = ""            # a directory: every run records its whole session there as WAV ("" = none)
 

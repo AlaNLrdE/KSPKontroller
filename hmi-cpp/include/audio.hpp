@@ -27,7 +27,8 @@ bool shows_waiting_screen(const Snapshot& s);
 
 /// The sounds of phase 1.
 enum class Sound : uint8_t { RadarPing, LampClick, LinkAcquired, LinkLost, Count };
-/// Gain groups ([audio] alerts / feedback / events / ambient). The hum is the only ambient sound.
+/// Gain groups ([audio] alerts / feedback / events / ambient). The cabin bed (fans, pumps, 400 Hz hum) is the only
+/// ambient sound.
 enum class Category : uint8_t { Alerts, Feedback, Events, Ambient, Count };
 const char* sound_name(Sound s);
 Category sound_category(Sound s);
@@ -50,7 +51,7 @@ struct AudioFrame {
 /// Cues and hum level for one frame.
 struct AudioPlan {
     std::vector<Cue> cues;
-    float hum = 0;  ///< target level of the continuous ambient hum (0..1)
+    float hum = 0;  ///< target level of the continuous cabin ambience (0..1)
 };
 
 /// Turns frames into cues; called once per frame by the main loop, which only queues the result.
@@ -62,7 +63,7 @@ public:
     static constexpr float SOFT_PING = 0.45f;
 
     AudioPlan update(const AudioFrame& f);
-    /// The ambient hum category (on by default).
+    /// The cabin ambience (on by default).
     bool ambient = true;
 
 private:
@@ -78,9 +79,18 @@ private:
 // ------------------------------------------------------------------------------------------- synthesis
 
 constexpr int AUDIO_RATE = 48000;
-/// Each sound as mono float samples at `rate`, KSP1 Stock character: a bright blip, a soft click, a short major
-/// chord, a descending tone. Deterministic (the click's noise uses a fixed seed).
+/// Each sound as mono float samples at `rate`, in the Apollo spacecraft / Mission Control genre every skin shares
+/// (docs/hmi.rst "Audio"): physically inspired synthesis from seeded noise, resonant filters, an S-band voice-loop
+/// channel (300-3400 Hz band, soft saturation) and a small cabin reverb. Link acquired: the 2525 Hz Quindar intro
+/// tone over a squelch opening; link lost: the 2475 Hz release tone, then static decaying into a squelch tail;
+/// radar ping: a soft sonar return with echoes over receiver hiss; lamp click: a relay tick. Deterministic.
 std::vector<float> synthesize(Sound s, int rate = AUDIO_RATE);
+/// Length of the ambient loop, seconds: every periodic part of it (the 400 Hz hum, its slow modulations, the
+/// pump strokes) completes a whole number of cycles in it.
+constexpr int AMBIENT_LOOP_SECONDS = 16;
+/// The cabin bed as one seamless loop: ECS fans (filtered pink noise), coolant pumps (brown noise with a pump
+/// stroke) and a faint 400 Hz AC hum with harmonics, all slowly modulated. Precomputed once; deterministic.
+std::vector<float> synthesize_ambient(int rate = AUDIO_RATE);
 
 /// Gains read by the mixer on the audio thread; written from the main thread.
 struct AudioGains {
@@ -88,7 +98,7 @@ struct AudioGains {
     std::array<float, size_t(Category::Count)> category = {1.0f, 0.8f, 0.7f, 0.5f};
 };
 
-/// Up to VOICES sounds at once plus the hum. One producer (the main thread: play, set_*) and one consumer (the
+/// Up to VOICES sounds at once plus the looping cabin ambience. One producer (the main thread: play, set_*) and one consumer (the
 /// audio callback: mix): the cue queue is a lock-free single-producer / single-consumer ring and every setting
 /// is an atomic, so the callback never waits for the frame loop.
 class Mixer {
@@ -122,6 +132,8 @@ private:
     };
     int rate_;
     std::array<std::vector<float>, size_t(Sound::Count)> pcm_;
+    std::vector<float> ambient_;
+    size_t ambient_pos_ = 0;
     std::array<Cue, QUEUE> queue_{};
     std::atomic<size_t> head_{0}, tail_{0};
     std::array<Voice, VOICES> voices_{};
@@ -131,7 +143,6 @@ private:
     std::atomic<bool> muted_{false};
     std::atomic<int> active_{0};
     float hum_level_ = 0;
-    double hum_phase_ = 0;
 };
 
 // ------------------------------------------------------------------------------------------- dumps
@@ -159,10 +170,11 @@ private:
 };
 
 /// The last `capacity` int16 samples written (the exact device stream), plus a running total so a reader can
-/// take what is new since its last read. Guarded by a mutex held only for copies.
+/// take what is new since its last read. Guarded by a mutex held only while one chunk is copied, so a long read
+/// never blocks the audio callback's write for more than a few microseconds.
 class SampleRing {
 public:
-    explicit SampleRing(size_t capacity);
+    explicit SampleRing(size_t capacity, size_t chunk = 16384);
     void write(const int16_t* samples, size_t count);
     /// Everything kept, oldest first.
     std::vector<int16_t> snapshot() const;
@@ -175,6 +187,7 @@ public:
 private:
     mutable std::mutex mutex_;
     std::vector<int16_t> buf_;
+    size_t chunk_;
     uint64_t total_ = 0;
 };
 

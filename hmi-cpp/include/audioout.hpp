@@ -31,7 +31,7 @@ public:
     bool active() const { return dev_ != 0; }
     /// "" when not active.
     const std::string& device() const { return device_; }
-    /// Queue one frame's cues and hum level (never blocks; a full queue drops cues).
+    /// Queue one frame's cues and ambience level (never blocks; a full queue drops cues).
     void play(const AudioPlan& plan);
     /// Ctrl+M; returns the new state.
     bool toggle_mute();

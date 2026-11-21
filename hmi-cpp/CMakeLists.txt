@@ -84,6 +84,11 @@ add_executable(ksphmi_audio_tests tests/test_audio.cpp)
 target_link_libraries(ksphmi_audio_tests PRIVATE ksphmi_ui)
 target_compile_definitions(ksphmi_audio_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
 add_test(NAME audio COMMAND ksphmi_audio_tests)
+# Offline previews of every cue, the ambient loop and a 30 s scene (./ci hmi_audio_previews); the test fails when a
+# file reaches -1 dBFS or clips.
+add_executable(ksphmi_audio_preview tests/audio_preview.cpp)
+target_link_libraries(ksphmi_audio_preview PRIVATE ksphmi_core)
+add_test(NAME audio_preview COMMAND ksphmi_audio_preview ${CMAKE_CURRENT_BINARY_DIR})
 
 add_executable(ksphmi_render_tests tests/test_render.cpp)
 target_link_libraries(ksphmi_render_tests PRIVATE ksphmi_ui)

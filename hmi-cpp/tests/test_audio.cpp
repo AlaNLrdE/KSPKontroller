@@ -144,8 +144,11 @@ TEST(link_cues_fire_once_per_flight_edge) {
     CHECK_EQ(count(lost, Sound::LinkAcquired), 0);
     auto again = run(State::Flight, 5);
     CHECK_EQ(count(again, Sound::LinkAcquired), 1);
-    auto to_nv = run(State::NoVessel, 5);
-    CHECK_EQ(count(to_nv, Sound::LinkLost), 1);
+    // leaving flight for the Space Center keeps the link up: no "link lost" (mac-claude review of 37f7af6)
+    auto to_nv = run(State::NoVessel, 30);
+    CHECK_EQ(count(to_nv, Sound::LinkLost) + count(to_nv, Sound::LinkAcquired), 0);
+    auto gone = run(State::Connecting, 5);  // the link really drops while at the Space Center
+    CHECK_EQ(count(gone, Sound::LinkLost), 1);
 }
 
 TEST(identical_cues_are_rate_limited) {
@@ -156,7 +159,7 @@ TEST(identical_cues_are_rate_limited) {
     double last_acquired = -1;
     for (int i = 0; i < 40; ++i) {  // a flapping link: a state change every 50 ms
         t += 0.05;
-        for (const Cue& c : d.update(frame(i % 2 ? State::NoVessel : State::Flight, t)).cues) {
+        for (const Cue& c : d.update(frame(i % 2 ? State::Connecting : State::Flight, t)).cues) {
             if (c.sound == Sound::LinkAcquired) {
                 if (last_acquired >= 0) CHECK(t - last_acquired >= AudioDirector::RATE_LIMIT - 1e-9);
                 last_acquired = t, ++acquired;
@@ -189,13 +192,53 @@ TEST(synthesized_sounds_are_short_bounded_and_end_at_zero) {
     for (int i = 0; i < int(Sound::Count); ++i) {
         const auto pcm = synthesize(Sound(i));
         CHECK(!pcm.empty());
-        CHECK(pcm.size() <= size_t(AUDIO_RATE));  // under a second
+        CHECK(pcm.size() <= size_t(2 * AUDIO_RATE));  // under two seconds, reverb tail included
         float peak = 0;
         for (float x : pcm) peak = std::max(peak, std::fabs(x));
         CHECK(peak > 0.05f && peak < 0.9f);
         CHECK_NEAR(pcm.back(), 0, 1e-6);
         CHECK(synthesize(Sound(i)) == pcm);  // deterministic
     }
+}
+
+// Power of `hz` in pcm[from, to) seconds, normalized by the window's total power (0..~1): Goertzel.
+double tone_share(const std::vector<float>& pcm, double hz, double from, double to) {
+    const size_t a = size_t(from * AUDIO_RATE), b = std::min(pcm.size(), size_t(to * AUDIO_RATE));
+    const double w = 2 * 3.14159265358979323846 * hz / AUDIO_RATE, k = 2 * std::cos(w);
+    double s1 = 0, s2 = 0, total = 0;
+    for (size_t i = a; i < b; ++i) {
+        const double s0 = pcm[i] + k * s1 - s2;
+        s2 = s1, s1 = s0, total += double(pcm[i]) * pcm[i];
+    }
+    const double power = s1 * s1 + s2 * s2 - k * s1 * s2, n = double(b - a);
+    return total > 0 ? 2 * power / (n * total) : 0;
+}
+
+TEST(sounds_are_textured_spacecraft_cues_not_pure_tones) {
+    const auto acquired = synthesize(Sound::LinkAcquired), lost = synthesize(Sound::LinkLost);
+    // the Quindar intro tone (2525 Hz) dominates its 250 ms window, the release tone (2475 Hz) the other's
+    CHECK(tone_share(acquired, 2525, 0.12, 0.32) > 0.5);
+    CHECK(tone_share(acquired, 2475, 0.12, 0.32) < 0.2);
+    CHECK(tone_share(lost, 2475, 0.02, 0.24) > 0.5);
+    CHECK(tone_share(lost, 2525, 0.02, 0.24) < 0.2);
+    // ...but static surrounds them: after the tone the window is noise, not a tone
+    CHECK(tone_share(acquired, 2525, 0.4, 0.8) < 0.05);
+    CHECK(tone_share(lost, 2475, 0.3, 0.7) < 0.05);
+    // the radar return is band-limited around 1.18 kHz but no pure sine: hiss, jitter and echoes around it
+    const auto ping = synthesize(Sound::RadarPing);
+    const double share = tone_share(ping, 1180, 0.0, 0.25);
+    CHECK(share > 0.1 && share < 0.9);
+    // the ambient bed loops seamlessly and is no constant tone: the 400 Hz hum is only a small part of it
+    const auto bed = synthesize_ambient();
+    CHECK_EQ(bed.size(), size_t(AMBIENT_LOOP_SECONDS) * AUDIO_RATE);
+    double step = 0;
+    for (size_t i = 1; i < bed.size(); ++i) step = std::max(step, double(std::fabs(bed[i] - bed[i - 1])));
+    CHECK(std::fabs(bed.back() - bed.front()) <= step);
+    CHECK(tone_share(bed, 400, 2, 6) < 0.5);
+    float peak = 0;
+    for (float x : bed) peak = std::max(peak, std::fabs(x));
+    CHECK(peak > 0.1f && peak < 0.6f);
+    CHECK(synthesize_ambient() == bed);  // deterministic
 }
 
 TEST(mixer_plays_cues_mutes_and_limits_voices) {
@@ -293,6 +336,16 @@ TEST(sample_ring_keeps_the_newest_samples) {
     const int16_t big[7] = {1, 2, 3, 4, 5, 6, 7};
     r.write(big, 7);
     CHECK((r.snapshot() == std::vector<int16_t>{3, 4, 5, 6, 7}));
+    // a read copies in chunks (the callback never waits for a whole 60 s copy) with the same result
+    SampleRing c(10, 3);
+    std::vector<int16_t> all;
+    for (int16_t i = 0; i < 25; ++i) all.push_back(i);
+    c.write(all.data(), all.size());
+    CHECK((c.snapshot() == std::vector<int16_t>(all.end() - 10, all.end())));
+    uint64_t at = 20;
+    CHECK((c.since(at, &lost) == std::vector<int16_t>{20, 21, 22, 23, 24}));
+    CHECK_EQ(at, 25u);
+    CHECK_EQ(lost, 0u);
 }
 
 // ------------------------------------------------------------------------------------------- settings
