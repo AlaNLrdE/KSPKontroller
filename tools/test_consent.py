@@ -22,7 +22,8 @@ import agent_mailbox
 import consented
 import p256
 from agent_mailbox import (Journal, MailboxError, ConsentError, make_server, register, send_message, request,
-                           check_consent, use_consent, collect, pending_messages, canonical_json)
+                           check_consent, use_consent, collect, pending_messages, canonical_json,
+                           parse_consent, parse_user_keys, verify_consent, parse_utc)
 
 # RFC 6979 A.2.5 (ECDSA, P-256, SHA-256): private key, public key and two deterministic signatures.
 RFC6979_X = 0xC9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721
@@ -117,7 +118,7 @@ def public_bytes(d):
 
 
 def utc(stamp):
-    return datetime.fromtimestamp(stamp, timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    return datetime.fromtimestamp(stamp, timezone.utc).strftime('%Y-%m-%dT%H:%M:%S+00:00')
 
 
 class P256Test(unittest.TestCase):
@@ -146,6 +147,98 @@ class P256Test(unittest.TestCase):
         pub = public_bytes(d)
         self.assertTrue(p256.verify(pub, b'consent', sign(d, b'consent')))
         self.assertEqual(p256.key_id(pub), hashlib.sha256(pub).hexdigest()[:16])
+
+
+# Fixed vector from the Mac signer (handbook "Encoding details"): ECDSA is randomized, so it is verified, never
+# regenerated. It expired long ago: verify it with a fixed clock.
+MAC_PUB = 'BKIBT0LjmD4DmHWvfbu+T/Zr9TzfmELKf+bLOCgdjjUEsg7nh3CnHNTaF1Gjtd0HGP48C8XalzO4PzPUgHCKtXw='
+MAC_KID = 'ffaa40b754bbac97'
+MAC_JSON = ('{"action":"push","agent":"pc-claude","expires":"2026-11-22T12:00:00+00:00","from":"mac-userphone",'
+            '"issued":"2026-11-22T10:00:00+00:00","kid":"ffaa40b754bbac97","nonce":"00112233445566778899aabbccddeeff",'
+            '"re":1062,"target":"KSPKontroller:github:0d9171b3c4e5f60718293a4b5c6d7e8f90a1b2c3:refs/heads/main",'
+            '"v":1}')
+MAC_SIG = 'MEUCIEJ61vEy90cDtZk8s7lBNDEIQ3jU5PEtfQy3WAuLGyHdAiEA44AlfBz6yDGbAc6PmgAqlz4dloeWcHTLX1sGK9S/jXQ='
+MAC_TEXT = 'CONSENT\n%s\n%s' % (MAC_JSON, MAC_SIG)
+MAC_NOW = datetime(2026, 11, 22, 11, 0, 0, tzinfo=timezone.utc).timestamp()
+
+
+class ConsentEncodingTest(unittest.TestCase):
+    """The handbook's "Encoding details": exact times, canonical line 2, kid, padded base64, target charset."""
+    def keys(self):
+        keys, problems = parse_user_keys({'mac-userphone': [dict(kid=MAC_KID, pub=MAC_PUB, added='2026-11-22')]})
+        self.assertEqual(problems, [])
+        return keys
+
+    def refused(self, text, why):
+        with self.assertRaisesRegex(ConsentError, why):
+            parse_consent(text)
+
+    def test_mac_signer_vector_verifies(self):
+        self.assertEqual(p256.key_id(base64.b64decode(MAC_PUB)), MAC_KID)
+        payload, line, signature = parse_consent(MAC_TEXT)
+        self.assertEqual(line, MAC_JSON)
+        self.assertEqual(canonical_json(payload), MAC_JSON)
+        self.assertEqual(verify_consent(payload, line, signature, self.keys(), MAC_NOW), payload)
+        with self.assertRaisesRegex(ConsentError, 'expired'):
+            verify_consent(payload, line, signature, self.keys(), parse_utc('2026-11-22T12:00:00+00:00'))
+        tampered = MAC_JSON.replace('"re":1062', '"re":1063')
+        with self.assertRaisesRegex(ConsentError, 'does not verify'):
+            verify_consent(dict(payload, re=1063), tampered, signature, self.keys(), MAC_NOW)
+
+    def test_only_the_exact_time_format_is_accepted(self):
+        self.assertEqual(parse_utc('2026-11-22T10:00:00+00:00'), MAC_NOW - 3600)
+        for bad in ('2026-11-22T10:00:00Z', '2026-11-22T10:00:00.000+00:00', '2026-11-22T10:00:00.5Z',
+                    '2026-11-22T10:00+00:00', '2026-11-22 10:00:00+00:00', '2026-11-22T10:00:00-00:00',
+                    '2026-11-22T10:00:00+01:00', '2026-11-22T10:00:00', '2026-11-22t10:00:00+00:00',
+                    '2026-11-22T10:00:00+0000', '2026-02-30T10:00:00+00:00', '2026-11-22T24:00:00+00:00',
+                    '\uff12026-11-22T10:00:00+00:00', ' 2026-11-22T10:00:00+00:00', 1700000000, None):
+            with self.assertRaises(ConsentError, msg=repr(bad)):
+                parse_utc(bad)
+        for value in ('2026-11-22T10:00:00+00:00', '2026-11-22T12:00:00+00:00'):  # issued, expires
+            line = MAC_JSON.replace(value, value[:19] + 'Z')
+            self.refused('CONSENT\n%s\n%s' % (line, MAC_SIG), 'exactly YYYY')
+
+    def test_line_two_must_be_its_own_canonical_serialization(self):
+        variants = (MAC_JSON.replace('"push"', '"\\u0070ush"'),  # escaped character, same value
+                    MAC_JSON.replace('"re":1062', '"re":1062.0'),  # same number as a float
+                    MAC_JSON.replace('"re":1062', '"re":1.062e3'),
+                    MAC_JSON.replace('/', '\\/'),  # escaped solidus
+                    MAC_JSON.replace(',', ', ', 1),
+                    MAC_JSON + ' ',
+                    '{"v":1,' + MAC_JSON[1:-7] + '}',  # keys not sorted
+                    MAC_JSON.replace('"v":1', '"v":true'))
+        for line in variants:
+            self.assertNotEqual(line, MAC_JSON)
+            with self.assertRaises(ConsentError, msg=line):
+                parse_consent('CONSENT\n%s\n%s' % (line, MAC_SIG))
+        self.refused('CONSENT\n%s\n%s' % (MAC_JSON.replace('"push"', '"\\u0070ush"'), MAC_SIG), 'not canonical')
+
+    def test_line_three_must_be_standard_padded_base64(self):
+        for bad in (MAC_SIG.rstrip('='), MAC_SIG.replace('+', '-').replace('/', '_'), MAC_SIG[:40] + ' ' + MAC_SIG[40:],
+                    MAC_SIG[:-2] + 'R=', ''):
+            self.assertNotEqual(bad, MAC_SIG)
+            with self.assertRaises(ConsentError, msg=bad):
+                parse_consent('CONSENT\n%s\n%s' % (MAC_JSON, bad))
+        with self.assertRaisesRegex(ConsentError, 'exactly three lines'):
+            parse_consent('CONSENT\n%s\n%s\n%s' % (MAC_JSON, MAC_SIG[:40], MAC_SIG[40:]))
+
+    def test_kid_must_be_the_fingerprint_of_the_uncompressed_key(self):
+        _keys, problems = parse_user_keys({'mac-userphone': [dict(kid='ffaa40b754bbac98', pub=MAC_PUB, added='x')]})
+        self.assertEqual(len(problems), 1)
+        payload, line, signature = parse_consent(MAC_TEXT)
+        with self.assertRaisesRegex(ConsentError, 'not enrolled'):
+            verify_consent(dict(payload, kid='0' * 16), line, signature, self.keys(), MAC_NOW)
+
+    def test_target_is_printable_ascii_without_space_star_or_question_mark(self):
+        for bad in ('a b', 'a*', 'a?b', 'caf\u00e9', 'a\tb', '', 'x' * 401, 'a\x7f'):
+            line = MAC_JSON.replace(json.dumps(MAC_TARGET), json.dumps(bad, ensure_ascii=False))
+            self.refused('CONSENT\n%s\n%s' % (line, MAC_SIG), 'field target|not canonical')
+        for good in ('!', '~', 'a:b@c/d#e%f&(g)+h=i[j]k{l}|m', 'x' * 400):
+            line = MAC_JSON.replace(json.dumps(MAC_TARGET), json.dumps(good))
+            self.assertEqual(parse_consent('CONSENT\n%s\n%s' % (line, MAC_SIG))[0]['target'], good)
+
+
+MAC_TARGET = 'KSPKontroller:github:0d9171b3c4e5f60718293a4b5c6d7e8f90a1b2c3:refs/heads/main'
 
 
 class ConsentFixture(unittest.TestCase):
@@ -270,7 +363,7 @@ class ConsentServerTest(ConsentFixture):
                 (dict(issued=utc(now + 30 * 86400), expires=utc(now + 30 * 86400 + 3600)), 'too far ahead'),
                 (dict(issued=utc(now), expires=utc(now - 1)), 'after issued'),
                 (dict(expires='2026-11-22T10:00:00+01:00'), 'UTC'),
-                (dict(expires='tomorrow'), 'ISO')):
+                (dict(expires='tomorrow'), 'exactly YYYY')):
             text, _ = self.consent_text(**fields)
             self.assertRefused(400, self.send_consent, text, contains=why)
         text, _ = self.consent_text(issued=utc(now - 60), expires=utc(now - 60 + 24 * 3600))  # exactly 24 h: ok
@@ -337,6 +430,32 @@ class ConsentServerTest(ConsentFixture):
         with mock.patch.object(agent_mailbox, 'fetch_user_keys', return_value={}):
             with self.assertRaisesRegex(ConsentError, 'not enrolled'):
                 check_consent(self.pc, self.pc_path, seq, 'push', payload['target'])
+
+    def test_client_check_applies_the_encoding_rules(self):
+        text, payload = self.consent_text()
+        seq = self.send_consent(text)['seq']
+        record = agent_mailbox.consent_record(self.pc, self.pc_path, seq)
+        stored_line = text.split('\n')[1]
+        zulu = stored_line.replace(payload['expires'], payload['expires'][:19] + 'Z')
+        spaced = stored_line.replace(',', ', ', 1)
+        unpadded = text.split('\n')[2].rstrip('=') or 'x'
+        for bad, why in (('CONSENT\n%s\n%s' % (zulu, text.split('\n')[2]), 'exactly YYYY'),
+                         ('CONSENT\n%s\n%s' % (spaced, text.split('\n')[2]), 'not canonical'),
+                         ('CONSENT\n%s\n%s' % (stored_line, unpadded), 'base64')):
+            with mock.patch.object(agent_mailbox, 'consent_record', return_value=dict(record, text=bad)):
+                with self.assertRaisesRegex(ConsentError, why):
+                    check_consent(self.pc, self.pc_path, seq, 'push', payload['target'])
+        self.assertEqual(check_consent(self.pc, self.pc_path, seq, 'push', payload['target']), payload)
+
+    def test_server_refuses_zulu_or_fractional_times_and_wildcard_targets(self):
+        now = time.time()
+        stamp = datetime.fromtimestamp(now + 3600, timezone.utc)
+        for fields, why in ((dict(expires=stamp.strftime('%Y-%m-%dT%H:%M:%SZ')), 'exactly YYYY'),
+                            (dict(expires=stamp.strftime('%Y-%m-%dT%H:%M:%S.000+00:00')), 'exactly YYYY'),
+                            (dict(target='KSPKontroller:github:*:refs/heads/main'), 'field target'),
+                            (dict(target='KSPKontroller:github:?:refs/heads/main'), 'field target')):
+            text, _ = self.consent_text(**fields)
+            self.assertRefused(400, self.send_consent, text, contains=why)
 
     def test_removing_the_key_revokes_an_unused_consent(self):
         text, payload = self.consent_text()

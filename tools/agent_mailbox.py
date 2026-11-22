@@ -63,7 +63,9 @@ CONSENT_LIFETIME = 24 * 3600  # expires at most this long after issued, and at m
 CONSENT_KEEP = 24 * 3600  # an expired consent (and its nonce) stays in the journal this long, then is pruned
 KID = re.compile(r'^[0-9a-f]{16}$')
 NONCE = re.compile(r'^[0-9a-f]{32}$')  # 128 bits
-CONSENT_TARGET = re.compile(r'^[\x21-\x7e]{1,400}$')  # printable ASCII, no spaces; consented.py checks the form
+# Printable ASCII 0x21-0x7E without spaces, '*' or '?' (handbook "Encoding details"); consented.py checks the form.
+CONSENT_TARGET = re.compile(r'^[\x21-\x29\x2b-\x3e\x40-\x7e]{1,400}$')
+CONSENT_TIME = re.compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\+00:00$')  # UTC, whole seconds
 
 
 def valid_identity(name):
@@ -146,15 +148,14 @@ def canonical_json(payload):
 
 
 def parse_utc(text):
-    """A UTC ISO 8601 time (Z or +00:00 offset) -> UNIX time; ConsentError otherwise."""
-    if not isinstance(text, str) or not 0 < len(text) <= 40:
-        raise ConsentError('time must be a UTC ISO 8601 string')
+    """Exactly YYYY-MM-DDTHH:MM:SS+00:00 (UTC, whole seconds; no Z, no fraction) -> UNIX time; ConsentError
+    otherwise."""
+    if not isinstance(text, str) or not CONSENT_TIME.match(text):
+        raise ConsentError('time %r must be UTC, exactly YYYY-MM-DDTHH:MM:SS+00:00' % (text,))
     try:
-        stamp = datetime.fromisoformat(text[:-1] + '+00:00' if text.endswith('Z') else text)
+        stamp = datetime.strptime(text[:19], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
     except ValueError:
-        raise ConsentError('time %r is not ISO 8601' % text)
-    if stamp.utcoffset() is None or stamp.utcoffset().total_seconds() != 0:
-        raise ConsentError('time %r must be UTC (Z or +00:00)' % text)
+        raise ConsentError('time %r is not a valid date and time' % text)
     return stamp.timestamp()
 
 
@@ -201,6 +202,8 @@ def parse_consent(text):
         signature = base64.b64decode(lines[2], validate=True)
     except ValueError:
         raise ConsentError('CONSENT line 3 is not base64')
+    if not signature or base64.b64encode(signature).decode('ascii') != lines[2]:
+        raise ConsentError('CONSENT line 3 must be standard padded base64 without line breaks')
     return payload, line, signature
 
 

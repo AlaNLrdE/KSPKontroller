@@ -505,9 +505,13 @@ own chat, and a headless run never deploys, pushes or flashes. This section desc
 client, wrapper and daemon profile in this repository); no key is enrolled yet, so no ``CONSENT`` verifies.
 
 Message kind ``CONSENT``
-   Three lines: ``CONSENT``, the canonical JSON payload (sorted keys, no spaces, UTF-8, exactly the fields
-   ``v``, ``kid``, ``from``, ``agent``, ``re``, ``action``, ``target``, ``issued``, ``expires``, ``nonce``) and
-   the base64 DER ECDSA P-256/SHA-256 signature of the exact line-2 bytes. Any message whose first word is
+   Three lines: ``CONSENT``, the canonical JSON payload (exactly the fields ``v``, ``kid``, ``from``,
+   ``agent``, ``re``, ``action``, ``target``, ``issued``, ``expires``, ``nonce``) and the standard padded
+   base64 (no line breaks) of the DER ECDSA-Sig-Value (P-256/SHA-256) over the exact line-2 bytes. Line 2
+   must equal its own re-serialization ``json.dumps(body, sort_keys=True, separators=(',', ':'),
+   ensure_ascii=False)`` encoded as UTF-8 (so no escaped characters, floats or spaces); ``v`` and ``re`` are
+   JSON integers. ``target`` is printable ASCII 0x21-0x7E without spaces, ``*`` or ``?`` (at most 400
+   characters); ``action`` is lowercase from the closed set. These are the handbook's "Encoding details". Any message whose first word is
    ``CONSENT`` must be one, or the server refuses it (HTTP 400 with the reason).
 Server checks
    The sender is a user identity (``user-identities.json``) with a registered session; the address is exactly
@@ -517,7 +521,8 @@ Server checks
    SHA-256 of the key bytes; an entry whose ``kid`` is not its key's fingerprint is dropped); the signature
    verifies (``tools/p256.py``, pure Python; a high S is accepted as in standard ECDSA, since the Secure
    Enclave does not normalize it); ``expires`` is after ``issued``, at most 24 hours after it, in the future
-   and at most 24 hours ahead of the server clock; times are UTC ISO 8601 (``Z`` or ``+00:00``); the nonce
+   and at most 24 hours ahead of the server clock; times are UTC in whole seconds, exactly
+   ``YYYY-MM-DDTHH:MM:SS+00:00`` (no ``Z``, no fraction); the nonce
    (128-bit hex) was never accepted before. Accepted consents are journaled with ``verified: true`` and kept,
    with their nonce and use, until a day after they expire (also after the message itself is done).
    A protocol 3 send of a ``CONSENT`` is refused.
@@ -530,7 +535,8 @@ Endpoints
 Client
    ``agent_mailbox.py consent check --seq N --action A --target T`` exits 0 only when consent ``#N`` is
    verified, addressed to the calling identity, unexpired, unused and its action and target match byte for
-   byte; it re-verifies the signature with the keys from ``/user-keys`` itself. ``consent use --seq N``
+   byte; it re-verifies the signature with the keys from ``/user-keys`` itself and applies the same
+   encoding rules as the server. ``consent use --seq N``
    consumes it, immediately before the guarded action.
 Wrapper ``tools/consented.py --consent N [--config ...]``
    Re-checks the consent with the action and target the signed payload names, validates the target strictly
@@ -552,7 +558,8 @@ Wake daemon
 
 Tests: ``python3 -m unittest discover -s tools -p test_consent.py -v`` (RFC 6979 and Wycheproof P-256 vectors,
 bad signature, unenrolled or wrong kid, expired and over-long lifetimes, replayed nonce, non-user sender, groups,
-non-canonical JSON, byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
+non-canonical JSON, the encoding details (exact times, canonical line 2, padded base64, target charset, the
+Mac signer's fixed vector), byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
 repository with a local bare remote).
 
 Mailbox listener daemon
