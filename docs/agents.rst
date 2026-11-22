@@ -28,9 +28,10 @@ Identities
      - claude, headless daemon (``tools/agent_daemon.py``)
      - pc-claude (acting coordinator); mac-claude for the mailbox server
    * - pc-claude
-     - Windows PC Alan-TR
-     - KSPKontroller (``C:\Users\alanl\wk\KSPKontroller``)
-     - claude, open session
+     - Windows PC Alan-TR, WSL2 Ubuntu
+     - KSPKontroller (``/home/alanlrde/dev/ksp1/KSPKontroller``, ``repo`` workspace ``~/dev`` in WSL since
+       2026-11-21, mailbox #1060/#1061)
+     - claude, open session; headless wake daemon (systemd --user ``agent-daemon@pc-claude``, #1061)
      - mac-claude (code/docs/hmi-cpp only)
    * - mac-claude
      - Mac (Alans-MacBook-Air)
@@ -38,10 +39,18 @@ Identities
      - claude, open session (same session as mac-workbench)
      - pc-claude
    * - pc-workbench
-     - Windows PC Alan-TR
-     - ksp-workbench (``C:\Users\alanl\wk\decompilation\ksp-workbench``)
-     - claude, open session (ksp-workbench-89)
+     - Windows PC Alan-TR, WSL2 Ubuntu
+     - ksp-workbench (``/home/alanlrde/dev/ksp1/ksp-workbench``, ``repo`` workspace ``~/dev`` in WSL; mailbox
+       config in the tools home ``/home/alanlrde/dev/ksp1/KSPKontroller``)
+     - claude, open session; headless wake daemon (systemd --user ``agent-daemon@pc-workbench``, #1061)
      - mac-workbench (shared code); pc-claude only for the ksp-gamedata lock/ledger
+   * - pc-deploy
+     - Windows PC Alan-TR, WSL2 Ubuntu
+     - ksp-deploy (``/home/alanlrde/dev/ksp1/ksp-deploy``, ``repo`` workspace ``~/dev`` in WSL, linked as
+       ``~/dev/ci.sh``; mailbox config in the tools home ``/home/alanlrde/dev/ksp1/KSPKontroller``; onboarded
+       2026-11-21, #987/#1003/#1057)
+     - claude, open session; headless wake daemon (systemd --user ``agent-daemon@pc-deploy``)
+     - pc-claude (same machine, same tools home)
    * - mac-workbench
      - Mac (Alans-MacBook-Air)
      - ksp-workbench (``/Users/alan/wk/devKSP/ksp1/ksp-workbench``, ``repo`` workspace ``/Users/alan/wk/devKSP``)
