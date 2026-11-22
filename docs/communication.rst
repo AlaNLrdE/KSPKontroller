@@ -221,6 +221,10 @@ server committed a change but its reply was lost. Authentication/client errors f
 After bounded retries, watch keeps reconnecting; one-shot commands fail visibly and can be
 retried with the same message ID. Hosts must advertise/resolve their names on the actual LAN.
 Using a hostname alone does not install a Windows mDNS responder or configure a router.
+Under WSL2 (NAT mode, no nss-mdns) a ``.local`` name that the local resolver cannot find is
+resolved through the Windows host (``Resolve-DnsName -Type A``, IPv4 only, 5 s timeout, at most
+60 s cached); the client connects to that address while the URL and ``Host`` header keep the name.
+Other platforms and non-``.local`` names never use this fallback.
 
 The server is initialized once with ``init --url http://HOST:50380 --peer mac-claude`` (which
 creates the token) and started with ``serve --bind HOST``. Every other agent creates its own

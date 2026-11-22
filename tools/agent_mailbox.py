@@ -12,12 +12,15 @@ from datetime import datetime, timezone
 import hmac
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import ipaddress
 import json
 import math
 import os
 import re
 from pathlib import Path
 import secrets
+import socket
+import subprocess
 import sys
 import threading
 import time
@@ -1178,6 +1181,125 @@ def make_server(host, port, journal, token, artifact_dir=None):
     return Server((host, port), Handler)
 
 
+# -- WSL .local fallback -----------------------------------------------------------------------------------------
+# WSL2 in NAT mode has no mDNS (no nss-mdns, no sudo to add it), so getaddrinfo('NAME.local') fails while the
+# Windows host resolves it. Only there, and only for .local names, ask Windows (Resolve-DnsName) and connect to
+# that address; the URL, the Host header and the config keep the hostname. Nothing changes off WSL.
+WSL_POWERSHELL = '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe'
+LOCAL_NAME = re.compile(r'^(?=.{1,253}$)(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+local$', re.I)
+WSL_RESOLVE_TIMEOUT = 5.0
+WSL_CACHE_TTL = 60.0
+_wsl_cache = {}  # name -> (monotonic expiry, [IPv4]); short so a link change is seen again within a minute
+_wsl_cache_lock = threading.Lock()
+
+
+def on_wsl():
+    """True inside WSL with the Windows PowerShell reachable through interop."""
+    if not sys.platform.startswith('linux') or not os.path.isfile(WSL_POWERSHELL):
+        return False
+    if os.path.exists('/proc/sys/fs/binfmt_misc/WSLInterop'):
+        return True
+    try:
+        with open('/proc/version', encoding='utf-8', errors='replace') as f:
+            return 'microsoft' in f.read().lower()
+    except OSError:
+        return False
+
+
+def wsl_fallback_applies(host):
+    return bool(host) and LOCAL_NAME.match(host) is not None and on_wsl()
+
+
+def parse_windows_ipv4(text):
+    """IPv4 lines of Resolve-DnsName output (CRLF, several answers), usable unicast only, in order."""
+    out = []
+    for line in text.splitlines():
+        line = line.strip()
+        try:
+            address = ipaddress.IPv4Address(line)
+        except ValueError:
+            continue
+        if address.is_loopback or address.is_unspecified or address.is_multicast or address.is_reserved:
+            continue
+        if str(address) not in out:
+            out.append(str(address))
+    return out
+
+
+def windows_ipv4(host, timeout=WSL_RESOLVE_TIMEOUT):
+    """Resolve a validated .local name through the Windows host; raises socket.gaierror on any failure."""
+    if not LOCAL_NAME.match(host or ''):
+        raise socket.gaierror(socket.EAI_NONAME, 'not a .local hostname: %r' % host)
+    key = host.lower()
+    now = time.monotonic()
+    with _wsl_cache_lock:
+        cached = _wsl_cache.get(key)
+        if cached and cached[0] > now:
+            return list(cached[1])
+    command = ("(Resolve-DnsName -Name '%s' -Type A -ErrorAction SilentlyContinue).IPAddress" % host)
+    try:
+        result = subprocess.run([WSL_POWERSHELL, '-NoProfile', '-NonInteractive', '-Command', command],
+                                stdin=subprocess.DEVNULL, capture_output=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise socket.gaierror(socket.EAI_AGAIN, 'Windows Resolve-DnsName timed out for %s' % host)
+    except OSError as error:
+        raise socket.gaierror(socket.EAI_FAIL, 'Windows Resolve-DnsName failed for %s: %s' % (host, error))
+    addresses = parse_windows_ipv4(result.stdout.decode('utf-8', 'replace'))
+    if not addresses:
+        raise socket.gaierror(socket.EAI_NONAME, 'Windows Resolve-DnsName found no IPv4 for %s' % host)
+    with _wsl_cache_lock:
+        _wsl_cache[key] = (now + WSL_CACHE_TTL, list(addresses))
+    return addresses
+
+
+def resolve_ipv4_with_source(host):
+    """([IPv4], resolver) via getaddrinfo, or on WSL for .local names via Windows; raises OSError."""
+    try:
+        return sorted({r[4][0] for r in socket.getaddrinfo(host, None, socket.AF_INET)}), 'getaddrinfo'
+    except socket.gaierror:
+        if not wsl_fallback_applies(host):
+            raise
+    return windows_ipv4(host), 'Windows Resolve-DnsName'
+
+
+class WslHTTPConnection(http.client.HTTPConnection):
+    """HTTPConnection that, when local resolution of a .local name fails on WSL, connects to Windows' answer."""
+    def connect(self):
+        try:
+            return super().connect()
+        except socket.gaierror:
+            if not wsl_fallback_applies(self.host):
+                raise
+        error = None
+        for address in windows_ipv4(self.host):
+            try:
+                self.sock = socket.create_connection((address, self.port), self.timeout, self.source_address)
+                break
+            except OSError as e:
+                error = e
+        else:
+            raise error
+        try:
+            self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        if self._tunnel_host:
+            self._tunnel()
+
+
+class WslHTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req):
+        return self.do_open(WslHTTPConnection, req)
+
+
+def url_opener():
+    """No environment proxy or persistent connection; on WSL add the .local fallback (unchanged elsewhere)."""
+    handlers = [urllib.request.ProxyHandler({})]
+    if on_wsl():
+        handlers.append(WslHTTPHandler())
+    return urllib.request.build_opener(*handlers)
+
+
 # -- client ----------------------------------------------------------------------------------------------------
 def request_bytes(config, route, payload=None):
     """Re-resolve on bounded transport retries; IDs/digests make mutation retries safe."""
@@ -1186,7 +1308,7 @@ def request_bytes(config, route, payload=None):
                                      headers={'Authorization': 'Bearer ' + config['token'],
                                               'Content-Type': 'application/json'})
         # No environment proxy or persistent connection: resolve the LAN hostname on each attempt.
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        opener = url_opener()
         try:
             with opener.open(req, timeout=35) as response:
                 return response.read()
