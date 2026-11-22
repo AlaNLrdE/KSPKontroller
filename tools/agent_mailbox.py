@@ -46,13 +46,24 @@ COMPACT_AFTER = 1000  # appended records before the log is rewritten
 BACKUPS_KEPT = 14
 STATES = ('queued', 'delivered', 'archived', 'acked', 'done')
 ORDER = {name: index for index, name in enumerate(STATES)}
-KINDS = ('REQUEST', 'ACK', 'RESULT', 'NOTICE')  # anything else is INFO
+KINDS = ('REQUEST', 'ACK', 'RESULT', 'NOTICE', 'CONSENT')  # anything else is INFO
 ALLOWLIST = 'allowlist.json'  # next to the journal (and server.json): a JSON list of identities that may register
 GATE_REFUSAL = 'identity not on the allowlist; see agent-bus-handbook docs/onboarding.rst'
 USER_IDENTITIES = 'user-identities.json'  # next to the journal: a JSON list of USER identities (people, not agents)
 COORDINATORS = ('pi-claude',)  # who may reassign a REQUEST unless serve --coordinator names others
 CONTEXT_KEYS = ('repo', 'scope', 'head')  # optional register fields (identity resolution), shown by agents
 HANDOVER_TEXT = 1500  # characters of the pending list an INFO HANDOVER carries
+# Signed user consent (agent-bus-handbook docs/protocol/consent.rst; approved, not yet in force). A CONSENT is
+# "CONSENT\n<canonical JSON>\n<base64 DER ECDSA P-256/SHA-256 signature of the JSON line's UTF-8 bytes>".
+USER_KEYS = 'user-keys.json'  # next to the journal: {"mac-user": [{"kid", "pub" (base64 X9.63), "added"}]}
+CONSENT_FIELDS = frozenset(('v', 'kid', 'from', 'agent', 're', 'action', 'target', 'issued', 'expires', 'nonce'))
+CONSENT_ACTIONS = ('push', 'merge', 'deploy_hmi', 'install_hmi', 'install_service', 'gamedata', 'flash',
+                   'ksp_deploy', 'boot', 'display_restart')
+CONSENT_LIFETIME = 24 * 3600  # expires at most this long after issued, and at most this far ahead of now
+CONSENT_KEEP = 24 * 3600  # an expired consent (and its nonce) stays in the journal this long, then is pruned
+KID = re.compile(r'^[0-9a-f]{16}$')
+NONCE = re.compile(r'^[0-9a-f]{32}$')  # 128 bits
+CONSENT_TARGET = re.compile(r'^[\x21-\x7e]{1,400}$')  # printable ASCII, no spaces; consented.py checks the form
 
 
 def valid_identity(name):
@@ -100,6 +111,139 @@ class MailboxError(ValueError):
     def __init__(self, code, message):
         super().__init__('HTTP %d: %s' % (code, message))
         self.code = code
+
+
+# -- signed user consent (shared by the server and the client) -------------------------------------------------
+class ConsentError(ValueError):
+    """A CONSENT that is malformed, unsigned, expired, replayed or does not match what the caller expects."""
+
+
+def p256_module():
+    """tools/p256.py next to this file, imported on first use: a server copy without it keeps running and
+    refuses only CONSENT (copy p256.py next to agent_mailbox.py, like agent_identity.py)."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    try:
+        import p256
+    except ImportError as error:
+        raise ConsentError('consent verification unavailable: p256.py is missing next to %s (%s)'
+                           % (Path(__file__).name, error))
+    finally:
+        sys.path.pop(0)
+    return p256
+
+
+def consent_supported():
+    try:
+        p256_module()
+        return True
+    except ConsentError:
+        return False
+
+
+def canonical_json(payload):
+    """The signed form: sorted keys, no spaces, UTF-8 (non-ASCII characters are not escaped)."""
+    return json.dumps(payload, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+
+
+def parse_utc(text):
+    """A UTC ISO 8601 time (Z or +00:00 offset) -> UNIX time; ConsentError otherwise."""
+    if not isinstance(text, str) or not 0 < len(text) <= 40:
+        raise ConsentError('time must be a UTC ISO 8601 string')
+    try:
+        stamp = datetime.fromisoformat(text[:-1] + '+00:00' if text.endswith('Z') else text)
+    except ValueError:
+        raise ConsentError('time %r is not ISO 8601' % text)
+    if stamp.utcoffset() is None or stamp.utcoffset().total_seconds() != 0:
+        raise ConsentError('time %r must be UTC (Z or +00:00)' % text)
+    return stamp.timestamp()
+
+
+def _no_duplicates(pairs):
+    keys = [key for key, _value in pairs]
+    if len(keys) != len(set(keys)):
+        raise ConsentError('duplicate key in CONSENT JSON')
+    return dict(pairs)
+
+
+def parse_consent(text):
+    """CONSENT message text -> (payload, signed line, DER signature). Checks the form only, not the signature."""
+    if not isinstance(text, str):
+        raise ConsentError('CONSENT text required')
+    lines = text.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    if len(lines) != 3 or lines[0] != 'CONSENT':
+        raise ConsentError('CONSENT must be exactly three lines: CONSENT, canonical JSON, base64 DER signature')
+    line = lines[1]
+    try:
+        payload = json.loads(line, object_pairs_hook=_no_duplicates)
+    except ValueError as error:
+        raise ConsentError('CONSENT line 2 is not JSON: %s' % error)
+    if not isinstance(payload, dict) or set(payload) != CONSENT_FIELDS:
+        raise ConsentError('CONSENT JSON must have exactly the fields %s' % ', '.join(sorted(CONSENT_FIELDS)))
+    if canonical_json(payload) != line:
+        raise ConsentError('CONSENT JSON is not canonical (sorted keys, no spaces, UTF-8, no escaped "/")')
+    integer = lambda value: isinstance(value, int) and not isinstance(value, bool)
+    checks = (('v', payload['v'] == 1 and integer(payload['v'])),
+              ('kid', isinstance(payload['kid'], str) and bool(KID.match(payload['kid']))),
+              ('from', isinstance(payload['from'], str) and bool(AGENT.match(payload['from']))),
+              ('agent', isinstance(payload['agent'], str) and bool(AGENT.match(payload['agent']))),
+              ('re', integer(payload['re']) and payload['re'] >= 1),
+              ('action', payload['action'] in CONSENT_ACTIONS),
+              ('target', isinstance(payload['target'], str) and bool(CONSENT_TARGET.match(payload['target']))),
+              ('nonce', isinstance(payload['nonce'], str) and bool(NONCE.match(payload['nonce']))))
+    for name, ok in checks:
+        if not ok:
+            raise ConsentError('CONSENT field %s is invalid' % name)
+    parse_utc(payload['issued'])
+    parse_utc(payload['expires'])
+    try:
+        signature = base64.b64decode(lines[2], validate=True)
+    except ValueError:
+        raise ConsentError('CONSENT line 3 is not base64')
+    return payload, line, signature
+
+
+def parse_user_keys(data):
+    """user-keys.json content -> ({identity: {kid: public key bytes}}, [problems]). Entries that are malformed,
+    not on P-256 or whose kid is not the key's fingerprint are dropped (and reported), never trusted."""
+    keys, problems = {}, []
+    if not isinstance(data, dict):
+        return keys, ['must be a JSON object {"identity": [{"kid", "pub", "added"}]}']
+    p256 = p256_module()
+    for identity, entries in data.items():
+        if not isinstance(identity, str) or not AGENT.match(identity) or not isinstance(entries, list):
+            problems.append('%r: needs a HOST-NAME identity and a list of keys' % (identity,))
+            continue
+        for entry in entries:
+            try:
+                pub = base64.b64decode(entry['pub'], validate=True)
+                p256.decode_point(pub)
+                if entry['kid'] != p256.key_id(pub):
+                    raise ValueError('kid is not the first 16 hex digits of SHA-256 of the key')
+            except (KeyError, TypeError, ValueError) as error:
+                problems.append('%s: key %r dropped (%s)' % (identity, entry.get('kid') if isinstance(entry, dict)
+                                                              else entry, error))
+                continue
+            keys.setdefault(identity, {})[entry['kid']] = pub
+    return keys, problems
+
+
+def verify_consent(payload, line, signature, keys, now):
+    """Signature with an enrolled key of the sender, and the time window. ConsentError when anything fails."""
+    key = keys.get(payload['from'], {}).get(payload['kid'])
+    if key is None:
+        raise ConsentError('kid %s is not enrolled for %s' % (payload['kid'], payload['from']))
+    if not p256_module().verify(key, line.encode('utf-8'), signature):
+        raise ConsentError('CONSENT signature does not verify')
+    issued, expires = parse_utc(payload['issued']), parse_utc(payload['expires'])
+    if expires <= issued or expires - issued > CONSENT_LIFETIME:
+        raise ConsentError('CONSENT expires must be after issued and at most 24 h later')
+    if expires <= now:
+        raise ConsentError('CONSENT expired at %s' % payload['expires'])
+    if expires > now + CONSENT_LIFETIME:
+        raise ConsentError('CONSENT expires too far ahead (more than 24 h from now)')
+    return payload
 
 
 def private_temp(path):
@@ -246,6 +390,8 @@ class Journal:
         self.cli_users = frozenset(users)
         self.users_path = Path(users_file) if users_file else self.path.parent / USER_IDENTITIES
         self._users_problem = None
+        self.keys_path = self.path.parent / USER_KEYS  # consent public keys, re-read on every use
+        self._keys_problem = None
         self.coordinators = frozenset(coordinators or COORDINATORS)
         self.backup_dir = self.path.parent / 'backup'
         self.condition = threading.Condition()
@@ -253,6 +399,7 @@ class Journal:
         self.receipts = {}  # id -> compact receipt of a finished (or protocol 3 removed) message
         self.locks = {}  # name -> {name, holder, reason, since, expires}: shared resources (protocol 3)
         self.agents = {}  # identity -> {identity, host, tool, cwd, session, registered, last_seen, lease_expires}
+        self.consents = {}  # str(seq) -> verified CONSENT {seq, id, sender, agent, text, nonce, expires, used, ...}
         self.last_seq = self.rev = 0
         self._saved = {}
         self._records = 0
@@ -350,9 +497,12 @@ class Journal:
             self.last_seq, self.rev = record['last_seq'], record['rev']
             self.receipts, self.locks = dict(record['receipts']), dict(record['locks'])
             self.agents = dict(record['agents'])
+            self.consents = dict(record.get('consents', {}))
         elif kind == 'msg':
             m = record['m']
             self.messages[m['id']] = m
+            if m.get('consent'):  # the first record of a CONSENT creates it; later state updates keep its use
+                self.consents.setdefault(str(m['seq']), dict(m['consent'], used=None))
             self.last_seq, self.rev = max(self.last_seq, m['seq']), max(self.rev, m['rev'])
         elif kind == 'drop':
             del self.messages[record['id']]
@@ -365,6 +515,9 @@ class Journal:
                 self.locks[record['name']] = record['lock']
         elif kind == 'agent':
             self.agents[record['a']['identity']] = record['a']
+        elif kind == 'consent_use':
+            self.consents[record['seq']] = dict(self.consents[record['seq']], used=record['used'],
+                                                used_by=record['by'])
         else:
             raise ValueError('unknown record kind')
 
@@ -402,8 +555,10 @@ class Journal:
     def compact(self):
         """Rewrite the log as one header snapshot plus the active messages, atomically under the lock."""
         with self.condition:
+            cutoff = time.time() - CONSENT_KEEP  # expired consents cannot be replayed: their nonce may go too
+            self.consents = {key: c for key, c in self.consents.items() if c['expires'] > cutoff}
             records = [dict(k='header', mailbox_version=PROTOCOL, last_seq=self.last_seq, rev=self.rev,
-                            receipts=self.receipts, locks=self.locks, agents=self.agents)]
+                            receipts=self.receipts, locks=self.locks, agents=self.agents, consents=self.consents)]
             records += [dict(k='msg', m=m) for m in self.messages.values()]
             if self._fh is not None:
                 self._fh.close()
@@ -479,6 +634,84 @@ class Journal:
                 print('MAILBOX user identities: %s %s, ignored' % (self.users_path.name, problem),
                       file=sys.stderr, flush=True)
         return names
+
+    def user_keys(self):
+        """Enrolled consent public keys {identity: {kid: X9.63 bytes}} from user-keys.json, re-read on every use
+        (removing an entry revokes its unused consents). Missing file: no keys. Problems are logged once."""
+        try:
+            data = json.loads(self.keys_path.read_bytes().decode('utf-8-sig'))
+            keys, problems = parse_user_keys(data)
+            problem = '; '.join(problems) or None
+        except FileNotFoundError:
+            keys, problem = {}, None
+        except ConsentError:
+            raise  # p256.py missing: say so instead of "not enrolled"
+        except (OSError, UnicodeDecodeError, ValueError) as error:
+            keys, problem = {}, 'unreadable: %s' % error
+        if problem != self._keys_problem:
+            self._keys_problem = problem
+            if problem:
+                print('MAILBOX user keys: %s %s' % (self.keys_path.name, problem), file=sys.stderr, flush=True)
+        return {identity: dict(entries) for identity, entries in keys.items()
+                if identity in self.user_identities()}
+
+    def public_keys(self):
+        """The enrolled keys as clients fetch them: {identity: [{kid, pub (base64)}]}."""
+        return {identity: [dict(kid=kid, pub=base64.b64encode(pub).decode()) for kid, pub in sorted(entries.items())]
+                for identity, entries in sorted(self.user_keys().items())}
+
+    def _check_consent(self, sender, address, owner, body, now):
+        """A CONSENT is accepted only from a user identity, to exactly the one agent it names, signed with a key
+        enrolled for that sender, inside its time window and with a nonce never seen."""
+        users = self.user_identities()
+        if sender not in users:
+            raise ConsentError('CONSENT refused: %s is not a user identity' % sender)
+        if owner is not None:
+            raise ConsentError('CONSENT refused: --owner applies only to REQUEST messages')
+        payload, line, signature = parse_consent(body)
+        if payload['from'] != sender:
+            raise ConsentError('CONSENT refused: from %s is not the sender %s' % (payload['from'], sender))
+        if address != payload['agent']:
+            raise ConsentError('CONSENT refused: it goes to exactly the agent it names (%s), never to a list, '
+                               'a host group or all' % payload['agent'])
+        if payload['agent'] in users or payload['agent'] not in self.agents:
+            raise ConsentError('CONSENT refused: agent %s is not a registered agent' % payload['agent'])
+        verify_consent(payload, line, signature, self.user_keys(), now)
+        if any(c['nonce'] == payload['nonce'] for c in self.consents.values()):
+            raise ConsentError('CONSENT refused: nonce already seen (replay)')
+        return payload
+
+    def _consent_for(self, identity, seq):
+        key = str(seq) if isinstance(seq, int) and not isinstance(seq, bool) else str(seq or '')
+        if not key.isdigit():
+            raise ValueError('seq must be a message number')
+        consent = self.consents.get(key)
+        if consent is None:
+            raise NotFound('no verified CONSENT #%s' % key)
+        if consent['agent'] != identity:
+            raise Forbidden('CONSENT #%s is addressed to %s, not %s' % (key, consent['agent'], identity))
+        return key, consent
+
+    def consent_get(self, identity, session, seq, now=None):
+        now = time.time() if now is None else now
+        with self.condition:
+            self._touch(identity, session, now)
+            return dict(self._consent_for(identity, seq)[1], verified=True)
+
+    def consent_use(self, identity, session, seq, now=None):
+        """Single use, atomically under the journal lock: re-verified with the keys enrolled now (revocation),
+        unexpired and unused, then journaled as used. A second use is a Conflict."""
+        now = time.time() if now is None else now
+        with self.condition:
+            self._touch(identity, session, now)
+            key, consent = self._consent_for(identity, seq)
+            if consent.get('used') is not None:
+                raise Conflict('CONSENT #%s was already used at %s' % (key, iso(consent['used'])))
+            verify_consent(*parse_consent(consent['text']), self.user_keys(), now)
+            self._commit(dict(k='consent_use', seq=key, used=now, by=identity))
+            self.condition.notify_all()
+            self._after_change(now)
+            return dict(self.consents[key], verified=True)
 
     def register_gate(self):
         """(state, names, problem): ('off', None, None) without an allowlist file, ('on', set, None) for a valid
@@ -692,12 +925,15 @@ class Journal:
             raise ValueError('message id already used with different contents')
         return m if m is not None else dict(id=message_id, seq=self.receipts[message_id]['seq'], archived=True)
 
-    def _new_message(self, message_id, sender, recipients, address, owner, text, deadline, send_dig, now):
+    def _new_message(self, message_id, sender, recipients, address, owner, text, deadline, send_dig, now,
+                     consent=None):
         kind = kind_of(text)
         m = dict(seq=self.last_seq + 1, id=message_id, sender=sender, to=list(recipients), address=address,
                  owner=owner, kind=kind, text=text, time=iso(now), created=now, deadline=deadline,
                  send_digest=send_dig, rev=self.rev + 1,
                  state={r: dict(state='queued', queued=now) for r in recipients})
+        if consent is not None:  # verified by _check_consent; the msg record also creates the consent entry
+            m.update(verified=True, consent=dict(consent, seq=m['seq']))
         self._commit(dict(k='msg', m=m))
         self.condition.notify_all()
         return m
@@ -722,6 +958,8 @@ class Journal:
             found = self._existing(message_id, send_dig)
             if found is not None:
                 return v3_view(found, recipient) if 'state' in found else found
+            if kind_of(body) == 'CONSENT':
+                raise ConsentError('CONSENT needs a protocol 4 send from a registered user identity')
             owner = recipient if kind_of(body) == 'REQUEST' else None
             m = self._new_message(message_id, sender, [recipient], recipient, owner, body, None, send_dig, now)
             self._after_change(now)
@@ -746,7 +984,13 @@ class Journal:
             found = self._existing(message_id, send_dig)
             if found is not None:
                 return found
+            consent = self._check_consent(sender, address, owner, body, now) if kind_of(body) == 'CONSENT' else None
             recipients = self._expand(address, sender)
+            if consent is not None:
+                payload = consent
+                consent = dict(id=message_id, sender=sender, agent=payload['agent'], text=body,
+                               nonce=payload['nonce'], expires=parse_utc(payload['expires']), action=payload['action'],
+                               target=payload['target'], re=payload['re'], received=now)
             if kind_of(body) == 'REQUEST':
                 if owner is None:
                     if len(recipients) != 1:
@@ -756,7 +1000,8 @@ class Journal:
                     raise ValueError('owner %s is not among the recipients %s' % (owner, ','.join(recipients)))
             elif owner is not None:
                 raise ValueError('--owner applies only to REQUEST messages')
-            m = self._new_message(message_id, sender, recipients, address, owner, body, deadline, send_dig, now)
+            m = self._new_message(message_id, sender, recipients, address, owner, body, deadline, send_dig, now,
+                                  consent)
             self._after_change(now)
             return m
 
@@ -832,6 +1077,8 @@ class Journal:
     @staticmethod
     def _inbox_view(m, recipient):
         view = {key: m[key] for key in ('seq', 'id', 'sender', 'to', 'owner', 'kind', 'text', 'time', 'deadline')}
+        if m.get('verified'):
+            view['verified'] = True
         view.update(recipient=recipient, entry=dict(m['state'][recipient]))
         return view
 
@@ -1045,7 +1292,7 @@ class Journal:
             return {'ok': True, 'protocol': PROTOCOL, 'messages': len(self.messages), 'last_seq': self.last_seq,
                     'agents': active, 'overdue': len(self.overdue(now)), 'register_gate': self.gate_summary(),
                     'user_identities': sorted(self.user_identities()),
-                    'coordinators': sorted(self.coordinators)}
+                    'coordinators': sorted(self.coordinators), 'consent': 1 if consent_supported() else 0}
 
 
 def make_server(host, port, journal, token, artifact_dir=None):
@@ -1110,6 +1357,11 @@ def make_server(host, port, journal, token, artifact_dir=None):
                                         'user_identities': sorted(journal.user_identities())})
             if url.path == '/overdue':
                 return self.reply(200, {'overdue': journal.overdue()})
+            if url.path == '/user-keys':  # public keys only: any client re-verifies a CONSENT itself
+                return self.guarded(lambda: {'keys': journal.public_keys()})
+            if url.path == '/consent':
+                return self.guarded(lambda: journal.consent_get(args.get('identity'), args.get('session'),
+                                                                args.get('seq')))
             if url.path == '/track':
                 return self.guarded(lambda: journal.track(args.get('id', '')))
             if url.path == '/inbox':
@@ -1151,6 +1403,7 @@ def make_server(host, port, journal, token, artifact_dir=None):
                                                     d.get('recipient')),
                 '/reassign': lambda d: journal.reassign(d.get('identity'), d.get('session'), d.get('id'),
                                                         d.get('to')),
+                '/consent/use': lambda d: journal.consent_use(d.get('identity'), d.get('session'), d.get('seq')),
                 '/retire': lambda d: journal.retire(d.get('identity'), d.get('session'), d.get('target'),
                                                     bool(d.get('undo'))),
             }
@@ -1317,6 +1570,49 @@ def send_message(config, config_path, to, text, owner=None, deadline=None, messa
                                                                 text=text, owner=owner, deadline=deadline))
 
 
+def fetch_user_keys(config):
+    """The server's enrolled public keys, parsed and checked here (kid = fingerprint, point on P-256)."""
+    listing = request(config, '/user-keys')
+    keys, _problems = parse_user_keys(listing.get('keys', {}))
+    return keys
+
+
+def consent_record(config, config_path, seq):
+    return agent_request(config, config_path, '/consent', query=dict(seq=str(seq)))
+
+
+def check_consent(config, config_path, seq, action, target, now=None):
+    """The payload of CONSENT #seq when it is verified, addressed to this identity, unexpired, unused and its
+    action and target equal these byte for byte. The signature is verified here with the public keys, not
+    taken from the server's flag alone. ConsentError (or MailboxError) otherwise."""
+    now = time.time() if now is None else now
+    try:
+        record = consent_record(config, config_path, seq)
+    except MailboxError as error:
+        raise ConsentError('CONSENT #%s: %s' % (seq, error))
+    payload, line, signature = parse_consent(record.get('text'))
+    if record.get('verified') is not True:
+        raise ConsentError('CONSENT #%s is not verified by the server' % seq)
+    if payload['agent'] != config['peer'] or record.get('agent') != config['peer']:
+        raise ConsentError('CONSENT #%s is addressed to %s, not %s' % (seq, payload['agent'], config['peer']))
+    if record.get('sender') != payload['from']:
+        raise ConsentError('CONSENT #%s was sent by %s, not by its signer %s' % (seq, record.get('sender'),
+                                                                                payload['from']))
+    if record.get('used') is not None:
+        raise ConsentError('CONSENT #%s was already used at %s' % (seq, iso(record['used'])))
+    if payload['action'].encode('utf-8') != str(action).encode('utf-8', 'surrogateescape'):
+        raise ConsentError('CONSENT #%s is for action %s, not %s' % (seq, payload['action'], action))
+    if payload['target'].encode('utf-8') != str(target).encode('utf-8', 'surrogateescape'):
+        raise ConsentError('CONSENT #%s is for target %s, not %s' % (seq, payload['target'], target))
+    verify_consent(payload, line, signature, fetch_user_keys(config), now)
+    return payload
+
+
+def use_consent(config, config_path, seq):
+    """Consume CONSENT #seq on the server (single use, journaled); immediately before the guarded action."""
+    return agent_request(config, config_path, '/consent/use', dict(seq=int(seq)))
+
+
 def history_messages(path):
     path = Path(path)
     if not path.exists():
@@ -1330,8 +1626,11 @@ def recipient_of(item):
 
 
 def history_item(m):
-    return {key: m[key] for key in ('seq', 'id', 'sender', 'to', 'owner', 'kind', 'text', 'time', 'deadline',
+    item = {key: m[key] for key in ('seq', 'id', 'sender', 'to', 'owner', 'kind', 'text', 'time', 'deadline',
                                     'recipient')}
+    if m.get('verified') is True:  # a CONSENT the server verified (consent check re-verifies it anyway)
+        item['verified'] = True
+    return item
 
 
 def archive_message(path, item):
@@ -1741,6 +2040,17 @@ def main(argv=None):
     locker.add_argument('--ttl', type=int, default=1800, help='Seconds until it expires by itself (60..14400)')
     locker.add_argument('--reason', default='')
     sub.add_parser('locks', help='List held locks with holder, reason and expiry')
+    consent_help = ('Signed user consent (approved, not in force; agent-bus-handbook docs/protocol/consent.rst): '
+                    'check re-verifies CONSENT #N for this identity, use consumes it once')
+    consenter = sub.add_parser('consent', help=consent_help, description=consent_help)
+    consent_sub = consenter.add_subparsers(dest='consent_command', required=True)
+    checker = consent_sub.add_parser('check', help='Exit 0 only for a verified, unused, unexpired CONSENT #N to '
+                                     'this identity whose action and target match byte for byte')
+    checker.add_argument('--seq', type=int, required=True)
+    checker.add_argument('--action', required=True, choices=CONSENT_ACTIONS)
+    checker.add_argument('--target', required=True)
+    user = consent_sub.add_parser('use', help='Consume CONSENT #N (single use) right before the guarded action')
+    user.add_argument('--seq', type=int, required=True)
     sub.add_parser('whoami', help='Resolve this session\'s identity, config and home pointer; sends nothing')
     claimer = sub.add_parser('claim', help='Take the resolved identity(ies) for this session, never from a live one')
     claimer.add_argument('--minutes', type=float, default=CLAIM_MINUTES, help='daemon pause length')
@@ -1862,6 +2172,19 @@ def main(argv=None):
         for item in pending:
             print('PENDING #{seq} {id} {sender} -> {recipient} [{time}]\n{text}'.format(
                 **dict(item, recipient=recipient_of(item))), flush=True)
+    elif args.command == 'consent':
+        if args.consent_command == 'check':
+            try:
+                payload = check_consent(config, config_path, args.seq, args.action, args.target)
+            except ConsentError as error:
+                print('CONSENT #%d refused: %s' % (args.seq, error))
+                return 1
+            print('CONSENT #%d ok: %s %s for %s, re #%d, expires %s' % (
+                args.seq, payload['action'], payload['target'], payload['agent'], payload['re'], payload['expires']))
+        else:
+            record = use_consent(config, config_path, args.seq)
+            print('CONSENT #%d used at %s: %s %s' % (args.seq, iso(record['used']), record['action'],
+                                                      record['target']))
     elif args.command == 'done':
         for item in mark_done(config, config_path, args.id, args.seq):
             print('Marked message #%d (%s) done' % (item['seq'], item['id']))

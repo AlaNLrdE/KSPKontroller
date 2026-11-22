@@ -4,6 +4,8 @@
 #   ~/.local/lib/agent-mailbox/agent_mailbox.py  copy of ~/dev/ksp1/KSPKontroller/tools/agent_mailbox.py AND
 #   ~/.local/lib/agent-mailbox/agent_identity.py  tools/agent_identity.py, which it imports from its own folder
 #                                                since 9388126 (update both deliberately, then restart)
+#   ~/.local/lib/agent-mailbox/p256.py            tools/p256.py: CONSENT verification, imported on first use
+#                                                (without it the server runs, refuses CONSENT, /health consent 0)
 #   ~/dev/run/mailbox/server.json      {"url": ..., "peer": "pi", "token": ...} (private, mode 600)
 #   ~/dev/run/mailbox/shared.jsonl     the journal (+ backup/, evidence/)
 # Install: copy this file to ~/.config/systemd/user/, then

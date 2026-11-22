@@ -69,6 +69,8 @@ class WakeTest(unittest.TestCase):
     def test_request_and_notice_wake(self):
         self.assertIs(daemon.select([msg('a')], {}, ME), True)
         self.assertIs(daemon.select([msg('n', 'NOTICE', 'NOTICE: reassigned')], {}, ME), True)
+        self.assertIs(daemon.select([msg('c', 'CONSENT', 'CONSENT\n{}\nAA==')], {}, ME), True)
+        self.assertIs(daemon.select([msg('c', None, 'CONSENT\n{}\nAA==')], {}, ME), True)
 
     def test_info_ack_and_result_never_wake(self):
         for kind, text in (('INFO', 'GO'), ('ACK', 'ACK #1'), (None, 'ACK #1 (protocol 3)'), ('RESULT', 'RESULT #3'),
@@ -477,9 +479,12 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(p['py'], py)
         for command in (py + ' -m unittest tools/test_agent_daemon.py', py + ' tools/verify.py --docs-only',
                         py + ' /repo/tools/agent_mailbox.py --config /repo/build/agent-mailbox/pc-claude.json pending',
-                        'git status', 'git log -3', 'git -C /repo diff main', 'git pull --ff-only'):
+                        'git status', 'git log -3', 'git -C /repo diff main', 'git pull --ff-only',
+                        py + ' tools/consented.py --consent 1062',
+                        py + ' tools/consented.py --consent 1062 --config /repo/build/agent-mailbox/pc-claude.json'):
             self.assertTrue(allows(rules, denied, command), command)
         for command in ('python3 -m unittest x', py + ' tools/verify.py', 'systemctl --user restart x',
+                        py + ' tools/consented.py', py + ' tools/consented.py --check 3', './ci deploy_hmi',
                         'schtasks /Create /TN x', 'launchctl bootstrap gui/501 x', 'git commit -m x',
                         'git -C /repo commit -m x', 'git checkout main', py + ' tools/agent_daemon_install.py '
                         '--identity pc-claude install', 'powershell -c x'):
@@ -508,8 +513,10 @@ class ProfileTest(unittest.TestCase):
 
     def test_run_prompt_names_the_git_c_forms(self):
         text = daemon.RUN_PROMPT.format(identity=ME, ids='#1', repo='/repo', tools='/repo', mailbox='mb',
-                                        limits='x', never='y', gitc='/repo', pull='')
+                                        limits='x', never='y', gitc='/repo', pull='', py='python3',
+                                        config='/c/pc-claude.json')
         self.assertIn('git -C /repo <status|log|diff|show|branch|fetch|worktree list|worktree add>', text)
+        self.assertIn('`python3 tools/consented.py --consent N --config /c/pc-claude.json`', text)
         self.assertIn('`git -C` into a worktree is refused', text)
 
     def test_run_prompt_steps_are_numbered_in_order(self):

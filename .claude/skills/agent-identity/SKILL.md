@@ -29,3 +29,8 @@ description: Resolving, claiming and releasing a mailbox identity by (host, repo
   `tools/test_agent_daemon.py`. In the Bash tool, Python test strings with many backslashes get mangled in heredocs:
   write edit scripts with the Write tool and build backslashes with `chr(92)`.
 - Installing a copy of the mailbox (server in ~/.local/lib/agent-mailbox, or any other folder): copy `tools/agent_identity.py` next to `agent_mailbox.py`. Since 9388126 it is imported from the script's own folder; the Pi server's first restart on 9388126 crashed with `ModuleNotFoundError: agent_identity` (mailbox #942).
+- Signed user consent (2026-11-22, approved, not in force): the server copy also needs `tools/p256.py` next to
+  `agent_mailbox.py`. It is imported lazily, so a missing copy does not crash the server: CONSENT is refused and
+  `/health` reports `"consent": 0`. Signers must emit canonical JSON exactly as Python's
+  `json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False)`; Swift's JSONSerialization escapes `/`
+  as `\/` unless `.withoutEscapingSlashes` is set, and the server refuses that as non-canonical.
