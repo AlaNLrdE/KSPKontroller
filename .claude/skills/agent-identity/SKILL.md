@@ -29,3 +29,21 @@ description: Resolving, claiming and releasing a mailbox identity by (host, repo
   `tools/test_agent_daemon.py`. In the Bash tool, Python test strings with many backslashes get mangled in heredocs:
   write edit scripts with the Write tool and build backslashes with `chr(92)`.
 - Installing a copy of the mailbox (server in ~/.local/lib/agent-mailbox, or any other folder): copy `tools/agent_identity.py` next to `agent_mailbox.py`. Since 9388126 it is imported from the script's own folder; the Pi server's first restart on 9388126 crashed with `ModuleNotFoundError: agent_identity` (mailbox #942).
+
+## Machine hubs (approved 2026-11-22, not in force; handbook docs/protocol/hubs.rst)
+
+- `agent_daemon.py --workspace ROOT` runs `<host>-hub` at the `repo` workspace root (not a git repo). Config
+  `<root>/run/agent-mailbox/<host>-hub.json` is looked up first, tools home defaults to `<root>/ksp1/KSPKontroller`,
+  home pointers are ignored. A hub without `--workspace`, or `--workspace` with a per-repo identity, refuses to run.
+  Installer: `agent_daemon_install.py --identity pc-hub --workspace ~/dev install --dry-run` (`--repo` excluded).
+- Hub profile: the Agent tool is allowed; `git -C` read forms and `worktree add` for every checkout found under the
+  root (depth 3, skipping `.repo`, `run`, `build`, dot dirs, and nothing below a checkout). The repo list and the
+  `Agent(<name>)` denies for agent files whose frontmatter sets `permissionMode` are computed when the daemon
+  starts: restart the daemon after adding a repo or such an agent file.
+- `isolation: worktree` cannot work at the root: the hub creates worktrees with `git -C <repo> worktree add`.
+  Subagents have the run's rules, so they cannot `git commit` either; the interactive hub commits.
+- Order for an old identity: `reassign --from <old> --to <host>-hub`, then `retire <old>` (retire refuses while it
+  owns REQUESTs; a REQUEST the hub itself sent is skipped). `serve --coordinator` must list the hub that
+  reassigns. `history <old>` still shows a retired identity; texts closed by the retirement are kept in receipts.
+- The installer's other-OS dry run derived the home from the tools path's grandparent (`/home/u/dev` for
+  `~/dev/ksp1/KSPKontroller`); it now takes `/home/<u>` or `/Users/<u>`.
