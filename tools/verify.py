@@ -605,10 +605,17 @@ def check_lan_names(ctx):
         report("FAIL", "LAN peer names", str(error))
         return
     results_queue = queue.Queue()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import agent_mailbox  # getaddrinfo, plus the WSL-only Windows fallback for .local names
+    finally:
+        sys.path.pop(0)
     def resolve(role, host):
         try:
-            addresses = sorted({r[4][0] for r in socket.getaddrinfo(host, None, socket.AF_INET)})
+            addresses, source = agent_mailbox.resolve_ipv4_with_source(host)
             usable = [a for a in addresses if not ipaddress.ip_address(a).is_loopback]
+            if usable and source != "getaddrinfo":
+                usable = usable + ["(via " + source + ")"]
             results_queue.put((role, host, usable, "" if usable else "no non-loopback IPv4 address"))
         except OSError as error:
             results_queue.put((role, host, [], str(error)))
