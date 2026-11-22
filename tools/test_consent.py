@@ -438,7 +438,8 @@ class ConsentServerTest(ConsentFixture):
         stored_line = text.split('\n')[1]
         zulu = stored_line.replace(payload['expires'], payload['expires'][:19] + 'Z')
         spaced = stored_line.replace(',', ', ', 1)
-        unpadded = text.split('\n')[2].rstrip('=') or 'x'
+        signature = text.split('\n')[2]
+        unpadded = signature.rstrip('=') if signature.endswith('=') else signature[:-1]  # 72-byte DER has no padding
         for bad, why in (('CONSENT\n%s\n%s' % (zulu, text.split('\n')[2]), 'exactly YYYY'),
                          ('CONSENT\n%s\n%s' % (spaced, text.split('\n')[2]), 'not canonical'),
                          ('CONSENT\n%s\n%s' % (stored_line, unpadded), 'base64')):
