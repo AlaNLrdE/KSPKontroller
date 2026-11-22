@@ -170,11 +170,10 @@ def parse_consent(text):
     """CONSENT message text -> (payload, signed line, DER signature). Checks the form only, not the signature."""
     if not isinstance(text, str):
         raise ConsentError('CONSENT text required')
-    lines = text.split('\n')
-    if lines and lines[-1] == '':
-        lines.pop()
+    lines = text.split('\n')  # exactly three lines: no CR, no trailing line break, nothing around line 1
     if len(lines) != 3 or lines[0] != 'CONSENT':
-        raise ConsentError('CONSENT must be exactly three lines: CONSENT, canonical JSON, base64 DER signature')
+        raise ConsentError('CONSENT must be exactly three lines: CONSENT, canonical JSON, base64 DER signature '
+                           '(no surrounding whitespace, no trailing line break)')
     line = lines[1]
     try:
         payload = json.loads(line, object_pairs_hook=_no_duplicates)

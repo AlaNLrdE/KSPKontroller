@@ -505,7 +505,7 @@ own chat, and a headless run never deploys, pushes or flashes. This section desc
 client, wrapper and daemon profile in this repository); no key is enrolled yet, so no ``CONSENT`` verifies.
 
 Message kind ``CONSENT``
-   Three lines: ``CONSENT``, the canonical JSON payload (exactly the fields ``v``, ``kid``, ``from``,
+   Exactly three lines (LF, no surrounding whitespace, no trailing line break): ``CONSENT``, the canonical JSON payload (exactly the fields ``v``, ``kid``, ``from``,
    ``agent``, ``re``, ``action``, ``target``, ``issued``, ``expires``, ``nonce``) and the standard padded
    base64 (no line breaks) of the DER ECDSA-Sig-Value (P-256/SHA-256) over the exact line-2 bytes. Line 2
    must equal its own re-serialization ``json.dumps(body, sort_keys=True, separators=(',', ':'),
@@ -559,7 +559,7 @@ Wake daemon
 Tests: ``python3 -m unittest discover -s tools -p test_consent.py -v`` (RFC 6979 and Wycheproof P-256 vectors,
 bad signature, unenrolled or wrong kid, expired and over-long lifetimes, replayed nonce, non-user sender, groups,
 non-canonical JSON, the encoding details (exact times, canonical line 2, padded base64, target charset, the
-Mac signer's fixed vector), byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
+Mac signer's fixed vector, high S, exact framing, integer ``v``/``re``), byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
 repository with a local bare remote).
 
 Mailbox listener daemon

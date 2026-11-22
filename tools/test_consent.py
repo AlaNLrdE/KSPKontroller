@@ -222,6 +222,27 @@ class ConsentEncodingTest(unittest.TestCase):
         with self.assertRaisesRegex(ConsentError, 'exactly three lines'):
             parse_consent('CONSENT\n%s\n%s\n%s' % (MAC_JSON, MAC_SIG[:40], MAC_SIG[40:]))
 
+    def test_high_s_is_accepted_as_in_standard_ecdsa(self):
+        payload, line, signature = parse_consent(MAC_TEXT)
+        r, s = p256.decode_signature(signature)
+        for value in (s, p256.N - s):  # both halves of the order: the Secure Enclave does not normalize S
+            flipped = p256.encode_signature(r, value)
+            text = 'CONSENT\n%s\n%s' % (MAC_JSON, base64.b64encode(flipped).decode())
+            self.assertEqual(verify_consent(*parse_consent(text), self.keys(), MAC_NOW), payload)
+        self.assertTrue(max(s, p256.N - s) > p256.N // 2)
+
+    def test_framing_is_exactly_three_lines(self):
+        for bad in (MAC_TEXT + '\n', MAC_TEXT.replace('\n', '\r\n'), ' ' + MAC_TEXT, 'consent' + MAC_TEXT[7:],
+                    'CONSENT \n' + MAC_TEXT[8:], MAC_TEXT.replace('\n', '\n\n', 1), MAC_TEXT + ' '):
+            with self.assertRaises(ConsentError, msg=repr(bad)):
+                parse_consent(bad)
+
+    def test_v_and_re_are_json_integers(self):
+        for old, new in (('"re":1062', '"re":"1062"'), ('"re":1062', '"re":0'), ('"re":1062', '"re":true'),
+                         ('"v":1', '"v":2'), ('"v":1', '"v":"1"'), ('"v":1', '"v":1.0')):
+            line = MAC_JSON.replace(old, new)
+            self.refused('CONSENT\n%s\n%s' % (line, MAC_SIG), 'field (v|re)|not canonical')
+
     def test_kid_must_be_the_fingerprint_of_the_uncompressed_key(self):
         _keys, problems = parse_user_keys({'mac-userphone': [dict(kid='ffaa40b754bbac98', pub=MAC_PUB, added='x')]})
         self.assertEqual(len(problems), 1)
@@ -389,8 +410,11 @@ class ConsentServerTest(ConsentFixture):
         legacy = dict(self.config, peer='mac-userphone')
         self.assertRefused(400, send_message, legacy, self.phone_path, 'pc-claude', self.consent_text()[0],
                            legacy=True, contains='protocol 4')
-        for lookalike in ('consent: the user said OK', 'CONSENT\n{"v":1}\nAA=='):  # first word CONSENT
-            self.assertRefused(400, self.send_consent, lookalike)
+        valid, _ = self.consent_text()
+        for lookalike in ('consent: the user said OK', 'CONSENT\n{"v":1}\nAA==', 'CONSENT please push',
+                          ' ' + valid, valid + '\n', valid.replace('\n', '\r\n'), 'Consent' + valid[7:]):
+            self.assertRefused(400, self.send_consent, lookalike)  # first word CONSENT: must be a valid one
+        self.assertEqual(self.send_consent(valid)['kind'], 'CONSENT')
         self.assertEqual(send_message(self.mac, self.mac_path, 'pc-claude', 'INFO: user said OK, consented')['kind'],
                          'INFO')
 
@@ -447,6 +471,14 @@ class ConsentServerTest(ConsentFixture):
                 with self.assertRaisesRegex(ConsentError, why):
                     check_consent(self.pc, self.pc_path, seq, 'push', payload['target'])
         self.assertEqual(check_consent(self.pc, self.pc_path, seq, 'push', payload['target']), payload)
+
+    def test_server_accepts_a_high_s_signature(self):
+        text, payload = self.consent_text()
+        head, line, signature = text.split('\n')
+        r, s = p256.decode_signature(base64.b64decode(signature))
+        high = p256.encode_signature(r, s if s > p256.N // 2 else p256.N - s)
+        m = self.send_consent('\n'.join((head, line, base64.b64encode(high).decode())))
+        self.assertEqual(check_consent(self.pc, self.pc_path, m['seq'], 'push', payload['target']), payload)
 
     def test_server_refuses_zulu_or_fractional_times_and_wildcard_targets(self):
         now = time.time()
