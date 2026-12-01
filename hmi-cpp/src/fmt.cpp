@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 
 namespace ksphmi::fmt {
@@ -39,6 +40,21 @@ std::string distance(double m) {
     else if (a < 10000000000.0) text = str("%.2f Mm", m / 1e6);
     else text = str("%.2f Gm", m / 1e9);
     return no_negative_zero(text);
+}
+
+Odometer odometer(double m, int digits) {
+    if (!std::isfinite(m)) return {std::string(static_cast<size_t>(digits), '-'), "m"};
+    static const char* const units[] = {"m", "km", "Mm", "Gm"};
+    const double limit = std::pow(10.0, digits);  // first value that needs one more digit
+    double v = std::max(m, 0.0);
+    size_t unit = 0;
+    // Round first, so 9999999.6 m reads 10000 km rather than overflowing to 8 digits in m.
+    while (std::nearbyint(v) >= limit && unit + 1 < std::size(units)) {
+        v /= 1000;
+        ++unit;
+    }
+    v = std::min(std::nearbyint(v), limit - 1);
+    return {str("%0*.0f", digits, v), units[unit]};
 }
 
 std::string speed(double ms) {

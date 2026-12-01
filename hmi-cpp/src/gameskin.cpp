@@ -382,8 +382,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     if (!redux_ && flight) {
         const Rect odo = Rect::f(c.w * .64, 1.1 * u, c.w * .20, 4.1 * u);
         p.box(odo, true);
-        const std::string value =
-            std::isfinite(s.altitude) ? fmt::str("%07.0f", std::clamp(s.altitude, 0.0, 9999999.0)) : "-------";
+        // 7 cells: the unit steps up (km, Mm, Gm) instead of pinning at 9999999 m (high orbits, SOI changes).
+        const fmt::Odometer reading = fmt::odometer(s.altitude, 7);
+        const std::string& value = reading.digits;
         const double cw = (odo.w - 3 * u) / 7;
         for (int i = 0; i < 7; ++i) {
             const Rect cell = Rect::f(odo.x + .5 * u + i * cw, odo.y + .4 * u, cw - .2 * u, odo.h - .8 * u);
@@ -393,7 +394,7 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
             c.line({float(cell.x), float(cell.centery())}, {float(cell.right()), float(cell.centery())}, 1,
                    {95, 107, 112});
         }
-        p.text("m", 2.2f, AMBER, odo.right() - u, odo.centery(), Anchor::Center, 1.7 * u);
+        p.text(reading.unit, 2.2f, AMBER, odo.right() - u, odo.centery(), Anchor::Center, 1.7 * u);
     } else
         p.text(flight               ? upper(s.body)
                : s.ship             ? "EDITOR"

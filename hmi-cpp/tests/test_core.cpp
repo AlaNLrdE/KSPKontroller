@@ -53,6 +53,25 @@ TEST(format_distance) {
     CHECK_EQ(fmt::speed(12345), "12.35 km/s");
 }
 
+TEST(format_odometer_changes_unit_instead_of_saturating) {
+    auto reads = [](double m, const char* digits, const char* unit) {
+        const fmt::Odometer o = fmt::odometer(m, 7);
+        CHECK_EQ(o.digits, std::string(digits));
+        CHECK_EQ(o.unit, std::string(unit));
+    };
+    reads(0, "0000000", "m");
+    reads(-35, "0000000", "m");
+    reads(75000, "0075000", "m");
+    reads(9999999, "9999999", "m");
+    reads(9999999.6, "0010000", "km");  // rounding to 10^7 m moves to km, never 8 digits
+    reads(15000000, "0015000", "km");   // the reported bug: high Kerbin orbit, was pinned at 9999999 m
+    reads(28874100, "0028874", "km");
+    reads(2e9, "2000000", "km");
+    reads(2e10, "0020000", "Mm");
+    reads(1e30, "9999999", "Gm");       // only absurd values saturate
+    reads(NAN, "-------", "m");
+}
+
 TEST(format_duration_uses_kerbin_days) {
     CHECK_EQ(fmt::duration(45), "45s");
     CHECK_EQ(fmt::duration(723), "12m 03s");

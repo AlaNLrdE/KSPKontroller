@@ -14,6 +14,14 @@ std::string str(const char* format, ...) __attribute__((format(printf, 1, 2)));
 
 /// Metres as m / km / Mm / Gm: "950 m", "80.0 km", "12.40 Mm". "--" when not finite.
 std::string distance(double m);
+/// A fixed-width odometer reading: `digits` zero-padded digits and the unit that makes the value fit
+/// (m below 10^digits m, then km, Mm, Gm; saturates only past the Gm range). Negative values read 0;
+/// a value that is not finite gives dashes and "m".
+struct Odometer {
+    std::string digits;
+    std::string unit;
+};
+Odometer odometer(double m, int digits = 7);
 std::string speed(double ms);
 /// Seconds as "45s", "12m 03s", "2h 05m", "3d 4h" (KSP days are 6 h unless day_hours says 24).
 std::string duration(double s, int day_hours = 6);
