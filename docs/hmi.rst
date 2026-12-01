@@ -999,12 +999,23 @@ Both retain the current orbital physics and show the shared body catalog in colo
 Both use the shared complete stock-style degree grid, with twelve meridians around
 the zenith and compass bearings between columns on broken meridians.
 
-The full scene families use their own chrome: flight metrics/resources/history/staging,
+The full scene families use their own chrome: flight metrics/resources/next events/staging,
 link search and no-vessel state, all eight facility checklists, VAB construction, actions,
 crew and cargo. Flight-only instruments are absent outside flight. Editor mode strips
 show the game-selected mode; the existing keyboard and report service remain unchanged.
 The construction report preserves the actual app and mission delta-v, destination
 selection, TWR warning thresholds, named stage events and capacity/cost figures.
+
+The header odometer keeps seven digits and steps its unit (m, km, Mm, Gm, label drawn from the choice) so a
+high orbit never pins at 9999999 m (``fmt::odometer``). Below the resources, **NEXT EVENTS** (user, 2026-12-01;
+it replaced an altitude/speed history that repeated the metric tiles and ORBIT) lists what happens next, soonest
+first, with a ``T-`` countdown and a detail: MANEUVER (node delta-v and burn time), APOAPSIS, PERIAPSIS, ATMOSPHERE
+(amber) and SURFACE (red, sea level without drag or terrain) on a descending conic, ``SOI <BODY>`` with the
+periapsis there, and CLOSEST approach with the target's name; planned (post-maneuver) entries are cyan with
+``(PLAN)``. Time warp above 1x shows in the title band. ``flight_events()`` (``events.cpp``) computes them from one
+sample: apsides and node from kRPC's own times, atmosphere/surface crossings from Kepler's equation on the current
+conic (the period for closed orbits, ``mu`` for open ones), SOI and approach from their UT. A periapsis under the
+surface is not listed: SURFACE comes first.
 
 Skin and game source are independent: either skin works with KSP1 kRPC or Redux UDP.
 Resource lists use actual Redux names instead of inventing LiquidFuel/Oxidizer slots;

@@ -19,6 +19,7 @@
 #include "cockpitinput.hpp"
 #include "config.hpp"
 #include "endpoint.hpp"
+#include "events.hpp"
 #include "fake_krpc.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
@@ -70,6 +71,131 @@ TEST(format_odometer_changes_unit_instead_of_saturating) {
     reads(2e10, "0020000", "Mm");
     reads(1e30, "9999999", "Gm");       // only absurd values saturate
     reads(NAN, "-------", "m");
+}
+
+namespace events_test {
+constexpr double EV_R = 600000, EV_MU = 3.5316e12, EV_TAU = 6.283185307179586;
+// A Kerbin orbit from its apsides (altitudes) with the vessel at true anomaly nu (radians).
+Snapshot orbit(double ap, double pe, double nu) {
+    Snapshot s;
+    s.state = State::Flight;
+    s.body = "Kerbin";
+    s.body_radius = EV_R;
+    s.atmosphere_depth = 70000;
+    s.ut = 1000;
+    const double ra = EV_R + ap, rp = EV_R + pe;
+    s.semi_major_axis = (ra + rp) / 2;
+    s.eccentricity = (ra - rp) / (ra + rp);
+    s.period = EV_TAU * std::sqrt(std::pow(s.semi_major_axis, 3) / EV_MU);
+    s.apoapsis = ap;
+    s.periapsis = pe;
+    s.true_anomaly = nu;
+    const double p = s.semi_major_axis * (1 - s.eccentricity * s.eccentricity);
+    s.altitude = p / (1 + s.eccentricity * std::cos(nu)) - EV_R;
+    return s;
+}
+// Independent check: radius after dt seconds by solving Kepler's equation (Newton) on the same ellipse.
+double radius_after(const Snapshot& s, double dt) {
+    const double e = s.eccentricity, nu = s.true_anomaly;
+    const double E0 = 2 * std::atan2(std::sqrt(1 - e) * std::sin(nu / 2), std::sqrt(1 + e) * std::cos(nu / 2));
+    const double M = E0 - e * std::sin(E0) + EV_TAU / s.period * dt;
+    double E = M;
+    for (int i = 0; i < 50; ++i) E -= (E - e * std::sin(E) - M) / (1 - e * std::cos(E));
+    return s.semi_major_axis * (1 - e * std::cos(E));
+}
+const FlightEvent* find(const std::vector<FlightEvent>& list, const std::string& label) {
+    for (const auto& e : list)
+        if (e.label == label) return &e;
+    return nullptr;
+}
+}  // namespace events_test
+
+TEST(events_high_orbit_lists_apsides_soonest_first) {
+    using namespace events_test;
+    Snapshot s = orbit(28874100, 22137600, 2.0);
+    s.time_to_apoapsis = 3000;
+    s.time_to_periapsis = 9000;
+    const auto list = flight_events(s);
+    CHECK_EQ(list.size(), size_t(2));
+    CHECK_EQ(list[0].label, std::string("APOAPSIS"));
+    CHECK_EQ(list[0].detail, std::string("28.87 Mm"));
+    CHECK_EQ(list[1].label, std::string("PERIAPSIS"));
+    CHECK(!find(list, "ATMOSPHERE") && !find(list, "SURFACE"));  // never comes down
+}
+
+TEST(events_suborbital_arc_gives_atmosphere_then_surface_not_periapsis) {
+    using namespace events_test;
+    Snapshot s = orbit(100000, -200000, 3.14159);  // at apoapsis, coming down
+    s.time_to_apoapsis = 0.5;
+    s.time_to_periapsis = 600;
+    const auto atmo = seconds_to_radius(s, EV_R + 70000);
+    const auto ground = seconds_to_radius(s, EV_R);
+    CHECK(atmo && ground && *atmo > 0 && *ground > *atmo);
+    CHECK(std::fabs(radius_after(s, *atmo) - (EV_R + 70000)) < 1);
+    CHECK(std::fabs(radius_after(s, *ground) - EV_R) < 1);
+    const auto list = flight_events(s);
+    CHECK(find(list, "ATMOSPHERE") && find(list, "ATMOSPHERE")->warning);
+    CHECK(find(list, "SURFACE") && find(list, "SURFACE")->warning);
+    CHECK(!find(list, "PERIAPSIS"));  // under the surface: never reached
+    CHECK(!seconds_to_radius(s, EV_R + 200000));  // above the apoapsis: never crossed
+    Snapshot low = s;
+    low.altitude = 50000;  // already inside the atmosphere: no entry, still the surface
+    CHECK(!seconds_to_radius(low, EV_R + 70000));
+}
+
+TEST(events_escape_trajectory_only_inbound) {
+    using namespace events_test;
+    Snapshot s;
+    s.body_radius = EV_R;
+    s.eccentricity = 1.5;
+    s.semi_major_axis = -400000;  // periapsis radius a(1-e) = 200 km: under the surface
+    s.orbit_state = OrbitState{};
+    s.orbit_state->mu = EV_MU;
+    const double p = s.semi_major_axis * (1 - 1.5 * 1.5);
+    s.true_anomaly = -2.0;  // inbound, 1330 km from the centre
+    s.altitude = p / (1 + 1.5 * std::cos(-2.0)) - EV_R;
+    const auto in = seconds_to_radius(s, EV_R);
+    CHECK(in && *in > 0);
+    s.true_anomaly = 2.0;  // outbound, same radius: already leaving
+    CHECK(!seconds_to_radius(s, EV_R));
+    s.orbit_state.reset();  // no mu: no time for an open orbit
+    s.true_anomaly = -2.0;
+    CHECK(!seconds_to_radius(s, EV_R));
+}
+
+TEST(events_node_soi_and_approach_from_ut) {
+    using namespace events_test;
+    Snapshot s = orbit(250000, 90000, 1.0);
+    s.time_to_apoapsis = 1200;
+    s.time_to_periapsis = 2400;
+    s.nav = Navigation{};
+    s.nav->node_time = 300;
+    s.nav->node_dv = 312;
+    s.nav->burn_seconds = 38;
+    Encounter mun;
+    mun.body = "Mun";
+    mun.ut = s.ut + 50000;
+    mun.planned = true;
+    s.encounters.push_back(mun);
+    Encounter past = mun;
+    past.ut = s.ut - 10;  // already behind: dropped
+    s.encounters.push_back(past);
+    s.approach = ClosestApproach{s.ut + 1800, false, {0, 0, 0}, {1500, 0, 0}};
+    s.target_orbit = TargetOrbit{};
+    s.target_orbit->name = "Kerbin Beacon 3";
+    const auto list = flight_events(s);
+    CHECK_EQ(list.size(), size_t(5));
+    CHECK_EQ(list[0].label, std::string("MANEUVER"));
+    CHECK_EQ(list[0].detail, std::string("dv 312.0 m/s  burn 38s"));
+    CHECK_EQ(list[1].label, std::string("APOAPSIS"));
+    CHECK_EQ(list[2].label, std::string("CLOSEST"));
+    CHECK_EQ(list[2].seconds, 1800.0);
+    CHECK_EQ(list[2].detail, std::string("1500 m  Kerbin Beacon 3"));
+    CHECK_EQ(list[3].label, std::string("PERIAPSIS"));
+    CHECK_EQ(list[4].label, std::string("SOI MUN"));
+    CHECK(list[4].planned);
+    s.nav->node_time = -5;  // node passed
+    CHECK(!find(flight_events(s), "MANEUVER"));
 }
 
 TEST(format_duration_uses_kerbin_days) {

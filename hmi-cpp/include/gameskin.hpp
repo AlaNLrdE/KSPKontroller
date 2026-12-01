@@ -31,17 +31,12 @@ class GameSkin {
     void editor(Canvas& c, bool art, const Snapshot& s);
     void construction(Canvas& c, bool art, const Snapshot& s);
     void orbit(Canvas& c, const Rect& r, const Snapshot& s);
-    void history(Canvas& c, bool art, const Rect& r, const Snapshot& s);
+    void events(Canvas& c, bool art, const Rect& r, const Snapshot& s);
     Display& d_;
     bool redux_;
     SDL_Texture* panel_ = nullptr;
     std::string key_;
     OrbitArt orbit_art_;
     NetInfo net_;
-    struct Sample {
-        double ut, altitude, speed;
-    };
-    std::vector<Sample> history_;
-    std::string history_body_, history_vessel_;
 };
 }  // namespace ksphmi

@@ -11,6 +11,7 @@
 #include "mechjebpage.hpp"
 #include "config.hpp"
 #include "display.hpp"
+#include "events.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
@@ -491,7 +492,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.text(value, 2.4f, ink, res.right() - u, y + rh * .5, Anchor::MidRight, res.w * .26);
         }
     }
-    history(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
+    events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
     const Rect st = Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u);
     if (art) {
         p.group(st, "STAGING / READ ONLY");
@@ -644,50 +645,40 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     d_.orbit(Rect::f(r.x + .5 * c.u, r.y, r.w - c.u, r.h - 1.0 * c.u), s);
     p.text(s.body, 1.7f, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
 }
-void GameSkin::history(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
+// NEXT EVENTS: what happens to the vessel next and when (apsides, node, atmosphere, surface, SOI, closest
+// approach), soonest first. Replaced the altitude/speed history (user, 2026-12-01): the plot repeated the
+// metric tiles and the ORBIT view, while no Stock screen showed the countdowns.
+void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
     Paint p(c, redux_);
     const double u = c.u;
-    const Rect plot = Rect::f(r.x + 3 * u, r.y + 6 * u, r.w - 5 * u, r.h - 9 * u);
+    const double top = r.y + 5.6 * u, row = 4.0 * u;
+    const int rows = std::max(1, int((r.bottom() - 1.2 * u - top) / row));
     if (art) {
-        p.group(r, "ALTITUDE / SPEED HISTORY");
-        p.text("LAST 180 s", 1.45f, p.muted, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
-        for (int i = 0; i <= 4; ++i) {
-            const float y = float(plot.y + plot.h * i / 4);
-            c.line({float(plot.x), y}, {float(plot.right()), y}, 1, p.rail);
+        p.group(r, "NEXT EVENTS");
+        for (int i = 1; i < rows; ++i) {
+            const float y = float(top + i * row);
+            c.line({float(r.x + u), y}, {float(r.right() - u), y}, 1, p.rail);
         }
-        p.text("-180 s", 1.35f, p.muted, plot.x, plot.bottom() + u, Anchor::TopLeft, plot.w * .3);
-        p.text("NOW", 1.35f, p.muted, plot.right(), plot.bottom() + u, Anchor::TopRight, plot.w * .3);
         return;
     }
-    if (!std::isfinite(s.ut) || !std::isfinite(s.altitude) || !std::isfinite(s.orbital_speed)) {
-        p.text("HISTORY DATA UNAVAILABLE", 1.9f, p.muted, plot.centerx(), plot.centery(), Anchor::Center, plot.w);
+    const std::optional<double> warp = s.cockpit ? s.cockpit->warp_rate : std::nullopt;
+    if (warp && std::isfinite(*warp) && *warp > 1)
+        p.text(fmt::str("WARP %.0fx", *warp), 1.45f, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
+    const std::vector<FlightEvent> list = flight_events(s);
+    if (list.empty()) {
+        p.text("NO UPCOMING EVENTS", 2.4f, p.muted, r.centerx(), top + (rows * row) / 2, Anchor::Center, r.w - 2 * u);
         return;
     }
-    if (history_body_ != s.body || history_vessel_ != s.vessel || (!history_.empty() && s.ut < history_.back().ut))
-        history_.clear();
-    history_body_ = s.body;
-    history_vessel_ = s.vessel;
-    if (std::isfinite(s.ut) && std::isfinite(s.altitude) && std::isfinite(s.orbital_speed) &&
-        (history_.empty() || s.ut > history_.back().ut + .2))
-        history_.push_back({s.ut, s.altitude, s.orbital_speed});
-    while (history_.size() > 1 && (history_.front().ut < s.ut - 180 || history_.size() > 1800))
-        history_.erase(history_.begin());
-    if (history_.size() < 2) {
-        p.text("COLLECTING FLIGHT DATA", 1.9f, p.muted, plot.centerx(), plot.centery(), Anchor::Center, plot.w);
-        return;
+    const double label_w = r.w * .30, time_x = r.x + r.w * .58, detail_x = r.x + r.w * .61;
+    for (int i = 0; i < rows && i < int(list.size()); ++i) {
+        const FlightEvent& ev = list[size_t(i)];
+        const double y = top + (i + .5) * row;
+        const Color ink = ev.warning ? (ev.label == "SURFACE" ? RED : AMBER) : ev.planned ? CYAN : WHITE;
+        p.text(ev.planned ? ev.label + " (PLAN)" : ev.label, 2.4f, ink, r.x + 1.2 * u, y, Anchor::MidLeft, label_w);
+        p.text("T- " + fmt::duration(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
+               time_x - (r.x + 1.6 * u + label_w));
+        p.text(ev.detail, 2.2f, p.muted, detail_x, y, Anchor::MidLeft, r.right() - u - detail_x);
     }
-    const Rect keep = c.clip();
-    c.set_clip(keep.clip(plot));
-    for (int series = 0; series < 2; ++series) {
-        double hi = 1;
-        for (const auto& a : history_) hi = std::max(hi, series ? a.speed : a.altitude);
-        std::vector<Pt> points;
-        for (const auto& a : history_)
-            points.push_back({float(plot.right() - (s.ut - a.ut) / 180 * plot.w),
-                              float(plot.bottom() - std::max(0.0, series ? a.speed : a.altitude) / hi * plot.h * .95)});
-        c.polyline(points, false, float(.18 * u), series ? (redux_ ? p.green : AMBER) : CYAN);
-    }
-    c.set_clip(keep);
 }
 void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     Paint p(c, redux_);

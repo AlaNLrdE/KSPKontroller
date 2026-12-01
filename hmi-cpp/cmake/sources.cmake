@@ -9,6 +9,7 @@ set(KSPHMI_CORE_SOURCES
   src/config.cpp
   src/discovery.cpp
   src/endpoint.cpp
+  src/events.cpp
   src/fmt.cpp
   src/intro.cpp
   src/editorpage.cpp

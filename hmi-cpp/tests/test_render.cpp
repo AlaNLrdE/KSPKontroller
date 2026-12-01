@@ -1318,7 +1318,12 @@ TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics)
         CHECK(std::find(text.begin(),text.end(),"STAGE DATA UNAVAILABLE")!=text.end());
         CHECK(std::find(text.begin(),text.end(),"LOW FUEL")!=text.end());
         snap.ut=std::numeric_limits<double>::quiet_NaN();text.clear();screen.display->draw(snap,0);
-        CHECK(std::find(text.begin(),text.end(),"HISTORY DATA UNAVAILABLE")!=text.end());
+        // NEXT EVENTS: apsides need no UT; with nothing ahead the panel says so.
+        CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T- ",0)==0;}));
+        snap.time_to_apoapsis=snap.time_to_periapsis=-1;snap.nav.reset();snap.encounters.clear();snap.approach.reset();
+        snap.periapsis=std::max(snap.periapsis,snap.atmosphere_depth+1);
+        text.clear();screen.display->draw(snap,0);
+        CHECK(std::find(text.begin(),text.end(),"NO UPCOMING EVENTS")!=text.end());
         text.clear();snap.state=State::Connecting;screen.display->draw(snap,0);
         CHECK(std::find(text.begin(),text.end(),"WAITING FOR GAME")!=text.end());
         CHECK(std::find(text.begin(),text.end(),"SAS")==text.end());
