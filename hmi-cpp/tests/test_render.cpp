@@ -1028,6 +1028,56 @@ TEST(tracking_station_shows_the_fleet_in_every_skin) {
         }
 }
 
+TEST(the_games_body_look_replaces_the_illustration) {
+    // Duna with BodyThemes' "Duna is alive" (user, 2026-12-02: the HMI kept it red): an all-blue look must turn the
+    // ORBIT planet blue in every skin that draws in colour.
+    BodyLook ocean;
+    ocean.width = 32, ocean.height = 16, ocean.hash = "0cea0001";
+    for (int i = 0; i < 32 * 16; ++i) ocean.rgb.insert(ocean.rgb.end(), {20, 90, 230});
+    ocean.average[0] = 20, ocean.average[1] = 90, ocean.average[2] = 230;
+    auto looks = std::make_shared<BodyLooks>();
+    (*looks)["Duna"] = std::make_shared<const BodyLook>(ocean);
+    for (const char* skin : {"classic", "ksp1"}) {
+        Screen s(1280, 800, skin);
+        Snapshot duna = demo(500);
+        duna.body = "Duna", duna.body_radius = 320000, duna.atmosphere_depth = 50000;
+        auto bluish = [&] {
+            long red = 0, blue = 0;
+            const auto* px = static_cast<const uint8_t*>(s.surface->pixels);
+            for (int y = 0; y < s.surface->h; ++y)
+                for (int x = 0; x < s.surface->w; ++x) {
+                    const uint32_t p = *reinterpret_cast<const uint32_t*>(px + y * s.surface->pitch + x * 4);
+                    const int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                    if (b > 150 && b > r + 80 && g > 50 && g < 140) ++blue;
+                    if (r > 150 && r > b + 80 && g < 120) ++red;
+                }
+            return std::make_pair(red, blue);
+        };
+        OrbitArt::set_looks(nullptr);
+        s.display->draw(duna, monotonic());
+        const auto stock = bluish();
+        duna.body_looks = looks;
+        s.display->draw(duna, monotonic());
+        const auto themed = bluish();
+        if (!(themed.second > stock.second + 50 && themed.first <= stock.first))
+            check::fail(__FILE__, __LINE__, std::string(skin) + ": the look did not replace Duna's illustration");
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            if (const char* file = std::getenv("KSPHMI_LOOK_DUNA")) {  // a real capture, 256 x 128 RGB
+                FILE* f = std::fopen(file, "rb");
+                BodyLook real = ocean;
+                real.width = 256, real.height = 128, real.hash = "real0001", real.rgb.assign(256 * 128 * 3, 0);
+                if (f && std::fread(real.rgb.data(), 1, real.rgb.size(), f) == real.rgb.size()) {
+                    (*looks)["Duna"] = std::make_shared<const BodyLook>(real);
+                    s.display->draw(duna, monotonic());
+                }
+                if (f) std::fclose(f);
+            }
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_duna_look.png"));
+        }
+    }
+    OrbitArt::set_looks(nullptr);
+}
+
 TEST(instrument_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;

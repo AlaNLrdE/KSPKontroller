@@ -1207,6 +1207,56 @@ void ShipReportPoller::fail(const std::string& why, bool log_warning) {
     report_.reset();
 }
 
+std::shared_ptr<const BodyLooks> BodyLookPoller::poll(Client& c, double now, const std::string& first) {
+    // Bodies still to fetch: their hash in the list differs from the look held.
+    auto missing = [&] {
+        std::vector<std::string> out;
+        for (const auto& [name, hash] : wanted_) {
+            const auto held = looks_ ? looks_->find(name) : BodyLooks::const_iterator{};
+            if (!looks_ || held == looks_->end() || held->second->hash != hash) out.push_back(name);
+        }
+        std::stable_partition(out.begin(), out.end(), [&](const std::string& n) { return n == first; });
+        return out;
+    };
+    try {
+        if (now >= next_) {
+            next_ = now + 2;
+            const uint32_t revision = pb::dec_uint32(c.invoke(Call{"KSPHMIBodies", "Revision", {}}).data);
+            if (!revision_ || *revision_ != revision) {
+                auto list = parse_body_look_list(get_string(c, Call{"KSPHMIBodies", "List", {}}));
+                if (!list) throw pb::DecodeError("KSPHMIBodies.List is not format v1");
+                wanted_ = std::move(*list);
+                revision_ = revision;
+            }
+            if (!problem_.empty()) log::info(LOG, "body looks: KSPHMIBodies answers again");
+            problem_.clear();
+        }
+        const std::vector<std::string> todo = missing();
+        if (todo.empty()) return looks_;
+        auto next = std::make_shared<BodyLooks>(looks_ ? *looks_ : BodyLooks{});
+        for (size_t i = 0; i < todo.size() && i < 3; ++i) {
+            ++fetches;
+            auto look = parse_body_look(get_string(c, Call{"KSPHMIBodies", "Look", {pb::enc_string(todo[i])}}));
+            if (look) {
+                wanted_[todo[i]] = look->hash;  // restyled since List(): take it as it is, never fetch in a loop
+                (*next)[todo[i]] = std::make_shared<const BodyLook>(std::move(*look));
+            }
+            else wanted_.erase(todo[i]);  // gone or malformed: not asked again until the list changes
+        }
+        if (todo.size() <= 3) log::info(LOG, fmt::str("body looks: %zu bodies from the game", next->size()));
+        looks_ = next;
+    } catch (const RpcError& e) {  // no KSPHMIBodies (older KSPSerialIO.Hmi.dll), or a scene without it
+        if (short_error(e) != problem_) log::info(LOG, "body looks unavailable (stock art): " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 30;
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("body looks: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 30;
+    }
+    return looks_;
+}
+
 const FleetPoller::Body& FleetPoller::body(Client& c, uint64_t id) {
     auto it = bodies_.find(id);
     if (it != bodies_.end()) return it->second;
@@ -1668,8 +1718,12 @@ void KrpcSource::session(Client& conn) {
             if (vab) s.ship = ship_.poll(conn, monotonic());
             else ship_.reset();
             // The Tracking Station lists the whole fleet (FleetPoller, every 5 s).
-            if (s.scene == "tracking_station") s.fleet = fleet_.poll(conn, monotonic());
-            else fleet_.reset();
+            if (s.scene == "tracking_station") {
+                s.fleet = fleet_.poll(conn, monotonic());
+                s.body_looks = looks_.poll(conn, monotonic());
+            } else {
+                fleet_.reset();
+            }
             s.detail = why;
             s.received = monotonic();
             publish(s);
@@ -1847,7 +1901,8 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
                 },
                 [] {});
         // A kerbal has no side view to draw (the VESSEL panel shows its kerbal card): no KSPHMIFlight calls for it.
-        if (!eva) s.vessel_view = vessel_view_.poll(c, monotonic());  // its own errors only clear the VESSEL panel
+        if (!eva) s.vessel_view = vessel_view_.poll(c, monotonic());
+        s.body_looks = looks_.poll(c, monotonic(), body_name);  // the body we orbit first  // its own errors only clear the VESSEL panel
         if (cockpit_.load()) {
             const double now = monotonic();
             if (!cockpit && now >= cockpit_retry) {

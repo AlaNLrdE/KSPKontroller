@@ -33,27 +33,57 @@ std::string OrbitArt::material_key(const std::string& name) {
     return key;
 }
 Color OrbitArt::atmosphere_color(const std::string& name) {
+    if (const auto game = look(name)) {  // a themed body's haze follows its real colours
+        auto dim = [](uint8_t v) { return uint8_t(std::min(255.0, v * .38 + 6)); };
+        return {dim(game->average[0]), dim(game->average[1]), dim(game->average[2])};
+    }
     const auto key = material_key(name);
     if (key == "duna") return {76, 42, 28};
     if (key == "eve") return {48, 29, 67};
     if (key == "jool") return {31, 62, 24};
     return {24, 48, 78};
 }
+namespace {
+std::shared_ptr<const BodyLooks>& shared_looks() {
+    static std::shared_ptr<const BodyLooks> looks;
+    return looks;
+}
+}  // namespace
+void OrbitArt::set_looks(std::shared_ptr<const BodyLooks> looks) { shared_looks() = std::move(looks); }
+std::shared_ptr<const BodyLooks> OrbitArt::looks() { return shared_looks(); }
+std::shared_ptr<const BodyLook> OrbitArt::look(const std::string& name) {
+    const auto& all = shared_looks();
+    if (!all) return nullptr;
+    const std::string key = material_key(name);
+    for (const auto& [body, look] : *all)
+        if (material_key(body) == key) return look;
+    return nullptr;
+}
 SDL_Texture* OrbitArt::planet(Canvas& c, const std::string& name, bool crt) {
     const std::string key = material_key(name);
     if (key.empty()) return nullptr;
+    const auto game_look = look(name);
     SDL_Texture*& cached = crt ? phosphor_ : color_;
     std::string& cached_name = crt ? phosphor_name_ : color_name_;
-    if (cached_name == key) return cached;
+    const std::string cache_key = game_look ? key + "#" + game_look->hash : key;
+    if (cached_name == cache_key) return cached;
+    SDL_Surface* source = nullptr;
+    std::vector<uint32_t> disc;
     const std::string path = find_app_dir() + "/assets/bodies/" + key + ".bmp";
-    SDL_Surface* source = SDL_LoadBMP(path.c_str());
+    if (game_look) {
+        constexpr int SIZE = 384;
+        disc = render_body_disc(*game_look, SIZE);
+        source = SDL_CreateRGBSurfaceWithFormatFrom(disc.data(), SIZE, SIZE, 32, SIZE * 4, SDL_PIXELFORMAT_ARGB8888);
+    } else {
+        source = SDL_LoadBMP(path.c_str());
+    }
     if (!source) {
         for (const auto& stock : stock_bodies())
             if (material_key(stock) == key) throw std::runtime_error("planet material " + path + ": " + SDL_GetError());
         // Custom systems can provide their own safely named asset; never substitute Kerbin for an unknown body.
         SDL_DestroyTexture(cached);
         cached = nullptr;
-        cached_name = key;
+        cached_name = cache_key;
         return nullptr;
     }
     SDL_Surface* surface = SDL_ConvertSurfaceFormat(source, SDL_PIXELFORMAT_ARGB8888, 0);
@@ -78,7 +108,7 @@ SDL_Texture* OrbitArt::planet(Canvas& c, const std::string& name, bool crt) {
     if (!replacement) throw std::runtime_error(SDL_GetError());
     SDL_DestroyTexture(cached);
     cached = replacement;
-    cached_name = key;
+    cached_name = cache_key;
     SDL_SetTextureBlendMode(cached, SDL_BLENDMODE_NONE);
     return cached;
 }

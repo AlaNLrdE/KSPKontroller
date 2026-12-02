@@ -1192,6 +1192,19 @@ not exact cartographic terrain maps or a live cloud/lighting sensor. Body name, 
 semi-major axis, eccentricity and inclination come from the current snapshot. Material
 callbacks, the CRT palette and clipping restore the caller's state on every exit.
 
+**The game's own looks** (KSPSerialIO.Hmi 0.19.8.4) replace those illustrations whenever the game has one, so
+themes and visual mods show on the Pi (user, 2026-12-02: Duna stayed red with BodyThemes' "Duna is alive"). The
+plugin's ``BodyLooks`` reads the colour map each body's map-view sphere is painted with (scaled-space material
+``_MainTex``, after every theme and mod) as a 256 x 128 equirectangular RGB map, saved under
+``GameData/KSPSerialIO/PluginData/BodyLooks`` because Kopernicus loads far bodies' textures on demand. The
+``KSPHMIBodies`` service (flight and Tracking Station) serves ``Revision()``, ``List()`` (``v1 W H name=hash ...``)
+and ``Look(name)`` (``v1 W H hash base64``); ``BodyLookPoller`` polls the revision every 2 s and fetches changed
+looks three at a time, the current body first. ``render_body_disc`` (``src/bodylooks.cpp``) turns a look into a
+lit sphere seen from the equator (light from the upper left, darkened limbs) that ``OrbitArt`` draws in place of
+the illustration, in every skin (Apollo still converts it to green phosphor); the atmosphere haze and the Tracking
+Station scope's planet dots take the look's average colour. Without the service (older DLL, KSP 2) the
+illustrations stay. EVE clouds are not in that map: a cloud-covered theme (EveVenus) shows its surface.
+
 Assets, source PNGs, opaque runtime BMPs, font license, generation prompts and capture
 commands are recorded in ``hmi-cpp/assets/apollo/README.md``. The approved source renders
 are stored under ``docs/design/apollo-flight-deck/`` as concept art, never runtime evidence.

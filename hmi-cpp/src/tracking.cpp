@@ -23,12 +23,26 @@ Color with_alpha(Color c, double a) {
 }
 
 // Planet colours for the map (KSP's own map tints, roughly); other bodies a neutral grey.
-Color planet_color(const std::string& name) {
+Color stock_planet_color(const std::string& name) {
     static const std::map<std::string, Color> colors = {
         {"Moho", {170, 120, 90}}, {"Eve", {150, 100, 200}},  {"Kerbin", {80, 150, 230}}, {"Duna", {215, 95, 55}},
         {"Dres", {160, 150, 140}}, {"Jool", {120, 200, 80}}, {"Eeloo", {215, 225, 235}}, {"Plock", {170, 160, 190}}};
     auto it = colors.find(name);
     return it != colors.end() ? it->second : Color{150, 150, 140};
+}
+
+// The game's own colours when KSPHMIBodies sent the body's look (themes included), else the stock tint.
+Color planet_color(const Snapshot& s, const std::string& name) {
+    if (s.body_looks) {
+        auto it = s.body_looks->find(name);
+        if (it != s.body_looks->end()) {
+            const uint8_t* a = it->second->average;
+            const double boost = 1.25;  // a map's average is darker than the lit side the eye remembers
+            auto lift = [&](uint8_t v) { return uint8_t(std::min(255.0, v * boost + 12)); };
+            return {lift(a[0]), lift(a[1]), lift(a[2])};
+        }
+    }
+    return stock_planet_color(name);
 }
 
 std::string short_situation(const std::string& s) {
@@ -157,7 +171,7 @@ void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPaint
             for (const FleetBody& b : f.bodies) {
                 if (!b.parent.empty()) continue;
                 const double r = star_r * 2.5 + (R - star_r * 2.5) * std::sqrt(b.distance / farthest);
-                c.ring(cx, cy, float(r), float(std::max(1.0, .1 * u)), with_alpha(planet_color(b.name), .35));
+                c.ring(cx, cy, float(r), float(std::max(1.0, .1 * u)), with_alpha(planet_color(s, b.name), .35));
                 const float px = float(cx + r * std::cos(b.angle)), py = float(cy - r * std::sin(b.angle));
                 const auto count = at_planet.find(b.name);
                 const int n = count == at_planet.end() ? 0 : count->second;
@@ -167,7 +181,7 @@ void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPaint
                     const double glow = std::exp(-since * 4.0);
                     c.circle(px, py, float(1.6 * u + glow * 1.2 * u), with_alpha(theme::GOOD, .15 + .45 * glow));
                 }
-                c.circle(px, py, float(.85 * u), planet_color(b.name));
+                c.circle(px, py, float(.85 * u), planet_color(s, b.name));
                 const Color label = n ? theme::VALUE : theme::LABEL;  // the scope is dark in every skin
                 const std::string text = n ? upper(b.name) + "  " + std::to_string(n) : upper(b.name);
                 p.text(c, text, n ? 1.5f : 1.3f, label, px, float(py + 2.4 * u), Anchor::Center);

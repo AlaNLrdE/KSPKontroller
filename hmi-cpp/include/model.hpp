@@ -12,6 +12,7 @@
 #include <utility>
 #include <vector>
 
+#include "bodylooks.hpp"
 #include "mechjeb.hpp"
 #include "shipreport.hpp"
 #include "vec.hpp"
@@ -374,6 +375,8 @@ struct Snapshot {
     /// In flight, the numpad remote (KSPSerialIO.Hmi NumpadRemoteKeys): KSP's running counts of the remote keys.
     /// The HMI acts on the change of each count between samples. Empty with an older plugin.
     std::optional<RemoteKeys> remote_keys;
+    /// Flight and Tracking Station: the bodies' real looks (KSPHMIBodies), by game body name; null without the service.
+    std::shared_ptr<const BodyLooks> body_looks;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.

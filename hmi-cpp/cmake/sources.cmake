@@ -4,6 +4,7 @@
 
 # Pure logic: formatting, attitude and orbit geometry, config, scenes, discovery, kRPC client, telemetry sources.
 set(KSPHMI_CORE_SOURCES
+  src/bodylooks.cpp
   src/bootstate.cpp
   src/cockpitinput.cpp
   src/config.cpp

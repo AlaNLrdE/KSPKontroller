@@ -108,6 +108,23 @@ private:
     std::string problem_;
 };
 
+/// The bodies' real looks over kRPC (KSPHMIBodies, KSPSerialIO.Hmi 0.19.8.4): Revision() every 2 s, List() when it
+/// changes, then Look(name) for each body whose hash changed, at most 3 per poll and `first` before the others, so
+/// the first full set arrives over a few seconds without stalling the telemetry loop. A missing service (older DLL)
+/// is retried every 30 s, logged once. Link errors (krpc::ConnectionError) propagate.
+class BodyLookPoller {
+public:
+    std::shared_ptr<const BodyLooks> poll(krpc::Client& c, double now, const std::string& first = "");
+    int fetches = 0;  ///< Look calls (tests)
+
+private:
+    std::shared_ptr<const BodyLooks> looks_;
+    std::map<std::string, std::string> wanted_;  ///< hashes from the last List()
+    std::optional<uint32_t> revision_;
+    double next_ = -1e9;
+    std::string problem_;
+};
+
 /// The Tracking Station's fleet over kRPC (SpaceCenter answers outside flight too): every vessel's name, type,
 /// situation, body, apsides and crew, the planets' positions and the program's funds / science / reputation /
 /// contracts, read every `period` seconds (about 8 calls per vessel). A vessel that vanishes mid-read is skipped; a
@@ -249,6 +266,7 @@ private:
     double context_at_ = -1e9;
     ShipReportPoller ship_;
     FleetPoller fleet_;
+    BodyLookPoller looks_;
     VesselViewPoller vessel_view_;
     std::mutex input_mutex_;
     std::vector<Command> commands_;  ///< keyboard commands waiting for the telemetry thread (input_mutex_)

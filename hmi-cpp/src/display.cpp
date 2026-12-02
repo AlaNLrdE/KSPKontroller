@@ -355,6 +355,7 @@ bool Display::set_layer_cache(bool on) {
 }
 
 void Display::draw(const Snapshot& snap, double now) {
+    if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);  // kept while a sample lacks them
     layer_valid_ = false;
     if (layer_cache_ && !layer_) {
         layer_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, c_.w, c_.h);

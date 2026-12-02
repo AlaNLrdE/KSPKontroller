@@ -15,6 +15,7 @@
 #include <thread>
 
 #include "bootstate.hpp"
+#include "bodylooks.hpp"
 #include "check.hpp"
 #include "cockpitinput.hpp"
 #include "config.hpp"
@@ -2350,6 +2351,91 @@ TEST(vab_target_follows_the_delta_v_app_body) {
                                    "mass=0.00 dry=0.00 cost=0 parts=0 crew=0 seats=0 size=0.0,0.0 engines=0\ndv=pending\n");
     CHECK(empty && empty->empty_craft() && empty->delta_v_pending);
     CHECK(!fixture_report("ship_report_kerbal_x.txt")->empty_craft());
+}
+
+namespace {
+std::string base64(const std::vector<uint8_t>& in) {
+    static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    for (size_t i = 0; i < in.size(); i += 3) {
+        uint32_t n = uint32_t(in[i]) << 16 | (i + 1 < in.size() ? uint32_t(in[i + 1]) << 8 : 0) | (i + 2 < in.size() ? in[i + 2] : 0);
+        out += A[n >> 18 & 63], out += A[n >> 12 & 63];
+        out += i + 1 < in.size() ? A[n >> 6 & 63] : '=';
+        out += i + 2 < in.size() ? A[n & 63] : '=';
+    }
+    return out;
+}
+// A W x H look: northern half one colour, southern half another.
+std::string look_text(int w, int h, std::array<uint8_t, 3> north, std::array<uint8_t, 3> south, const std::string& hash) {
+    std::vector<uint8_t> rgb;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+            for (int k = 0; k < 3; ++k) rgb.push_back(y < h / 2 ? north[size_t(k)] : south[size_t(k)]);
+    return "v1 " + std::to_string(w) + " " + std::to_string(h) + " " + hash + " " + base64(rgb);
+}
+}  // namespace
+
+TEST(body_looks_parse_and_render_a_lit_sphere) {
+    CHECK(base64_decode("TWFu") == std::vector<uint8_t>({'M', 'a', 'n'}));
+    CHECK(base64_decode("TWE=") == std::vector<uint8_t>({'M', 'a'}));
+    CHECK(!base64_decode("TW!u"));
+    const auto list = parse_body_look_list("v1 256 128 Duna=0a0b0c0d The%20Mun=11111111");
+    CHECK(list && list->size() == 2 && list->at("Duna") == "0a0b0c0d" && list->at("The Mun") == "11111111");
+    CHECK(!parse_body_look_list("v2 256 128"));
+    CHECK(!parse_body_look(""));
+    CHECK(!parse_body_look("v1 4 2 h " + base64({1, 2, 3})));  // wrong size
+    const auto look = parse_body_look(look_text(16, 8, {20, 90, 200}, {200, 60, 30}, "cafe0001"));
+    CHECK(look && look->width == 16 && look->hash == "cafe0001");
+    if (!look) return;
+    // The average weighs both halves alike: half ocean blue, half desert red.
+    CHECK(std::abs(int(look->average[0]) - 110) <= 2 && std::abs(int(look->average[2]) - 115) <= 2);
+    const int n = 64;
+    const auto disc = render_body_disc(*look, n);
+    auto at = [&](int x, int y) { return disc[size_t(y) * n + x]; };
+    auto red = [](uint32_t p) { return int(p >> 16 & 255); };
+    auto blue = [](uint32_t p) { return int(p & 255); };
+    CHECK(at(0, 0) == 0xff000000u);                        // outside the disc
+    CHECK(blue(at(n / 2, n / 4)) > red(at(n / 2, n / 4)));  // north: the ocean
+    CHECK(red(at(n / 2, 3 * n / 4)) > blue(at(n / 2, 3 * n / 4)));
+    CHECK(blue(at(n / 3, n / 4)) > blue(at(2 * n / 3 + 8, n / 4)));  // lit from the left
+}
+
+TEST(body_look_poller_fetches_changed_looks_a_few_at_a_time) {
+    std::atomic<uint32_t> revision{1};
+    std::atomic<bool> missing{false};
+    std::atomic<int> looks{0};
+    std::string list = "v1 16 8";
+    for (int i = 0; i < 5; ++i) list += " B" + std::to_string(i) + "=0000000" + std::to_string(i);
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (missing) return {"", false, "No such service KSPHMIBodies"};
+        if (proc == "Revision") return {pb::enc_uint32(revision)};
+        if (proc == "List") return {pb::enc_string(list)};
+        if (proc == "Look") {
+            ++looks;
+            const std::string name = pb::dec_string(args.at(0));
+            return {pb::enc_string(look_text(16, 8, {1, 2, 3}, {4, 5, 6}, "0000000" + name.substr(1)))};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    BodyLookPoller poller;
+    auto a = poller.poll(c, 0, "B4");
+    CHECK(a && a->size() == 3 && a->count("B4"));  // the body we orbit comes first
+    auto b = poller.poll(c, .1);
+    CHECK(b && b->size() == 5);
+    CHECK(poller.poll(c, .2) == b && looks == 5);  // nothing changed: no calls
+    list = "v1 16 8 B0=00000000 B1=00000009";      // B1 restyled, the rest gone from the list
+    revision = 2;
+    auto d = poller.poll(c, 2.5);
+    CHECK(looks == 6 && d && d->count("B1"));
+    CHECK(poller.poll(c, 2.6) == d && looks == 6);  // the look's own hash differs from the list's: no refetch loop
+    missing = true;  // an older DLL: the looks held stay, nothing breaks
+    revision = 3;
+    CHECK(poller.poll(c, 5) == d);
 }
 
 TEST(fleet_poller_lists_the_fleet_and_the_planets) {

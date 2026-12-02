@@ -1,5 +1,15 @@
 # Changelog
 
+* **0.19.8.4**: 20261202
+  Body looks (docs/hmi.rst, "Planet art"): the Pi drew every body from its stock illustration, so Duna stayed red
+  with BodyThemes' "Duna is alive" (user, 2026-12-02). `BodyLooks` (flight and Tracking Station) reads the colour
+  map each body's map-view sphere is painted with (scaled-space material `_MainTex`, after every theme and visual
+  mod), reduces it to 256 x 128 RGB through a RenderTexture and keeps it in `BodyLookCache`, saved to
+  `GameData/KSPSerialIO/PluginData/BodyLooks/<name>.rgb` because Kopernicus loads far bodies' textures on demand.
+  New service `KSPHMIBodies` (flight and Tracking Station): `Revision()`, `List()` (`v1 W H name=hash ...`) and
+  `Look(name)` (`v1 W H hash base64`). EVE clouds are not part of that map. `KSPSerialIO.dll` only changes
+  version. No serial packet or firmware change.
+
 * **0.19.8.3**: 20261202
   Numpad remote, part 2 (docs/hmi.rst, "Numpad scene remote"): `NumpadSceneKeys` becomes `NumpadRemoteKeys` and
   also counts numpad 8, 9 and 0 (the HMI keyboard's Ctrl+8 / Ctrl+9 / Ctrl+0: ORBIT side view, ORBIT system zoom,
