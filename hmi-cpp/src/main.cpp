@@ -557,7 +557,7 @@ int run(int argc, char** argv) {
         // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin.
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
         FlightScene scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
-        SceneRemote scene_remote;
+        SceneRemote scene_remote, side_remote, system_remote, vessel_remote;  // the numpad remote's counts
         if (!parse_flight_scene(scene_name)) log::warning(LOG, "unknown flight scene '" + scene_name + "', using instruments");
         CockpitInput cockpit_input;  // clicks on the cockpit panel: armed STAGE, open guards, sent/rejected lamps
         MechJebInput mechjeb_input;  // the MechJeb scene: page (kept while the HMI runs), ARM, keypad, sent/rejected
@@ -752,9 +752,25 @@ int run(int argc, char** argv) {
             else if (args.bench_anim) snap = bench_snap, display->navball().hold = bench_attitude(i + 1);
             else snap = std::make_shared<const Snapshot>(bench_source.sample(i + 1));
             // KSP's numpad * and / step the flight scene (SceneRemote), as Ctrl+"+" / Ctrl+"-" do here.
-            if (const int steps = scene_remote.step(snap->scene_steps, tick)) {
-                log::info(LOG, fmt::str("numpad remote: %+d (KSP count %d)", steps, *snap->scene_steps));
-                set_scene(step_scene(scene, steps));
+            // KSP's numpad remote (NumpadRemoteKeys): * and / step the flight scene as Ctrl+"+" / Ctrl+"-" do here,
+            // numpad 8 / 9 / 0 toggle like Ctrl+8 / Ctrl+9 / Ctrl+0 (an even number of presses cancels out).
+            if (snap->remote_keys) {
+                const RemoteKeys& k = *snap->remote_keys;
+                if (const int steps = scene_remote.step(k.steps, tick)) {
+                    log::info(LOG, fmt::str("numpad remote: scene %+d (KSP count %d)", steps, k.steps));
+                    set_scene(step_scene(scene, steps));
+                }
+                KeyResult toggles;
+                auto toggle = [&](SceneRemote& r, std::optional<int> count, bool& flag, const char* what) {
+                    if (const int n = r.step(count, tick)) {
+                        log::info(LOG, fmt::str("numpad remote: %s x%d", what, n));
+                        flag = n % 2 != 0;
+                    }
+                };
+                toggle(side_remote, k.side, toggles.orbit_side, "ORBIT side view");
+                toggle(system_remote, k.system, toggles.orbit_system, "ORBIT system zoom");
+                toggle(vessel_remote, k.vessel, toggles.vessel_mode, "VESSEL fuel/heat");
+                if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode) apply_keys(toggles);
             }
             // The cockpit panel's own kRPC streams exist only while it is on screen. Clicks are compared with the
             // newest sample (confirmed or rejected); leaving the panel releases what it held.

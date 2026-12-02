@@ -112,13 +112,20 @@ callback, where that priority cannot be enforced, and its throttle stays latched
 connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``KSPSerialIO.Hmi.dll`` lacks
 ``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
 
-**Numpad scene remote.** On the game PC's keyboard, in flight, the numpad ``*`` and ``/`` (unbound in KSP 1; the
-numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x) step the HMI's flight
-scene forward / back, like Ctrl+"+" / Ctrl+"-" on the HMI's own keyboard. ``KSPSerialIO.Hmi`` (0.19.8.2,
-``NumpadSceneKeys``) counts the presses while KSP has the focus (+1 for ``*``, -1 for ``/``) and
-``KSPHMIFlight.SceneSteps`` hands the count out as a stream; the HMI steps by the change between samples
-(``SceneRemote``), so presses between two samples are all applied and nothing is acknowledged. The first sample
-after connecting is only a baseline. An older plugin has no ``SceneSteps`` and nothing changes.
+**Numpad scene remote.** On the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
+(all unbound in KSP 1; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to
+1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` / ``0``
+toggle ORBIT's side view, its system zoom and the VESSEL panel's fuel / heat like Ctrl+8 / Ctrl+9 / Ctrl+0. Not
+Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.GetKeyDown`` checks the key code
+only), so those would also fire action groups 8-10. Num Lock must be on (off, Windows reports arrow keys).
+``KSPSerialIO.Hmi`` (``NumpadRemoteKeys``) counts the presses while KSP has the focus and
+``KSPHMIFlight.RemoteKeys`` hands the counts out as one stream, format v1 ``v1 steps=N side=N system=N vessel=N``
+(``SceneSteps``, the scene count alone, for 0.19.8.2). The HMI acts on the change of each count between samples
+(``SceneRemote``; an even number of toggle presses cancels out), so presses between two samples are all applied
+and nothing is acknowledged. A sample without the counts keeps the baseline for 10 s, so a failed sample loses no
+press; the first sample after connecting is only a baseline. Every remote action is logged
+(``numpad remote: ...``). The counts are their own stream, never part of the navigation sample. An older plugin
+has neither procedure and nothing changes.
 
 The kRPC wire protocol (protocol version 1, the same as the krpc 0.7 clients) is encoded by hand in
 ``src/pb.cpp`` / ``src/krpc.cpp`` instead of libprotobuf: a few hundred lines, no ``protoc`` step, no library

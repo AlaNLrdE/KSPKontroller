@@ -1,6 +1,9 @@
 #include "cockpitinput.hpp"
 
 #include <algorithm>
+#include <climits>
+#include <cstdlib>
+#include <sstream>
 
 namespace ksphmi {
 
@@ -62,6 +65,29 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "mechjeb") return FlightScene::MechJeb;
     if (name == "orbit") return FlightScene::Orbit;
     return std::nullopt;
+}
+
+std::optional<RemoteKeys> parse_remote_keys(const std::string& text) {
+    std::istringstream in(text);
+    std::string word;
+    if (!(in >> word) || word != "v1") return std::nullopt;
+    RemoteKeys k;
+    bool steps = false;
+    while (in >> word) {
+        const size_t eq = word.find('=');
+        if (eq == std::string::npos) return std::nullopt;
+        const std::string key = word.substr(0, eq), value = word.substr(eq + 1);
+        char* end = nullptr;
+        const long n = std::strtol(value.c_str(), &end, 10);
+        if (value.empty() || *end || n < INT_MIN || n > INT_MAX) return std::nullopt;
+        const int v = static_cast<int>(n);
+        if (key == "steps") k.steps = v, steps = true;
+        else if (key == "side") k.side = v;
+        else if (key == "system") k.system = v;
+        else if (key == "vessel") k.vessel = v;
+    }
+    if (!steps) return std::nullopt;
+    return k;
 }
 
 FlightScene step_scene(FlightScene s, int step) {

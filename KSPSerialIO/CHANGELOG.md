@@ -1,5 +1,13 @@
 # Changelog
 
+* **0.19.8.3**: 20261202
+  Numpad remote, part 2 (docs/hmi.rst, "Numpad scene remote"): `NumpadSceneKeys` becomes `NumpadRemoteKeys` and
+  also counts numpad 8, 9 and 0 (the HMI keyboard's Ctrl+8 / Ctrl+9 / Ctrl+0: ORBIT side view, ORBIT system zoom,
+  VESSEL fuel / heat). KSP ignores Ctrl in its bindings, so Ctrl+digit on the game PC would also fire action
+  groups 8-10; the numpad keys are unbound. New `KSPHMIFlight` procedure `RemoteKeys()` returns every count,
+  format v1 `v1 steps=N side=N system=N vessel=N`; `SceneSteps()` stays for 0.19.8.2 clients. `KSPSerialIO.dll`
+  only changes version. No serial packet or firmware change.
+
 * **0.19.8.2**: 20261202
   Numpad scene remote (docs/hmi.rst, "Numpad scene remote"): in flight, `NumpadSceneKeys` counts presses of the
   numpad `*` (+1, next HMI flight scene) and `/` (-1, previous), keys KSP 1 leaves unbound. New `KSPHMIFlight`

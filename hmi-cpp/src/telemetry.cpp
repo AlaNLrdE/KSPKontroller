@@ -9,6 +9,7 @@
 #include <thread>
 #include <tuple>
 
+#include "cockpitinput.hpp"
 #include "fmt.hpp"
 #include "log.hpp"
 #include "navmath.hpp"
@@ -1715,10 +1716,11 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     // Optional panels: any failure (RPC error, or a procedure missing in another kRPC version) disables that panel
     // only and never interrupts the orbital telemetry.
     std::unique_ptr<NavigationStreams> nav;
-    // The numpad scene remote (KSPSerialIO.Hmi 0.19.8.2), on its own: a navigation sample that fails (the launch
+    // The numpad remote (KSPSerialIO.Hmi 0.19.8.3 RemoteKeys, 0.19.8.2 SceneSteps), on its own: a navigation sample that fails (the launch
     // pad's singular frames) must not drop presses. An older plugin has no SceneSteps, and nothing changes.
     Group remote(c);
-    optional_step([&] { remote.add("SceneSteps", Call{"KSPHMIFlight", "SceneSteps", {}}, rate); }, [] {});
+    optional_step([&] { remote.add("RemoteKeys", Call{"KSPHMIFlight", "RemoteKeys", {}}, rate); },
+                  [&] { optional_step([&] { remote.add("SceneSteps", Call{"KSPHMIFlight", "SceneSteps", {}}, rate); }, [] {}); });
     std::unique_ptr<SystemsStreams> systems;
     std::unique_ptr<ManeuverStreams> maneuver;
     std::unique_ptr<TargetStreams> targets;
@@ -1823,8 +1825,11 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         s.body_radius = radius;
         s.atmosphere_depth = atmosphere;
         if (nav) optional_step([&] { s.nav = nav->sample(); }, [&] { nav->invalidate(); });  // transient change
-        if (remote.has("SceneSteps"))  // a value that does not decode drops the remote, never the sample
-            optional_step([&] { s.scene_steps = pb::dec_sint32(c.stream(remote.id("SceneSteps")).data); },
+        if (remote.has("RemoteKeys"))  // a value that does not decode drops the remote, never the sample
+            optional_step([&] { s.remote_keys = parse_remote_keys(pb::dec_string(c.stream(remote.id("RemoteKeys")).data)); },
+                          [&] { remote.clear(); });
+        else if (remote.has("SceneSteps"))  // KSPSerialIO.Hmi 0.19.8.2: the scene keys only
+            optional_step([&] { s.remote_keys = RemoteKeys{pb::dec_sint32(c.stream(remote.id("SceneSteps")).data), {}, {}, {}}; },
                           [&] { remote.clear(); });
         // Optional resources/staging sample: a failure blanks that panel, never the session.
         if (systems)

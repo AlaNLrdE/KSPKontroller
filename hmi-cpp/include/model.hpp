@@ -227,6 +227,12 @@ struct SystemBody {
     }
 };
 
+/// The numpad remote's counts (KSPHMIFlight.RemoteKeys, format v1), running since KSP started.
+struct RemoteKeys {
+    int steps = 0;                          ///< * presses minus / presses: flight scene forward / back
+    std::optional<int> side, system, vessel;  ///< numpad 8 / 9 / 0 (empty: KSPSerialIO.Hmi 0.19.8.2, SceneSteps only)
+};
+
 // ---- the Tracking Station (tracking.cpp draws it, FleetPoller reads it) ----
 /// One vessel of the save, as kRPC lists every vessel without loading it.
 struct FleetVessel {
@@ -365,9 +371,9 @@ struct Snapshot {
         return n == "landed" || n == "splashed" || n == "prelaunch";
     }
     std::optional<Kerbal> kerbal;
-    /// In flight, the numpad scene remote (KSPSerialIO.Hmi NumpadSceneKeys): KSP's running count of * presses minus
-    /// / presses. The HMI steps its flight scene by the change between samples. Empty with an older plugin.
-    std::optional<int> scene_steps;
+    /// In flight, the numpad remote (KSPSerialIO.Hmi NumpadRemoteKeys): KSP's running counts of the remote keys.
+    /// The HMI acts on the change of each count between samples. Empty with an older plugin.
+    std::optional<RemoteKeys> remote_keys;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.

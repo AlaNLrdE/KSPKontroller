@@ -86,12 +86,20 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>Move the main throttle by `delta` (clamped to 0..1), like a frame of held Shift / Ctrl.</summary>
-        /// <summary>The numpad scene remote (NumpadSceneKeys): next-scene (*) presses minus previous-scene (/)
-        /// presses. Stream it and step by the change between samples.</summary>
+        /// <summary>The numpad scene remote (NumpadRemoteKeys): next-scene (*) presses minus previous-scene (/)
+        /// presses. Stream it and step by the change between samples. RemoteKeys() carries it too.</summary>
         [KRPCProcedure]
         public static int SceneSteps()
         {
-            return NumpadSceneKeys.Steps;
+            return NumpadRemoteKeys.Steps;
+        }
+
+        /// <summary>Every numpad remote count (NumpadRemoteKeys), format v1: "v1 steps=N side=N system=N vessel=N"
+        /// (* minus /, numpad 8, 9, 0). Stream it and act on the change of each count between samples.</summary>
+        [KRPCProcedure]
+        public static string RemoteKeys()
+        {
+            return NumpadRemoteKeys.Report;
         }
 
         [KRPCProcedure]

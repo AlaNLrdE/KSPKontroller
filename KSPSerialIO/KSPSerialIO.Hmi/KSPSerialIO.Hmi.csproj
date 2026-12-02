@@ -86,7 +86,7 @@
     <Compile Include="EditorDetails.cs" />
     <Compile Include="HmiService.cs" />
     <Compile Include="HmiFlightService.cs" />
-    <Compile Include="NumpadSceneKeys.cs" />
+    <Compile Include="NumpadRemoteKeys.cs" />
     <Compile Include="VesselViewFormat.cs" />
     <Compile Include="MechJebFormat.cs" />
     <Compile Include="VesselViewReport.cs" />

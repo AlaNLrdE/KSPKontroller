@@ -31,6 +31,10 @@ FlightScene step_scene(FlightScene s, int step);
 /// count into scene steps. A sample without the count (a hiccup) keeps the last count, so presses in between still
 /// count; only after `forget` seconds without it (reconnect, scene change, older plugin) is the next count a new
 /// baseline, and presses made while the HMI was not reading are not replayed.
+/// KSPHMIFlight.RemoteKeys text, format v1: "v1 steps=N side=N system=N vessel=N" (unknown keys ignored, so a
+/// later key is no format change). Empty when the text is not v1 or has no steps.
+std::optional<RemoteKeys> parse_remote_keys(const std::string& text);
+
 struct SceneRemote {
     std::optional<int> last;
     double seen = -1e9;

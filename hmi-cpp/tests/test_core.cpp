@@ -2607,6 +2607,14 @@ TEST(numpad_scene_remote_steps_by_the_change_in_ksps_count) {
     CHECK_EQ(r.step(std::nullopt, 1), 0);   // reconnecting, older plugin: gone for longer than `forget`
     CHECK_EQ(r.step(12, 20), 0);            // a new baseline
     CHECK_EQ(r.step(13, 20.1), 1);
+    // The RemoteKeys text (KSPSerialIO.Hmi 0.19.8.3).
+    const auto k = parse_remote_keys("v1 steps=-3 side=2 system=0 vessel=11 later=5");
+    CHECK(k && k->steps == -3 && k->side == 2 && k->system == 0 && k->vessel == 11);
+    CHECK(!parse_remote_keys("v2 steps=1"));
+    CHECK(!parse_remote_keys("v1 side=1"));  // no steps
+    CHECK(!parse_remote_keys("v1 steps=x"));
+    const auto old = parse_remote_keys("v1 steps=4");
+    CHECK(old && old->steps == 4 && !old->side);
 }
 
 namespace {
