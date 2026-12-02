@@ -2504,6 +2504,17 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(!parse_flight_scene("map"));
 }
 
+TEST(numpad_scene_remote_steps_by_the_change_in_ksps_count) {
+    SceneRemote r;
+    CHECK_EQ(r.step(7), 0);  // the first sample is a baseline: earlier presses are not replayed
+    CHECK_EQ(r.step(7), 0);
+    CHECK_EQ(r.step(8), 1);   // numpad *
+    CHECK_EQ(r.step(6), -2);  // numpad / twice between samples
+    CHECK_EQ(r.step(std::nullopt), 0);  // reconnecting, older plugin
+    CHECK_EQ(r.step(9), 0);             // a new baseline
+    CHECK_EQ(r.step(10), 1);
+}
+
 namespace {
 Snapshot panel_snapshot(bool sas = false) {
     Snapshot s;

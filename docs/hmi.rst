@@ -112,6 +112,14 @@ callback, where that priority cannot be enforced, and its throttle stays latched
 connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``KSPSerialIO.Hmi.dll`` lacks
 ``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
 
+**Numpad scene remote.** On the game PC's keyboard, in flight, the numpad ``*`` and ``/`` (unbound in KSP 1; the
+numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x) step the HMI's flight
+scene forward / back, like Ctrl+"+" / Ctrl+"-" on the HMI's own keyboard. ``KSPSerialIO.Hmi`` (0.19.8.2,
+``NumpadSceneKeys``) counts the presses while KSP has the focus (+1 for ``*``, -1 for ``/``) and
+``KSPHMIFlight.SceneSteps`` hands the count out as a stream; the HMI steps by the change between samples
+(``SceneRemote``), so presses between two samples are all applied and nothing is acknowledged. The first sample
+after connecting is only a baseline. An older plugin has no ``SceneSteps`` and nothing changes.
+
 The kRPC wire protocol (protocol version 1, the same as the krpc 0.7 clients) is encoded by hand in
 ``src/pb.cpp`` / ``src/krpc.cpp`` instead of libprotobuf: a few hundred lines, no ``protoc`` step, no library
 version coupling. Shapes are batched into ``SDL_RenderGeometry`` calls, text comes from per-size glyph atlases

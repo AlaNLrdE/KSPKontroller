@@ -27,6 +27,19 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name);
 /// `step` scenes forward (negative: back), cyclically.
 FlightScene step_scene(FlightScene s, int step);
 
+/// The numpad scene remote: KSP counts numpad * (+1) and / (-1) presses (Navigation::scene_steps); this turns the
+/// count into scene steps. The first sample, and the first after the count went missing (reconnect, older plugin,
+/// no vessel), is only a baseline: presses made while the HMI was not reading are not replayed.
+struct SceneRemote {
+    std::optional<int> last;
+    /// Steps to take for this sample's count (0 when unchanged or a baseline).
+    int step(std::optional<int> count) {
+        const int out = count && last ? *count - *last : 0;
+        last = count;
+        return out;
+    }
+};
+
 /// Every clickable control of the cockpit panel.
 enum class Ctl {
     Sas, Rcs, Wheels,

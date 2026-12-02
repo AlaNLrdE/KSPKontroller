@@ -1,5 +1,11 @@
 # Changelog
 
+* **0.19.8.2**: 20261202
+  Numpad scene remote (docs/hmi.rst, "Numpad scene remote"): in flight, `NumpadSceneKeys` counts presses of the
+  numpad `*` (+1, next HMI flight scene) and `/` (-1, previous), keys KSP 1 leaves unbound. New `KSPHMIFlight`
+  procedure `SceneSteps()` returns the running count; the Pi streams it and steps by the change between samples.
+  `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
+
 * **0.19.8.1**: 20261118
   MechJeb report fixes (docs/hmi.rst, "MechJeb scene"): `ascent.t_minus` is reported only while a timed launch is
   armed (MechJeb 2.15.3's `TimedLaunch`); otherwise `TMinus` holds a stale value and the key is now omitted, which

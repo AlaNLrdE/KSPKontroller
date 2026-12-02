@@ -31,6 +31,9 @@ struct Navigation {
     bool rcs = false;
     double throttle = 0, g_force = 0;
     std::optional<double> node_dv, node_remaining, node_time, burn_seconds;
+    /// The numpad scene remote (KSPSerialIO.Hmi NumpadSceneKeys): KSP's running count of * presses minus / presses.
+    /// The HMI steps its flight scene by the change between samples. Empty with an older plugin.
+    std::optional<int> scene_steps;
     /// A kerbal on EVA: there is no SAS, RCS, throttle or maneuver node to show (the sas, rcs and throttle values
     /// above mean nothing), and the attitude is the kerbal's facing, head up (KrpcSource re-bases kRPC's).
     bool eva = false;
