@@ -993,6 +993,41 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
         }
 }
 
+TEST(tracking_station_shows_the_fleet_in_every_skin) {
+    // The Tracking Station "felt empty" (user, 2026-12-02): the program strip, the system scope and the fleet list.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            for (double now : {0.0, 9.0}) s.display->draw(demo_tracking(now), monotonic());
+            auto has = [&](const std::string& part) {
+                for (std::string t : seen) {
+                    for (char& ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                    if (t.find(part) != std::string::npos) return true;
+                }
+                return false;
+            };
+            // Apollo and Steampunk letter-space their painter text glyph by glyph: only the plain skins are read back.
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            CHECK(!seen.empty());
+            for (const char* text : {"FUNDS", "2,087,801", "KERBOL", "COMING DOWN", "STATION DEBRIS", "ELIOS 1"})
+                if (!lettered && !has(text)) check::fail(__FILE__, __LINE__, std::string(skin) + ": missing " + text);
+            if (has("ACTIVE MISSIONS")) check::fail(__FILE__, __LINE__, std::string(skin) + ": static cards drawn too");
+            // Without a fleet (KSP 2, an older kRPC answer) the static cards stay.
+            Snapshot bare = demo_tracking(0);
+            bare.fleet.reset();
+            seen.clear();
+            s.display->draw(bare, monotonic());
+            if (!has("ACTIVE MISSIONS") && std::string(skin) == "classic")  // the others bake the cards into cached art
+                check::fail(__FILE__, __LINE__, std::string(skin) + ": no static cards without a fleet");
+        }
+}
+
 TEST(instrument_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;

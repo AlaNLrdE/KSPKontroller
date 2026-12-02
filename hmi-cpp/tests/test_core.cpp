@@ -36,6 +36,7 @@
 #include "scenes.hpp"
 #include "shipreport.hpp"
 #include "telemetry.hpp"
+#include "fleet.hpp"
 #include "vesselview.hpp"
 
 using namespace ksphmi;
@@ -2349,6 +2350,93 @@ TEST(vab_target_follows_the_delta_v_app_body) {
                                    "mass=0.00 dry=0.00 cost=0 parts=0 crew=0 seats=0 size=0.0,0.0 engines=0\ndv=pending\n");
     CHECK(empty && empty->empty_craft() && empty->delta_v_pending);
     CHECK(!fixture_report("ship_report_kerbal_x.txt")->empty_craft());
+}
+
+TEST(fleet_poller_lists_the_fleet_and_the_planets) {
+    // Kerbol (1) > Kerbin (2) > Mun (3); vessels 10 (relay at Kerbin), 11 (sub-orbital at the Mun), 12 (gone).
+    auto list = [](std::initializer_list<uint64_t> ids) {
+        std::string out;
+        for (uint64_t id : ids) {
+            const std::string item = pb::enc_object(id);
+            out += '\x0a' + pb::varint(item.size()) + item;
+        }
+        return out;
+    };
+    std::atomic<bool> sandbox{false};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        const uint64_t id = args.empty() ? 0 : pb::dec_object(args[0]);
+        if (proc == "get_UT") return {pb::enc_double(1000)};
+        if (proc == "get_Funds") return sandbox ? FakeResult{"", false, "career only"} : FakeResult{pb::enc_double(5000)};
+        if (proc == "get_Science") return sandbox ? FakeResult{"", false, "career only"} : FakeResult{pb::enc_float(12)};
+        if (proc == "get_Reputation") return {"", false, "career only"};
+        if (proc == "get_ContractManager") return {"", true};
+        if (proc == "get_Vessels") return {list({10, 11, 12})};
+        if (proc == "Vessel_get_Name") {
+            if (id == 12) return {"", false, "vessel no longer exists"};
+            return {pb::enc_string(id == 10 ? "Relay" : "Lander")};
+        }
+        if (proc == "Vessel_get_Type") return {pb::enc_sint32(id == 10 ? 5 : 2)};  // relay, lander
+        if (proc == "Vessel_get_Situation") return {pb::enc_sint32(id == 10 ? 1 : 2)};  // orbiting, sub_orbital
+        if (proc == "Vessel_get_CrewCount") return {pb::enc_sint32(id == 10 ? 0 : 2)};
+        if (proc == "Vessel_get_Orbit") return {pb::enc_object(100 + id)};
+        if (proc == "Orbit_get_Body") return {pb::enc_object(id == 110 ? 2 : id == 111 ? 3 : id == 203 ? 2 : 1)};
+        if (proc == "Orbit_get_ApoapsisAltitude") return {pb::enc_double(id == 110 ? 3e6 : 20000)};
+        if (proc == "Orbit_get_PeriapsisAltitude") return {pb::enc_double(id == 110 ? 2.9e6 : -5000)};
+        if (proc == "CelestialBody_get_Name") return {pb::enc_string(id == 1 ? "Sun" : id == 2 ? "Kerbin" : "Mun")};
+        if (proc == "CelestialBody_get_HasAtmosphere") return {pb::enc_bool(id == 2)};
+        if (proc == "CelestialBody_get_AtmosphereDepth") return {pb::enc_double(70000)};
+        if (proc == "CelestialBody_get_Orbit") return id == 1 ? FakeResult{"", true} : FakeResult{pb::enc_object(200 + id)};
+        if (proc == "CelestialBody_get_NonRotatingReferenceFrame") return {pb::enc_object(900)};
+        if (proc == "CelestialBody_get_Satellites") return {id == 1 ? list({2}) : id == 2 ? list({3}) : list({})};
+        if (proc == "CelestialBody_Position") return {pb::enc_tuple({0, 0, 1.36e10})};
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    FleetPoller poller(5.0);
+    auto f = poller.poll(c, 0);
+    CHECK(f && f->vessels.size() == 2);  // the vanished vessel is skipped, not the whole fleet
+    CHECK(f && f->funds && *f->funds == 5000 && f->science && !f->reputation && !f->contracts);
+    if (f && f->vessels.size() == 2) {
+        CHECK_EQ(f->vessels[0].type, "relay");
+        CHECK_EQ(f->vessels[0].body, "Kerbin");
+        CHECK(!f->vessels[0].decaying());
+        CHECK_EQ(f->vessels[1].body, "Mun");
+        CHECK(f->vessels[1].crew == 2 && f->vessels[1].decaying());  // Pe under the surface
+        CHECK_EQ(f->planet_of("Mun"), "Kerbin");
+        CHECK_EQ(f->planet_of("Kerbol"), "");
+        CHECK(f->bodies.size() == 2 && f->bodies[0].name == "Kerbin" && f->bodies[1].parent == "Kerbin");
+        CHECK(std::fabs(f->bodies[0].distance - 1.36e10) < 1 && std::fabs(f->bodies[0].angle - PI / 2) < 1e-9);
+        const std::vector<FleetRow> rows = fleet_rows(*f);
+        CHECK(rows.size() == 6 && rows[0].text == "COMING DOWN" && rows[1].text == "Lander" && rows[2].text == "KERBIN" &&
+              rows[4].text == "MUN");
+    }
+    CHECK(poller.poll(c, 2) == f);  // within the period: the same fleet, no calls
+    sandbox = true;
+    auto g = poller.poll(c, 5.1);
+    CHECK(g && g != f && !g->funds && !g->science && g->vessels.size() == 2);
+    CHECK_EQ(poller.reads, 2);
+}
+
+TEST(demo_tracking_station_and_fleet_rows) {
+    const Snapshot s = demo_tracking(0);
+    CHECK(tracking_shown(s));
+    const std::vector<FleetRow> rows = fleet_rows(*s.fleet);
+    CHECK(!rows.empty() && rows[0].text == "COMING DOWN" && rows[1].vessel && rows[1].vessel->type == "debris");
+    // Kerbin's group: crewed first, debris last.
+    size_t kerbin = 0;
+    while (kerbin < rows.size() && rows[kerbin].text != "KERBIN") ++kerbin;
+    CHECK(kerbin + 1 < rows.size() && rows[kerbin + 1].vessel->crew > 0);
+    CHECK(rows[kerbin].count == 7 && rows[kerbin + 7].vessel->type == "debris");
+    CHECK_EQ(program_value(2087800.79), "2,087,801");
+    CHECK_EQ(program_value(-1234), "-1,234");
+    CHECK_EQ(program_value(12), "12");
+    Snapshot flight = s;
+    flight.scene = "space_center";
+    CHECK(!tracking_shown(flight));
 }
 
 TEST(ship_report_poller_fetches_on_revision_change_and_survives_errors) {

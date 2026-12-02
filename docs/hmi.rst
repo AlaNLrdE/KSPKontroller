@@ -816,6 +816,34 @@ sends the same neutral heartbeat in the editor and routes SAS/RCS to mode change
 renderers with simulator fixture data. The native Windows build (MSYS2) sees the variable directly; with the
 WSL fallback set it inside WSL (the Windows wrapper does not forward arbitrary environment variables).
 
+Tracking Station screen
+-----------------------
+
+In the Tracking Station (scene context ``tracking_station``) the HMI replaces the static cards with a live view
+(user, 2026-12-02: the screen "felt empty"), drawn by ``paint_tracking_station`` (``src/tracking.cpp``) in every
+skin through its ``CockpitPainter``:
+
+* **SPACE PROGRAM** strip: game date, funds, science, reputation, active contracts, vessel count and kerbals in
+  flight. A figure the save does not have (sandbox: no funds, reputation or contracts) is left out.
+* **KERBOL SYSTEM** scope: Kerbol in the middle, each planet on its orbit at its real longitude (square-root
+  distance scale, so Moho and Eeloo both fit) with the number of vessels at it or its moons. A radar sweep turns
+  every 6 s and planets with vessels flash as it passes. The scope is a dark well in every skin.
+* **FLEET** list: COMING DOWN first (periapsis inside the atmosphere or under the surface while still in flight,
+  debris last), then one group per body in planet order, each planet followed by its moons, Kerbol's own vessels
+  last; crewed vessels first in a group, debris and derelicts dimmed. Rows show KSP's map symbol for the vessel
+  type, the crew, the situation and Ap x Pe. A list longer than the panel pages every 8 s.
+
+``FleetPoller`` (telemetry thread) reads it only from stock kRPC (``SpaceCenter``: ``Vessels``, each vessel's name,
+type, situation, crew and orbit, the star's satellites and their positions, ``Funds`` / ``Science`` /
+``Reputation`` / ``ContractManager``) every 5 s: about 8 calls per vessel. A vessel that vanishes mid-read is
+skipped; a failed read keeps the last fleet, logged once. Without a fleet (KSP 2 Redux, a kRPC error) the skin's
+static cards stay. ``--demo-tracking`` (``demo_tracking()``) shows a career fleet without the game; the render
+test ``tracking_station_shows_the_fleet_in_every_skin`` draws it in every skin and size.
+
+This is the stock-kRPC base of the roadmap's Tracking Station phase 1 below: the ``FleetReport`` of the ``KSPHMI``
+service (next events per vessel, CommNet, power and stranded-crew alerts, the selected vessel with its ORBIT
+diagram) is still to come and would extend this screen.
+
 Facility screens roadmap
 ------------------------
 

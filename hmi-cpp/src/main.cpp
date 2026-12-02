@@ -50,7 +50,7 @@ std::string live_shot_path() {
 
 struct Args {
     std::string config, address, size, screenshot, skin, layer_cache, splash_state, monitor, flight_scene, mechjeb_page;
-    bool demo = false, demo_eva = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
+    bool demo = false, demo_eva = false, demo_tracking = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
     bool vessel_heat = false;
     bool orbit_side = false, orbit_system = false;
     double seconds = 1.5;
@@ -59,7 +59,7 @@ struct Args {
 
 void usage(FILE* out) {
     std::fprintf(out,
-                 "usage: ksphmi [--config FILE] [--demo | --demo-eva] [--address HOST] [--windowed | --desktop] [--size WxH]\n"
+                 "usage: ksphmi [--config FILE] [--demo | --demo-eva | --demo-tracking] [--address HOST] [--windowed | --desktop] [--size WxH]\n"
                  "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2] [--monitor auto|N]\n"
                  "              [--screenshot FILE] [--seconds S] [--fps N] [--bench N [--bench-anim]] [--offscreen]\n"
                  "              [--layer-cache auto|on|off]\n"
@@ -68,6 +68,7 @@ void usage(FILE* out) {
                  "  --config FILE      settings file instead of config.toml + config.local.toml\n"
                  "  --demo             simulated orbit, no game needed\n"
                  "  --demo-eva         simulated kerbal on EVA (walking on Duna), no game needed\n"
+                 "  --demo-tracking    simulated Tracking Station (a career fleet), no game needed\n"
                  "  --address HOST     kRPC server address (overrides the settings, disables discovery)\n"
                  "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1 or ksp2\n"
                  "  --windowed         window instead of full screen (development on a PC)\n"
@@ -118,6 +119,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--bench") value(v), a.bench = std::stoi(v);
         else if (k == "--demo") a.demo = true;
         else if (k == "--demo-eva") a.demo = a.demo_eva = true;
+        else if (k == "--demo-tracking") a.demo = a.demo_tracking = true;
         else if (k == "--windowed") a.windowed = true;
         else if (k == "--desktop") a.desktop = a.windowed = true;  // never the kiosk outputs or the boot hand-over
         else if (k == "--monitor") value(a.monitor);
@@ -439,6 +441,7 @@ std::unique_ptr<Source> make_source(const Config& cfg, const Args& args) {
     if (args.demo || cfg.source == "demo") {
         auto demo = std::make_unique<DemoSource>(cfg.demo.speed, cfg.krpc.rate_hz);
         demo->eva = args.demo_eva;
+        demo->tracking = args.demo_tracking;
         return demo;
     }
     KrpcSource::Options o;

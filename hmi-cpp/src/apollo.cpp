@@ -20,6 +20,7 @@
 #include "segments.hpp"
 #include "steamdials.hpp"
 #include "steampunk.hpp"
+#include "tracking.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
@@ -676,7 +677,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         if (t.destination) k.scene = t.destination->key + (t.from_app ? "@app" : "@config");
         k.scene += "@" + s.ship->editor_mode;
     } else if (s.state == State::NoVessel && find_view(s.scene)) {
-        k.screen = FACILITY, k.scene = s.scene;
+        k.screen = FACILITY, k.scene = s.scene + (tracking_shown(s) ? ":fleet" : "");
     } else {
         k.screen = s.state == State::NoVessel ? NO_VESSEL : WAITING;
     }
@@ -1740,6 +1741,11 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
 
 void ApolloSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     const double u = c.u;
+    if (tracking_shown(s)) {
+        InstrumentCockpitPainter painter;
+        paint_tracking_station(c, art, s, painter, render_now_, 12.0 * u);
+        return;
+    }
     const View* view = find_view(s.scene);
     if (!view) return;
     if (!art) return;  // everything on this screen is static: it lives in the cached panel

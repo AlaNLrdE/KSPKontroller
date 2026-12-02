@@ -10,6 +10,7 @@ set(KSPHMI_CORE_SOURCES
   src/discovery.cpp
   src/endpoint.cpp
   src/events.cpp
+  src/fleet.cpp
   src/fmt.cpp
   src/intro.cpp
   src/editorpage.cpp
@@ -44,6 +45,8 @@ set(KSPHMI_UI_SOURCES
   src/navball.cpp
   src/orbitart.cpp
   src/orbitscene.cpp
+  src/glyphs.cpp
+  src/tracking.cpp
   src/png.cpp
   src/segments.cpp
   src/steampunk.cpp

@@ -230,6 +230,44 @@ struct SystemBody {
     }
 };
 
+// ---- the Tracking Station (tracking.cpp draws it, FleetPoller reads it) ----
+/// One vessel of the save, as kRPC lists every vessel without loading it.
+struct FleetVessel {
+    std::string name;
+    std::string type;       ///< kRPC VesselType name ("relay", "ship", ...)
+    std::string situation;  ///< kRPC VesselSituation name ("orbiting", "landed", ...)
+    std::string body;       ///< the body it orbits (Kerbol for the Sun)
+    double apoapsis = 0, periapsis = 0;  ///< altitudes above that body's sea level, m
+    double atmosphere = 0;               ///< that body's atmosphere depth, m (0 = none)
+    int crew = 0;
+    /// Still in flight with its periapsis inside the atmosphere or under the surface: it is coming down.
+    bool decaying() const {
+        const bool aloft = situation == "orbiting" || situation == "sub_orbital" || situation == "escaping";
+        return aloft && (periapsis < 0 || (atmosphere > 0 && periapsis < atmosphere));
+    }
+};
+/// A planet of the star (or a moon of a planet), for the Tracking Station map.
+struct FleetBody {
+    std::string name;
+    std::string parent;          ///< "" for a planet
+    double distance = 0;         ///< from its parent, m (planets: from Kerbol)
+    double angle = 0;            ///< its longitude around Kerbol in the ecliptic, radians (planets)
+};
+/// The space program, read in the Tracking Station every few seconds.
+struct Fleet {
+    double ut = 0;
+    std::optional<double> funds, science, reputation;  ///< career only (science: career and science modes)
+    std::optional<int> contracts;                      ///< active contracts (career)
+    std::vector<FleetVessel> vessels;                  ///< as KSP lists them
+    std::vector<FleetBody> bodies;                     ///< Kerbol's planets nearest first, then their moons
+    /// The planet a body belongs to: itself for a planet, its parent for a moon; "" for Kerbol or an unknown name.
+    std::string planet_of(const std::string& body) const {
+        for (const FleetBody& b : bodies)
+            if (b.name == body) return b.parent.empty() ? b.name : b.parent;
+        return "";
+    }
+};
+
 // ---- orbit arithmetic for ORBIT's markers (orbitview.cpp) ----
 /// Mean motion (rad/s) of a conic around `mu`: elliptic n = sqrt(mu / a^3), open n = sqrt(mu / -a^3).
 std::optional<double> mean_motion(const Conic& c, double mu);
@@ -329,7 +367,9 @@ struct Snapshot {
             if (ch != '_' && ch != '-' && ch != ' ') n += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
         return n == "landed" || n == "splashed" || n == "prelaunch";
     }
-    std::optional<Kerbal> kerbal;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
+    std::optional<Kerbal> kerbal;
+    /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
+    std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.

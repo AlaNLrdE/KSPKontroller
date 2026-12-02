@@ -1211,6 +1211,108 @@ void ShipReportPoller::fail(const std::string& why, bool log_warning) {
     report_.reset();
 }
 
+const FleetPoller::Body& FleetPoller::body(Client& c, uint64_t id) {
+    auto it = bodies_.find(id);
+    if (it != bodies_.end()) return it->second;
+    Body b;
+    b.name = fmt::body(get_string(c, sc("CelestialBody_get_Name", {obj(id)})));
+    if (get_bool(c, sc("CelestialBody_get_HasAtmosphere", {obj(id)})))
+        b.atmosphere = get_double(c, sc("CelestialBody_get_AtmosphereDepth", {obj(id)}));
+    if (uint64_t orbit = object(c, sc("CelestialBody_get_Orbit", {obj(id)})))  // null for the star
+        b.parent = object(c, sc("Orbit_get_Body", {obj(orbit)}));
+    return bodies_.emplace(id, b).first->second;
+}
+
+std::shared_ptr<const Fleet> FleetPoller::read(Client& c) {
+    auto fleet = std::make_shared<Fleet>();
+    fleet->ut = get_double(c, sc("get_UT"));
+    // Career only (sandbox raises): each is simply left out.
+    auto optional = [&](auto read) {
+        try {
+            read();
+        } catch (const RpcError&) {
+        } catch (const pb::DecodeError&) {
+        }
+    };
+    optional([&] { fleet->funds = get_double(c, sc("get_Funds")); });
+    optional([&] { fleet->science = pb::dec_float(c.invoke(sc("get_Science")).data); });
+    optional([&] { fleet->reputation = pb::dec_float(c.invoke(sc("get_Reputation")).data); });
+    optional([&] {
+        uint64_t contracts = object(c, sc("get_ContractManager"));
+        if (contracts)
+            fleet->contracts = static_cast<int>(
+                pb::dec_items(c.invoke(sc("ContractManager_get_ActiveContracts", {obj(contracts)})).data).size());
+    });
+    uint64_t star = 0;
+    for (const auto& item : pb::dec_items(c.invoke(sc("get_Vessels")).data)) {
+        const uint64_t id = pb::dec_object(item);
+        try {
+            FleetVessel v;
+            v.name = get_string(c, sc("Vessel_get_Name", {obj(id)}));
+            v.type = enum_name(VESSEL_TYPES, get_int(c, sc("Vessel_get_Type", {obj(id)})));
+            v.situation = enum_name(SITUATIONS, get_int(c, sc("Vessel_get_Situation", {obj(id)})));
+            v.crew = get_int(c, sc("Vessel_get_CrewCount", {obj(id)}));
+            const uint64_t orbit = object(c, sc("Vessel_get_Orbit", {obj(id)}));
+            const uint64_t at = object(c, sc("Orbit_get_Body", {obj(orbit)}));
+            v.apoapsis = get_double(c, sc("Orbit_get_ApoapsisAltitude", {obj(orbit)}));
+            v.periapsis = get_double(c, sc("Orbit_get_PeriapsisAltitude", {obj(orbit)}));
+            const Body& b = body(c, at);
+            v.body = b.name, v.atmosphere = b.atmosphere;
+            for (uint64_t up = at; up && !star;) {  // the star: the body without a parent
+                const uint64_t parent = body(c, up).parent;
+                if (!parent) star = up;
+                up = parent;
+            }
+            fleet->vessels.push_back(std::move(v));
+        } catch (const RpcError&) {  // destroyed or recovered while we read it
+        }
+    }
+    if (star) {
+        const uint64_t frame = object(c, sc("CelestialBody_get_NonRotatingReferenceFrame", {obj(star)}));
+        std::vector<FleetBody> planets, moons;
+        for (const auto& item : pb::dec_items(c.invoke(sc("CelestialBody_get_Satellites", {obj(star)})).data)) {
+            const uint64_t id = pb::dec_object(item);
+            // y is the star's north: the ecliptic is the x/z plane.
+            const auto p = pb::dec_tuple(c.invoke(sc("CelestialBody_Position", {obj(id), obj(frame)})).data);
+            if (p.size() != 3) continue;
+            FleetBody planet{body(c, id).name, "", std::hypot(p[0], p[2]), std::atan2(p[2], p[0])};
+            planets.push_back(planet);
+            for (const auto& moon : pb::dec_items(c.invoke(sc("CelestialBody_get_Satellites", {obj(id)})).data))
+                moons.push_back(FleetBody{body(c, pb::dec_object(moon)).name, planet.name, 0, 0});
+        }
+        std::sort(planets.begin(), planets.end(), [](const FleetBody& a, const FleetBody& b) { return a.distance < b.distance; });
+        fleet->bodies = planets;
+        fleet->bodies.insert(fleet->bodies.end(), moons.begin(), moons.end());
+    }
+    return fleet;
+}
+
+std::shared_ptr<const Fleet> FleetPoller::poll(Client& c, double now) {
+    if (now < next_) return fleet_;
+    next_ = now + period_;
+    const double start = monotonic();
+    try {
+        fleet_ = read(c);
+        ++reads;
+        if (!problem_.empty() || reads == 1)
+            log::info(LOG, fmt::str("tracking station: %zu vessels, %zu bodies read in %.0f ms", fleet_->vessels.size(),
+                                    fleet_->bodies.size(), (monotonic() - start) * 1000));
+        problem_.clear();
+    } catch (const RpcError& e) {
+        if (short_error(e) != problem_) log::warning(LOG, "tracking station fleet unavailable: " + short_error(e));
+        problem_ = short_error(e);
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("tracking station fleet: bad value: ") + e.what());
+        problem_ = e.what();
+    }
+    return fleet_;
+}
+
+void FleetPoller::reset() {
+    fleet_.reset(), bodies_.clear(), problem_.clear();
+    next_ = -1e9, reads = 0;
+}
+
 std::shared_ptr<const ShipReport> ShipReportPoller::poll(Client& c, double now) {
     if (now < retry_at_) return report_;
     uint32_t revision;
@@ -1569,6 +1671,9 @@ void KrpcSource::session(Client& conn) {
             const bool vab = s.scene == "vab";
             if (vab) s.ship = ship_.poll(conn, monotonic());
             else ship_.reset();
+            // The Tracking Station lists the whole fleet (FleetPoller, every 5 s).
+            if (s.scene == "tracking_station") s.fleet = fleet_.poll(conn, monotonic());
+            else fleet_.reset();
             s.detail = why;
             s.received = monotonic();
             publish(s);
@@ -1960,9 +2065,56 @@ Snapshot demo_eva(double ut) {
     return s;
 }
 
+Snapshot demo_tracking(double ut) {
+    Snapshot s;
+    s.state = State::NoVessel;
+    s.scene = "tracking_station";
+    s.received = monotonic();
+    auto f = std::make_shared<Fleet>();
+    f->ut = 11308490 + ut;
+    f->funds = 2087800.79, f->science = 178.99, f->reputation = 450.15, f->contracts = 3;
+    // The stock planets (semi-major axes), spread round Kerbol; they creep along with `ut` like the real ones.
+    const std::pair<const char*, double> planets[] = {{"Moho", 5263138304}, {"Eve", 9832684544}, {"Kerbin", 13599840256},
+                                                      {"Duna", 20726155264}, {"Dres", 40839348203}, {"Jool", 68773560320},
+                                                      {"Eeloo", 90118820000}};
+    for (size_t i = 0; i < std::size(planets); ++i) {
+        const double a = planets[i].second, n = std::sqrt(1.1723328e18 / (a * a * a));
+        f->bodies.push_back(FleetBody{planets[i].first, "", a, 0.9 + 2.4 * double(i) + n * ut * 50000});
+    }
+    for (auto [moon, planet] : {std::pair{"Gilly", "Eve"}, {"Mun", "Kerbin"}, {"Minmus", "Kerbin"}, {"Ike", "Duna"},
+                                {"Laythe", "Jool"}, {"Vall", "Jool"}, {"Tylo", "Jool"}, {"Bop", "Jool"}, {"Pol", "Jool"}})
+        f->bodies.push_back(FleetBody{moon, planet, 0, 0});
+    auto add = [&](const char* name, const char* type, const char* situation, const char* body, double ap, double pe,
+                   int crew) {
+        const double atmosphere = std::string(body) == "Kerbin" ? 70000 : std::string(body) == "Duna" ? 50000 : 0;
+        f->vessels.push_back(FleetVessel{name, type, situation, body, ap, pe, atmosphere, crew});
+    };
+    add("Kerbin Beacon 1/6", "relay", "orbiting", "Kerbin", 28880399, 28796049, 0);
+    add("Kerbin Beacon 2/6", "relay", "orbiting", "Kerbin", 28874108, 28861101, 0);
+    add("Kerbin Beacon 3/6", "relay", "orbiting", "Kerbin", 28874107, 28857775, 0);
+    add("Refuel orbital station", "station", "orbiting", "Kerbin", 450216, 450117, 3);
+    add("Crew Vehicle 51", "ship", "orbiting", "Kerbin", 508685, 505719, 2);
+    add("Station Debris", "debris", "sub_orbital", "Kerbin", 320029, -298109, 0);
+    add("KSC Rover", "rover", "landed", "Kerbin", 70, -598000, 0);
+    add("The Mun Aurora 1/6", "relay", "orbiting", "Mun", 2004452, 1998389, 0);
+    add("The Mun Aurora 2/6", "relay", "orbiting", "Mun", 2004407, 2001899, 0);
+    add("Mun Lander", "lander", "landed", "Mun", 3200, -190000, 1);
+    add("Minmus Explorer", "probe", "orbiting", "Minmus", 19079, 17544, 0);
+    add("Elios 1", "ship", "orbiting", "Duna", 246777, 244895, 4);
+    add("Duna Base", "base", "landed", "Duna", 1200, -310000, 0);
+    add("Solar Observer", "probe", "orbiting", "Kerbol", 15102000000, 13900000000, 0);
+    s.fleet = f;
+    return s;
+}
+
 void DemoSource::run() {
     double start = monotonic();
     while (!stopping()) {
+        if (tracking) {
+            publish(demo_tracking(monotonic() - start));
+            wait(period_s_);
+            continue;
+        }
         if (eva) {
             publish(demo_eva(monotonic() - start));
             wait(period_s_);

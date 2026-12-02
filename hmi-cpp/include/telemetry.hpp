@@ -6,6 +6,7 @@
 //  * DemoSource flies a Kepler orbit around Kerbin, so the screens can be developed without the game.
 #pragma once
 
+#include <map>
 #include <atomic>
 #include <condition_variable>
 #include <memory>
@@ -104,6 +105,33 @@ private:
     std::shared_ptr<const ShipReport> report_;
     std::optional<uint32_t> revision_;
     double retry_at_ = -1e9;
+    std::string problem_;
+};
+
+/// The Tracking Station's fleet over kRPC (SpaceCenter answers outside flight too): every vessel's name, type,
+/// situation, body, apsides and crew, the planets' positions and the program's funds / science / reputation /
+/// contracts, read every `period` seconds (about 8 calls per vessel). A vessel that vanishes mid-read is skipped; a
+/// failed read keeps the last fleet and is logged once per reason. Link errors (krpc::ConnectionError) propagate.
+class FleetPoller {
+public:
+    explicit FleetPoller(double period = 5.0) : period_(period) {}
+    std::shared_ptr<const Fleet> poll(krpc::Client& c, double now);
+    /// Forget the fleet and the body cache (scene left, new connection).
+    void reset();
+    int reads = 0;  ///< complete reads (tests)
+
+private:
+    struct Body {
+        std::string name;
+        double atmosphere = 0;
+        uint64_t parent = 0;  ///< 0 for the star
+    };
+    const Body& body(krpc::Client& c, uint64_t id);
+    std::shared_ptr<const Fleet> read(krpc::Client& c);
+    double period_;
+    double next_ = -1e9;
+    std::map<uint64_t, Body> bodies_;
+    std::shared_ptr<const Fleet> fleet_;
     std::string problem_;
 };
 
@@ -220,6 +248,7 @@ private:
     std::string context_skin_;
     double context_at_ = -1e9;
     ShipReportPoller ship_;
+    FleetPoller fleet_;
     VesselViewPoller vessel_view_;
     std::mutex input_mutex_;
     std::vector<Command> commands_;  ///< keyboard commands waiting for the telemetry thread (input_mutex_)
@@ -257,6 +286,10 @@ ManeuverOrbit demo_maneuver(double a, double e, double mu, double anomaly = 2.3,
 /// walking on Duna's equator with a part-used jetpack; no stages, no SAS / RCS / throttle / node, no side view.
 Snapshot demo_eva(double ut = 0);
 
+/// The Tracking Station of a career save (`--demo-tracking`, the render tests): 14 vessels around Kerbin, the Mun,
+/// Minmus, Duna and Kerbol, one of them decaying, and the stock planets at `ut`.
+Snapshot demo_tracking(double ut = 0);
+
 /// A ship on an 80 x 250 km Kerbin orbit, time accelerated by `speed`. No game or network needed.
 /// `eva`: the kerbal of demo_eva() instead.
 class DemoSource : public Source {
@@ -266,6 +299,7 @@ public:
     ~DemoSource() override;
     Snapshot sample(double ut) const;
     bool eva = false;
+    bool tracking = false;  ///< demo_tracking() instead
 
 protected:
     void run() override;

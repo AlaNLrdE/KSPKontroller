@@ -11,6 +11,8 @@
 #include <initializer_list>
 
 #include "apollo.hpp"
+#include "glyphs.hpp"
+#include "tracking.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
 #include "log.hpp"
@@ -439,7 +441,11 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     else if (mechjeb_shown_) mechjeb(snap, now);
     else if (orbit_scene_shown_) orbit_scene_classic(snap);
     else if (snap.state == State::Flight) flight(snap);
-    else if (snap.state == State::NoVessel && find_view(snap.scene)) facility(snap);
+    else if (tracking_shown(snap)) {
+        ClassicCockpitPainter painter;
+        paint_tracking_station(c_, true, snap, painter, now, 12.0 * c_.u);
+        paint_tracking_station(c_, false, snap, painter, now, 12.0 * c_.u);
+    } else if (snap.state == State::NoVessel && find_view(snap.scene)) facility(snap);
     else waiting(snap, now);
     c_.flush();
 }
@@ -1179,61 +1185,9 @@ void Display::pin_value(const Rect& box, double away_from, const std::string& to
 
 void Display::vessel_icon(Pt p, const std::string& type) {
     const double u = c_.u, k = orbit_detail ? 1.25 : 1.0;
-    const float x = p.x, y = p.y;
-    auto P = [&](double dx, double dy) { return Pt{static_cast<float>(x + dx * u * k), static_cast<float>(y + dy * u * k)}; };
-    const Color ink = orbit_ink(VALUE), back = orbit_ink(BG);
-    const float w = static_cast<float>(std::max(1.5, .26 * u * k));
-    c_.circle(x, y, static_cast<float>(1.55 * u * k), back);
-    c_.ring(x, y, static_cast<float>(1.55 * u * k), static_cast<float>(std::max(1.0, .12 * u)), orbit_ink(MUTED));
-    auto line = [&](Pt a, Pt b) { c_.line(a, b, w, ink); };
-    if (type == "ship" || type == "unknown" || type.empty()) {
-        c_.polygon({P(0, -1.1), P(.38, -.45), P(.38, .55), P(-.38, .55), P(-.38, -.45)}, ink);  // body and nose
-        c_.polygon({P(-.38, .1), P(-.8, .8), P(-.38, .55)}, ink);                                // fins
-        c_.polygon({P(.38, .1), P(.8, .8), P(.38, .55)}, ink);
-        c_.polygon({P(-.2, .55), P(.2, .55), P(.3, .95), P(-.3, .95)}, ink);  // engine bell
-    } else if (type == "probe") {
-        c_.circle(x, y + static_cast<float>(.15 * u * k), static_cast<float>(.55 * u * k), ink);
-        line(P(0, -.4), P(0, -1.1));
-        line(P(-.35, -1.1), P(.35, -1.1));
-    } else if (type == "station") {
-        c_.polygon({P(-.35, -.35), P(.35, -.35), P(.35, .35), P(-.35, .35)}, ink);
-        line(P(-1.1, 0), P(1.1, 0));
-        c_.polygon({P(-1.1, -.45), P(-.6, -.45), P(-.6, .45), P(-1.1, .45)}, ink);
-        c_.polygon({P(.6, -.45), P(1.1, -.45), P(1.1, .45), P(.6, .45)}, ink);
-    } else if (type == "lander") {
-        c_.polygon({P(-.5, .2), P(-.5, -.3), P(-.25, -.65), P(.25, -.65), P(.5, -.3), P(.5, .2)}, ink);
-        line(P(-.4, .2), P(-.9, .9)), line(P(.4, .2), P(.9, .9));
-        line(P(-1.1, .9), P(-.7, .9)), line(P(.7, .9), P(1.1, .9));
-    } else if (type == "rover") {
-        c_.polygon({P(-.95, -.45), P(.95, -.45), P(.95, .25), P(-.95, .25)}, ink);
-        c_.circle(x - static_cast<float>(.55 * u * k), y + static_cast<float>(.55 * u * k), static_cast<float>(.32 * u * k), ink);
-        c_.circle(x + static_cast<float>(.55 * u * k), y + static_cast<float>(.55 * u * k), static_cast<float>(.32 * u * k), ink);
-    } else if (type == "base") {
-        c_.polygon({P(-.8, -.1), P(0, -.9), P(.8, -.1)}, ink);
-        c_.polygon({P(-.6, -.1), P(.6, -.1), P(.6, .8), P(-.6, .8)}, ink);
-    } else if (type == "relay") {
-        c_.polygon({P(-.9, -.6), P(.9, -.6), P(0, .15)}, ink);  // the dish
-        line(P(0, .1), P(0, .9));
-        line(P(-.45, .9), P(.45, .9));
-    } else if (type == "plane") {
-        c_.polygon({P(0, -1.1), P(.22, -.6), P(.22, .7), P(-.22, .7), P(-.22, -.6)}, ink);
-        c_.polygon({P(-1.05, .25), P(0, -.35), P(1.05, .25), P(1.05, .45), P(-1.05, .45)}, ink);
-        c_.polygon({P(-.45, .9), P(0, .6), P(.45, .9)}, ink);
-    } else if (type == "eva") {
-        c_.circle(x, y - static_cast<float>(.6 * u * k), static_cast<float>(.35 * u * k), ink);
-        line(P(0, -.25), P(0, .45));
-        line(P(-.6, -.05), P(.6, -.05));
-        line(P(0, .45), P(-.45, 1.0)), line(P(0, .45), P(.45, 1.0));
-    } else if (type == "flag") {
-        line(P(-.5, -1.0), P(-.5, 1.0));
-        c_.polygon({P(-.5, -1.0), P(.8, -.7), P(-.5, -.3)}, ink);
-    } else if (type == "space_object") {
-        c_.polygon({P(-.8, -.3), P(-.3, -.85), P(.5, -.7), P(.9, -.1), P(.6, .7), P(-.2, .85), P(-.85, .35)}, ink);
-    } else {  // debris, dropped parts, deployed science
-        c_.polygon({P(-.9, -.5), P(-.3, -.8), P(-.4, -.1)}, ink);
-        c_.polygon({P(.2, -.6), P(.9, -.3), P(.4, .1)}, ink);
-        c_.polygon({P(-.4, .3), P(.3, .4), P(-.1, .95)}, ink);
-    }
+    c_.circle(p.x, p.y, static_cast<float>(1.55 * u * k), orbit_ink(BG));
+    c_.ring(p.x, p.y, static_cast<float>(1.55 * u * k), static_cast<float>(std::max(1.0, .12 * u)), orbit_ink(MUTED));
+    vessel_glyph(c_, p, type, u * k, orbit_ink(VALUE));
 }
 
 Color Display::orbit_ink(Color original) const {
