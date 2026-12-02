@@ -230,6 +230,8 @@ public:
                 optional_step([&] { throttle = pb::dec_float(c_.stream(plugin_.id("Throttle")).data); }, [&] { plugin_.clear(); });
             nodes = pb::dec_items(c_.stream(common_.id("Nodes")).data);
             mass = f("Mass"), thrust = f("AvailableThrust"), isp = f("SpecificImpulse");
+            if (std::isfinite(mass) && mass > 0) n.mass = mass;
+            if (std::isfinite(thrust) && thrust >= 0) n.thrust = thrust;
         }
         uint64_t dock = stream_object(c_, common_.id("TargetDockingPort"));
         uint64_t target_vessel = stream_object(c_, common_.id("TargetVessel"));
@@ -1207,6 +1209,33 @@ void ShipReportPoller::fail(const std::string& why, bool log_warning) {
     report_.reset();
 }
 
+DescentPoller::Result DescentPoller::poll(Client& c, double now, bool wanted) {
+    if (!wanted) {
+        last_ = {};
+        next_ = -1e9;
+        return {};
+    }
+    if (now < retry_) return {};
+    if (now < next_) return last_;
+    next_ = now + .5;
+    try {
+        ++calls;
+        const std::string text = get_string(c, Call{"KSPHMIFlight", "Descent", {}});
+        last_.known = true;
+        last_.at = now;
+        auto report = parse_descent(text);
+        last_.report = report ? std::make_shared<const DescentReport>(std::move(*report)) : nullptr;
+        if (!problem_.empty()) log::info(LOG, "descent: KSPHMIFlight.Descent answers again");
+        problem_.clear();
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.8.5: the conic to sea level stands in
+        if (short_error(e) != problem_) log::info(LOG, "descent path unavailable (sea-level conic): " + short_error(e));
+        problem_ = short_error(e);
+        retry_ = now + 30;
+        last_ = {};
+    }
+    return last_;
+}
+
 std::shared_ptr<const BodyLooks> BodyLookPoller::poll(Client& c, double now, const std::string& first) {
     // Bodies still to fetch: their hash in the list differs from the look held.
     auto missing = [&] {
@@ -1902,6 +1931,10 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
                 [] {});
         // A kerbal has no side view to draw (the VESSEL panel shows its kerbal card): no KSPHMIFlight calls for it.
         if (!eva) s.vessel_view = vessel_view_.poll(c, monotonic());
+        {  // the ground path, only while the vessel may come down
+            const auto d = descent_.poll(c, monotonic(), !s.on_ground() && s.periapsis < 25000);
+            s.descent = d.report, s.descent_known = d.known, s.descent_at = d.at;
+        }
         s.body_looks = looks_.poll(c, monotonic(), body_name);  // the body we orbit first  // its own errors only clear the VESSEL panel
         if (cockpit_.load()) {
             const double now = monotonic();
@@ -2127,6 +2160,93 @@ Snapshot demo_eva(double ut) {
     return s;
 }
 
+Snapshot demo_descent(double ut) {
+    // A lander falling towards the Mun's equator over rolling hills, the path as KSPHMIFlight.Descent reports it.
+    const double R = 200000, mu = 6.5138398e10;
+    Snapshot s = DemoSource().sample(0);  // the panels' demo contents
+    const Vec3 p0{R + 14000, 0, 0}, v0{-40, 0, 430};
+    const auto conic = OrbitState{p0, v0, mu, Axes{{1, 0, 0}, {0, 0, 1}}}.conic();
+    const double nu0 = anomaly_of(*conic, p0);
+    const double whole = seconds_between(*conic, mu, nu0, *inbound_anomaly(*conic, R)).value_or(60);
+    const double e = conic->eccentricity, p = conic->p, k = std::sqrt(mu / p);
+    auto state = [&](double t, Vec3& pos, Vec3& vel) {
+        const double nu = anomaly_after(*conic, mu, nu0, t).value_or(nu0);
+        pos = *conic->position(nu);
+        vel = (conic->peri_direction * -std::sin(nu) + conic->transverse * (e + std::cos(nu))) * k;
+        return nu;
+    };
+    auto angle = [](const Vec3& a, const Vec3& b) {
+        return std::acos(std::max(-1.0, std::min(1.0, dot(a, b) / std::sqrt(dot(a, a) * dot(b, b)))));
+    };
+    auto ground = [&](const Vec3& pos) {
+        const double x = angle(p0, pos) * R;
+        return 1800 + 900 * std::sin(x / 8000) + 350 * std::sin(x / 2100 + 1);
+    };
+    const double now = std::fmod(std::max(0.0, ut), .8 * whole);
+    Vec3 pos, vel;
+    const double nu = state(now, pos, vel);
+    const double r = std::sqrt(dot(pos, pos));
+    double hit = now;  // the first time the path meets the hills
+    for (Vec3 q, w; hit < now + whole; hit += .1) {
+        state(hit, q, w);
+        if (std::sqrt(dot(q, q)) - R <= ground(q)) break;
+    }
+    DescentReport report;
+    report.in = hit - now;
+    for (int i = 0; i <= 48; ++i) {
+        Vec3 q, w;
+        state(now + report.in * i / 48, q, w);
+        const double lon = 30 + angle(p0, q) * 180 / PI;
+        report.profile.push_back({report.in * i / 48, angle(pos, q) * R, std::sqrt(dot(q, q)) - R, ground(q), 2.1, lon});
+    }
+    Vec3 q, w;
+    state(hit, q, w);
+    report.lat = 2.1, report.lon = report.profile.back().lon, report.ground = ground(q);
+    report.biome = "Midland Craters";
+    report.speed = std::sqrt(dot(w, w));
+    report.down = -dot(w, q) / std::sqrt(dot(q, q));
+    report.radar = r - R - ground(pos);
+    report.elevation = ground(pos);
+    report.g = mu / ((R + report.ground) * (R + report.ground));
+    report.mass = 4200, report.thrust = 60000;
+    report.range = report.profile.back().range;
+
+    s.vessel = "Mun Lander";
+    s.situation = "sub_orbital";
+    s.vessel_type = "lander";
+    s.body = "Mun";
+    s.body_radius = R;
+    s.atmosphere_depth = 0;
+    s.ut = ut;
+    s.altitude = r - R;
+    s.orbital_speed = s.surface_speed = std::sqrt(dot(vel, vel));
+    s.vertical_speed = dot(vel, pos) / r;
+    s.eccentricity = e;
+    s.semi_major_axis = p / (1 - e * e);
+    s.periapsis = conic->periapsis() - R;
+    s.apoapsis = s.semi_major_axis * (1 + e) - R;
+    s.period = 2 * PI * std::sqrt(std::pow(s.semi_major_axis, 3) / mu);
+    s.true_anomaly = nu;
+    s.inclination = 0;
+    s.time_to_periapsis = seconds_between(*conic, mu, nu, 0).value_or(0);
+    s.time_to_apoapsis = seconds_between(*conic, mu, nu, PI).value_or(0);
+    s.orbit_state = OrbitState{pos, vel, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
+    s.maneuver_orbit.reset();
+    s.target_orbit.reset();
+    s.approach.reset();
+    s.encounters.clear();
+    s.satellites.clear();
+    if (s.nav) {
+        s.nav->mass = report.mass, s.nav->thrust = report.thrust;
+        s.nav->speed = s.surface_speed, s.nav->speed_mode = "surface";
+        s.nav->node_dv.reset(), s.nav->node_remaining.reset(), s.nav->node_time.reset(), s.nav->burn_seconds.reset();
+    }
+    s.received = s.descent_at = monotonic();
+    s.descent = std::make_shared<const DescentReport>(std::move(report));
+    s.descent_known = true;
+    return s;
+}
+
 Snapshot demo_tracking(double ut) {
     Snapshot s;
     s.state = State::NoVessel;
@@ -2174,6 +2294,11 @@ void DemoSource::run() {
     while (!stopping()) {
         if (tracking) {
             publish(demo_tracking(monotonic() - start));
+            wait(period_s_);
+            continue;
+        }
+        if (descent) {
+            publish(demo_descent(monotonic() - start));
             wait(period_s_);
             continue;
         }

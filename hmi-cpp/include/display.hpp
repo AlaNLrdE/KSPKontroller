@@ -181,6 +181,13 @@ public:
     bool orbit_side = false, orbit_system = false;
     /// The full-screen ORBIT scene: larger labels, times on the tick marks and the full rendezvous block.
     bool orbit_detail = false;
+    /// The DESCENT view (descent.hpp) of the last ORBIT drawing: set while the vessel comes down, which replaces the
+    /// orbit drawing (not the SYSTEM zoom) in the panel and the ORBIT scene; the scene's data column lists it.
+    std::optional<Descent> last_descent;
+    /// Where the DESCENT view put the vessel, the impact cross and the burn mark (tests).
+    std::optional<Pt> last_impact_marker, last_burn_marker;
+    /// The DESCENT view drew its ground map (the ORBIT scene, with a located report).
+    bool last_descent_map = false;
     /// Where AN, DN and the Sun glyph were drawn (tests).
     std::optional<Pt> last_an_marker, last_dn_marker, last_sun_marker;
 
@@ -216,6 +223,13 @@ private:
                         double cx, double cy, const Rect& rect, bool markers);
 
     void orbit_contents(const Rect& rect, const Snapshot& s);
+    bool descent_active_ = false;
+    void descent_view(const Rect& rect, const Snapshot& s, const Descent& d);
+    void descent_profile(const Rect& area, const Snapshot& s, const Descent& d, bool readouts);
+    void descent_map(const Rect& area, const Snapshot& s, const Descent& d);
+    /// The ground map around the path, rebuilt only when its window, size, body look or colour mode change.
+    SDL_Texture* descent_map_ = nullptr;
+    std::string descent_map_key_;
     void inertial_orbit(const Rect& rect, const Snapshot& s);
     int apsis_label_width();
     /// KSP's map pin: a label box with a point at `p`. `dir` 0: box above, point down; 1: box right, point left;

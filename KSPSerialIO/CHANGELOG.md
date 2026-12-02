@@ -1,5 +1,15 @@
 # Changelog
 
+* **0.19.8.5**: 20261202
+  DESCENT view (docs/hmi.rst, "DESCENT view"; user, 2026-12-02): new procedure `KSPHMIFlight.Descent` (format v1,
+  `DescentReport`): the ballistic path from now to the first point where it meets the real terrain or the sea, on
+  the rotating body, without drag (KSP's orbit up to the next periapsis, `CelestialBody.TerrainAltitude` under each
+  point after the body has turned, bisection), with the impact time, site (latitude, longitude, height, land or
+  water, biome), speed over the ground and its downward part, radar altitude, gravity, mass, the running engines'
+  full-throttle thrust and 49 profile samples; rebuilt at most twice a second. When MechJeb's landing predictions
+  are already running, their landing time and site (with drag) are added (`MechJebBridge.LandingPrediction`, read
+  only). 0.19.8.4 was never installed, so its body looks ship in this version too. `KSPSerialIO.dll` only changes
+  version. No serial packet or firmware change.
 * **0.19.8.4**: 20261202
   Body looks (docs/hmi.rst, "Planet art"): the Pi drew every body from its stock illustration, so Duna stayed red
   with BodyThemes' "Duna is alive" (user, 2026-12-02). `BodyLooks` (flight and Tracking Station) reads the colour

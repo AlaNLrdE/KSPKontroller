@@ -7,6 +7,7 @@ set(KSPHMI_CORE_SOURCES
   src/bodylooks.cpp
   src/bootstate.cpp
   src/cockpitinput.cpp
+  src/descent.cpp
   src/config.cpp
   src/discovery.cpp
   src/endpoint.cpp
@@ -38,6 +39,7 @@ set(KSPHMI_UI_SOURCES
   src/apollo.cpp
   src/canvas.cpp
   src/cockpit.cpp
+  src/descentview.cpp
   src/display.cpp
   src/fbdev.cpp
   src/flightdeck.cpp

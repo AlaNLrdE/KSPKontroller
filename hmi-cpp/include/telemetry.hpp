@@ -125,6 +125,25 @@ private:
     std::string problem_;
 };
 
+/// KSPHMIFlight.Descent (KSPSerialIO.Hmi 0.19.8.5) twice a second while `wanted` (the path may meet the ground). An
+/// RpcError (an older plugin) leaves `known` false for 30 s, so the conic to sea level stands in; link errors
+/// propagate.
+class DescentPoller {
+public:
+    struct Result {
+        std::shared_ptr<const DescentReport> report;
+        bool known = false;  ///< the plugin answered (a null report: the path clears the ground)
+        double at = 0;       ///< monotonic seconds of the answer
+    };
+    Result poll(krpc::Client& c, double now, bool wanted);
+    int calls = 0;  ///< Descent calls (tests)
+
+private:
+    Result last_;
+    double next_ = -1e9, retry_ = -1e9;
+    std::string problem_;
+};
+
 /// The Tracking Station's fleet over kRPC (SpaceCenter answers outside flight too): every vessel's name, type,
 /// situation, body, apsides and crew, the planets' positions and the program's funds / science / reputation /
 /// contracts, read every `period` seconds (about 8 calls per vessel). A vessel that vanishes mid-read is skipped; a
@@ -267,6 +286,7 @@ private:
     ShipReportPoller ship_;
     FleetPoller fleet_;
     BodyLookPoller looks_;
+    DescentPoller descent_;
     VesselViewPoller vessel_view_;
     std::mutex input_mutex_;
     std::vector<Command> commands_;  ///< keyboard commands waiting for the telemetry thread (input_mutex_)
@@ -308,6 +328,10 @@ Snapshot demo_eva(double ut = 0);
 /// Minmus, Duna and Kerbol, one of them decaying, and the stock planets at `ut`.
 Snapshot demo_tracking(double ut = 0);
 
+/// A lander falling towards the Mun's equator over rolling hills (`--demo-descent`, the render tests): the DESCENT
+/// view with a KSPHMIFlight.Descent report, the vessel moving along the path and starting over every few seconds.
+Snapshot demo_descent(double ut = 0);
+
 /// A ship on an 80 x 250 km Kerbin orbit, time accelerated by `speed`. No game or network needed.
 /// `eva`: the kerbal of demo_eva() instead.
 class DemoSource : public Source {
@@ -318,6 +342,7 @@ public:
     Snapshot sample(double ut) const;
     bool eva = false;
     bool tracking = false;  ///< demo_tracking() instead
+    bool descent = false;   ///< demo_descent() instead
 
 protected:
     void run() override;

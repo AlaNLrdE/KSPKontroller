@@ -466,7 +466,8 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
          rect.w * .5);
     const std::string pe = "Pe " + fmt::distance(s.periapsis);
     const std::string ap = s.eccentricity >= 1 ? "ESCAPE" : "Ap " + fmt::distance(s.apoapsis);
-    text(c, ap, 1.65f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
+    if (!d_.last_descent || d_.orbit_system)  // the DESCENT view's badge sits there
+        text(c, ap, 1.65f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
     text(c, pe, 1.65f, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.bottom() - 2.8 * u, Anchor::MidRight,
          rect.w * .48);
     text(c,

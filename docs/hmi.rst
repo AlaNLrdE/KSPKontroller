@@ -592,6 +592,60 @@ formatter must write them exactly (``tools/plugin-shipreport-tests``), the HMI p
 them. ``./ci verify`` (*vessel view: contract*) checks that the three agree. ``--demo`` flies a three-stage
 rocket with two boosters.
 
+.. _hmi-descent:
+
+DESCENT view
+------------
+
+When the active vessel comes down (user, 2026-12-02: "a special view when the course is an impact or a landing"),
+ORBIT, in the flight panel and in the full-screen ORBIT scene, shows the **DESCENT** view instead of the orbit. It
+opens when the path meets the ground and the vessel falls (vertical speed below -1 m/s, so a launch on its way up
+keeps the orbit), stays open through a hover (up to +15 m/s) and closes on the ground or when the path clears
+the ground again (``descent()`` in ``descent.cpp``). Numpad 9 / Ctrl+9 (SYSTEM) still shows the system.
+
+* **Profile**: altitude over ground distance from the point under the vessel to the impact, with the terrain
+  under the path, the sea (bodies with an ocean), the atmosphere and its entry, the impact cross with its
+  countdown, the suicide-burn diamond and MechJeb's landing (``MJ``) when its predictions run. The badge reads
+  ``LANDING`` or ``SPLASHDOWN`` (``IMPACT`` when land or water is unknown) with the biome, and the radar altitude.
+* **Ground map** (ORBIT scene only): the ground around the path from the body's real colour map (:ref:`the game's
+  looks <hmi-body-looks>`, KSP's map layout: column ``1 - (lon - 90) / 360``, top row north), the ground track,
+  the impact cross and its latitude / longitude; plain ground without a look. Cached per window, size and look.
+* **Readouts**: in the panel, two lines (impact time and speed, burn time and height); in the ORBIT scene's data
+  column a ``LANDING`` / ``SPLASHDOWN`` section: impact in, impact speed (and its downward part), site, site
+  height, range, radar altitude, suicide burn (time and height above the ground), burn time and TWR, atmosphere
+  entry, MechJeb's landing time or a ``DRAG not included`` warning on bodies with an atmosphere. NEXT EVENTS'
+  ``SURFACE`` takes the terrain impact.
+
+The suicide burn assumes full thrust straight against the fall, constant mass and no drag: it starts
+``m v^2 / 2T`` above the ground (``v`` the impact speed without the burn), lasts ``v sqrt(1 - 1/TWR) / (T/m - g)``,
+and with a TWR at or below 1 the view says ``CANNOT STOP``.
+
+``KSPSerialIO.Hmi.dll`` (0.19.8.5) ``KSPHMIFlight.Descent`` builds the path on Unity's main thread, at most twice a
+second: KSP's own orbit (``Orbit.getPositionAtUT``, current patch, up to the next periapsis), each point's ground
+``CelestialBody.TerrainAltitude`` after the body has turned for that long (clamped to sea level on bodies with an
+ocean), the first crossing refined by bisection; the impact speed over the ground from the Jacobi integral of the
+rotating frame (exact without drag), its vertical part from the orbit; the biome from ``ScienceUtil``; the full
+throttle thrust of the running engines here and now; and, when MechJeb's ``MechJebModuleLandingPredictions`` is
+already running (its landing autopilot or Landing Guidance; the plugin never enables it), its landing time and site,
+which include drag. The telemetry thread (``DescentPoller``) asks for it only while the vessel is off the ground
+with a periapsis below 25 km. Text format version 1, invariant culture, one line::
+
+   v1 none                                  nothing to show (path clears the ground, on the ground; error=... optional)
+   v1 source=path in=141.2 lat=2.1 lon=47.47 ground=2332.5 water=0 ocean=0 biome=Midland%20Craters
+      speed=470.8 down=121.6 radar=11580 elevation=1830 g=1.5871 mass=4200 thrust=60000 range=59800
+      [mj_in=150.3 mj_lat=2.08 mj_lon=47.9] profile=0,13881,1830,2.1,30;...;59800,2332,2332,2.1,47.47
+
+``in`` seconds to the impact; ``ground`` the impact site's height; ``speed`` / ``down`` m/s; ``radar`` the vessel's
+height over the ground or sea; ``g`` at the site; ``mass`` kg; ``thrust`` N; ``range`` m. ``profile`` holds 49
+samples evenly in time from now to the impact: ground distance from the point under the vessel, altitude above sea
+level, ground height, latitude, longitude. Without the service (an older DLL, KSP 2) the conic to sea level stands
+in (``SEA LEVEL, NO DRAG``): inertial ground distance, no terrain, no map, the navball's thrust and mass.
+
+Tests: ``descent_report_parses_and_rejects_none_or_malformed``, ``suicide_burn_stops_at_the_ground``,
+``descent_view_opens_only_while_coming_down``, ``descent_poller_reads_the_plugin_and_falls_back_on_an_older_one``
+(core), ``descent_view_in_the_panel_and_the_orbit_scene_in_every_skin`` (render; ``KSPHMI_SHOTS=DIR`` writes
+``SKIN_descent_scene.png``). ``--demo-descent`` flies a lander towards the Mun's equator over rolling hills.
+
 .. _hmi-eva:
 
 Kerbal on EVA
@@ -1191,6 +1245,8 @@ production prompts and generation notes live in ``assets/bodies``. These are ill
 not exact cartographic terrain maps or a live cloud/lighting sensor. Body name, Ap/Pe altitude,
 semi-major axis, eccentricity and inclination come from the current snapshot. Material
 callbacks, the CRT palette and clipping restore the caller's state on every exit.
+
+.. _hmi-body-looks:
 
 **The game's own looks** (KSPSerialIO.Hmi 0.19.8.4) replace those illustrations whenever the game has one, so
 themes and visual mods show on the Pi (user, 2026-12-02: Duna stayed red with BodyThemes' "Duna is alive"). The

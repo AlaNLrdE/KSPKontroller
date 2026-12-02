@@ -77,7 +77,12 @@ std::vector<FlightEvent> flight_events(const Snapshot& s) {
     if (!ground && s.atmosphere_depth > 0 && s.periapsis < s.atmosphere_depth) atmosphere = seconds_to_radius(s, top);
     if (!ground && s.periapsis < 0) impact = seconds_to_radius(s, surface);
     if (atmosphere) events.push_back({"ATMOSPHERE", *atmosphere, fmt::distance(s.atmosphere_depth), false, true});
-    if (impact) events.push_back({"SURFACE", *impact, "sea level, no drag", false, true});
+    std::string impact_detail = "sea level, no drag";
+    if (!ground && s.descent) {  // KSPHMIFlight.Descent: the real ground, wherever the path meets it
+        impact = std::max(0.0, s.descent->in - std::max(0.0, s.received - s.descent_at));
+        impact_detail = "terrain, no drag";
+    }
+    if (impact) events.push_back({"SURFACE", *impact, impact_detail, false, true});
     // A periapsis under the surface is never reached: SURFACE comes first.
     if (!ground && s.periapsis >= 0 && ahead(s.time_to_periapsis))
         events.push_back({"PERIAPSIS", s.time_to_periapsis, fmt::distance(s.periapsis)});

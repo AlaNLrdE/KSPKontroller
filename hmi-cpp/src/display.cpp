@@ -338,6 +338,7 @@ Rect Display::orbit_text(const std::string& s, float units, Color color, double 
 
 Display::~Display() {
     for (auto& [key, texture] : gauge_faces_) SDL_DestroyTexture(texture);
+    if (descent_map_) SDL_DestroyTexture(descent_map_);
     free_layer();
 }
 
@@ -1212,15 +1213,23 @@ void Display::orbit_line(const std::vector<Pt>& points, bool closed, float width
 void Display::orbit(const Rect& rect, const Snapshot& s) {
     const double u = c_.u;
     if (panel_titles) panel(c_, rect);
-    if (panel_titles) c_.text("ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
-    if (s.orbit_state && panel_titles) c_.text("INERTIAL", 1.8, MUTED, rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
+    last_descent = descent(s, descent_active_);
+    descent_active_ = last_descent.has_value();
+    last_descent_map = false;
+    const bool descending = last_descent && !orbit_system;
+    if (panel_titles) c_.text(descending ? "DESCENT" : "ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
+    if (s.orbit_state && panel_titles)
+        c_.text(descending ? (last_descent->terrain ? "TERRAIN, NO DRAG" : "SEA LEVEL, NO DRAG") : "INERTIAL", 1.8, MUTED,
+                rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
     // Escape trajectories are unbounded: contain every primitive, including off-screen vessel markers, without
     // covering the panel title, and always give the caller its clip back.
     const Rect previous_clip = c_.clip();
     Rect plot = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
     c_.set_clip(previous_clip.clip(plot));
     try {
-        if (orbit_side && s.orbit_state) {  // the same drawing, seen from the equatorial plane, north up
+        if (last_descent && !orbit_system) {  // coming down: the DESCENT view (Ctrl+9 still shows the system)
+            descent_view(rect, s, *last_descent);
+        } else if (orbit_side && s.orbit_state) {  // the same drawing, seen from the equatorial plane, north up
             Snapshot side = s;
             side.orbit_state->axes = side_axes(s.orbit_state->axes);
             orbit_contents(rect, side);

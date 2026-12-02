@@ -88,6 +88,32 @@ namespace KSPSerialIO.Hmi
                       "MechJeb " + version + (getMaster == null ? ", no GetMasterMechJeb (part module fallback)" : "")));
         }
 
+        /// <summary>MechJeb's landing prediction (with drag) when its MechJebModuleLandingPredictions is already running
+        /// (landing autopilot, Landing Guidance window): the landing time and the landing site's world position now.
+        /// Never enables the module. False without MechJeb, without a result or when the outcome is not LANDED.</summary>
+        public static bool LandingPrediction(Vessel v, out double endUT, out Vector3d world)
+        {
+            endUT = 0;
+            world = Vector3d.zero;
+            Resolve();
+            if (coreType == null) return false;
+            object core = Core(v);
+            if (core == null) return false;
+            object module = Call(core, "GetComputerModule", "MechJebModuleLandingPredictions");
+            if (module == null) return false;
+            object enabled = Get(module, "Enabled", false) ?? Get(module, "enabled", false);
+            if (enabled is bool && !(bool)enabled) return false;
+            object result = Call(module, "GetResult");
+            if (result == null) return false;
+            object outcome = Get(result, "Outcome", false);
+            if (outcome == null || outcome.ToString() != "LANDED") return false;
+            endUT = Convert.ToDouble(Get(result, "EndUT"));
+            object end = Call(result, "WorldEndPosition");
+            if (!(end is Vector3d)) return false;
+            world = (Vector3d)end;
+            return true;
+        }
+
         /// <summary>"ok" with the active vessel's master core, else "missing" / "nocore" and null.</summary>
         private static string Availability(out object core)
         {

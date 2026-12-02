@@ -88,6 +88,37 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
         y += 2.7 * u;
     };
     const Color value = theme::VALUE, plan = theme::MANEUVER;
+    // Coming down: the DESCENT readouts first (the orbit's own rows follow while there is room).
+    if (const auto& dv = d.last_descent; dv && !d.orbit_system) {
+        // Status colours darkened on a light painted panel (dark lettering), as the Tracking Station does.
+        const Color ink = p.ink();
+        const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;
+        const Color bad = light ? Color{176, 30, 30} : theme::BAD, warn = light ? Color{168, 86, 0} : theme::WARN;
+        const Color burn = light ? Color{150, 80, 0} : plan, good = light ? Color{20, 112, 50} : theme::GOOD;
+        const std::string kind = dv->water ? (*dv->water ? "SPLASHDOWN" : "LANDING") : "IMPACT";
+        if (section(kind + (dv->terrain ? "" : " (SEA LEVEL)"))) {
+            row("IMPACT IN", countdown(dv->impact_in), bad);
+            if (dv->impact_speed)
+                row("IMPACT SPEED", fmt::speed(*dv->impact_speed) +
+                    (dv->impact_down ? "  (" + fmt::speed(std::max(0.0, *dv->impact_down)) + " down)" : ""), warn);
+            if (dv->water || !dv->biome.empty())
+                row("SITE", !dv->biome.empty() ? dv->biome : (*dv->water ? "WATER" : "LAND"), value);
+            if (dv->terrain) row("SITE HEIGHT", fmt::distance(dv->ground), value);
+            if (dv->range) row("RANGE", fmt::distance(*dv->range), value);
+            if (dv->radar) row("RADAR ALT", fmt::distance(*dv->radar), value);
+            if (dv->burn) {
+                if (!dv->burn->possible) row("SUICIDE BURN", fmt::str("TWR %.2f: CANNOT STOP", dv->burn->twr), bad);
+                else if (dv->burn->in && *dv->burn->in < 0) row("SUICIDE BURN", "NOW", bad);
+                else row("SUICIDE BURN", (dv->burn->in ? countdown(*dv->burn->in) + "  " : "") + "at " +
+                         fmt::distance(dv->burn->height), burn);
+                if (dv->burn->possible)
+                    row("BURN TIME", fmt::duration(dv->burn->duration) + fmt::str("  TWR %.2f", dv->burn->twr), burn);
+            }
+            if (dv->atmosphere_in) row("ATMOSPHERE", countdown(*dv->atmosphere_in), value);
+            if (dv->drag_in) row("MECHJEB (DRAG)", countdown(*dv->drag_in), good);
+            else if (dv->in_atmosphere) row("DRAG", "not included", warn);
+        }
+    }
     if (section("ORBIT AROUND " + s.body)) {
         row("APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : fmt::distance(s.apoapsis) + "  " + countdown(s.time_to_apoapsis), value);
         row("PERIAPSIS", fmt::distance(s.periapsis) + "  " + countdown(s.time_to_periapsis),

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "bodylooks.hpp"
+#include "descent.hpp"
 #include "mechjeb.hpp"
 #include "shipreport.hpp"
 #include "vec.hpp"
@@ -35,6 +36,9 @@ struct Navigation {
     /// A kerbal on EVA: there is no SAS, RCS, throttle or maneuver node to show (the sas, rcs and throttle values
     /// above mean nothing), and the attitude is the kerbal's facing, head up (KrpcSource re-bases kRPC's).
     bool eva = false;
+    /// The vessel's mass (kg) and the full-throttle thrust of its running engines here and now (N), kRPC; empty
+    /// for a kerbal or when the source has none.
+    std::optional<double> mass, thrust;
 };
 
 // ------------------------------------------------------------------------------------------- systems
@@ -379,6 +383,12 @@ struct Snapshot {
     std::shared_ptr<const BodyLooks> body_looks;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
+    /// Flight only: KSPHMIFlight.Descent, asked for while the path may meet the ground (descent.hpp). `descent_known`:
+    /// the plugin answered (a null report then means the path clears the ground); false with an older plugin or
+    /// KSP 2, when the conic to sea level stands in. `descent_at`: monotonic seconds when it was read.
+    std::shared_ptr<const DescentReport> descent;
+    bool descent_known = false;
+    double descent_at = 0;
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.

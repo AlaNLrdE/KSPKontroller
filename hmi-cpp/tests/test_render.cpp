@@ -2094,3 +2094,59 @@ int main(int argc, char** argv) {
     SDL_Quit();
     return rc;
 }
+
+TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
+    // "A special view when the course is an impact" (user, 2026-12-02): the profile with the impact and the burn in
+    // the ORBIT panel, the profile and the ground map in the ORBIT scene, the readouts in its data column.
+    BodyLook moon;  // a grey Mun with a dark band south of the equator
+    moon.width = 64, moon.height = 32, moon.hash = "a00e0001";
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const uint8_t v = y > 16 && y < 20 ? 40 : 150;
+            moon.rgb.insert(moon.rgb.end(), {v, v, uint8_t(v + 5)});
+        }
+    auto looks = std::make_shared<BodyLooks>();
+    (*looks)["Mun"] = std::make_shared<const BodyLook>(moon);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            Snapshot snap = demo_descent(3);
+            snap.body_looks = looks;
+            s.display->draw(snap, monotonic());
+            CHECK(s.display->last_descent.has_value());
+            CHECK(s.display->last_impact_marker && s.display->last_burn_marker && s.display->last_vessel_marker);
+            if (s.display->last_impact_marker && s.display->last_vessel_marker)
+                CHECK(s.display->last_impact_marker->x > s.display->last_vessel_marker->x);
+            CHECK(!s.display->last_descent_map);  // the panel has no room for the map
+            CHECK(lettered || (has("LANDING") && has("Midland Craters") && has("IMPACT T-")));
+            s.display->set_flight_scene(FlightScene::Orbit);
+            seen.clear();
+            s.display->draw(snap, monotonic());
+            CHECK(s.display->last_descent_map && s.display->last_impact_marker);
+            CHECK(lettered || (has("IMPACT IN") && has("SUICIDE BURN") && has("BURN TIME")));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_descent_scene.png"));
+            // SYSTEM (numpad 9) still shows the system, not the fall.
+            s.display->orbit_system = true;
+            s.display->draw(snap, monotonic());
+            CHECK(!s.display->last_descent_map);
+            s.display->orbit_system = false;
+            // Climbing away: the orbit drawing again.
+            Snapshot up = snap;
+            up.vertical_speed = 40;
+            s.display->draw(up, monotonic());
+            CHECK(!s.display->last_descent.has_value());
+        }
+}

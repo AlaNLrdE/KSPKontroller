@@ -85,7 +85,6 @@ namespace KSPSerialIO.Hmi
             return MechJebBridge.Act(action);
         }
 
-        /// <summary>Move the main throttle by `delta` (clamped to 0..1), like a frame of held Shift / Ctrl.</summary>
         /// <summary>The numpad scene remote (NumpadRemoteKeys): next-scene (*) presses minus previous-scene (/)
         /// presses. Stream it and step by the change between samples. RemoteKeys() carries it too.</summary>
         [KRPCProcedure]
@@ -102,6 +101,15 @@ namespace KSPSerialIO.Hmi
             return NumpadRemoteKeys.Report;
         }
 
+        /// <summary>Where the active vessel comes down (DescentReport, format v1): "v1 none" when its path meets no
+        /// ground before the next periapsis or it is on the ground. Rebuilt at most twice a second.</summary>
+        [KRPCProcedure]
+        public static string Descent()
+        {
+            return DescentReport.Report();
+        }
+
+        /// <summary>Move the main throttle by `delta` (clamped to 0..1), like a frame of held Shift / Ctrl.</summary>
         [KRPCProcedure]
         public static void NudgeThrottle(float delta)
         {

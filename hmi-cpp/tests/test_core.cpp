@@ -18,6 +18,7 @@
 #include "bodylooks.hpp"
 #include "check.hpp"
 #include "cockpitinput.hpp"
+#include "descent.hpp"
 #include "config.hpp"
 #include "endpoint.hpp"
 #include "events.hpp"
@@ -3390,4 +3391,107 @@ TEST(endpoint_follows_a_name_whose_address_changes_between_reconnects) {
 int main(int argc, char** argv) {
     log::set_quiet(true);
     return RUN_TESTS(argc, argv);
+}
+
+TEST(descent_report_parses_and_rejects_none_or_malformed) {
+    // KSPHMIFlight.Descent format v1 (docs/hmi.rst "DESCENT view").
+    CHECK(!parse_descent("v1 none"));
+    CHECK(!parse_descent("v1 none error=boom"));
+    CHECK(!parse_descent("v2 in=3 lat=1 lon=2 ground=4"));
+    CHECK(!parse_descent("v1 in=3 lat=1 lon=2"));  // no ground
+    const auto r = parse_descent(
+        "v1 source=path in=60 lat=-1.5 lon=170.25 ground=12.5 water=1 ocean=1 biome=Crater%20Bay speed=210.5 "
+        "down=80 radar=900 elevation=0 g=9.7 mass=5000 thrust=120000 range=15000 mj_in=72 mj_lat=-1.4 mj_lon=170.1 "
+        "profile=0,1000,0,-1.6,170;7500,500,0,-1.55,170.1;15000,12,12,-1.5,170.25");
+    CHECK(r && r->in == 60 && r->lat == -1.5 && r->lon == 170.25 && r->ground == 12.5);
+    if (!r) return;
+    CHECK(r->water && r->ocean && r->biome == "Crater Bay");
+    CHECK(r->speed == 210.5 && r->down == 80 && r->radar == 900 && r->thrust == 120000 && r->mj_in == 72);
+    CHECK(r->profile.size() == 3 && r->profile[1].time == 30 && r->profile[2].range == 15000);
+    CHECK(!parse_descent("v1 in=3 lat=1 lon=2 ground=4 profile=1,2,3"));  // a short sample: malformed
+}
+
+TEST(suicide_burn_stops_at_the_ground) {
+    // 100 m/s, 2 t, 40 kN, g 10: twr 2, start at m v^2 / 2T = 250 m; v there = v sqrt(1 - 1/twr), decel T/m - g = 10.
+    const auto b = suicide_burn(100, 40000, 2000, 10);
+    CHECK(b && b->possible && std::fabs(b->twr - 2) < 1e-9 && std::fabs(b->height - 250) < 1e-9);
+    if (b) CHECK(std::fabs(b->duration - 100 * std::sqrt(.5) / 10) < 1e-9);
+    // Check the physics: fall the last 250 m from v(h), then a full burn stops exactly at the ground.
+    const double vh = 100 * std::sqrt(.5);
+    CHECK(std::fabs(vh * vh + 2 * 10 * 250 - 100 * 100) < 1e-6);
+    CHECK(std::fabs(vh * vh / (2 * (40000 / 2000.0 - 10)) - 250) < 1e-6);
+    const auto weak = suicide_burn(100, 15000, 2000, 10);
+    CHECK(weak && !weak->possible && weak->twr < 1);
+    CHECK(!suicide_burn(100, 1000, 0, 10));
+}
+
+TEST(descent_view_opens_only_while_coming_down) {
+    Snapshot s = demo_descent(2);
+    const auto d = descent(s, false);
+    CHECK(d && d->terrain && d->located && d->water && !*d->water && d->biome == "Midland Craters");
+    if (!d) return;
+    CHECK(d->impact_in > 0 && d->profile.size() == 49 && d->profile.front().range == 0);
+    CHECK(d->burn && d->burn->possible && d->burn->in && *d->burn->in > 0 && *d->burn->in < d->impact_in);
+    CHECK(!d->in_atmosphere && !d->atmosphere_in);
+    // On the way up (a launch, a hop before its apoapsis) the orbit view stays...
+    Snapshot up = s;
+    up.vertical_speed = 30;
+    CHECK(!descent(up, false));
+    // ...but a hover over the landing site keeps the DESCENT view open.
+    up.vertical_speed = 5;
+    CHECK(descent(up, true));
+    // On the ground: never.
+    Snapshot landed = s;
+    landed.situation = "landed";
+    CHECK(!descent(landed, true));
+    // The plugin answered that the path clears the ground: no view, even with a periapsis under sea level.
+    Snapshot clear = s;
+    clear.descent.reset();
+    CHECK(!descent(clear, false));
+    // An older plugin (or KSP 2): the conic to sea level stands in, with the navball's thrust and mass.
+    Snapshot old = s;
+    old.descent.reset();
+    old.descent_known = false;
+    const auto c = descent(old, false);
+    CHECK(c && !c->terrain && !c->located && c->profile.size() > 10 && c->impact_in > d->impact_in);
+    if (c) CHECK(c->profile.back().altitude < 1 && c->impact_speed && c->burn && c->burn->possible);
+    // The report's times count down between polls.
+    Snapshot later = s;
+    later.received = s.descent_at + 3;
+    const auto l = descent(later, true);
+    CHECK(l && std::fabs(l->impact_in - (d->impact_in - 3)) < 1e-6);
+    // NEXT EVENTS takes the terrain impact.
+    const auto events = flight_events(s);
+    bool surface = false;
+    for (const auto& e : events)
+        if (e.label == "SURFACE") surface = std::fabs(e.seconds - d->impact_in) < 1e-6 && e.detail == "terrain, no drag";
+    CHECK(surface);
+}
+
+TEST(descent_poller_reads_the_plugin_and_falls_back_on_an_older_one) {
+    std::atomic<bool> missing{false};
+    std::atomic<int> calls{0};
+    std::string text = "v1 in=40 lat=0 lon=0 ground=100 profile=0,900,100,0,0;500,100,100,0,0.1";
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>&) -> FakeResult {
+        if (missing) return {"", false, "No such procedure KSPHMIFlight.Descent"};
+        if (proc == "Descent") return ++calls, FakeResult{pb::enc_string(text)};
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    DescentPoller poller;
+    CHECK(!poller.poll(c, 0, false).known && calls == 0);  // not wanted: no call
+    auto a = poller.poll(c, 1, true);
+    CHECK(a.known && a.report && a.report->in == 40 && a.at == 1 && calls == 1);
+    CHECK(poller.poll(c, 1.2, true).report == a.report && calls == 1);  // twice a second at most
+    text = "v1 none";
+    auto b = poller.poll(c, 1.6, true);
+    CHECK(b.known && !b.report && calls == 2);
+    missing = true;
+    auto m = poller.poll(c, 2.2, true);
+    CHECK(!m.known && !m.report);
+    CHECK(!poller.poll(c, 10, true).known && calls == 2);  // retried only after 30 s
 }
