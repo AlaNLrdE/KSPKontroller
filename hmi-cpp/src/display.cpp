@@ -806,7 +806,7 @@ void Display::flight(const Snapshot& s) {
     bool hyperbolic = s.eccentricity >= 1;
     tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), GOOD,
          hyperbolic ? "" : "T " + fmt::duration(s.time_to_apoapsis, day_hours_));
-    std::string pe_note = s.eva_on_ground()              ? ""
+    std::string pe_note = s.on_ground()              ? ""
                           : s.periapsis < 0                ? "below the surface"
                           : s.periapsis < s.atmosphere_depth ? "inside the atmosphere" : "";
     tile(Rect::f(x0 + col_w + metric_gap, top, col_w, big_h), "PERIAPSIS", fmt::distance(s.periapsis), pe_color,

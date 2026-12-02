@@ -437,7 +437,7 @@ TEST(kerbal_experience_levels) {
 TEST(eva_demo_is_a_kerbal_without_craft_controls) {
     const Snapshot s = demo_eva(12);
     CHECK(s.eva());
-    CHECK(s.eva_on_ground());
+    CHECK(s.on_ground());
     CHECK(s.kerbal && s.kerbal->trait == "Pilot" && s.kerbal->level == 4);
     CHECK(s.nav && s.nav->eva && !s.nav->sas && !s.nav->rcs && !s.nav->node_dv && !s.nav->node_time);
     CHECK(s.systems && s.systems->native_resources && s.systems->stages.empty() && !s.systems->current_stage);
@@ -448,9 +448,16 @@ TEST(eva_demo_is_a_kerbal_without_craft_controls) {
     Snapshot flying = s;
     flying.situation = "flying";  // jumped off a cliff with the jetpack: the arc is real again
     CHECK(!flight_events(flying).empty());
+    // A landed ship has the same arc: no cautions or countdowns either (kRPC or KSP 2 spelling).
     Snapshot ship = demo_eva(12);
     ship.vessel_type = "ship";
-    CHECK(!ship.eva_on_ground());
+    CHECK(ship.on_ground() && flight_events(ship).empty());
+    for (const char* name : {"Landed", "PreLaunch", "pre_launch", "Splashed"}) {
+        ship.situation = name;
+        CHECK(ship.on_ground());
+    }
+    ship.situation = "sub_orbital";
+    CHECK(!ship.on_ground());
 }
 
 TEST(invalid_vectors_and_burn_estimate) {
@@ -1594,7 +1601,7 @@ TEST(eva_kerbal_reads_its_facing_its_own_resources_and_no_craft_controls) {
     std::this_thread::sleep_for(std::chrono::milliseconds(600));
     auto snap = src.latest();
     src.stop();
-    CHECK(snap->eva() && snap->eva_on_ground());
+    CHECK(snap->eva() && snap->on_ground());
     CHECK(snap->kerbal && snap->kerbal->trait == "Pilot" && snap->kerbal->level == 4);
     CHECK(snap->nav && snap->nav->eva);
     if (snap->nav) {

@@ -601,9 +601,10 @@ kerbal has. What it cannot have is not drawn at all, never as a placeholder (``-
   ``No propellant carried`` (classic) without one. The four KSP 1 slots it never has are not shown.
 * **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2), the resources (classic) or the flight history (Apollo,
   Steampunk) take its height. The art caches key on EVA, so the static art switches with the vessel.
-* **On the ground** (``eva_on_ground()``: landed or splashed) a kerbal's "orbit" is the ballistic arc of the
-  planet's rotation, so the PE SURF / PE ATMO cautions, the classic periapsis note and the APOAPSIS / PERIAPSIS /
-  ATMOSPHERE / SURFACE events are dropped. The orbit tiles and ORBIT still show the arc, as for a landed vessel.
+* **On the ground** (``on_ground()``: landed, splashed or pre-launch, for a kerbal and for any vessel alike) the
+  "orbit" is the ballistic arc of the planet's rotation, so the PE SURF / PE ATMO cautions, the classic periapsis
+  note and the APOAPSIS / PERIAPSIS / ATMOSPHERE / SURFACE events are dropped. The orbit tiles and ORBIT still show
+  the arc.
 
 ``--demo-eva`` (``demo_eva()``) shows Alan Kerman, a level 4 pilot walking on Duna with a part-used jetpack; the
 render tests draw it in every skin and size (``eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin``)

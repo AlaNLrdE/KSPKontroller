@@ -183,7 +183,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, f && *f <= gauges::WARN_BELOW};
     const bool low_power = resource(s, "ElectricCharge") && resource(s, "ElectricCharge")->fraction() &&
                            *resource(s, "ElectricCharge")->fraction() <= gauges::WARN_BELOW;
-    const bool ground = s.eva_on_ground();  // a kerbal's ballistic arc on the ground is no periapsis caution
+    const bool ground = s.on_ground();  // a ballistic arc on the ground is no periapsis caution
     const bool pe_atmo = !ground && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth;
     const bool pe_surf = !ground && s.periapsis < 0, escape = s.eccentricity >= 1;
     const char* caution = stale(s, now) ? "NO DATA"

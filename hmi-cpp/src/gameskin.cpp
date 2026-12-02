@@ -422,7 +422,7 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
                 const auto fraction = r.fraction();
                 if (fraction && (!ff || *fraction < *ff)) ff = fraction;
             }
-        const bool ground = s.eva_on_ground();  // a kerbal's ballistic arc on the ground is no periapsis caution
+        const bool ground = s.on_ground();  // a ballistic arc on the ground is no periapsis caution
         if (!ground && s.periapsis < 0) {
             status = "PE SURFACE";
             ink = RED;

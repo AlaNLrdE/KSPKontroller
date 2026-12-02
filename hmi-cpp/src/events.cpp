@@ -64,9 +64,9 @@ std::vector<FlightEvent> flight_events(const Snapshot& s) {
             detail += (detail.empty() ? "burn " : "  burn ") + fmt::duration(*s.nav->burn_seconds);
         events.push_back({"MANEUVER", *s.nav->node_time, detail});
     }
-    // A kerbal on the ground has no orbit to speak of: its apsides, "atmosphere entry" and "impact" belong to the
+    // Anything on the ground (a landed ship, a kerbal) has no orbit to speak of: its apsides, "atmosphere entry" and "impact" belong to the
     // ballistic arc of the planet's rotation, never to anything that will happen.
-    const bool ground = s.eva_on_ground();
+    const bool ground = s.on_ground();
     const bool closed = s.eccentricity < 1;
     if (!ground && closed && ahead(s.time_to_apoapsis))
         events.push_back({"APOAPSIS", s.time_to_apoapsis, fmt::distance(s.apoapsis)});

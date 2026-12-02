@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -316,9 +317,15 @@ struct Snapshot {
     std::string vessel_type;                      ///< kRPC VesselType name ("ship", "probe", ...); "" = unknown
     /// A kerbal on EVA: no staging, no vessel side view, no SAS / RCS / throttle / maneuver node (see Navigation::eva).
     bool eva() const { return vessel_type == "eva"; }
-    /// A kerbal standing, walking or swimming: its "orbit" is a ballistic arc through the planet, so periapsis cautions
-    /// and orbital countdowns mean nothing. (A landed vessel has the same arc; only EVA hides it so far.)
-    bool eva_on_ground() const { return eva() && (situation == "landed" || situation == "splashed"); }
+    /// On the ground (landed, splashed or on the launch pad), a ship or a kerbal: its "orbit" is a ballistic arc
+    /// through the planet, so periapsis cautions and orbital countdowns mean nothing. Accepts kRPC's snake_case and
+    /// KSP 2's PascalCase names.
+    bool on_ground() const {
+        std::string n;
+        for (char ch : situation)
+            if (ch != '_' && ch != '-' && ch != ' ') n += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return n == "landed" || n == "splashed" || n == "prelaunch";
+    }
     std::optional<Kerbal> kerbal;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;

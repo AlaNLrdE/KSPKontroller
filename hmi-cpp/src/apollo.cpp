@@ -822,7 +822,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             alerts.push_back({"UPPER TWR", upper == TwrLevel::Bad || upper == TwrLevel::Warn,
                               upper == TwrLevel::Bad ? palette.L_RED : palette.L_AMBER});
         } else {
-            const bool orbit = flight && !s.eva_on_ground();  // a kerbal's ballistic arc on the ground is no caution
+            const bool orbit = flight && !s.on_ground();  // a ballistic arc on the ground is no caution
             alerts.push_back({"PE SURF", orbit && s.periapsis < 0, palette.L_RED});
             alerts.push_back({"PE ATMO", orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth});
             for (const auto& resource :
@@ -925,7 +925,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     }
     show(0, 3, flight_now && s.nav && s.nav->sas, palette.L_WHITE);
     show(0, 4, flight_now && s.nav && s.nav->rcs, palette.L_WHITE);
-    const bool orbit = flight_now && !s.eva_on_ground();
+    const bool orbit = flight_now && !s.on_ground();
     show(1, 0, orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth, palette.L_AMBER);
     show(1, 1, orbit && s.periapsis < 0, palette.L_RED);
     auto low = [&](int col, const char* name) {
