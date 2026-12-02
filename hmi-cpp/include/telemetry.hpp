@@ -253,13 +253,19 @@ constexpr double KERBIN_SOI = 84159286.0;
 /// (a, e), in the demo's frame (orbit in the x/z plane).
 ManeuverOrbit demo_maneuver(double a, double e, double mu, double anomaly = 2.3, double prograde = 150);
 
+/// A kerbal on EVA, as KrpcSource reports one (`--demo-eva`, the render tests): Alan Kerman, a level 4 pilot,
+/// walking on Duna's equator with a part-used jetpack; no stages, no SAS / RCS / throttle / node, no side view.
+Snapshot demo_eva(double ut = 0);
+
 /// A ship on an 80 x 250 km Kerbin orbit, time accelerated by `speed`. No game or network needed.
+/// `eva`: the kerbal of demo_eva() instead.
 class DemoSource : public Source {
 public:
     explicit DemoSource(double speed = 20.0, double rate_hz = 10.0, double periapsis = 80000.0,
                         double apoapsis = 250000.0);
     ~DemoSource() override;
     Snapshot sample(double ut) const;
+    bool eva = false;
 
 protected:
     void run() override;

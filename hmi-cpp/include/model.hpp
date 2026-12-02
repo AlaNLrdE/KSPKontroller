@@ -30,6 +30,9 @@ struct Navigation {
     bool rcs = false;
     double throttle = 0, g_force = 0;
     std::optional<double> node_dv, node_remaining, node_time, burn_seconds;
+    /// A kerbal on EVA: there is no SAS, RCS, throttle or maneuver node to show (the sas, rcs and throttle values
+    /// above mean nothing), and the attitude is the kerbal's facing, head up (KrpcSource re-bases kRPC's).
+    bool eva = false;
 };
 
 // ------------------------------------------------------------------------------------------- systems
@@ -66,12 +69,28 @@ struct Stage {
 
 /// Vessel totals and the read-only activation-stage queue.
 struct Systems {
-    /// Native resource totals by the game's own names (KSP 2 Redux); false = the six KSP 1 slots.
+    /// Resource totals by the game's own names, only those the vessel has (KSP 2 Redux, and a kerbal on EVA:
+    /// its jetpack's EVA Propellant); false = the six KSP 1 slots.
     bool native_resources = false;
     std::optional<int> current_stage;
     std::vector<Resource> resources;
     std::vector<Stage> stages;
 };
+
+/// The kerbal on EVA (the VESSEL panel's kerbal card): its name is the vessel's.
+struct Kerbal {
+    std::string trait;         ///< "Pilot", "Engineer", "Scientist", "Tourist"...; "" = unknown
+    std::optional<int> level;  ///< experience level 0..5 (from kRPC's experience points); empty = unknown
+};
+
+/// KSP's experience level for experience points: 2, 8, 16, 32 and 64 points reach levels 1 to 5.
+inline std::optional<int> experience_level(double points) {
+    if (!std::isfinite(points) || points < 0) return std::nullopt;
+    int level = 0;
+    for (double need : {2.0, 8.0, 16.0, 32.0, 64.0})
+        if (points >= need) ++level;
+    return level;
+}
 
 // ------------------------------------------------------------------------------------------- cockpit panel
 /// The switches of the cockpit panel scene, in its order.
@@ -295,6 +314,12 @@ struct Snapshot {
     std::vector<SystemBody> satellites;           ///< the current body's moons (planets around the Sun), kRPC
     std::optional<Vec3> sun_direction;            ///< unit vector to the Sun in the OrbitState frame (not around the Sun)
     std::string vessel_type;                      ///< kRPC VesselType name ("ship", "probe", ...); "" = unknown
+    /// A kerbal on EVA: no staging, no vessel side view, no SAS / RCS / throttle / maneuver node (see Navigation::eva).
+    bool eva() const { return vessel_type == "eva"; }
+    /// A kerbal standing, walking or swimming: its "orbit" is a ballistic arc through the planet, so periapsis cautions
+    /// and orbital countdowns mean nothing. (A landed vessel has the same arc; only EVA hides it so far.)
+    bool eva_on_ground() const { return eva() && (situation == "landed" || situation == "splashed"); }
+    std::optional<Kerbal> kerbal;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.

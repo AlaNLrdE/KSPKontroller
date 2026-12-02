@@ -391,6 +391,68 @@ TEST(krpc_rotation_axes_match_observed_flight_direction) {
     check_vector(basis(q).forward, {.0096828239, -.0028641836, .9999490184});
 }
 
+TEST(euler_angles_invert_attitude_and_quaternions_compose) {
+    for (double pitch : {-80.0, -30.0, 0.0, 12.5, 60.0})
+        for (double heading : {0.0, 45.0, 125.0, 270.0, 359.0})
+            for (double roll : {-170.0, -25.0, 0.0, 90.0}) {
+                const Euler e = euler(attitude(pitch, heading, roll));
+                CHECK_NEAR(e.pitch, pitch, 1e-6);
+                CHECK_NEAR(std::fmod(e.heading - heading + 540, 360) - 180, 0, 1e-6);
+                CHECK_NEAR(e.roll, roll, 1e-6);
+            }
+    const Quat a = attitude(10, 20, 30), b = attitude(-40, 200, 5);
+    for (const Vec3& v : {Vec3{1, 0, 0}, Vec3{0, 1, 0}, Vec3{.3, -.4, .87}})
+        check_vector(rotate(a * b, v), rotate(a, rotate(b, v)));
+}
+
+TEST(kerbal_on_eva_reads_level_where_krpc_reads_its_head_up) {
+    // kRPC's vessel axes on a kerbal: the nose is the head, the belly the face. A kerbal standing on the ground and
+    // looking east therefore reads pitch +90 from kRPC; re-based, it is level, heading 90, no roll.
+    const double h = std::sqrt(.5);
+    const Quat level = attitude(0, 90, 0);
+    const Quat krpc = level * Quat{-h, 0, 0, h};  // the inverse quarter turn of kerbal_attitude
+    check_vector(basis(krpc).forward, {1, 0, 0});           // the head points up
+    check_vector(rotate(krpc, {0, 0, 1}), {0, 0, 1});       // the face (kRPC's belly) looks east
+    CHECK_NEAR(euler(krpc).pitch, 90, 1e-6);
+    const Euler e = euler(kerbal_attitude(krpc));
+    CHECK_NEAR(e.pitch, 0, 1e-6);
+    CHECK_NEAR(e.heading, 90, 1e-6);
+    CHECK_NEAR(e.roll, 0, 1e-6);
+    // Leaning forward 20 degrees (walking downhill) pitches the face down.
+    CHECK_NEAR(euler(kerbal_attitude(attitude(-20, 90, 0) * Quat{-h, 0, 0, h})).pitch, -20, 1e-6);
+}
+
+TEST(kerbal_experience_levels) {
+    CHECK_EQ(*experience_level(0), 0);
+    CHECK_EQ(*experience_level(1.99), 0);
+    CHECK_EQ(*experience_level(2), 1);
+    CHECK_EQ(*experience_level(15.9), 2);
+    CHECK_EQ(*experience_level(38.25), 4);  // Alan Kerman, live game 2026-12-01
+    CHECK_EQ(*experience_level(64), 5);
+    CHECK_EQ(*experience_level(1000), 5);
+    CHECK(!experience_level(-1));
+    CHECK(!experience_level(std::nan("")));
+}
+
+TEST(eva_demo_is_a_kerbal_without_craft_controls) {
+    const Snapshot s = demo_eva(12);
+    CHECK(s.eva());
+    CHECK(s.eva_on_ground());
+    CHECK(s.kerbal && s.kerbal->trait == "Pilot" && s.kerbal->level == 4);
+    CHECK(s.nav && s.nav->eva && !s.nav->sas && !s.nav->rcs && !s.nav->node_dv && !s.nav->node_time);
+    CHECK(s.systems && s.systems->native_resources && s.systems->stages.empty() && !s.systems->current_stage);
+    CHECK(!s.vessel_view && !s.cockpit && !s.mechjeb);
+    // Standing on Duna: no apsis, atmosphere or "impact" countdowns, although its arc dips under the surface.
+    CHECK(s.periapsis < 0);
+    CHECK(flight_events(s).empty());
+    Snapshot flying = s;
+    flying.situation = "flying";  // jumped off a cliff with the jetpack: the arc is real again
+    CHECK(!flight_events(flying).empty());
+    Snapshot ship = demo_eva(12);
+    ship.vessel_type = "ship";
+    CHECK(!ship.eva_on_ground());
+}
+
 TEST(invalid_vectors_and_burn_estimate) {
     CHECK(!unit({0, 0, 0}));
     CHECK(!unit({NAN, 0, 0}));
@@ -1493,6 +1555,64 @@ TEST(launch_pad_errors_drop_only_the_failing_values) {
     CHECK_EQ(pad.count("Vessel_get_Orbit"), 1);  // the vessel session never restarted
     CHECK(pad.count("Stage_get_Number") <= 2);    // unknown delta-v does not force a stream rebuild
     CHECK(pad.count("Vessel_get_SurfaceSpeedReferenceFrame") <= 2 + static_cast<int>(elapsed / .5));  // retry 0.5 s
+}
+
+TEST(eva_kerbal_reads_its_facing_its_own_resources_and_no_craft_controls) {
+    // A kerbal standing on the ground looking east: kRPC's nose is its head (pitch +90), its belly its face.
+    PadServer pad;
+    const double h = std::sqrt(.5);
+    const Quat raw = attitude(0, 90, 0) * Quat{-h, 0, 0, h};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>&) {
+        if (proc == "Vessel_get_Type") return FakeResult{pb::enc_sint32(11)};  // VesselType.EVA
+        if (proc == "Vessel_get_Situation") return FakeResult{pb::enc_sint32(5)};  // landed
+        if (proc == "Vessel_get_Crew") return FakeResult{PadServer::list({20})};
+        if (proc == "CrewMember_get_Trait") return FakeResult{pb::enc_string("Pilot")};
+        if (proc == "CrewMember_get_Experience") return FakeResult{pb::enc_float(38.25f)};
+        if (proc == "Resources_get_Names") {
+            pb::Writer w;
+            w.field_bytes(1, pb::enc_string("EVA Propellant"));
+            return FakeResult{w.out};
+        }
+        if (proc == "Flight_get_Rotation") return FakeResult{pb::enc_tuple({raw.x, raw.y, raw.z, raw.w})};
+        return pad.answer(proc);
+    });
+    KrpcSource::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    o.discovery = false;
+    o.retry_seconds = .1;
+    KrpcSource src(o);
+    src.start();
+    const double end = monotonic() + 5;
+    auto ready = [&] {
+        auto s = src.latest();
+        return s->state == State::Flight && s->nav && s->systems && !s->systems->resources.empty();
+    };
+    while (monotonic() < end && !ready()) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(ready());
+    std::this_thread::sleep_for(std::chrono::milliseconds(600));
+    auto snap = src.latest();
+    src.stop();
+    CHECK(snap->eva() && snap->eva_on_ground());
+    CHECK(snap->kerbal && snap->kerbal->trait == "Pilot" && snap->kerbal->level == 4);
+    CHECK(snap->nav && snap->nav->eva);
+    if (snap->nav) {
+        CHECK_NEAR(snap->nav->pitch, 0, 1e-4);  // level, not kRPC's +90
+        CHECK_NEAR(snap->nav->heading, 90, 1e-4);
+        CHECK_NEAR(snap->nav->roll, 0, 1e-4);
+    }
+    CHECK(snap->systems && snap->systems->native_resources && snap->systems->stages.empty());
+    if (snap->systems && snap->systems->resources.size() == 1) {
+        CHECK_EQ(snap->systems->resources[0].name, std::string("EVA Propellant"));
+        CHECK_NEAR(snap->systems->resources[0].fraction().value_or(-1), .5, 1e-9);
+    }
+    CHECK(!snap->vessel_view);
+    // Nothing a kerbal does not have is ever asked for.
+    for (const char* proc : {"Control_get_SAS", "Control_get_RCS", "Control_get_Throttle", "Control_get_Nodes",
+                             "Vessel_get_Stages", "Control_get_CurrentStage", "Vessel_get_AvailableThrust",
+                             "VesselState", "VesselShape"})
+        if (pad.count(proc)) check::fail(__FILE__, __LINE__, std::string("asked a kerbal for ") + proc);
 }
 
 TEST(stage_delta_v_recovers_after_stream_creation_is_rejected) {

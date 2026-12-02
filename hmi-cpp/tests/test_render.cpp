@@ -953,6 +953,46 @@ TEST(auto_skin_follows_the_game) {
 }
 
 // KSPHMI_SHOTS=DIR saves the apollo screens that --demo --screenshot cannot reach (facility, no vessel, stale).
+TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
+    // A kerbal on EVA (user, 2026-12-01: VESSEL "looked weird", the NavBall "made no sense"): what a kerbal does not
+    // have (stages, side view, SAS, RCS, throttle, maneuver node) is not shown at all, not as placeholders.
+    const std::set<std::string> never = {"NO VESSEL DATA", "FUEL", "HEAT", "EMPTY", "RCS", "SAS", "THR", "HOLD",
+                                         "NO MANEUVER NODE", "PE SURFACE", "PE SURF", "PE ATMO", "Stage data unavailable",
+                                         "STAGE DATA UNAVAILABLE", "No pending activation stages", "CURRENT --",
+                                         "APOAPSIS (PLAN)", "NOT INSTALLED", "N/A", "UNKNOWN", "ABSENT"};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            const bool deck = std::string(skin) != "classic" && std::string(skin) != "steampunk";
+            const Rect card = flight_layout(*s.canvas, deck).vessel;
+            std::map<std::string, Rect> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen[t] = r;
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+                if (never.count(t)) check::fail(__FILE__, __LINE__, std::string(skin) + ": shown on EVA: " + t);
+            };
+            std::vector<std::string> meters;
+            s.display->on_gauge = [&](const std::string& label, const Rect&) { meters.push_back(label); };
+            for (double ut : {0.0, 1.0}) s.display->draw(demo_eva(ut), monotonic());
+            for (const char* text : {"ALAN KERMAN", "PILOT", "LEVEL 4"}) {
+                auto it = seen.find(text);
+                CHECK(it != seen.end());
+                if (it != seen.end() && !card.contains(it->second))
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": outside the kerbal card: " + text);
+            }
+            CHECK(!meters.empty());
+            for (const auto& m : meters)
+                if (m != "EVA PROPELLANT" && m != "EVA Propellant")
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": EVA meter " + m);
+            // Back to a ship: the craft panels return (the cached art follows).
+            seen.clear();
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { seen[t] = r; };
+            s.display->draw(demo(), monotonic());
+            CHECK(!seen.count("PILOT"));
+        }
+}
+
 TEST(instrument_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
@@ -1012,6 +1052,9 @@ TEST(instrument_review_screenshots_on_request) {
     CHECK(save_png(s.surface, prefix + "_target.png"));
     s.display->draw(duna_ike(true), monotonic());
     CHECK(save_png(s.surface, prefix + "_encounter.png"));
+    // Alan Kerman on EVA on Duna: the kerbal card, the jetpack's propellant, no craft controls.
+    s.display->draw(demo_eva(4), monotonic());
+    CHECK(save_png(s.surface, prefix + "_eva.png"));
     }
 }
 

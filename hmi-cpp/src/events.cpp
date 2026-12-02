@@ -64,19 +64,22 @@ std::vector<FlightEvent> flight_events(const Snapshot& s) {
             detail += (detail.empty() ? "burn " : "  burn ") + fmt::duration(*s.nav->burn_seconds);
         events.push_back({"MANEUVER", *s.nav->node_time, detail});
     }
+    // A kerbal on the ground has no orbit to speak of: its apsides, "atmosphere entry" and "impact" belong to the
+    // ballistic arc of the planet's rotation, never to anything that will happen.
+    const bool ground = s.eva_on_ground();
     const bool closed = s.eccentricity < 1;
-    if (closed && ahead(s.time_to_apoapsis))
+    if (!ground && closed && ahead(s.time_to_apoapsis))
         events.push_back({"APOAPSIS", s.time_to_apoapsis, fmt::distance(s.apoapsis)});
 
     const double surface = s.body_radius;
     const double top = s.body_radius + s.atmosphere_depth;
     std::optional<double> atmosphere, impact;
-    if (s.atmosphere_depth > 0 && s.periapsis < s.atmosphere_depth) atmosphere = seconds_to_radius(s, top);
-    if (s.periapsis < 0) impact = seconds_to_radius(s, surface);
+    if (!ground && s.atmosphere_depth > 0 && s.periapsis < s.atmosphere_depth) atmosphere = seconds_to_radius(s, top);
+    if (!ground && s.periapsis < 0) impact = seconds_to_radius(s, surface);
     if (atmosphere) events.push_back({"ATMOSPHERE", *atmosphere, fmt::distance(s.atmosphere_depth), false, true});
     if (impact) events.push_back({"SURFACE", *impact, "sea level, no drag", false, true});
     // A periapsis under the surface is never reached: SURFACE comes first.
-    if (s.periapsis >= 0 && ahead(s.time_to_periapsis))
+    if (!ground && s.periapsis >= 0 && ahead(s.time_to_periapsis))
         events.push_back({"PERIAPSIS", s.time_to_periapsis, fmt::distance(s.periapsis)});
 
     if (std::isfinite(s.ut)) {

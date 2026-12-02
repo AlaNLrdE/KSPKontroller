@@ -11,6 +11,7 @@
 
 #include "fmt.hpp"
 #include "log.hpp"
+#include "navmath.hpp"
 #include "pb.hpp"
 #include "scenes.hpp"
 
@@ -181,16 +182,21 @@ void optional_step(Step step, Failed failed) {
 /// Optional navball streams, owned separately so a missing target never interrupts orbital telemetry.
 class NavigationStreams {
 public:
-    NavigationStreams(Client& c, uint64_t vessel, double rate) : c_(c), vessel_(vessel), rate_(rate), common_(c), extra_(c), plugin_(c) {
+    /// `eva`: a kerbal on EVA. It has no SAS, RCS, throttle, engines or maneuver nodes, so none of them is read,
+    /// and its attitude is re-based on its face (kerbal_attitude).
+    NavigationStreams(Client& c, uint64_t vessel, double rate, bool eva = false)
+        : c_(c), vessel_(vessel), rate_(rate), eva_(eva), common_(c), extra_(c), plugin_(c) {
         frame_ = object(c, sc("Vessel_get_SurfaceReferenceFrame", {obj(vessel)}));
         uint64_t f = object(c, sc("Vessel_Flight", {obj(vessel), obj(frame_)}));
         uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
         for (const char* name : {"Rotation", "Pitch", "Heading", "Roll", "GForce"})
             common_.add(name, sc(std::string("Flight_get_") + name, {obj(f)}), rate);
-        for (const char* name : {"SpeedMode", "SAS", "SASMode", "RCS", "Throttle", "Nodes"})
-            common_.add(name, sc(std::string("Control_get_") + name, {obj(control)}), rate);
+        common_.add("SpeedMode", sc("Control_get_SpeedMode", {obj(control)}), rate);
         for (const char* name : {"TargetDockingPort", "TargetVessel", "TargetBody"})
             common_.add(name, sc(std::string("get_") + name), rate);
+        if (eva) return;
+        for (const char* name : {"SAS", "SASMode", "RCS", "Throttle", "Nodes"})
+            common_.add(name, sc(std::string("Control_get_") + name, {obj(control)}), rate);
         for (const char* name : {"Mass", "AvailableThrust", "SpecificImpulse"})
             common_.add(name, sc(std::string("Vessel_get_") + name, {obj(vessel)}), rate);
         // The throttle KSP applies, from KSPSerialIO.Hmi (0.19.7.3): kRPC's Control.Throttle reads kRPC's own pilot
@@ -210,19 +216,30 @@ public:
         n.pitch = f("Pitch"), n.heading = f("Heading"), n.roll = f("Roll");
         double g_force = f("GForce");
         int speed_mode = pb::dec_sint32(c_.stream(common_.id("SpeedMode")).data);
-        n.sas = b("SAS");
-        int sas_mode = pb::dec_sint32(c_.stream(common_.id("SASMode")).data);
-        n.rcs = b("RCS");
-        double throttle = f("Throttle");
-        if (plugin_.has("Throttle"))  // a value that does not decode drops the plugin stream: kRPC's value from then on
-            optional_step([&] { throttle = pb::dec_float(c_.stream(plugin_.id("Throttle")).data); }, [&] { plugin_.clear(); });
-        auto nodes = pb::dec_items(c_.stream(common_.id("Nodes")).data);
+        n.eva = eva_;
+        int sas_mode = 0;
+        double throttle = 0, mass = 0, thrust = 0, isp = 0;
+        std::vector<std::string> nodes;
+        if (!eva_) {
+            n.sas = b("SAS");
+            sas_mode = pb::dec_sint32(c_.stream(common_.id("SASMode")).data);
+            n.rcs = b("RCS");
+            throttle = f("Throttle");
+            if (plugin_.has("Throttle"))  // a value that does not decode drops the plugin stream: kRPC's from then on
+                optional_step([&] { throttle = pb::dec_float(c_.stream(plugin_.id("Throttle")).data); }, [&] { plugin_.clear(); });
+            nodes = pb::dec_items(c_.stream(common_.id("Nodes")).data);
+            mass = f("Mass"), thrust = f("AvailableThrust"), isp = f("SpecificImpulse");
+        }
         uint64_t dock = stream_object(c_, common_.id("TargetDockingPort"));
         uint64_t target_vessel = stream_object(c_, common_.id("TargetVessel"));
         uint64_t body = stream_object(c_, common_.id("TargetBody"));
-        double mass = f("Mass"), thrust = f("AvailableThrust"), isp = f("SpecificImpulse");
         for (double v : {n.rotation.x, n.rotation.y, n.rotation.z, n.rotation.w, n.pitch, n.heading, n.roll})
             if (!std::isfinite(v)) return std::nullopt;
+        if (eva_) {  // the kerbal's face is its nose: KSP's NavBall reads a standing kerbal level, not pitch +90
+            n.rotation = kerbal_attitude(n.rotation);
+            const Euler e = euler(n.rotation);
+            n.pitch = e.pitch, n.heading = e.heading, n.roll = e.roll;
+        }
 
         std::string mode = enum_name(SPEED_MODES, speed_mode);
         uint64_t target = dock ? dock : target_vessel ? target_vessel : body;
@@ -308,6 +325,7 @@ private:
     Client& c_;
     uint64_t vessel_, frame_ = 0;
     double rate_;
+    bool eva_;
     Group common_, extra_, plugin_;
     std::tuple<std::string, uint64_t, uint64_t> key_;
     bool key_valid_ = false;
@@ -594,16 +612,17 @@ public:
         std::optional<Vec3> sun;
     };
 
-    TargetStreams(Client& c, uint64_t vessel, uint64_t orbit, uint64_t body, uint64_t frame)
+    /// `eva`: a kerbal cannot plan maneuvers, so there is no node list to read.
+    TargetStreams(Client& c, uint64_t vessel, uint64_t orbit, uint64_t body, uint64_t frame, bool eva = false)
         : c_(c), orbit_(orbit), body_(body), frame_(frame), streams_(c) {
         uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
-        streams_.add("nodes", sc("Control_get_Nodes", {obj(control)}), 2);
+        if (!eva) streams_.add("nodes", sc("Control_get_Nodes", {obj(control)}), 2);
         streams_.add("vessel", sc("get_TargetVessel"), 2);
         streams_.add("body", sc("get_TargetBody"), 2);
     }
 
     const Result& sample(double ut) {
-        auto nodes = pb::dec_items(c_.stream(streams_.id("nodes")).data);
+        auto nodes = streams_.has("nodes") ? pb::dec_items(c_.stream(streams_.id("nodes")).data) : std::vector<std::string>{};
         uint64_t node = nodes.empty() ? 0 : pb::dec_object(nodes.front());
         auto key = std::make_tuple(stream_object(c_, streams_.id("vessel")), stream_object(c_, streams_.id("body")), node);
         double now = monotonic();
@@ -773,7 +792,11 @@ private:
 /// Resources and staging at 2 Hz, independent of attitude streams; rebuilt on stage / parts changes.
 class SystemsStreams {
 public:
-    SystemsStreams(Client& c, uint64_t vessel) : c_(c), vessel_(vessel), common_(c), resources_(c), stages_(c) {
+    /// `eva`: a kerbal on EVA has no stages; its resources are whatever it carries (the jetpack's EVA Propellant),
+    /// by their own names, instead of the six KSP 1 slots it never has.
+    SystemsStreams(Client& c, uint64_t vessel, bool eva = false)
+        : c_(c), vessel_(vessel), eva_(eva), common_(c), resources_(c), stages_(c) {
+        if (eva) return;
         uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
         common_.add("current", sc("Control_get_CurrentStage", {obj(control)}), 2);
         common_.add("stages", sc("Vessel_get_Stages", {obj(vessel)}), 2);
@@ -782,6 +805,7 @@ public:
     }
 
     Systems sample() {
+        if (eva_) return sample_eva();
         auto current = read<int>(common_, "current", [](const std::string& d) { return pb::dec_sint32(d); });
         auto objects = read<std::vector<uint64_t>>(common_, "stages", ids);
         auto parts = read<std::vector<uint64_t>>(common_, "parts", ids);
@@ -865,6 +889,36 @@ public:
     }
 
 private:
+    /// The kerbal's own resources. Their names are read again every few seconds: picking up or dropping a jetpack
+    /// changes them without changing the vessel's parts.
+    Systems sample_eva() {
+        const double now = monotonic();
+        if (now >= names_at_) {
+            names_at_ = now + 5;
+            std::vector<std::string> names;
+            optional_step([&] {
+                const uint64_t res = object(c_, sc("Vessel_get_Resources", {obj(vessel_)}));
+                for (const auto& item : pb::dec_items(c_.invoke(sc("Resources_get_Names", {obj(res)})).data))
+                    names.push_back(pb::dec_string(item));
+                std::sort(names.begin(), names.end());
+                if (names == names_) return;
+                resources_.clear();
+                for (const auto& name : names) {
+                    resources_.add(name + ".amount", sc("Resources_Amount", {obj(res), pb::enc_string(name)}), 2);
+                    resources_.add(name + ".capacity", sc("Resources_Max", {obj(res), pb::enc_string(name)}), 2);
+                }
+                names_ = names;
+            }, [&] { resources_.clear(), names_.clear(); });
+        }
+        Systems s;
+        s.native_resources = true;
+        auto fl = [](const std::string& d) { return static_cast<double>(pb::dec_float(d)); };
+        for (const auto& name : names_)
+            s.resources.push_back({name, read<double>(resources_, name + ".amount", fl),
+                                   read<double>(resources_, name + ".capacity", fl)});
+        return s;
+    }
+
     static std::vector<uint64_t> ids(const std::string& d) {
         std::vector<uint64_t> out;
         for (const auto& item : pb::dec_items(d)) out.push_back(pb::dec_object(item));
@@ -886,6 +940,9 @@ private:
 
     Client& c_;
     uint64_t vessel_;
+    bool eva_;
+    std::vector<std::string> names_;  ///< EVA: the resources streamed, by name
+    double names_at_ = 0;             ///< EVA: when to read the names again
     Group common_, resources_, stages_;
     std::vector<int> stage_numbers_;
     std::map<std::string, Call> pending_;  ///< stage streams KSP has not accepted yet, by stream key
@@ -1556,23 +1613,39 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     std::unique_ptr<SystemsStreams> systems;
     std::unique_ptr<ManeuverStreams> maneuver;
     std::unique_ptr<TargetStreams> targets;
+    const bool eva = vessel_type == "eva";
+    std::optional<Kerbal> kerbal;  // the kerbal card: read once, it does not change during the walk
+    if (eva)
+        optional_step(
+            [&] {
+                const auto crew = pb::dec_items(c.invoke(sc("Vessel_get_Crew", {obj(vessel)})).data);
+                if (crew.empty()) return;
+                const uint64_t member = pb::dec_object(crew.front());
+                Kerbal k;
+                optional_step([&] { k.trait = get_string(c, sc("CrewMember_get_Trait", {obj(member)})); }, [] {});
+                optional_step([&] {
+                    k.level = experience_level(pb::dec_float(c.invoke(sc("CrewMember_get_Experience", {obj(member)})).data));
+                }, [] {});
+                kerbal = k;
+            },
+            [] {});
     try {
-        nav = std::make_unique<NavigationStreams>(c, vessel, rate);
+        nav = std::make_unique<NavigationStreams>(c, vessel, rate, eva);
     } catch (const RpcError& e) {
         log::warning(LOG, "navball unavailable: " + short_error(e));
     }
-    try {
+    if (!eva) try {  // a kerbal on EVA cannot plan maneuvers
         maneuver = std::make_unique<ManeuverStreams>(c, vessel, body, inertial);
     } catch (const RpcError& e) {
         log::warning(LOG, "maneuver orbit unavailable: " + short_error(e));
     }
     try {
-        targets = std::make_unique<TargetStreams>(c, vessel, orbit, body, inertial);
+        targets = std::make_unique<TargetStreams>(c, vessel, orbit, body, inertial, eva);
     } catch (const RpcError& e) {
         log::warning(LOG, "target orbit unavailable: " + short_error(e));
     }
     try {
-        systems = std::make_unique<SystemsStreams>(c, vessel);
+        systems = std::make_unique<SystemsStreams>(c, vessel, eva);
     } catch (const RpcError& e) {
         log::warning(LOG, "resources/staging unavailable: " + short_error(e));
     }
@@ -1619,6 +1692,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         }, [] {});
         s.vessel = pb::dec_string(c.stream(streams.id("name")).data);
         s.vessel_type = vessel_type;
+        s.kerbal = kerbal;
         s.situation = enum_name(SITUATIONS, pb::dec_sint32(c.stream(streams.id("situation")).data));
         s.altitude = d("MeanAltitude");
         s.surface_speed = d("Speed");
@@ -1655,7 +1729,8 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
                     s.satellites = t.satellites, s.sun_direction = t.sun;
                 },
                 [] {});
-        s.vessel_view = vessel_view_.poll(c, monotonic());  // its own errors only clear the VESSEL panel
+        // A kerbal has no side view to draw (the VESSEL panel shows its kerbal card): no KSPHMIFlight calls for it.
+        if (!eva) s.vessel_view = vessel_view_.poll(c, monotonic());  // its own errors only clear the VESSEL panel
         if (cockpit_.load()) {
             const double now = monotonic();
             if (!cockpit && now >= cockpit_retry) {
@@ -1827,9 +1902,67 @@ Snapshot DemoSource::sample(double ut) const {
     return s;
 }
 
+Snapshot demo_eva(double ut) {
+    // Alan Kerman standing on Duna's equator (1.6 km up), turning slowly as he walks. A landed object's "orbit" is
+    // the ballistic arc of its surface speed: apoapsis where it stands, periapsis deep inside the planet.
+    constexpr double MU = 3.0136321e11, R = 320000, ROTATION = 30.69, ALTITUDE = 1630;
+    const double r = R + ALTITUDE, v = ROTATION + 1.2, a = 1 / (2 / r - v * v / MU), e = r / a - 1;
+    Snapshot s;
+    s.state = State::Flight;
+    s.vessel = "Alan Kerman";
+    s.vessel_type = "eva";
+    s.kerbal = Kerbal{"Pilot", 4};
+    s.situation = "landed";
+    s.body = "Duna";
+    s.body_radius = R;
+    s.atmosphere_depth = 50000;
+    s.ut = ut;
+    s.altitude = ALTITUDE;
+    s.apoapsis = ALTITUDE;
+    s.periapsis = a * (1 - e) - R;
+    s.semi_major_axis = a;
+    s.eccentricity = e;
+    s.period = 2 * PI * std::sqrt(a * a * a / MU);
+    s.time_to_apoapsis = 0;
+    s.time_to_periapsis = s.period / 2;
+    s.inclination = 0.4;
+    s.true_anomaly = PI;
+    s.orbital_speed = v;
+    s.surface_speed = 1.2;
+    s.vertical_speed = 0;
+    const double heading = std::fmod(125 + 3 * ut, 360);
+    Navigation nav;
+    nav.eva = true;
+    nav.pitch = 2, nav.heading = heading, nav.roll = 1;
+    nav.rotation = attitude(nav.pitch, nav.heading, nav.roll);
+    nav.speed_mode = "surface";
+    nav.speed = s.surface_speed;
+    nav.prograde = globe(0, heading);  // walking the way he looks
+    nav.radial = Vec3{1, 0, 0};
+    nav.normal = globe(0, heading - 90);
+    nav.g_force = .3;
+    s.nav = nav;
+    Systems sys;
+    sys.native_resources = true;
+    sys.resources = {{"EVA Propellant", 3.2, 5.0}};
+    s.systems = sys;
+    s.orbit_state = OrbitState{{r, 0, 0}, {0, 0, v}, MU, Axes{{1, 0, 0}, {0, 0, 1}}};
+    const double ike = 3200000, w = std::sqrt(MU / (ike * ike * ike)), angle = 1.9 + w * ut;
+    s.satellites = {SystemBody{"Ike", 130000, 1049598.5, Vec3{std::cos(angle), 0, std::sin(angle)} * ike,
+                               Vec3{-std::sin(angle), 0, std::cos(angle)} * (w * ike)}};
+    s.sun_direction = unit(Vec3{-1, 0, .3});
+    s.received = monotonic();
+    return s;
+}
+
 void DemoSource::run() {
     double start = monotonic();
     while (!stopping()) {
+        if (eva) {
+            publish(demo_eva(monotonic() - start));
+            wait(period_s_);
+            continue;
+        }
         publish(sample((monotonic() - start) * speed_));
         wait(period_s_);
     }

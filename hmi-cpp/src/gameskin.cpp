@@ -338,6 +338,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
         std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + std::to_string(int(s.state)) + ":" + s.scene;
     if (s.state == State::Flight) {
         key += ":" + s.game;  // KSP 2 has no staging panel
+        if (s.eva()) key += ":eva";  // nor a kerbal on EVA, which has no throttle, node or SAS either
         for (const auto& item : visible_resources(s)) key += ":" + item.first;
     }
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
@@ -421,10 +422,11 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
                 const auto fraction = r.fraction();
                 if (fraction && (!ff || *fraction < *ff)) ff = fraction;
             }
-        if (s.periapsis < 0) {
+        const bool ground = s.eva_on_ground();  // a kerbal's ballistic arc on the ground is no periapsis caution
+        if (!ground && s.periapsis < 0) {
             status = "PE SURFACE";
             ink = RED;
-        } else if (s.periapsis < s.atmosphere_depth) {
+        } else if (!ground && s.periapsis < s.atmosphere_depth) {
             status = "PE ATMO";
             ink = AMBER;
         } else if (pf && *pf <= gauges::WARN_BELOW) {
@@ -498,8 +500,9 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.text(value, 2.4f, ink, res.right() - u, y + rh * .5, Anchor::MidRight, res.w * .26);
         }
     }
-    // KSP 2 Redux sends no stage data: NEXT EVENTS takes the staging panel's place instead of an empty table.
-    if (s.game == "ksp2")
+    // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place
+    // instead of an empty table.
+    if (s.game == "ksp2" || s.eva())
         events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u), s);
     else {
         events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
@@ -508,7 +511,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     const auto layout = flight_layout(c, true);
     if (art) {
         p.group(layout.orbit, "ORBIT");
-        p.group(layout.vessel, "VESSEL");
+        p.group(layout.vessel, s.eva() ? "KERBAL" : "VESSEL");
         p.group(layout.navball, "NAVBALL");
     } else {
         orbit(c, layout.orbit, s);
@@ -516,7 +519,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             Rect::f(layout.vessel.x + u, layout.vessel.y + 8 * u, layout.vessel.w - 2 * u, layout.vessel.h - 9 * u);
         const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
         d_.vessel_contents(inside, s, style);
-        for (int i = 0; i < 2; ++i)
+        for (int i = 0; i < 2 && !s.eva(); ++i)  // a kerbal has no side view to switch
             p.button(Rect::f(layout.vessel.x + (1 + i * 5.8) * u, layout.vessel.y + 4.5 * u, 5.1 * u, 2.7 * u),
                      i ? "HEAT" : "FUEL", d_.vessel_heat() == bool(i), p.green);
     }
@@ -528,12 +531,14 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     if (!redux_) {
         const double radius = globe.r + 3.7 * u;
         if (art) {
-            c.arc(float(globe.cx), float(globe.cy), float(radius), radians(130), radians(230), float(.7 * u),
-                  {94, 103, 111});
+            if (!s.eva())  // the throttle scale: a kerbal on EVA has no throttle
+                c.arc(float(globe.cx), float(globe.cy), float(radius), radians(130), radians(230), float(.7 * u),
+                      {94, 103, 111});
             c.arc(float(globe.cx), float(globe.cy), float(radius), radians(-50), radians(50), float(.7 * u),
                   {94, 103, 111});
             for (int i = 0; i <= 5; ++i)
                 for (int side : {-1, 1}) {
+                    if (side < 0 && s.eva()) continue;
                     const double a = radians(side < 0 ? 130 + i * 20 : -50 + i * 20);
                     c.line({float(globe.cx + std::cos(a) * radius), float(globe.cy + std::sin(a) * radius)},
                            {float(globe.cx + std::cos(a) * (radius + u * .6)),
@@ -541,7 +546,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                            1, WHITE);
                 }
         } else if (s.nav) {
-            if (std::isfinite(s.nav->throttle))
+            if (std::isfinite(s.nav->throttle) && !s.nav->eva)
                 c.arc(float(globe.cx), float(globe.cy), float(radius), radians(130),
                       radians(130 + 100 * std::clamp(s.nav->throttle, 0.0, 1.0)), float(.7 * u), p.green);
             if (std::isfinite(s.nav->g_force))
@@ -554,6 +559,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     const char* labels[] = {"SPEED", "PITCH", "THROTTLE", "HEADING", "ROLL", "G-FORCE"};
     for (int i = 0; i < 6; ++i) {
+        if (i == 2 && s.eva()) continue;  // THROTTLE
         const double x = i < 3 ? layout.navball.x + 1.4 * u : layout.navball.right() - side - 1.4 * u;
         Rect r = Rect::f(x, layout.navball.y + (8.4 + (i % 3) * 10.6) * u, side, 8.5 * u);
         std::string value = "--";
@@ -575,7 +581,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                                        s.nav && s.nav->node_time ? fmt::duration(*s.nav->node_time) : "--",
                                        s.nav && s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--"};
     const char* node_labels[] = {"NODE DELTA-V", "TIME TO NODE", "BURN TIME"};
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 3 && !s.eva(); ++i) {  // a kerbal on EVA cannot plan maneuvers
         const Rect r =
             Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - 11 * u, (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
         if (art) {
@@ -585,19 +591,20 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.text(node_values[i], 2.0f, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
     }
     if (!art) {
-        for (int i = 0; i < 5; ++i) {
+        for (int i = s.eva() ? 2 : 0; i < 5; ++i) {  // a kerbal on EVA has no SAS or RCS, only the speed modes
             const char* modes[] = {"SAS", "RCS", "ORBIT", "SURFACE", "TARGET"};
             bool on = s.nav && (i == 0   ? s.nav->sas
                                 : i == 1 ? s.nav->rcs
                                          : s.nav->speed_mode == (i == 2   ? "orbit"
                                                                  : i == 3 ? "surface"
                                                                           : "target"));
-            p.button(Rect::f(nav.x + u + i * (nav.w - 2 * u) / 5, nav.bottom() - 6.5 * u, (nav.w - 2 * u) / 5 - .6 * u,
-                             2.6 * u),
+            const int column = s.eva() ? i - 1 : i;  // EVA: the three speed modes, centred
+            p.button(Rect::f(nav.x + u + column * (nav.w - 2 * u) / 5, nav.bottom() - 6.5 * u,
+                             (nav.w - 2 * u) / 5 - .6 * u, 2.6 * u),
                      modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
         }
         const auto& modes = Navball::sas_modes();
-        for (int i = 0; i < int(modes.size()); ++i)
+        for (int i = 0; i < int(modes.size()) && !s.eva(); ++i)
             p.button(Rect::f(nav.x + u + i * (nav.w - 2 * u) / 10, nav.bottom() - 3.2 * u,
                              (nav.w - 2 * u) / 10 - .5 * u, 2.6 * u),
                      modes[i].second, s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
@@ -653,7 +660,8 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         p.text(fmt::str("WARP %.0fx", *warp), 1.45f, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
     const std::vector<FlightEvent> list = flight_events(s);
     if (list.empty()) {
-        p.text("NO UPCOMING EVENTS", 2.4f, p.muted, r.centerx(), top + (rows * row) / 2, Anchor::Center, r.w - 2 * u);
+        // In the middle row, between two rails, never across one.
+        p.text("NO UPCOMING EVENTS", 2.4f, p.muted, r.centerx(), top + (rows / 2 + .5) * row, Anchor::Center, r.w - 2 * u);
         return;
     }
     const double label_w = r.w * .30, time_x = r.x + r.w * .58, detail_x = r.x + r.w * .61;
