@@ -2597,13 +2597,16 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
 
 TEST(numpad_scene_remote_steps_by_the_change_in_ksps_count) {
     SceneRemote r;
-    CHECK_EQ(r.step(7), 0);  // the first sample is a baseline: earlier presses are not replayed
-    CHECK_EQ(r.step(7), 0);
-    CHECK_EQ(r.step(8), 1);   // numpad *
-    CHECK_EQ(r.step(6), -2);  // numpad / twice between samples
-    CHECK_EQ(r.step(std::nullopt), 0);  // reconnecting, older plugin
-    CHECK_EQ(r.step(9), 0);             // a new baseline
-    CHECK_EQ(r.step(10), 1);
+    CHECK_EQ(r.step(7, 0), 0);  // the first sample is a baseline: earlier presses are not replayed
+    CHECK_EQ(r.step(7, .1), 0);
+    CHECK_EQ(r.step(8, .2), 1);   // numpad *
+    CHECK_EQ(r.step(6, .3), -2);  // numpad / twice between samples
+    CHECK_EQ(r.step(std::nullopt, .4), 0);  // a sample without the count (2026-12-02: presses were lost here)
+    CHECK_EQ(r.step(std::nullopt, .5), 0);
+    CHECK_EQ(r.step(8, .6), 2);             // ... the presses made meanwhile still count
+    CHECK_EQ(r.step(std::nullopt, 1), 0);   // reconnecting, older plugin: gone for longer than `forget`
+    CHECK_EQ(r.step(12, 20), 0);            // a new baseline
+    CHECK_EQ(r.step(13, 20.1), 1);
 }
 
 namespace {

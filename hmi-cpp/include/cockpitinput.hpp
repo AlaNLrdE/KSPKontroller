@@ -27,15 +27,20 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name);
 /// `step` scenes forward (negative: back), cyclically.
 FlightScene step_scene(FlightScene s, int step);
 
-/// The numpad scene remote: KSP counts numpad * (+1) and / (-1) presses (Navigation::scene_steps); this turns the
-/// count into scene steps. The first sample, and the first after the count went missing (reconnect, older plugin,
-/// no vessel), is only a baseline: presses made while the HMI was not reading are not replayed.
+/// The numpad scene remote: KSP counts numpad * (+1) and / (-1) presses (Snapshot::scene_steps); this turns the
+/// count into scene steps. A sample without the count (a hiccup) keeps the last count, so presses in between still
+/// count; only after `forget` seconds without it (reconnect, scene change, older plugin) is the next count a new
+/// baseline, and presses made while the HMI was not reading are not replayed.
 struct SceneRemote {
     std::optional<int> last;
-    /// Steps to take for this sample's count (0 when unchanged or a baseline).
-    int step(std::optional<int> count) {
-        const int out = count && last ? *count - *last : 0;
-        last = count;
+    double seen = -1e9;
+    double forget = 10;
+    /// Steps to take for this sample's count at time `now` (0 when unchanged, missing or a baseline).
+    int step(std::optional<int> count, double now) {
+        if (!count) return 0;
+        const bool baseline = !last || now - seen > forget;
+        const int out = baseline ? 0 : *count - *last;
+        last = count, seen = now;
         return out;
     }
 };

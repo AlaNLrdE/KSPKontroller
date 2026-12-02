@@ -31,9 +31,6 @@ struct Navigation {
     bool rcs = false;
     double throttle = 0, g_force = 0;
     std::optional<double> node_dv, node_remaining, node_time, burn_seconds;
-    /// The numpad scene remote (KSPSerialIO.Hmi NumpadSceneKeys): KSP's running count of * presses minus / presses.
-    /// The HMI steps its flight scene by the change between samples. Empty with an older plugin.
-    std::optional<int> scene_steps;
     /// A kerbal on EVA: there is no SAS, RCS, throttle or maneuver node to show (the sas, rcs and throttle values
     /// above mean nothing), and the attitude is the kerbal's facing, head up (KrpcSource re-bases kRPC's).
     bool eva = false;
@@ -368,6 +365,9 @@ struct Snapshot {
         return n == "landed" || n == "splashed" || n == "prelaunch";
     }
     std::optional<Kerbal> kerbal;
+    /// In flight, the numpad scene remote (KSPSerialIO.Hmi NumpadSceneKeys): KSP's running count of * presses minus
+    /// / presses. The HMI steps its flight scene by the change between samples. Empty with an older plugin.
+    std::optional<int> scene_steps;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.

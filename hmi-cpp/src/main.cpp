@@ -752,8 +752,10 @@ int run(int argc, char** argv) {
             else if (args.bench_anim) snap = bench_snap, display->navball().hold = bench_attitude(i + 1);
             else snap = std::make_shared<const Snapshot>(bench_source.sample(i + 1));
             // KSP's numpad * and / step the flight scene (SceneRemote), as Ctrl+"+" / Ctrl+"-" do here.
-            if (const int steps = scene_remote.step(snap->nav ? snap->nav->scene_steps : std::nullopt))
+            if (const int steps = scene_remote.step(snap->scene_steps, tick)) {
+                log::info(LOG, fmt::str("numpad remote: %+d (KSP count %d)", steps, *snap->scene_steps));
                 set_scene(step_scene(scene, steps));
+            }
             // The cockpit panel's own kRPC streams exist only while it is on screen. Clicks are compared with the
             // newest sample (confirmed or rejected); leaving the panel releases what it held.
             const bool panel = display->cockpit_scene(*snap);

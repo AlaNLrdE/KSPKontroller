@@ -185,7 +185,7 @@ public:
     /// `eva`: a kerbal on EVA. It has no SAS, RCS, throttle, engines or maneuver nodes, so none of them is read,
     /// and its attitude is re-based on its face (kerbal_attitude).
     NavigationStreams(Client& c, uint64_t vessel, double rate, bool eva = false)
-        : c_(c), vessel_(vessel), rate_(rate), eva_(eva), common_(c), extra_(c), plugin_(c), remote_(c) {
+        : c_(c), vessel_(vessel), rate_(rate), eva_(eva), common_(c), extra_(c), plugin_(c) {
         frame_ = object(c, sc("Vessel_get_SurfaceReferenceFrame", {obj(vessel)}));
         uint64_t f = object(c, sc("Vessel_Flight", {obj(vessel), obj(frame_)}));
         uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
@@ -194,8 +194,6 @@ public:
         common_.add("SpeedMode", sc("Control_get_SpeedMode", {obj(control)}), rate);
         for (const char* name : {"TargetDockingPort", "TargetVessel", "TargetBody"})
             common_.add(name, sc(std::string("get_") + name), rate);
-        // The numpad scene remote (KSPSerialIO.Hmi 0.19.8.2): an older plugin has no SceneSteps, and nothing changes.
-        optional_step([&] { remote_.add("SceneSteps", Call{"KSPHMIFlight", "SceneSteps", {}}, rate); }, [] {});
         if (eva) return;
         for (const char* name : {"SAS", "SASMode", "RCS", "Throttle", "Nodes"})
             common_.add(name, sc(std::string("Control_get_") + name, {obj(control)}), rate);
@@ -219,9 +217,6 @@ public:
         double g_force = f("GForce");
         int speed_mode = pb::dec_sint32(c_.stream(common_.id("SpeedMode")).data);
         n.eva = eva_;
-        if (remote_.has("SceneSteps"))  // a value that does not decode drops the remote, never the sample
-            optional_step([&] { n.scene_steps = pb::dec_sint32(c_.stream(remote_.id("SceneSteps")).data); },
-                          [&] { remote_.clear(); });
         int sas_mode = 0;
         double throttle = 0, mass = 0, thrust = 0, isp = 0;
         std::vector<std::string> nodes;
@@ -331,7 +326,7 @@ private:
     uint64_t vessel_, frame_ = 0;
     double rate_;
     bool eva_;
-    Group common_, extra_, plugin_, remote_;
+    Group common_, extra_, plugin_;
     std::tuple<std::string, uint64_t, uint64_t> key_;
     bool key_valid_ = false;
     double retry_frame_at_ = 0;
@@ -1720,6 +1715,10 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     // Optional panels: any failure (RPC error, or a procedure missing in another kRPC version) disables that panel
     // only and never interrupts the orbital telemetry.
     std::unique_ptr<NavigationStreams> nav;
+    // The numpad scene remote (KSPSerialIO.Hmi 0.19.8.2), on its own: a navigation sample that fails (the launch
+    // pad's singular frames) must not drop presses. An older plugin has no SceneSteps, and nothing changes.
+    Group remote(c);
+    optional_step([&] { remote.add("SceneSteps", Call{"KSPHMIFlight", "SceneSteps", {}}, rate); }, [] {});
     std::unique_ptr<SystemsStreams> systems;
     std::unique_ptr<ManeuverStreams> maneuver;
     std::unique_ptr<TargetStreams> targets;
@@ -1824,6 +1823,9 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         s.body_radius = radius;
         s.atmosphere_depth = atmosphere;
         if (nav) optional_step([&] { s.nav = nav->sample(); }, [&] { nav->invalidate(); });  // transient change
+        if (remote.has("SceneSteps"))  // a value that does not decode drops the remote, never the sample
+            optional_step([&] { s.scene_steps = pb::dec_sint32(c.stream(remote.id("SceneSteps")).data); },
+                          [&] { remote.clear(); });
         // Optional resources/staging sample: a failure blanks that panel, never the session.
         if (systems)
             optional_step([&] { s.systems = systems->sample(); }, [&] { s.systems.reset(); });
