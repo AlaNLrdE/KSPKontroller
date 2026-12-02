@@ -81,6 +81,34 @@ Quat attitude(double pitch, double heading, double roll) {
     return {q[0], q[1], q[2], q[3]};
 }
 
+Quat operator*(const Quat& a, const Quat& b) {
+    return {a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+            a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z};
+}
+
+Euler euler(const Quat& q) {
+    // The inverse of attitude(): surface axes are x up, y north, z east.
+    const Basis b = basis(q);
+    const Vec3 f = b.forward;
+    Euler e;
+    e.pitch = degrees_of(std::asin(std::max(-1.0, std::min(1.0, f.x))));
+    const double h = std::atan2(f.z, f.y);
+    e.heading = degrees_of(h < 0 ? h + 2 * PI : h);
+    // attitude(): up = right0 sin r + up0 cos r, with right0 and up0 the unrolled axes for this pitch and heading.
+    const double p = radians(e.pitch), hr = radians(e.heading);
+    const Vec3 right0{0, -std::sin(hr), std::cos(hr)};
+    const Vec3 up0{std::cos(p), -std::sin(p) * std::cos(hr), -std::sin(p) * std::sin(hr)};
+    e.roll = degrees_of(std::atan2(dot(b.up, right0), dot(b.up, up0)));
+    return e;
+}
+
+Quat kerbal_attitude(const Quat& q) {
+    // Vessel axes x right, y nose, z belly: the new nose is the old belly (the face), the new belly the old tail
+    // (the feet); a +90 degree turn about x applied before q.
+    const double s = std::sqrt(.5);
+    return q * Quat{s, 0, 0, s};
+}
+
 std::optional<double> burn_time(double dv, double mass, double thrust, double isp) {
     for (double v : {dv, mass, thrust, isp})
         if (!std::isfinite(v) || v <= 0) return std::nullopt;

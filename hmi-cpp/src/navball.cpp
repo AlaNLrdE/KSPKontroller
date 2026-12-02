@@ -474,15 +474,18 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
     c.text(title_case(n.speed_mode), 1.8, GREEN, cx, box.y + .4 * u, Anchor::MidTop);
     c.text(n.speed ? fmt::speed(*n.speed) : "-- m/s", 2.8, GREEN, cx, box.y + 2.4 * u, Anchor::MidTop);
     const Color off{108, 118, 121};
-    c.text("RCS", 2.4, n.rcs ? GREEN : off, cx - 14 * u, box.centery(), Anchor::Center);
-    c.text("SAS", 2.4, n.sas ? GREEN : off, cx + 14 * u, box.centery(), Anchor::Center);
+    if (!n.eva) {  // a kerbal on EVA has neither
+        c.text("RCS", 2.4, n.rcs ? GREEN : off, cx - 14 * u, box.centery(), Anchor::Center);
+        c.text("SAS", 2.4, n.sas ? GREEN : off, cx + 14 * u, box.centery(), Anchor::Center);
+    }
     // Just under the rim, so it keeps clear of the SAS mode row below at every screen size.
     c.text(fmt::str("HDG %03lld\xC2\xB0", pymod(py_round(n.heading), 360)), 2.8, GREEN, cx, cy + r + .9 * u,
            Anchor::MidTop);
 
-    // Throttle and G-force arcs, placed like the stock navball bezel.
+    // Throttle and G-force arcs, placed like the stock navball bezel (a kerbal on EVA has no throttle).
     Color g_color = n.g_force < 5 ? GREEN : n.g_force < 10 ? Color{255, 186, 72} : Color{255, 92, 92};
     for (int side : {-1, 1}) {
+        if (side == -1 && n.eva) continue;
         double value = side == -1 ? n.throttle : n.g_force, maximum = side == -1 ? 1 : 15;
         const char* label = side == -1 ? "THR" : "G";
         Color color = side == -1 ? WHITE : g_color;
@@ -528,12 +531,14 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         c.polyline(std::vector<Pt>(arc.end() - count - 1, arc.end()), false, std::max(2.0f, rnd(.4 * u)), GREEN);
         c.text(fmt::speed(remaining), 2, GREEN, cx + r + 7 * u, cy - r - 3 * u, Anchor::Center);
     }
-    // SAS mode gadgets: read-only indicators following the game's selected mode.
+    // SAS mode gadgets: read-only indicators following the game's selected mode. A kerbal on EVA has no SAS and
+    // cannot plan maneuvers: neither the gadgets nor "NO MANEUVER NODE" are shown.
+    if (n.eva && !n.node_remaining && !n.node_dv) return;
     const auto& modes = sas_modes();
     double y = rect.bottom() - 8.5 * u, gap = .4 * u;
     double width = std::min(6.1 * u, (rect.w - 4 * u - 9 * gap) / 10);
     double start = rect.centerx() - (10 * width + 9 * gap) / 2;
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < 10 && !n.eva; ++i) {
         Rect button = Rect::f(start + i * (width + gap), y, width, 2.7 * u);
         bool active = n.sas && n.sas_mode == modes[i].first;
         c.rounded_rect(button, std::max(1.0f, rnd(.3 * u)), active ? Color{62, 91, 63} : Color{37, 46, 54});

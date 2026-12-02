@@ -174,6 +174,18 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
 namespace {
 
 /// Blue (cold) to green, yellow, orange and red at the part's maximum temperature.
+// Largest size (0.05 unit steps, at most `units`, at least `least`) at which `s` fits in `room` pixels.
+float fit_units(Canvas& c, const std::string& s, float units, double room, float least = 1.2f) {
+    float size = units;
+    while (size > least && c.text_width(c.font(size), s) > room) size = std::max(least, size - .05f);
+    return size;
+}
+
+std::string upper_text(std::string text) {
+    for (char& ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return text;
+}
+
 Color heat_color(int percent) {
     static const std::pair<double, Color> stops[] = {
         {0, {40, 90, 220}}, {.4, {60, 200, 120}}, {.65, {240, 220, 60}}, {.85, {250, 140, 40}}, {1, {235, 40, 40}}};
@@ -194,7 +206,12 @@ Color heat_color(int percent) {
 void Display::vessel(const Rect& rect, const Snapshot& s) {
     const double u = c_.u;
     panel(c_, rect);
-    c_.text("VESSEL", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
+    c_.text(s.eva() ? "KERBAL" : "VESSEL", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
+    if (s.eva()) {  // no side view, so no FUEL / HEAT switch
+        vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u), s,
+                        VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
+        return;
+    }
     const double bw = 5.6 * u, bh = 2.3 * u, gap = .5 * u;
     const double bx = rect.right() - 1.8 * u - 2 * bw - gap, by = rect.y + 1.7 * u;
     for (int i = 0; i < 2; ++i) {
@@ -207,10 +224,47 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
                     VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
 }
 
+void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle& style) {
+    // A kerbal on EVA has no parts to draw: who it is instead (name, trait, experience level), with a helmet badge.
+    const double u = c_.u, cx = area.centerx(), room = area.w - 2 * u;
+    const double badge = std::min(area.w * .16, area.h * .17), by = area.y + area.h * .26;
+    const float line = std::max(1.0f, float(.25 * u));
+    c_.circle(float(cx), float(by), float(badge), style.empty);
+    c_.ring(float(cx), float(by), float(badge), line, style.outline);
+    const Rect visor = Rect::f(cx - badge * .62, by - badge * .38, badge * 1.24, badge * .78);
+    c_.rounded_rect(visor, float(badge * .3), style.fuel);
+    c_.rounded_rect(visor.inflate(-std::max(2.0, badge * .1), -std::max(2.0, badge * .1)), float(badge * .22),
+                    style.background);
+    double y = by + badge + 1.4 * u;
+    const std::string name = upper_text(s.vessel.empty() ? "Kerbal" : s.vessel);
+    y = c_.text(name, fit_units(c_, name, 2.6f, room), style.text, cx, y, Anchor::MidTop).bottom() + .6 * u;
+    if (s.kerbal && !s.kerbal->trait.empty()) {
+        const std::string trait = upper_text(s.kerbal->trait);
+        y = c_.text(trait, fit_units(c_, trait, 2.0f, room), style.fuel, cx, y, Anchor::MidTop).bottom() + .9 * u;
+    }
+    if (s.kerbal && s.kerbal->level) {  // five diamonds, the level's lit (KSP's stars)
+        const int level = std::clamp(*s.kerbal->level, 0, 5);
+        const double d = std::min(1.0 * u, room / 14), step = 3.2 * d;
+        for (int i = 0; i < 5; ++i) {
+            const float x = float(cx + (i - 2) * step), yy = float(y + d);
+            const std::vector<Pt> diamond = {{x, float(yy - d)}, {float(x + d), yy}, {x, float(yy + d)}, {float(x - d), yy}};
+            c_.polygon(diamond, i < level ? style.fuel : style.empty);
+            c_.polyline(diamond, true, std::max(1.0f, float(.12 * u)), style.outline);
+        }
+        y += 2 * d + .5 * u;
+        c_.text(fmt::str("LEVEL %d", level), 1.4, style.text, cx, y, Anchor::MidTop);
+    }
+}
+
 void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselStyle& style) {
     const double u = c_.u;
     const Rect previous_clip = c_.clip();
     c_.set_clip(previous_clip.clip(area));
+    if (s.eva()) {
+        kerbal_card(area, s, style);
+        c_.set_clip(previous_clip);
+        return;
+    }
     const double legend_h = 3.4 * u;
     const Rect plot = Rect::f(area.x + .6 * u, area.y + .6 * u, area.w - 1.2 * u, area.h - legend_h - 1.2 * u);
     const VesselView* view = s.vessel_view.get();
@@ -494,13 +548,6 @@ void Display::waiting(const Snapshot& snap, double now) {
 
 // ------------------------------------------------------------------------------------------- VAB ship report
 namespace {
-// Largest size (0.05 unit steps, at most `units`, at least `least`) at which `s` fits in `room` pixels.
-float fit_units(Canvas& c, const std::string& s, float units, double room, float least = 1.2f) {
-    float size = units;
-    while (size > least && c.text_width(c.font(size), s) > room) size = std::max(least, size - .05f);
-    return size;
-}
-
 std::string dv_text(double v) { return std::isfinite(v) ? fmt::str("%.0f m/s", v) : "--"; }
 
 // Stage colours of the stacked bar, cycled from the launch stage up.
@@ -759,7 +806,8 @@ void Display::flight(const Snapshot& s) {
     bool hyperbolic = s.eccentricity >= 1;
     tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), GOOD,
          hyperbolic ? "" : "T " + fmt::duration(s.time_to_apoapsis, day_hours_));
-    std::string pe_note = s.periapsis < 0 ? "below the surface"
+    std::string pe_note = s.eva_on_ground()              ? ""
+                          : s.periapsis < 0                ? "below the surface"
                           : s.periapsis < s.atmosphere_depth ? "inside the atmosphere" : "";
     tile(Rect::f(x0 + col_w + metric_gap, top, col_w, big_h), "PERIAPSIS", fmt::distance(s.periapsis), pe_color,
          "T " + fmt::duration(s.time_to_periapsis, day_hours_));
@@ -792,8 +840,12 @@ void Display::flight(const Snapshot& s) {
         for (char& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         c_.text("PERIAPSIS: " + upper, 1.8, pe_color, x0 + u, y - .3 * u);
     }
-    resources(Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
-    staging(Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+    if (s.eva()) {  // a kerbal has no stages: its resources take the staging panel's place
+        resources(Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u), s);
+    } else {
+        resources(Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
+        staging(Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+    }
 
     const FlightLayout layout = flight_layout(c_);
     orbit(layout.orbit, s);
@@ -819,7 +871,10 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
     const auto resource_names = hmi_resource_names(snap);
     const auto resource_labels = hmi_resource_labels(snap, RESOURCE_LABELS.data());
     const bool native = snap.systems && snap.systems->native_resources;
-    c_.text(native ? "VESSEL TOTALS \xC2\xB7 NATIVE UNITS" : "VESSEL TOTALS \xC2\xB7 KSP UNITS", 1.7, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);
+    c_.text(snap.eva()  ? "CARRIED BY THE KERBAL \xC2\xB7 KSP UNITS"
+            : native ? "VESSEL TOTALS \xC2\xB7 NATIVE UNITS"
+                     : "VESSEL TOTALS \xC2\xB7 KSP UNITS",
+            1.7, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);
     if (!snap.systems) {
         c_.text("Resource data unavailable", 2.4, MUTED, rect.centerx(), rect.centery(), Anchor::Center);
         return;
@@ -831,7 +886,10 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
             if (r.name == resource_names[i]) found = &r;  // last one wins, as a dict built from the tuple
         if (found && (i < 4 || found->capacity.value_or(0) > 0)) visible.emplace_back(i, found);
     }
-    if (visible.empty()) return;
+    if (visible.empty()) {  // a kerbal without a jetpack carries nothing; a vessel always has some slot
+        if (snap.eva()) c_.text("No propellant carried", 2.4, MUTED, rect.centerx(), rect.centery(), Anchor::Center);
+        return;
+    }
     std::vector<int> names;
     for (const auto& v : visible) names.push_back(v.first);
     if (!gauge_layout_ || !(gauge_layout_->rect == rect) || gauge_layout_->names != names ||

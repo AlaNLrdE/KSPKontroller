@@ -577,6 +577,40 @@ formatter must write them exactly (``tools/plugin-shipreport-tests``), the HMI p
 them. ``./ci verify`` (*vessel view: contract*) checks that the three agree. ``--demo`` flies a three-stage
 rocket with two boosters.
 
+.. _hmi-eva:
+
+Kerbal on EVA
+-------------
+
+When the active vessel is a kerbal on EVA (kRPC ``VesselType.eva``, ``Snapshot::eva()``; user, 2026-12-01: the
+VESSEL panel "looked weird" and the NavBall "made no sense"), the flight screen of every skin shows only what a
+kerbal has. What it cannot have is not drawn at all, never as a placeholder (``--``, ``N/A``, empty tables):
+
+* **KERBAL** replaces VESSEL: a helmet badge, the kerbal's name, trait and experience level (five diamonds and
+  ``LEVEL n``; ``Kerbal`` from ``CrewMember.Trait`` / ``Experience``, read once per session; 2, 8, 16, 32 and
+  64 experience points reach levels 1 to 5). There is no side view and no FUEL / HEAT switch; ``KSPHMIFlight``'s
+  vessel view is not polled for a kerbal (``Display::kerbal_card``, drawn by ``vessel_contents`` for every skin).
+* **NavBall**: kRPC's vessel axes put a kerbal's nose at its head and its belly at its face, so a kerbal standing
+  on the ground read pitch +90 and a heading that wandered with every step. ``KrpcSource`` re-bases the attitude
+  on the face, head up (``kerbal_attitude``: a quarter turn about the vessel's right axis, then ``euler``), so a
+  standing kerbal reads level and the heading is where it looks. SAS, RCS, throttle, the SAS mode row and the
+  maneuver node readouts are left out (``Navigation::eva``); speed, the speed mode, G-force and the markers stay.
+  Their streams are not opened: no SAS/RCS/throttle/node/mass/thrust reads, no maneuver orbit, no stage list.
+* **Resources** are what the kerbal carries, by the game's own names (``Systems::native_resources``, read from
+  ``Resources.Names`` again every 5 s because picking up a jetpack changes them): the jetpack's EVA Propellant, or
+  ``No propellant carried`` (classic) without one. The four KSP 1 slots it never has are not shown.
+* **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2), the resources (classic) or the flight history (Apollo,
+  Steampunk) take its height. The art caches key on EVA, so the static art switches with the vessel.
+* **On the ground** (``eva_on_ground()``: landed or splashed) a kerbal's "orbit" is the ballistic arc of the
+  planet's rotation, so the PE SURF / PE ATMO cautions, the classic periapsis note and the APOAPSIS / PERIAPSIS /
+  ATMOSPHERE / SURFACE events are dropped. The orbit tiles and ORBIT still show the arc, as for a landed vessel.
+
+``--demo-eva`` (``demo_eva()``) shows Alan Kerman, a level 4 pilot walking on Duna with a part-used jetpack; the
+render tests draw it in every skin and size (``eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin``)
+and ``KSPHMI_SHOTS`` saves ``<skin>_eva.png``. A fake kRPC server checks the telemetry side (attitude re-base,
+resources, nothing asked of a kerbal that it does not have). The re-based heading was checked against kRPC's
+axis convention, not yet against a live kerbal in the game.
+
 VAB ship report
 ---------------
 
@@ -889,7 +923,7 @@ and is never touched by an install; ``~/dev/run/ksphmi/env`` holds
 ``KSPHMI_KRPC_ADDRESS``, which ``./ci deploy_hmi`` sets to the PC's mDNS name (``<hostname>.local``)
 when the Pi resolves it to the address the SSH session comes from, so a DHCP change needs no
 redeploy; otherwise to the PC's address as the Pi sees it, or to ``HMI_KRPC_ADDRESS`` if set. The HMI resolves
-the name again at every reconnect (user, 2026-11-16: Mac, PC and Pi reach each other by name). Options: ``--demo --address --windowed --desktop --monitor auto|N --size WxH
+the name again at every reconnect (user, 2026-11-16: Mac, PC and Pi reach each other by name). Options: ``--demo --demo-eva --address --windowed --desktop --monitor auto|N --size WxH
 --screenshot FILE --seconds S --config FILE --fps N --bench N [--bench-anim] --offscreen --skin NAME
 --layer-cache auto|on|off`` (``ksphmi --help``). ``--bench N --bench-anim`` keeps one sample and turns only the attitude, so it times
 NavBall-only frames (full frames when the cache is off).

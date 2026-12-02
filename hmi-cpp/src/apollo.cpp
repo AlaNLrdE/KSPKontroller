@@ -661,6 +661,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         k.screen = ORBIT;
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
+        if (s.eva()) k.scene = "eva";  // no staging, throttle, node or SAS art for a kerbal
         const auto resource_names = hmi_resource_names(s);
         k.resource_names = resource_names;
         for (int i = 0; i < static_cast<int>(resource_names.size()); ++i) {
@@ -782,7 +783,9 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             }
             label(c, "UNIVERSAL TIME", 1.25f, clockplate.centerx(), clockplate.y + 1.25 * u, Anchor::Center,
                   palette.DIM_INK, false, .04f);
-            for (int i = 0; i < 4; ++i) lamp(c, status(i), i == 3 ? "" : legends[i], 1.8f, true, nullptr);
+            for (int i = 0; i < 4; ++i)
+                if (!((i == 1 || i == 2) && screen == FLIGHT && s.eva()))  // a kerbal on EVA has no SAS or RCS
+                    lamp(c, status(i), i == 3 ? "" : legends[i], 1.8f, true, nullptr);
             groove(c, 0, c.w, 7.0 * u);
             return;
         }
@@ -819,8 +822,9 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             alerts.push_back({"UPPER TWR", upper == TwrLevel::Bad || upper == TwrLevel::Warn,
                               upper == TwrLevel::Bad ? palette.L_RED : palette.L_AMBER});
         } else {
-            alerts.push_back({"PE SURF", flight && s.periapsis < 0, palette.L_RED});
-            alerts.push_back({"PE ATMO", flight && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth});
+            const bool orbit = flight && !s.eva_on_ground();  // a kerbal's ballistic arc on the ground is no caution
+            alerts.push_back({"PE SURF", orbit && s.periapsis < 0, palette.L_RED});
+            alerts.push_back({"PE ATMO", orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth});
             for (const auto& resource :
                  {std::pair<const char*, const char*>{"ElectricCharge", "LOW PWR"}, {"LiquidFuel", "LOW FUEL"}}) {
                 const Resource* r = flight ? find_resource(s, resource.first) : nullptr;
@@ -832,6 +836,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         const bool on[] = {s.state != State::Connecting && !is_stale, flight && s.nav && s.nav->sas,
                            flight && s.nav && s.nav->rcs};
         for (int i = 0; i < 3; ++i) {
+            if (i > 0 && screen == FLIGHT && s.eva()) continue;
             if (on[i]) lamp(c, status(i), legends[i], 1.8f, false, &palette.L_AMBER);
             if (on_lamp) on_lamp(legends[i], on[i] ? &palette.L_AMBER : nullptr);
         }
@@ -920,8 +925,9 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     }
     show(0, 3, flight_now && s.nav && s.nav->sas, palette.L_WHITE);
     show(0, 4, flight_now && s.nav && s.nav->rcs, palette.L_WHITE);
-    show(1, 0, flight_now && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth, palette.L_AMBER);
-    show(1, 1, flight_now && s.periapsis < 0, palette.L_RED);
+    const bool orbit = flight_now && !s.eva_on_ground();
+    show(1, 0, orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth, palette.L_AMBER);
+    show(1, 1, orbit && s.periapsis < 0, palette.L_RED);
     auto low = [&](int col, const char* name) {
         const Resource* r = flight_now ? find_resource(s, name) : nullptr;
         std::optional<double> f;
@@ -972,8 +978,12 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
                  metrics[i].first, "8888888", metrics[i].second, i == 3 && s.periapsis < 0 ? theme::BAD : theme::VALUE,
                  nullptr, nullptr, &dials[i]);
         resources(c, art, Rect::f(x0, 46 * u, left_w - x0, 18 * u), s);
-        history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), s);
-        staging(c, art, Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u), s);
+        if (s.eva()) {  // a kerbal has no stages: the history takes the staging panel's place
+            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u), s);
+        } else {
+            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), s);
+            staging(c, art, Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u), s);
+        }
     } else {
         const bool hyperbolic = s.eccentricity >= 1;
         Color pe_color = s.periapsis < 0 ? theme::BAD : s.periapsis < s.atmosphere_depth ? theme::WARN : theme::ACCENT;
@@ -1012,8 +1022,12 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
             tile(c, art, d_, Rect::f(x0 + col_w + metric_gap, y, col_w, row_h), row.lb, row.pb, row.vb, row.cb);
             y += row_h + metric_gap;
         }
-        resources(c, art, Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
-        staging(c, art, Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+        if (s.eva()) {
+            resources(c, art, Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u), s);
+        } else {
+            resources(c, art, Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
+            staging(c, art, Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+        }
     }
     const FlightLayout layout = flight_layout(c);
     const Rect& orbit = layout.orbit;
@@ -1056,7 +1070,13 @@ void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s
 
 void ApolloSkin::vessel(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
     const double u = c.u;
-    const Rect well = bezel(c, rect, "VESSEL", art);
+    const Rect well = bezel(c, rect, s.eva() ? "KERBAL" : "VESSEL", art);
+    if (s.eva()) {  // the kerbal card: no side view, so no FUEL / HEAT switch
+        if (!art)
+            d_.vessel_contents(well, s, VesselStyle{palette.WELL, Color{120, 126, 122}, Color{34, 38, 36}, palette.L_GREEN,
+                                                    Color{20, 20, 20}, palette.DIM_INK});
+        return;
+    }
     const double bw = 5.6 * u, bh = 2.3 * u, gap = .5 * u;
     const double bx = well.x + 1.0 * u, by = well.y + 1.0 * u;
     const float units = fit(c, {"FUEL", "HEAT"}, 1.2f, bw - 1.2 * u);
@@ -1124,14 +1144,16 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
                             rect.y + (3.3 + 25.5 * k) * u, rect.y + last};
     const Readout speed = readout(c, art, lx, rows[0] + 3.4 * u, lw, "SPEED  M/S", "8888888", 2.4 * u);
     const Readout pitch = readout(c, art, lx, rows[1], lw, "PITCH  DEG", "88888", 2.6 * u);
-    const Readout thr = readout(c, art, lx, rows[2], lw, "THROTTLE  %", "888", 2.6 * u);
-    const Readout node_dv = readout(c, art, lx, rows[3], lw, "NODE DV  M/S", "888888", 2.1 * u);
-    const Readout burn = readout(c, art, lx, rows[4], lw, "BURN  H:M:S", "888:88:88", 2.1 * u);
+    // A kerbal on EVA has no throttle, no maneuver node and no SAS: those windows and lamps are left out.
+    const bool eva = s.eva(), craft_art = art && !eva;
+    const Readout thr = readout(c, craft_art, lx, rows[2], lw, "THROTTLE  %", "888", 2.6 * u);
+    const Readout node_dv = readout(c, craft_art, lx, rows[3], lw, "NODE DV  M/S", "888888", 2.1 * u);
+    const Readout burn = readout(c, craft_art, lx, rows[4], lw, "BURN  H:M:S", "888:88:88", 2.1 * u);
     const Readout hdg = readout(c, art, rx, rows[0], rw, "HEADING  DEG", "888", 3.4 * u, true);
     const Readout roll = readout(c, art, rx, rows[1], rw, "ROLL  DEG", "88888", 2.6 * u, true);
     const Readout gee = readout(c, art, rx, rows[2], rw, "G-FORCE", "888", 2.6 * u, true);
-    const Readout t_node = readout(c, art, rx, rows[3], rw, "TIME TO NODE  H:M:S", "888:88:88", 2.1 * u, true);
-    const Readout start = readout(c, art, rx, rows[4], rw, "BURN START IN  H:M:S", "888:88:88", 2.1 * u, true);
+    const Readout t_node = readout(c, craft_art, rx, rows[3], rw, "TIME TO NODE  H:M:S", "888:88:88", 2.1 * u, true);
+    const Readout start = readout(c, craft_art, rx, rows[4], rw, "BURN START IN  H:M:S", "888:88:88", 2.1 * u, true);
     // speed reference lamps above the speed window
     static const char* const MODES[3][2] = {{"orbit", "ORBIT"}, {"surface", "SURF"}, {"target", "TGT"}};
     const double mw = (lw - 2 * .5 * u) / 3, mh = 2.3 * u;
@@ -1161,6 +1183,7 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         }
         label(c, "SPEED REF", 1.15f, lx, rows[0] - 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         for (int i = 0; i < 3; ++i) lamp(c, mode_rect(i), MODES[i][1], mode_units, true, nullptr);
+        if (eva) return;
         label(c, "SAS MODE", 1.15f, sx, sy - 1.8 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         for (int i = 0; i < 10; ++i)
             lamp(c, Rect::f(sx + i * (sw + gap), sy, sw, sh), sas[i].second, sas_units, true, nullptr);
@@ -1185,11 +1208,12 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     instrument_digits(c, roll.x, roll.y, roll.l, fmt::str("%.1f", n.roll), seg::GREEN);
     long long heading = ((std::llround(n.heading) % 360) + 360) % 360;
     instrument_digits(c, hdg.x, hdg.y, hdg.l, fmt::str("%03lld", heading), seg::GREEN);
-    instrument_digits(c, thr.x, thr.y, thr.l, std::to_string(std::llround(std::clamp(n.throttle, 0.0, 1.0) * 100)),
-                      seg::GREEN);
+    if (!eva)
+        instrument_digits(c, thr.x, thr.y, thr.l, std::to_string(std::llround(std::clamp(n.throttle, 0.0, 1.0) * 100)),
+                          seg::GREEN);
     Color g_color = n.g_force < 5 ? seg::GREEN : n.g_force < 10 ? seg::AMBER : seg::RED;
     instrument_digits(c, gee.x, gee.y, gee.l, fmt::str("%.1f", n.g_force), g_color);
-    if (n.node_remaining || n.node_dv) {  // a source without burn progress still knows the node delta-v
+    if (!eva && (n.node_remaining || n.node_dv)) {  // a source without burn progress still knows the node delta-v
         instrument_digits(c, node_dv.x, node_dv.y, node_dv.l,
                           fmt::str("%.1f", std::max(0.0, n.node_remaining.value_or(n.node_dv.value_or(0)))), seg::GREEN);
         if (n.node_time)
@@ -1274,11 +1298,11 @@ void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot
             const Rect gauge =
                 Rect::f(tube.x + cap + .1 * u, tube.y + tube.h * .31, tube.w - 2 * cap - .2 * u, tube.h * .42);
             if (art) {
-                label(c, METER_LABELS[visible[i].first], fit(c, {METER_LABELS[visible[i].first]}, 2.0f, rect.w * .24),
+                label(c, resource_labels[visible[i].first], fit(c, {resource_labels[visible[i].first]}, 2.0f, rect.w * .24),
                       rect.x + 2 * u, gauge.centery(), Anchor::MidLeft);
                 if (steam_art) steam_art->sight_tube(tube);
             } else {
-                if (d_.on_gauge) d_.on_gauge(METER_LABELS[visible[i].first], gauge);
+                if (d_.on_gauge) d_.on_gauge(resource_labels[visible[i].first], gauge);
                 const auto fraction = r.fraction();
                 if (fraction) {
                     const Color amber = *fraction <= gauges::BAD_BELOW ? seg::RED : seg::AMBER;
