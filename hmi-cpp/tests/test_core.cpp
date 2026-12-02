@@ -163,6 +163,34 @@ TEST(events_escape_trajectory_only_inbound) {
     CHECK(!seconds_to_radius(s, EV_R));
 }
 
+TEST(events_near_simultaneous_keep_a_fixed_order) {
+    using namespace events_test;
+    // A node on the apoapsis: the two times jitter around each other between samples.
+    for (double jitter : {-0.4, 0.0, 0.4}) {
+        Snapshot s = orbit(250000, 150000, 2.0);
+        s.time_to_apoapsis = 650;
+        s.time_to_periapsis = 1850;
+        Navigation nav;
+        nav.node_time = 650 + jitter;
+        s.nav = nav;
+        const auto list = flight_events(s);
+        CHECK(list.size() >= size_t(3));
+        CHECK_EQ(list[0].label, std::string("MANEUVER"));
+        CHECK_EQ(list[1].label, std::string("APOAPSIS"));
+        CHECK_EQ(list[2].label, std::string("PERIAPSIS"));
+    }
+    // Clearly apart, time order wins.
+    Snapshot s = orbit(250000, 150000, 2.0);
+    s.time_to_apoapsis = 600;
+    s.time_to_periapsis = 1850;
+    Navigation nav;
+    nav.node_time = 700;
+    s.nav = nav;
+    const auto list = flight_events(s);
+    CHECK_EQ(list[0].label, std::string("APOAPSIS"));
+    CHECK_EQ(list[1].label, std::string("MANEUVER"));
+}
+
 TEST(events_node_soi_and_approach_from_ut) {
     using namespace events_test;
     Snapshot s = orbit(250000, 90000, 1.0);

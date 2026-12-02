@@ -92,9 +92,24 @@ std::vector<FlightEvent> flight_events(const Snapshot& s) {
             events.push_back({"CLOSEST", s.approach->ut - s.ut, detail, s.approach->planned});
         }
     }
-    std::stable_sort(events.begin(), events.end(),
-                     [](const FlightEvent& a, const FlightEvent& b) { return a.seconds < b.seconds; });
-    return events;
+    // Soonest first. Events at practically the same time (a node on an apsis) come from different streams whose
+    // samples are a few frames apart: a plain sort would swap them back and forth. Within that tolerance the order
+    // they were listed in above wins, so the rows hold still.
+    const double warp = s.cockpit && s.cockpit->warp_rate && std::isfinite(*s.cockpit->warp_rate)
+                            ? std::max(1.0, *s.cockpit->warp_rate) : 1.0;
+    auto tied = [&](double a, double b) {
+        return std::fabs(a - b) <= std::max({2.0, 0.01 * std::min(a, b), 0.25 * warp});
+    };
+    std::vector<size_t> rank(events.size());
+    for (size_t i = 0; i < rank.size(); ++i) rank[i] = i;
+    std::stable_sort(rank.begin(), rank.end(), [&](size_t a, size_t b) { return events[a].seconds < events[b].seconds; });
+    for (size_t i = 1; i < rank.size(); ++i)
+        for (size_t j = i; j > 0 && rank[j] < rank[j - 1] && tied(events[rank[j]].seconds, events[rank[j - 1]].seconds); --j)
+            std::swap(rank[j], rank[j - 1]);
+    std::vector<FlightEvent> sorted;
+    sorted.reserve(events.size());
+    for (size_t i : rank) sorted.push_back(std::move(events[i]));
+    return sorted;
 }
 
 }  // namespace ksphmi
