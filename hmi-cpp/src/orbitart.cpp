@@ -16,7 +16,7 @@ OrbitArt::~OrbitArt() {
     SDL_DestroyTexture(glass_);
 }
 const std::vector<std::string>& OrbitArt::stock_bodies() {
-    static const std::vector<std::string> names = {"Sun",    "Moho", "Eve", "Gilly", "Kerbin", "Mun",
+    static const std::vector<std::string> names = {"Kerbol", "Moho", "Eve", "Gilly", "Kerbin", "Mun",
                                                    "Minmus", "Duna", "Ike", "Dres",  "Jool",   "Laythe",
                                                    "Vall",   "Tylo", "Bop", "Pol",   "Eeloo"};
     return names;

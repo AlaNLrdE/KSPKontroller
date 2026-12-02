@@ -96,6 +96,8 @@ std::string clock(double ut, int day_hours, int year_days) {
 
 std::string degrees(double v) { return std::isfinite(v) ? str("%.2f\xC2\xB0", v) : "--"; }
 
+std::string body(const std::string& name) { return name == "Sun" ? "Kerbol" : name; }
+
 std::string situation(const std::string& name) {
     if (name == "pre_launch") return "Pre-launch";
     if (name == "sub_orbital") return "Sub-orbital";

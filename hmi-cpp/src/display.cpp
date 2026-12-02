@@ -1740,8 +1740,8 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                         {static_cast<float>(p.x + std::cos(a) * 1.3 * u), static_cast<float>(p.y + std::sin(a) * 1.3 * u)},
                         static_cast<float>(std::max(1.0, .14 * u)), sun);
             }
-            const double tw = c_.text_width(c_.font(small), "SUN"), th = small * 1.1 * u;
-            const Pt spots[] = {{static_cast<float>(p.x - dx * 3.6 * u), static_cast<float>(p.y + dy * 2.8 * u)},
+            const double tw = c_.text_width(c_.font(small), "KERBOL"), th = small * 1.1 * u;
+            const Pt spots[] = {{static_cast<float>(p.x - dx * (1.8 * u + tw / 2)), static_cast<float>(p.y + dy * 2.8 * u)},
                                 {p.x, static_cast<float>(p.y + 2.4 * u)}, {p.x, static_cast<float>(p.y - 2.4 * u)}};
             Pt at = spots[0];
             for (const Pt& q : spots)
@@ -1749,7 +1749,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                     at = q;
                     break;
                 }
-            orbit_text("SUN", small, Color{255, 206, 84}, at.x, at.y, Anchor::Center);
+            orbit_text("KERBOL", small, Color{255, 206, 84}, at.x, at.y, Anchor::Center);
             last_sun_marker = p;
         }
     }

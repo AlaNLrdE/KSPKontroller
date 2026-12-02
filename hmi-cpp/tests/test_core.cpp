@@ -292,6 +292,9 @@ TEST(format_clock_and_situation) {
     CHECK_EQ(fmt::clock(-1), "--");
     CHECK_EQ(fmt::situation("sub_orbital"), "Sub-orbital");
     CHECK_EQ(fmt::situation("orbiting"), "Orbiting");
+    CHECK_EQ(fmt::body("Sun"), "Kerbol");  // KSP 1's internal name for its star
+    CHECK_EQ(fmt::body("Kerbin"), "Kerbin");
+    CHECK_EQ(destination_label("sun"), "KERBOL");
     CHECK_EQ(fmt::situation("pre_launch"), "Pre-launch");
     CHECK_EQ(fmt::degrees(2.5), "2.50\xC2\xB0");
 }

@@ -1142,7 +1142,8 @@ suggests the tube face. The green planet texture is converted once from source l
 with no image readback or per-pixel colour conversion in the telemetry loop.
 
 The catalog covers all 17 original-system bodies, including the Sun, planets and moons.
-``Sun`` / ``Kerbol`` and ``Mun`` / ``The Mun`` share their corresponding material. The
+``Sun`` / ``Kerbol`` and ``Mun`` / ``The Mun`` share their corresponding material. KSP 1 names its star ``Sun``
+internally (kRPC, the VAB report); the HMI shows it as Kerbol everywhere (``fmt::body``, ``destination_label``). The
 cache includes the body key and CRT mode, so changing sphere of influence switches the
 image without retaining the previous world. Each cache holds only the most recent body
 per colour mode to bound Pi memory use.

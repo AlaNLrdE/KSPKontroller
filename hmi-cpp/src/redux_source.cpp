@@ -174,7 +174,7 @@ Snapshot decode_redux(const std::string& packet, const std::string& nonce, doubl
     Snapshot s;
     s.scene = unhex(scene);
     s.vessel = unhex(vessel);
-    s.body = unhex(body);
+    s.body = fmt::body(unhex(body));
     s.situation = unhex(situation);
     s.received = received;
     s.state = flight && v[23] == 1 ? State::Flight : State::NoVessel;
@@ -343,7 +343,7 @@ std::optional<ReduxOrbit> parse_redux_orbit(const std::string& body) {
     need(10);
     ReduxOrbit o;
     o.ut = real();
-    o.body = unhex(t[at++]);
+    o.body = fmt::body(unhex(t[at++]));
     o.mu = real();
     o.position = vec();
     o.velocity = vec();
@@ -384,7 +384,7 @@ std::optional<ReduxOrbit> parse_redux_orbit(const std::string& body) {
     if (t.size() != at + 15 * size_t(n)) throw std::runtime_error("Orbit report token count");
     for (int i = 0; i < n; ++i) {
         Encounter e;
-        e.body = unhex(t[at++]);
+        e.body = fmt::body(unhex(t[at++]));
         e.radius = real();
         e.mu = real();
         e.soi = real();

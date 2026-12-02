@@ -125,7 +125,7 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
             row("CLOSEST", fmt::distance(s.approach->distance()) + "  " + countdown(s.approach->ut - s.ut),
                 s.approach->planned ? plan : value);
     }
-    if (!s.satellites.empty() && section(s.body == "Sun" ? "PLANETS" : "MOONS")) {
+    if (!s.satellites.empty() && section(s.body == "Kerbol" ? "PLANETS" : "MOONS")) {
         std::string names;
         for (const SystemBody& b : s.satellites) names += (names.empty() ? "" : "  ") + b.name;
         p.text(c, names, 1.75f, value, x, y, Anchor::MidLeft, l.data.w - 3 * u);

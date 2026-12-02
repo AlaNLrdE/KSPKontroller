@@ -1044,7 +1044,7 @@ TEST(instrument_review_screenshots_on_request) {
         o.position = o.position * k, o.velocity = o.velocity * v, o.mu = mu;
         sun.orbit_state = o;
     }
-    sun.body = "Sun", sun.body_radius = 261600000, sun.atmosphere_depth = 0, sun.maneuver_orbit.reset();
+    sun.body = "Kerbol", sun.body_radius = 261600000, sun.atmosphere_depth = 0, sun.maneuver_orbit.reset();
     s.display->draw(sun, monotonic());
     CHECK(save_png(s.surface, prefix + "_sun.png"));
     // Duna with Ike targeted (live game 2026-11-16): the closest approach markers, then the planned encounter.

@@ -30,6 +30,9 @@ std::string clock(double ut, int day_hours = 6, int year_days = 426);
 std::string degrees(double v);
 /// kRPC VesselSituation name to a label: "sub_orbital" -> "Sub-orbital".
 std::string situation(const std::string& name);
+/// A celestial body as players know it: KSP 1 names its star "Sun" internally (kRPC, bodyName); the game calls it
+/// Kerbol. Every other name is returned unchanged.
+std::string body(const std::string& name);
 /// Python's round(): halves to even.
 long long round_half_even(double v);
 

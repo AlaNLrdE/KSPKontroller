@@ -674,7 +674,7 @@ private:
         auto it = bodies_.find(id);
         if (it != bodies_.end()) return it->second;
         BodyInfo b;
-        b.name = get_string(c_, sc("CelestialBody_get_Name", {obj(id)}));
+        b.name = fmt::body(get_string(c_, sc("CelestialBody_get_Name", {obj(id)})));
         b.radius = get_double(c_, sc("CelestialBody_get_EquatorialRadius", {obj(id)}));
         b.mu = get_double(c_, sc("CelestialBody_get_GravitationalParameter", {obj(id)}));
         b.soi = get_double(c_, sc("CelestialBody_get_SphereOfInfluence", {obj(id)}));
@@ -1588,7 +1588,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     double atmosphere = get_bool(c, sc("CelestialBody_get_HasAtmosphere", {obj(body)}))
                             ? get_double(c, sc("CelestialBody_get_AtmosphereDepth", {obj(body)}))
                             : 0.0;
-    std::string body_name = get_string(c, sc("CelestialBody_get_Name", {obj(body)}));
+    std::string body_name = fmt::body(get_string(c, sc("CelestialBody_get_Name", {obj(body)})));
     uint64_t inertial = object(c, sc("CelestialBody_get_NonRotatingReferenceFrame", {obj(body)}));
     double mu = get_double(c, sc("CelestialBody_get_GravitationalParameter", {obj(body)}));
     std::optional<Axes> axes;
