@@ -196,6 +196,40 @@ struct TargetOrbit {
     }
 };
 
+/// A body orbiting the current one (a moon, or a planet around the Sun), for ORBIT's context: its state now in the
+/// OrbitState frame, so its conic shares the view axes (it orbits with the frame's mu). Read every couple of seconds.
+struct SystemBody {
+    std::string name;
+    double radius = 0, soi = 0;
+    Vec3 position, velocity;
+    std::optional<Conic> conic(const OrbitState& frame) const {
+        return OrbitState{position, velocity, frame.mu, frame.axes}.conic();
+    }
+};
+
+// ---- orbit arithmetic for ORBIT's markers (orbitview.cpp) ----
+/// Mean motion (rad/s) of a conic around `mu`: elliptic n = sqrt(mu / a^3), open n = sqrt(mu / -a^3).
+std::optional<double> mean_motion(const Conic& c, double mu);
+/// The true anomaly `dt` seconds after true anomaly `from` (dt may be negative); nothing past an open conic's
+/// asymptote or without a usable conic.
+std::optional<double> anomaly_after(const Conic& c, double mu, double from, double dt);
+/// Seconds from true anomaly `from` forward to `to` (elliptic: within one period; open: negative when `to` is
+/// behind).
+std::optional<double> seconds_between(const Conic& c, double mu, double from, double to);
+/// The inbound crossing of radius `r` (true anomaly, before periapsis); nothing when the conic never reaches it.
+std::optional<double> inbound_anomaly(const Conic& c, double r);
+/// Ascending / descending nodes of the orbit (r, v) relative to the plane of (target_r, target_v): the true
+/// anomalies on `c` where it crosses that plane northward (AN) and southward (DN), and the relative inclination.
+/// The vectors are in a kRPC (left-handed) frame; KSP 2 Redux's handedness is unverified, so ORBIT hides AN/DN there.
+struct RelativeNodes {
+    double an = 0, dn = 0, inclination = 0;  ///< radians
+};
+std::optional<RelativeNodes> relative_nodes(const Conic& c, const Vec3& r, const Vec3& v, const Vec3& target_r,
+                                            const Vec3& target_v);
+/// Phase angle from the vessel to the target, measured in the vessel's orbital plane in its direction of motion
+/// (0..2 pi: how far ahead the target is).
+std::optional<double> phase_angle(const Vec3& r, const Vec3& v, const Vec3& target_r);
+
 /// KSP's two closest approach markers: where the vessel (on the post-maneuver orbit when a node exists) and the
 /// target are at the time of closest approach (kRPC Orbit.NextClosestApproach), in the OrbitState frame.
 struct ClosestApproach {
@@ -258,6 +292,9 @@ struct Snapshot {
     std::optional<TargetOrbit> target_orbit;      ///< only when the target orbits the same body (KSP 1 kRPC)
     std::optional<ClosestApproach> approach;      ///< closest approach to that target
     std::vector<Encounter> encounters;            ///< moon SOI entries: current orbit and/or planned orbit
+    std::vector<SystemBody> satellites;           ///< the current body's moons (planets around the Sun), kRPC
+    std::optional<Vec3> sun_direction;            ///< unit vector to the Sun in the OrbitState frame (not around the Sun)
+    std::string vessel_type;                      ///< kRPC VesselType name ("ship", "probe", ...); "" = unknown
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.

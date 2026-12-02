@@ -110,6 +110,55 @@ const FlightEvent* find(const std::vector<FlightEvent>& list, const std::string&
 }
 }  // namespace events_test
 
+TEST(orbit_time_and_node_arithmetic) {
+    const double mu = 3.5316e12;
+    // Elliptic: 700 x 2000 km radius around Kerbin's mu, vessel at periapsis.
+    OrbitState st;
+    st.mu = mu;
+    const double rp = 700000, ra = 2000000, a = (rp + ra) / 2;
+    st.position = {rp, 0, 0};
+    st.velocity = {0, 0, std::sqrt(mu * (2 / rp - 1 / a))};
+    const auto c = st.conic();
+    CHECK(c.has_value());
+    const double period = 2 * PI * std::sqrt(a * a * a / mu);
+    const auto half = anomaly_after(*c, mu, 0, period / 2);
+    CHECK(half && std::fabs(std::fabs(*half) - PI) < 1e-6);  // apoapsis after half a period
+    const auto t = seconds_between(*c, mu, 0, PI);
+    CHECK(t && std::fabs(*t - period / 2) < 1e-3);
+    const auto q = anomaly_after(*c, mu, 0, period * .2);
+    CHECK(q && std::fabs(*seconds_between(*c, mu, 0, *q) - period * .2) < 1e-3);
+    const auto back = anomaly_after(*c, mu, 0, -period * .1);  // negative time goes backwards
+    CHECK(back && *back < 0);
+    // Inbound crossing of 1000 km: radius matches and it lies before periapsis.
+    const auto in = inbound_anomaly(*c, 1000000);
+    CHECK(in && *in < 0 && std::fabs(std::sqrt(dot(*c->position(*in), *c->position(*in))) - 1000000) < 1e-3);
+    CHECK(!inbound_anomaly(*c, 3000000));
+    // Hyperbolic: time is monotonic and consistent with the inverse.
+    OrbitState h = st;
+    h.velocity = {0, 0, std::sqrt(2 * mu / rp) * 1.2};
+    const auto hc = h.conic();
+    CHECK(hc && hc->eccentricity > 1);
+    const auto later = anomaly_after(*hc, mu, 0, 3600);
+    CHECK(later && *later > 0 && std::fabs(*seconds_between(*hc, mu, 0, *later) - 3600) < 1e-3);
+    // A target plane tilted 10 degrees about the x axis: nodes on +-x, vessel climbs through it at +x? check sign.
+    const double inc = 10 * PI / 180;
+    const Vec3 tr{0, 0, 1000000}, tv{-1000 * std::cos(inc), -1000 * std::sin(inc), 0};
+    const auto nodes = relative_nodes(*c, st.position, st.velocity, tr, tv);
+    CHECK(nodes && std::fabs(nodes->inclination - inc) < 1e-9);
+    CHECK(std::fabs(std::fabs(nodes->an - nodes->dn) - PI) < 1e-9);
+    // kRPC frames are left-handed: r x v computed here is minus the physical normal, so at the AN the vessel moves
+    // to the negative side of the computed target normal (physically: north of the target plane).
+    const auto n2 = unit(cross(tr, tv));
+    const auto ahead = anomaly_after(*c, mu, nodes->an, 1);
+    CHECK(ahead && dot(*n2, *c->position(*ahead)) < 0);
+    CHECK(!relative_nodes(*c, st.position, st.velocity, st.position * 2.0, st.velocity));  // coplanar
+    // Phase: a target 90 degrees ahead in the direction of motion.
+    const auto phase = phase_angle(st.position, st.velocity, Vec3{0, 0, 1500000});
+    CHECK(phase && std::fabs(*phase - PI / 2) < 1e-9);
+    const auto behind = phase_angle(st.position, st.velocity, Vec3{0, 0, -1500000});
+    CHECK(behind && std::fabs(*behind - 3 * PI / 2) < 1e-9);
+}
+
 TEST(events_high_orbit_lists_apsides_soonest_first) {
     using namespace events_test;
     Snapshot s = orbit(28874100, 22137600, 2.0);
@@ -2317,8 +2366,9 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK_EQ(kb.down(KeyEvent{Key::Plus}, 6).flight_scene, 0);  // "+" alone is not a KSP flight key
     CHECK(step_scene(FlightScene::Instruments, 1) == FlightScene::Cockpit);
     CHECK(step_scene(FlightScene::Cockpit, 1) == FlightScene::MechJeb);
-    CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Instruments);
-    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::MechJeb);
+    CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Orbit);
+    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Instruments);
+    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Orbit);
     CHECK(parse_flight_scene("mechjeb") == FlightScene::MechJeb);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::MechJeb)), "mechjeb");
     CHECK(parse_flight_scene("cockpit") == FlightScene::Cockpit);

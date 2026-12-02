@@ -86,6 +86,7 @@ struct KeyResult {
     std::vector<Command> commands;
     std::string skin;
     bool vessel_mode = false;
+    bool orbit_side = false, orbit_system = false;  ///< Ctrl+8 / Ctrl+9: toggle ORBIT's side view / system zoom
     int flight_scene = 0;
     bool quit = false;
 };

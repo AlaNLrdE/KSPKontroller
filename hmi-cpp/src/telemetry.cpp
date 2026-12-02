@@ -125,6 +125,10 @@ uint64_t stream_object(Client& c, uint64_t id) {
 const char* const SITUATIONS[] = {"pre_launch", "orbiting", "sub_orbital", "escaping",
                                   "flying",     "landed",   "splashed",    "docked"};
 const char* const SPEED_MODES[] = {"orbit", "surface", "target"};
+const char* const VESSEL_TYPES[] = {"base",  "debris",       "lander",  "plane", "probe", "relay",
+                                    "rover", "ship",         "station", "space_object", "unknown", "eva",
+                                    "flag",  "deployed_science_controller", "deployed_science_part",
+                                    "dropped_part", "deployed_ground_part"};
 const char* const SAS_MODES[] = {"stability_assist", "maneuver", "prograde",    "retrograde", "normal",
                                  "anti_normal",      "radial",   "anti_radial", "target",     "anti_target"};
 
@@ -586,6 +590,8 @@ public:
         std::optional<TargetOrbit> target;
         std::optional<ClosestApproach> approach;
         std::vector<Encounter> encounters;
+        std::vector<SystemBody> satellites;
+        std::optional<Vec3> sun;
     };
 
     TargetStreams(Client& c, uint64_t vessel, uint64_t orbit, uint64_t body, uint64_t frame)
@@ -616,6 +622,8 @@ public:
         if (target && path) part("closest approach", [&] { read_approach(path, target, n != 0); });
         part("encounter", [&] { read_encounter(orbit_, false, ut); });
         if (n && path && path != orbit_) part("planned encounter", [&] { read_encounter(path, true, ut); });
+        part("satellites", [&] { read_satellites(ut); });
+        part("sun direction", [&] { read_sun(); });
         return result_;
     }
 
@@ -696,6 +704,36 @@ private:
         if (std::isfinite(a.ut) && a.vessel.finite() && a.target.finite()) result_.approach = a;
     }
 
+    /// The current body's moons (planets when it is the Sun) where they are now, for ORBIT's context.
+    void read_satellites(double ut) {
+        if (!satellites_known_) {
+            satellites_.clear();
+            for (const auto& item : pb::dec_items(c_.invoke(sc("CelestialBody_get_Satellites", {obj(body_)})).data))
+                satellites_.push_back(pb::dec_object(item));
+            satellites_known_ = true;
+        }
+        for (uint64_t id : satellites_) {
+            const BodyInfo& b = body_info(id);
+            if (!b.orbit) continue;
+            auto [position, velocity] = state_at(b.orbit, ut);
+            if (position.finite() && velocity.finite())
+                result_.satellites.push_back(SystemBody{b.name, b.radius, b.soi, position, velocity});
+        }
+    }
+
+    /// Unit vector from the body to the Sun (the root of the body tree); nothing around the Sun itself.
+    void read_sun() {
+        if (!sun_known_) {
+            uint64_t id = body_;
+            for (int i = 0; i < 8 && body_info(id).parent; ++i) id = body_info(id).parent;
+            sun_ = id == body_ ? 0 : id;
+            sun_known_ = true;
+        }
+        if (!sun_) return;
+        const Vec3 p = vec3(c_.invoke(sc("CelestialBody_Position", {obj(sun_), obj(frame_)})).data);
+        result_.sun = unit(p);
+    }
+
     /// A moon's sphere of influence ahead on `orbit`: the patch inside it, around the moon's position at the entry.
     void read_encounter(uint64_t orbit, bool planned, double ut) {
         double after = get_double(c_, sc("Orbit_get_TimeToSOIChange", {obj(orbit)}));
@@ -726,6 +764,9 @@ private:
     std::set<std::string> failed_;
     uint64_t name_id_ = 0;
     std::string target_name_;
+    std::vector<uint64_t> satellites_;
+    bool satellites_known_ = false, sun_known_ = false;
+    uint64_t sun_ = 0;
 };
 
 // ------------------------------------------------------------------------------------------- systems
@@ -1496,6 +1537,9 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     bool has_warp = false;  // NEXT EVENTS shows warp above 1x; optional, never a reason to drop the session
     optional_step([&] { streams.add("warp", sc("get_WarpRate"), rate), has_warp = true; }, [] {});
     streams.add("name", sc("Vessel_get_Name", {obj(vessel)}), rate);  // streamed: a rename shows at once
+    std::string vessel_type;  // the ORBIT icon; fixed for the session (switching vessels starts a new one)
+    optional_step([&] { vessel_type = enum_name(VESSEL_TYPES, pb::dec_sint32(c.invoke(sc("Vessel_get_Type", {obj(vessel)})).data)); },
+                  [] {});
     streams.add("situation", sc("Vessel_get_Situation", {obj(vessel)}), rate);
     streams.add("body", sc("Orbit_get_Body", {obj(orbit)}), rate);
     for (const char* f : {"MeanAltitude", "Speed", "VerticalSpeed"})
@@ -1574,6 +1618,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
             if (std::isfinite(w) && w > 0) s.warp_rate = w;
         }, [] {});
         s.vessel = pb::dec_string(c.stream(streams.id("name")).data);
+        s.vessel_type = vessel_type;
         s.situation = enum_name(SITUATIONS, pb::dec_sint32(c.stream(streams.id("situation")).data));
         s.altitude = d("MeanAltitude");
         s.surface_speed = d("Speed");
@@ -1607,6 +1652,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
                 [&] {
                     const auto& t = targets->sample(s.ut);
                     s.target_orbit = t.target, s.approach = t.approach, s.encounters = t.encounters;
+                    s.satellites = t.satellites, s.sun_direction = t.sun;
                 },
                 [] {});
         s.vessel_view = vessel_view_.poll(c, monotonic());  // its own errors only clear the VESSEL panel
@@ -1766,6 +1812,16 @@ Snapshot DemoSource::sample(double ut) const {
     s.mechjeb = demo_mechjeb_report();  // the shared fixture's values (--demo --flight-scene mechjeb)
     s.orbit_state = OrbitState{position, velocity, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
     s.maneuver_orbit = demo_maneuver(a, e, mu);
+    // ORBIT's context: Kerbin's moons on circular orbits (Minmus tilted 6 degrees), the Sun off to one side.
+    auto moon = [&](const char* name, double radius, double soi, double r, double tilt, double phase) {
+        const double w = std::sqrt(mu / (r * r * r)), angle = phase + w * ut;
+        const Vec3 out{std::cos(angle), std::sin(tilt) * std::sin(angle), std::cos(tilt) * std::sin(angle)};
+        const Vec3 along{-std::sin(angle), std::sin(tilt) * std::cos(angle), std::cos(tilt) * std::cos(angle)};
+        return SystemBody{name, radius, soi, out * r, along * (w * r)};
+    };
+    s.satellites = {moon("Mun", 200000, 2429559, 12000000, 0, 2.2), moon("Minmus", 60000, 2247428, 47000000, .105, 4.1)};
+    s.sun_direction = unit(Vec3{1, 0, .4});
+    s.vessel_type = "ship";
     s.received = monotonic();
     s.vessel_view = std::make_shared<const VesselView>(demo_vessel_view(ut));
     return s;

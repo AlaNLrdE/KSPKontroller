@@ -1031,6 +1031,27 @@ next stage that has some, titled ``NEXT BURN``. The right half keeps the per-sta
 ACTIVE/STAGED/PENDING) for every other stage. KSP 2 Redux sends no stage data, so with that game source the panel
 is not drawn at all and NEXT EVENTS takes its height; the art cache key includes the game for that reason.
 
+**ORBIT** (user, 2026-12-01; symbols checked against KSP 1 map view captures). Shared by every skin's ORBIT panel:
+
+* KSP's map pins with the label inside: the vessel's Ap / Pe (olive; Pe amber in the atmosphere, red under the
+  surface) with height and ``T-``, the planned orbit's (orange, times from the node), the target vessel's (teal),
+  and AN / DN relative to the target (green, with the relative inclination). AN / DN come from the two orbit normals;
+  kRPC's frames are left-handed, so the ascending node is opposite ``n_target x n_vessel`` (checked against
+  ``Orbit.TrueAnomalyAtAN``). KSP 2 Redux's handedness is unverified: AN / DN are not drawn there.
+* The vessel's icon by ``Vessel.Type`` (ship, probe, station, lander, rover, base, relay, plane, EVA, flag,
+  asteroid, debris), the node as a ring with its delta-v and countdown, the burn as a thick arc centred on the node,
+  closest approach as orange / magenta hourglasses with a two-colour dotted link, distance and ``T-``.
+* Time ticks along the current orbit (about eight per period, ``+10m`` labels in the ORBIT scene), the
+  atmosphere's top as a dotted ring with ATM / IMPACT pins on a descending conic, the moons (planets around the Sun)
+  with their orbits and spheres of influence (``CelestialBody.Satellites``, read about once a second), a scale bar,
+  the Sun's direction on the plot edge and, with a target, SEP / REL INC / PHASE in the top left corner.
+* Ctrl+8: side view (equatorial plane edge-on, north up, equator dashed; markers behind the body hidden). Ctrl+9:
+  system zoom (frames the moons and their spheres; the vessel's markers hide when its orbit is a few pixels wide).
+
+The **ORBIT flight scene** (fourth ribbon tab, ``--flight-scene orbit``) shows the same view full size with
+detail on (larger labels, tick times, CLOSEST), an ORBIT DATA column (orbit, node, target with AN / DN times and
+phase, moons, next events) and SIDE VIEW / SYSTEM buttons (``--orbit-side`` / ``--orbit-system`` start with them).
+
 Skin and game source are independent: either skin works with KSP1 kRPC or Redux UDP.
 Resource lists use actual Redux names instead of inventing LiquidFuel/Oxidizer slots;
 more than six native resources page at eight-second intervals. Missing, absent and empty

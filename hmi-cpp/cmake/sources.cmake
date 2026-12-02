@@ -43,6 +43,7 @@ set(KSPHMI_UI_SOURCES
   src/mechjebpage.cpp
   src/navball.cpp
   src/orbitart.cpp
+  src/orbitscene.cpp
   src/png.cpp
   src/segments.cpp
   src/steampunk.cpp

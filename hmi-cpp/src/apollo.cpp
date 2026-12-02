@@ -15,6 +15,7 @@
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "orbitart.hpp"
+#include "orbitscene.hpp"
 #include "scenes.hpp"
 #include "segments.hpp"
 #include "steamdials.hpp"
@@ -656,6 +657,8 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         k.screen = COCKPIT;  // the panel art depends on the screen size only
     } else if (d_.mechjeb_scene(s)) {
         k.screen = MECHJEB, k.scene = d_.mechjeb_key(s);  // the page and the ascent path's rows
+    } else if (d_.orbit_scene(s)) {
+        k.screen = ORBIT;
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
         const auto resource_names = hmi_resource_names(s);
@@ -699,6 +702,8 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
                 cockpit(art, true, s, 0);
             else if (key.screen == MECHJEB)
                 mechjeb(art, true, s, 0);
+            else if (key.screen == ORBIT)
+                orbit_scene(art, true, s);
             else if (key.screen == FACILITY)
                 facility(art, true, s);
             else if (key.screen == VAB)
@@ -725,6 +730,13 @@ void ApolloSkin::mechjeb(Canvas& c, bool art, const Snapshot& s, double now) {
     paint_mechjeb(c, art, s, MechJebView{d_.mechjeb_input(), now}, painter);
 }
 
+void ApolloSkin::orbit_scene(Canvas& c, bool art, const Snapshot& s) {
+    InstrumentCockpitPainter painter;
+    paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) {
+        orbit_view(c, Rect::f(r.x + c.u, r.y + 4.0 * c.u, r.w - 2 * c.u, r.h - 5.0 * c.u), s);
+    });
+}
+
 void ApolloSkin::draw(const Snapshot& s, double now) {
     PaletteScope scope(steampunk_);
     Canvas& c = d_.canvas();
@@ -745,6 +757,8 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
         cockpit(c, false, s, now);
     else if (key.screen == MECHJEB)
         mechjeb(c, false, s, now);
+    else if (key.screen == ORBIT)
+        orbit_scene(c, false, s);
     else if (key.screen == FACILITY)
         facility(c, false, s);
     else if (key.screen == VAB)
@@ -773,7 +787,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             return;
         }
         std::string title = "KSP KONTROLLER", subtitle = "FLIGHT DATA DISPLAY";
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT)) {
             title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
             subtitle = upper(s.body) + " / " + upper(fmt::situation(s.situation));
         } else if (screen == VAB && s.ship) {
@@ -785,7 +799,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
               Anchor::TopLeft, palette.INK, false, .06f);
         label(c, subtitle, fit(c, {subtitle}, 1.55f, nameplate.w - 3 * u), nameplate.x + 1.5 * u,
               nameplate.y + 3.65 * u, Anchor::TopLeft, palette.DIM_INK, false, .06f);
-        c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
+        c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
                clockplate.y + 3.6 * u, Anchor::Center);
         const bool is_stale = stale(s, now), flight = s.state == State::Flight;
         struct Alert {
@@ -844,7 +858,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         screw(c, p.x + .9 * u, p.bottom() - .9 * u, sr, 2.7),
             screw(c, p.right() - .9 * u, p.bottom() - .9 * u, sr, 1.1);
         if (steam_art) steam_art->panel(p, 1.7 * u);
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT)) {
             label(c, "UNIVERSAL TIME", 1.5f, g.ut_x, 1.1 * u);
             instrument_window(c, g.ut_x, g.ut_y, g.ut);
             static const char* names[] = {"YR", "DAY", "HR", "MIN", "SEC"};
@@ -862,7 +876,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     // name plate: engraved white on black, uppercase
     const double room = p.w - 3.6 * u;
     std::string title, line2;
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT)) {
         title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
         line2 = upper(s.body) + "   \xC2\xB7   " + upper(fmt::situation(s.situation));
     } else if (screen == VAB && s.ship) {
@@ -876,7 +890,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     float tu = fit(c, {title}, 3.6f, room), lu = fit(c, {line2}, 2.1f, room);
     label(c, title, std::max(tu, 2.0f), p.x + 1.8 * u, p.y + 1.1 * u, Anchor::TopLeft, palette.INK, false);
     label(c, line2, std::max(lu, 1.4f), p.x + 1.8 * u, p.y + 5.3 * u, Anchor::TopLeft, palette.DIM_INK, false);
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT)) {
         std::string clock = fmt::clock(s.ut, day_hours_);
         clock.erase(std::remove_if(clock.begin(), clock.end(), [](char ch) { return ch == 'Y' || ch == 'D'; }),
                     clock.end());
@@ -1011,6 +1025,11 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
               .08f);
         return;
     }
+    orbit_view(c, orbit_well, s);
+}
+
+void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s) {
+    const double u = c.u;
     // The textured planet belongs to Steampunk; projection and live orbital state stay shared.
     struct RestoreOrbit {
         Display& d;

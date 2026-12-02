@@ -52,6 +52,7 @@ struct Args {
     std::string config, address, size, screenshot, skin, layer_cache, splash_state, monitor, flight_scene, mechjeb_page;
     bool demo = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
     bool vessel_heat = false;
+    bool orbit_side = false, orbit_system = false;
     double seconds = 1.5;
     int fps = 0, bench = 0;
 };
@@ -82,7 +83,9 @@ void usage(FILE* out) {
                  "                     frames over the cached layer; full frames when the layer cache is off)\n"
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
                  "  --vessel-heat      start the VESSEL panel on heat instead of fuel (Ctrl+0 switches)\n"
-                 "  --flight-scene S   first flight scene: instruments, cockpit or mechjeb (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb or orbit (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
+                 "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
                  "  --mechjeb-page P   first MechJeb page: menu or ascent\n"
                  "  --offscreen        draw in memory only (never touches the screen; for --bench)\n"
                  "  --splash           animate the boot loading screen on $KSPHMI_FBDEV (default /dev/fb0) until\n"
@@ -118,6 +121,8 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--monitor") value(a.monitor);
         else if (k == "--offscreen") a.offscreen = true;
         else if (k == "--vessel-heat") a.vessel_heat = true;
+        else if (k == "--orbit-side") a.orbit_side = true;
+        else if (k == "--orbit-system") a.orbit_system = true;
         else if (k == "--bench-anim") a.bench_anim = true;
         else if (k == "--layer-cache") value(a.layer_cache);
         else if (k == "--splash") a.splash = true;
@@ -539,6 +544,7 @@ int run(int argc, char** argv) {
         std::string key_skin;  // Ctrl+1 through Ctrl+5 on the keyboard; survives a rebuild for a new screen size
         Keyboard keyboard;     // the HMI keyboard as a remote KSP keyboard (keyboard.hpp)
         bool vessel_heat = args.vessel_heat;  // Ctrl+0: the VESSEL panel shows heat instead of fuel
+        bool orbit_side = args.orbit_side, orbit_system = args.orbit_system;  // Ctrl+8 / Ctrl+9: ORBIT views
         // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin.
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
         FlightScene scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
@@ -556,6 +562,7 @@ int run(int argc, char** argv) {
             display = std::make_unique<Display>(cfg, *canvas);
             display->choose_skin(key_skin);
             display->set_vessel_heat(vessel_heat);
+            display->orbit_side = orbit_side, display->orbit_system = orbit_system;
             display->set_flight_scene(scene);
             display->set_cockpit_input(&cockpit_input);
             display->set_mechjeb_input(&mechjeb_input);
@@ -605,6 +612,14 @@ int run(int argc, char** argv) {
             if (r.quit) quit_signal = 1;
             send(r.commands);
             if (r.flight_scene) set_scene(step_scene(scene, r.flight_scene));
+            auto toggle_orbit = [&](bool& flag, bool side) {
+                flag = !flag;
+                (side ? display->orbit_side : display->orbit_system) = flag;
+                log::info(LOG, std::string("ORBIT ") + (side ? "side view" : "system zoom") + (flag ? " on" : " off"));
+                last = nullptr;  // redraw now
+            };
+            if (r.orbit_side) toggle_orbit(orbit_side, true);
+            if (r.orbit_system) toggle_orbit(orbit_system, false);
             if (r.vessel_mode) {
                 vessel_heat = !vessel_heat;
                 display->set_vessel_heat(vessel_heat);
@@ -666,6 +681,17 @@ int run(int argc, char** argv) {
                             log::info(LOG, "click: mechjeb " + mj->id());
                             send(press.commands);
                             if (press.scene) set_scene(*press.scene);
+                            last = nullptr;
+                        }
+                        if (const auto oh = right ? std::nullopt : display->orbit_hit(x, y)) {
+                            if (oh->kind == OrbitHit::Tab) {
+                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh->index)));
+                                set_scene(static_cast<FlightScene>(oh->index));
+                            } else {
+                                KeyResult r;
+                                (oh->kind == OrbitHit::Side ? r.orbit_side : r.orbit_system) = true;
+                                apply_keys(r);
+                            }
                             last = nullptr;
                         }
                         const std::optional<Ctl> hit = right ? std::nullopt : display->cockpit_hit(x, y);

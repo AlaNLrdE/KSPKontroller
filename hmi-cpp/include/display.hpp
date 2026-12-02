@@ -12,6 +12,7 @@
 
 #include "canvas.hpp"
 #include "cockpitinput.hpp"
+#include "orbitscene.hpp"
 #include "config.hpp"
 #include "mechjebinput.hpp"
 #include "model.hpp"
@@ -108,6 +109,15 @@ public:
     std::optional<MjControl> mechjeb_hit(int x, int y) const;
     /// Classic skin's MechJeb scene.
     void mechjeb(const Snapshot& s, double now);
+
+    /// True when `s` is drawn as the ORBIT scene (in flight with that scene chosen).
+    bool orbit_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Orbit; }
+    /// Whether the last draw() showed the ORBIT scene: only then do clicks hit its tabs and buttons.
+    bool orbit_scene_shown() const { return orbit_scene_shown_; }
+    /// The ORBIT scene's tab or button under canvas pixel (x, y) of the last frame, if the scene was shown.
+    std::optional<OrbitHit> orbit_hit(int x, int y) const;
+    /// Classic skin's ORBIT scene.
+    void orbit_scene_classic(const Snapshot& s);
     /// The art cache key part of the MechJeb scene: page and ascent path.
     std::string mechjeb_key(const Snapshot& s) const;
 
@@ -153,12 +163,24 @@ public:
     /// the map view's), every skin draws the same KSP-like vector icons.
     struct OrbitStyle {
         Color target{240, 83, 213}, encounter{255, 214, 90};
+        // KSP map view icons (pins with the label inside): the vessel's Ap/Pe, the target's, AN/DN, the two
+        // closest approach hourglasses, moons and planets.
+        Color apsis{130, 160, 32}, target_apsis{31, 128, 136}, nodes{104, 176, 30};
+        Color approach_vessel{232, 112, 36}, approach_target{214, 52, 160}, satellite{150, 162, 180};
     };
     OrbitStyle orbit_style;
     /// Where the target mark, the vessel's closest approach chevron and the SOI entry icon were drawn (tests).
     std::optional<Pt> last_target_marker, last_approach_marker, last_encounter_marker;
     /// The ORBIT scale (pixels per metre) of the last inertial view, after hysteresis and quantisation.
     double last_orbit_scale = 0;
+    /// ORBIT view options, shared by the panel and the ORBIT scene: side view (equatorial plane edge-on, north up)
+    /// instead of the orbital plane from above (Ctrl+8), and the whole system (moons or planets) instead of the
+    /// vessel's orbit (Ctrl+9).
+    bool orbit_side = false, orbit_system = false;
+    /// The full-screen ORBIT scene: larger labels, times on the tick marks and the full rendezvous block.
+    bool orbit_detail = false;
+    /// Where AN, DN and the Sun glyph were drawn (tests).
+    std::optional<Pt> last_an_marker, last_dn_marker, last_sun_marker;
 
 private:
     /// Dashed post-burn orbit in view-plane metres, rebuilt only when the node orbit or the quantised scale change.
@@ -182,6 +204,7 @@ private:
         int w = 0, h = 0;
         double x0 = 0, x1 = 0, y0 = 0, y1 = 0, since = 0;
         bool shrinking = false;
+        bool system = false;
     };
     ViewFit view_fit_;
     void encounter_patch(const Encounter& e, const std::function<Pt(const Vec3&)>& point, double scale, double reach,
@@ -193,6 +216,18 @@ private:
     void orbit_contents(const Rect& rect, const Snapshot& s);
     void inertial_orbit(const Rect& rect, const Snapshot& s);
     int apsis_label_width();
+    /// KSP's map pin: a label box with a point at `p`. `dir` 0: box above, point down; 1: box right, point left;
+    /// 2: box left, point right. Returns the box.
+    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir);
+    /// The active vessel's map icon for its kRPC type, centred on `p`.
+    void vessel_icon(Pt p, const std::string& type);
+    /// A value (and an optional second line) beside a pin box, on the side away from x = `away_from`.
+    void pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink);
+    std::map<std::string, std::unique_ptr<OrbitArt>> satellite_art_;
+    /// The current orbit is only a few pixels across (system zoom): its markers would pile up, only the icon stays.
+    bool orbit_tiny_ = false;
+    /// Side view: a point on the far side of the body, hidden behind its disc (its markers are not drawn).
+    bool behind_body(const OrbitState& state, const Vec3& v, double radius) const;
     Rect orbit_text(const std::string& s, float units, Color color, double x, double y, Anchor a);
     /// Static dial face (chrome bezel, shaded face, scale, E/F, resource icon, odometer window), rendered once
     /// per size, state (live, unknown, absent) and resource at twice the resolution, smoothed down and kept as a
@@ -233,6 +268,7 @@ private:
     bool cockpit_shown_ = false;
     const MechJebInput* mechjeb_input_ = nullptr;
     bool mechjeb_shown_ = false;
+    bool orbit_scene_shown_ = false;
     int mechjeb_path_ = -1;  ///< ascent path of the last MechJeb frame (its layout)
     std::unique_ptr<OrbitArt> orbit_art_;
     std::unique_ptr<OrbitArt> target_art_;  ///< the target body's own cached material

@@ -18,11 +18,11 @@
 
 namespace ksphmi {
 
-/// The three flight scenes, cycled with Ctrl+"+" / Ctrl+"-".
-enum class FlightScene { Instruments, Cockpit, MechJeb };
-constexpr int FLIGHT_SCENES = 3;
+/// The four flight scenes, cycled with Ctrl+"+" / Ctrl+"-".
+enum class FlightScene { Instruments, Cockpit, MechJeb, Orbit };
+constexpr int FLIGHT_SCENES = 4;
 const char* flight_scene_name(FlightScene s);
-/// "instruments", "cockpit" ("panel" too) or "mechjeb"; nothing for any other text.
+/// "instruments", "cockpit" ("panel" too), "mechjeb" or "orbit"; nothing for any other text.
 std::optional<FlightScene> parse_flight_scene(const std::string& name);
 /// `step` scenes forward (negative: back), cyclically.
 FlightScene step_scene(FlightScene s, int step);
@@ -37,7 +37,7 @@ enum class Ctl {
     Gear, Lights, Brakes, Solar, Antennas, Radiators, CargoBays, Intakes,
     Group1, Group2, Group3, Group4, Group5, Group6, Group7, Group8, Group9, Group10,
     ThrottleFull, ThrottleCut, WarpDown, WarpStop, WarpUp, Map, Quicksave, Quickload,
-    TabInstruments, TabCockpit, TabMechJeb,
+    TabInstruments, TabCockpit, TabMechJeb, TabOrbit,
     Count
 };
 constexpr int CTL_COUNT = static_cast<int>(Ctl::Count);

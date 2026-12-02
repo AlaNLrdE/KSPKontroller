@@ -343,6 +343,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
     if (d_.cockpit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cockpit";
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
+    if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
     if (!panel_ || key != key_) build(s, key);
     c.image(panel_, 0, 0, float(c.w), float(c.h));
     paint(c, false, s, now);
@@ -357,6 +358,9 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.mechjeb_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_mechjeb(c, art, s, MechJebView{d_.mechjeb_input(), now}, painter);
+    } else if (d_.orbit_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) { orbit(c, r, s); });
     } else if (s.state == State::Flight)
         flight(c, art, s, now);
     else if (s.state == State::NoVessel && s.scene == "vab" && s.ship) {
@@ -615,8 +619,11 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     OrbitScope scope(d_);
     d_.panel_titles = false;
     d_.orbit_crt = false;
-    // The map view's colours: a violet target orbit and mark, encounter patches in warm yellow.
-    d_.orbit_style = Display::OrbitStyle{Color{186, 104, 255}, Color{255, 200, 72}};
+    // The map view's colours (KSP 1 captures, 2026-12-01): magenta target orbit and mark, encounter patches in warm
+    // yellow, olive apsis pins (teal for the target's), green AN/DN, orange / magenta closest approach hourglasses.
+    Display::OrbitStyle style;
+    style.target = Color{214, 70, 190}, style.encounter = Color{255, 200, 72};
+    d_.orbit_style = style;
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_.body(c, s.body, x, y, radius, false); };
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {
         if (value == s.body) return Rect();

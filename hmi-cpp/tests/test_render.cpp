@@ -21,6 +21,8 @@
 #include "cockpit.hpp"
 #include "config.hpp"
 #include "display.hpp"
+#include "keyboard.hpp"
+#include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
 #include "png.hpp"
@@ -470,6 +472,7 @@ Snapshot redux_report(const std::function<Vec3(const Vec3&)>& frame, bool encoun
     for (Encounter& e : report.encounters) map(e.center), map(e.position), map(e.velocity);
     Snapshot s = demo(report.ut);
     s.vessel = "Redux", s.body = report.body, s.body_radius = 600000, s.atmosphere_depth = 70000;
+    s.game = "ksp2", s.satellites.clear(), s.sun_direction.reset();  // Redux sends neither
     s.received = 100;
     ReduxOrbitTracker tracker;
     tracker.received(report, s.vessel, 100);
@@ -546,6 +549,58 @@ TEST(redux_orbit_report_draws_congruently_in_a_reflected_frame) {
                 CHECK_NEAR(got[i], expected[i], 2.5 / std::min(p.scale, reference.scale));  // marker pixel rounding
         }
     }
+}
+
+TEST(orbit_scene_views_and_relative_nodes) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen screen(1920, 1080, skin);
+        std::vector<std::string> text;
+        screen.canvas->on_text = [&](const std::string& v, const Rect&) { text.push_back(v); };
+        auto has = [&](const std::string& v) { return std::find(text.begin(), text.end(), v) != text.end(); };
+        screen.display->set_flight_scene(FlightScene::Orbit);
+        Snapshot snap = demo(600);
+        screen.display->draw(snap, 0);
+        CHECK(screen.display->orbit_scene_shown());
+        CHECK(screen.display->last_vessel_marker.has_value() && screen.display->last_sun_marker.has_value());
+        const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";  // letter by letter
+        CHECK(lettered || (has("APOAPSIS") && has("MANEUVER NODE")));
+        // The buttons and tabs answer clicks only while the scene is shown.
+        const OrbitSceneLayout l = orbit_scene_layout(*screen.canvas);
+        auto hit = screen.display->orbit_hit(l.side.centerx(), l.side.centery());
+        CHECK(hit && hit->kind == OrbitHit::Side);
+        hit = screen.display->orbit_hit(l.system.centerx(), l.system.centery());
+        CHECK(hit && hit->kind == OrbitHit::System);
+        hit = screen.display->orbit_hit(l.ribbon.tabs[0].centerx(), l.ribbon.tabs[0].centery());
+        CHECK(hit && hit->kind == OrbitHit::Tab && hit->index == 0);
+        // System zoom frames the moons; the side view still draws the vessel.
+        screen.display->orbit_system = true;
+        text.clear();
+        screen.display->draw(snap, 0);
+        CHECK(lettered || has("Mun"));
+        screen.display->orbit_system = false, screen.display->orbit_side = true;
+        screen.display->draw(snap, 0);
+        CHECK(screen.display->last_vessel_marker.has_value());
+        screen.display->set_flight_scene(FlightScene::Instruments);
+        screen.display->orbit_side = false;
+        screen.display->draw(snap, 0);
+        CHECK(!screen.display->orbit_scene_shown());
+        CHECK(!screen.display->orbit_hit(l.side.centerx(), l.side.centery()));
+    }
+    // A target vessel on a 10 degree inclined orbit: AN and DN on the vessel's orbit (KSP 1), none for KSP 2.
+    Screen s(1920, 1080, "classic");
+    Snapshot snap = demo(600);
+    const OrbitState& st = *snap.orbit_state;
+    const double inc = 10 * PI / 180, r = 900000, v = std::sqrt(st.mu / r);
+    snap.target_orbit = TargetOrbit{"Station", false, Vec3{r, 0, 0}, Vec3{0, v * std::sin(inc), v * std::cos(inc)}, 0};
+    s.display->orbit(orbit_panel(s), snap);
+    CHECK(s.display->last_an_marker.has_value() && s.display->last_dn_marker.has_value());
+    snap.game = "ksp2";
+    s.display->orbit(orbit_panel(s), snap);
+    CHECK(!s.display->last_an_marker && !s.display->last_dn_marker);
+    // Ctrl+8 / Ctrl+9 toggle the views.
+    Keyboard kb;
+    CHECK(kb.down(KeyEvent{Key::Digit, 8, true}, 0).orbit_side);
+    CHECK(kb.down(KeyEvent{Key::Digit, 9, true}, 0).orbit_system);
 }
 
 TEST(apsis_labels_stay_inside_orbit_panel_as_orbit_grows) {
@@ -1670,7 +1725,8 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
         for (int i = 0; i < CTL_COUNT; ++i) {
             const Rect& f = l.face[size_t(i)];
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
-            const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb;
+            const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
+                             Ctl(i) == Ctl::TabOrbit;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
