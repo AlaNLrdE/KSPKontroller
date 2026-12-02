@@ -113,11 +113,15 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
         row("REL INCLINATION", deg(nodes ? nodes->inclination : 0), value);
         if (nodes && conic && s.game != "ksp2") {
             const double now = anomaly_of(*conic, st.position);
-            if (auto t = seconds_between(*conic, st.mu, now, nodes->an)) row("AN IN", countdown(*t), value);
-            if (auto t = seconds_between(*conic, st.mu, now, nodes->dn)) row("DN IN", countdown(*t), value);
+            auto above = [&](double anomaly) {  // a node under the surface is never reached
+                auto v = conic->position(anomaly);
+                return v && dot(*v, *v) >= s.body_radius * s.body_radius;
+            };
+            if (auto t = seconds_between(*conic, st.mu, now, nodes->an); t && above(nodes->an)) row("AN IN", countdown(*t), value);
+            if (auto t = seconds_between(*conic, st.mu, now, nodes->dn); t && above(nodes->dn)) row("DN IN", countdown(*t), value);
         }
         if (auto phase = phase_angle(st.position, st.velocity, s.target_orbit->position)) row("PHASE", deg(*phase), value);
-        if (s.approach && std::isfinite(s.ut))
+        if (s.approach && std::isfinite(s.ut) && s.approach->ut > s.ut)
             row("CLOSEST", fmt::distance(s.approach->distance()) + "  " + countdown(s.approach->ut - s.ut),
                 s.approach->planned ? plan : value);
     }

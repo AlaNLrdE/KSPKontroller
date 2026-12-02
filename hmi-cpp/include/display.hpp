@@ -226,6 +226,9 @@ private:
     std::map<std::string, std::unique_ptr<OrbitArt>> satellite_art_;
     /// The current orbit is only a few pixels across (system zoom): its markers would pile up, only the icon stays.
     bool orbit_tiny_ = false;
+    /// Pins and labels already placed in this ORBIT frame: a new label takes the first free side of its anchor.
+    std::vector<Rect> orbit_labels_;
+    bool label_free(const Rect& r) const;
     /// Side view: a point on the far side of the body, hidden behind its disc (its markers are not drawn).
     bool behind_body(const OrbitState& state, const Vec3& v, double radius) const;
     Rect orbit_text(const std::string& s, float units, Color color, double x, double y, Anchor a);

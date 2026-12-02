@@ -1048,6 +1048,12 @@ Axes side_axes(const Axes& top) {
 std::string degrees(double radians) { return fmt::str("%.1f°", radians * 180 / PI); }
 }  // namespace
 
+bool Display::label_free(const Rect& r) const {
+    for (const Rect& o : orbit_labels_)
+        if (o.collides(r)) return false;
+    return true;
+}
+
 bool Display::behind_body(const OrbitState& state, const Vec3& v, double radius) const {
     if (!orbit_side) return false;
     const Vec3 toward = cross(state.axes.x, state.axes.y);  // x right, y up: z out of the screen
@@ -1082,22 +1088,35 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
     c_.polygon(rim, orbit_ink(BG));
     c_.polygon(shape, orbit_ink(fill));
     orbit_text(legend, units, VALUE, cx, cy, Anchor::Center);
+    orbit_labels_.push_back(box);
     return box;
 }
 
 void Display::pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink) {
     const double u = c_.u;
-    const bool right = box.x + box.w / 2.0 >= away_from;
-    const double x = right ? box.right() + .5 * u : box.x - .5 * u;
-    const Anchor a = right ? Anchor::MidLeft : Anchor::MidRight;
     const float big = orbit_detail ? 2.0f : 1.6f, small = orbit_detail ? 1.7f : 1.4f;
-    const double cy = box.y + box.h / 2.0;
+    const double w = std::max(c_.text_width(c_.font(big), top), bottom.empty() ? 0 : c_.text_width(c_.font(small), bottom));
+    const double h = (bottom.empty() ? 1.1 * big : 1.1 * big + 1.2 * small) * u;
+    const double cy = box.y + box.h / 2.0, gap = .5 * u;
+    // Candidates: away from the body first, then the other side, below and above the pin.
+    const bool right_first = box.x + box.w / 2.0 >= away_from;
+    const Rect right = Rect::f(box.right() + gap, cy - h / 2, w, h), left = Rect::f(box.x - gap - w, cy - h / 2, w, h);
+    const Rect below = Rect::f(box.x + box.w / 2.0 - w / 2, box.bottom() + gap, w, h);
+    const Rect above = Rect::f(box.x + box.w / 2.0 - w / 2, box.y - gap - h, w, h);
+    const Rect options[] = {right_first ? right : left, right_first ? left : right, below, above};
+    Rect at = options[0];
+    for (const Rect& r : options)
+        if (label_free(r)) {
+            at = r;
+            break;
+        }
+    orbit_labels_.push_back(at);
     if (bottom.empty()) {
-        orbit_text(top, big, ink, x, cy, a);
+        orbit_text(top, big, ink, at.x, at.y + at.h / 2.0, Anchor::MidLeft);
         return;
     }
-    orbit_text(top, big, ink, x, cy - .8 * u, a);
-    orbit_text(bottom, small, MUTED, x, cy + 1.0 * u, a);
+    orbit_text(top, big, ink, at.x, at.y + .55 * big * u, Anchor::MidLeft);
+    orbit_text(bottom, small, MUTED, at.x, at.bottom() - .6 * small * u, Anchor::MidLeft);
 }
 
 void Display::vessel_icon(Pt p, const std::string& type) {
@@ -1312,7 +1331,8 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // Fit what is drawn (body and atmosphere, vessel, current conic, planned orbit, target, encounters) to the
     // drawable area, using its full width and height. The view axes stay fixed: only the scale and the offset follow.
     double margin = apsis_label_width() + 2.6 * u;  // Ap/Pe labels sit beside their markers
-    Rect area = Rect::f(rect.x + margin, rect.y + 6.5 * u, rect.w - 2 * margin, rect.h - 9.3 * u);
+    // Room above for the pins (box and point stand about 3u over their apsis).
+    Rect area = Rect::f(rect.x + margin, rect.y + 9.0 * u, rect.w - 2 * margin, rect.h - 11.8 * u);
     double x0 = -atmo, x1 = atmo, y0 = -atmo, y1 = atmo;
     auto include = [&](double x, double y, double rx, double ry) {
         if (!std::isfinite(x + y + rx + ry)) return;
@@ -1377,13 +1397,20 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // Quantise the scale (0.5 % steps) so the cached dashes survive small changes of reach.
     if (scale > 0 && std::isfinite(scale)) scale = std::exp(std::round(std::log(scale) * 200) / 200);
     last_orbit_scale = scale;
+    orbit_labels_.clear();
     orbit_tiny_ = orbit_system && base * scale < 9 * u;  // only the system zoom shrinks an orbit that far on purpose
-    auto hidden = [&](const Vec3& v) { return behind_body(state, v, radius); };
+    // Hidden: behind the body in the side view, or under its surface (never reached: the impact comes first).
+    auto hidden = [&](const Vec3& v) { return behind_body(state, v, radius) || dot(v, v) < radius * radius; };
     double cx = area.x + area.w / 2.0 - (x0 + x1) / 2 * scale, cy = area.y + area.h / 2.0 + (y0 + y1) / 2 * scale;
     auto point = [&](const Vec3& v) {
         auto [x, y] = state.project(v);
         return Pt{static_cast<float>(cx + x * scale), static_cast<float>(cy - y * scale)};
     };
+    {
+        const Pt v = point(state.position);
+        const double k = (orbit_detail ? 1.25 : 1.0) * 1.6 * u;
+        orbit_labels_.push_back(Rect::f(v.x - k, v.y - k, 2 * k, 2 * k));  // the vessel icon, drawn last
+    }
     if (s.atmosphere_depth > 0) {
         const double ar = std::max(3.0, atmo * scale);
         c_.circle(static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(ar), (orbit_crt ? orbit_ink(ATMOSPHERE) : OrbitArt::atmosphere_color(s.body)));
@@ -1569,7 +1596,8 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     }
     // The target's own apsides (a vessel, as KSP shows them) and the relative AN / DN on the current orbit.
     last_an_marker.reset(), last_dn_marker.reset();
-    if (target && !orbit_tiny_ && s.target_orbit && !s.target_orbit->body && target->eccentricity > 1e-5) {
+    // (only in the ORBIT scene: the small panel has no room for a second pair of apsides)
+    if (target && orbit_detail && !orbit_tiny_ && s.target_orbit && !s.target_orbit->body && target->eccentricity > 1e-5) {
         if (auto ap = target->position(PI); ap && !hidden(*ap)) orbit_pin(point(*ap), "Ap", orbit_style.target_apsis, 0);
         if (auto pe = target->position(0); pe && !hidden(*pe)) orbit_pin(point(*pe), "Pe", orbit_style.target_apsis, 0);
     }
@@ -1608,23 +1636,15 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // the Sun's direction on the plot's edge.
     const Rect plot = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
     const float small = orbit_detail ? 1.9f : 1.5f;
-    if (target && conic && s.target_orbit) {
-        std::vector<std::pair<std::string, std::string>> rows;
+    if (target && conic && s.target_orbit && !orbit_detail) {  // the ORBIT scene lists it in its data column
         const Vec3 gap = s.target_orbit->position - state.position;
-        rows.push_back({"SEP", fmt::distance(std::sqrt(dot(gap, gap)))});
+        std::string line = "SEP " + fmt::distance(std::sqrt(dot(gap, gap)));
         if (auto nodes = relative_nodes(*conic, state.position, state.velocity, s.target_orbit->position, s.target_orbit->velocity))
-            rows.push_back({"REL INC", degrees(nodes->inclination)});  // an angle: right in either handedness
-        else rows.push_back({"REL INC", degrees(0)});
-        if (auto phase = phase_angle(state.position, state.velocity, s.target_orbit->position)) rows.push_back({"PHASE", degrees(*phase)});
-        if (orbit_detail && s.approach && std::isfinite(s.ut) && s.approach->ut > s.ut)
-            rows.push_back({"CLOSEST", fmt::distance(s.approach->distance()) + "  T-" + fmt::duration(s.approach->ut - s.ut)});
-        double y = plot.y + (orbit_body ? 1.0 : 2.4) * u;
-        orbit_text(s.target_orbit->name, small, orbit_style.target, plot.x + .6 * u, y, Anchor::MidLeft);
-        for (const auto& [label, value] : rows) {
-            y += (orbit_detail ? 2.6 : 2.0) * u;
-            orbit_text(label, small, MUTED, plot.x + .6 * u, y, Anchor::MidLeft);
-            orbit_text(value, small, VALUE, plot.x + (orbit_detail ? 11.0 : 8.0) * u, y, Anchor::MidLeft);
-        }
+            line += "   REL INC " + degrees(nodes->inclination);  // an angle: right in either handedness
+        if (auto phase = phase_angle(state.position, state.velocity, s.target_orbit->position)) line += "   PHASE " + degrees(*phase);
+        const double lw = c_.text_width(c_.font(small), line), lh = small * 1.1 * u;
+        const Rect where = Rect::f(plot.x + plot.w / 2.0 - lw / 2, plot.bottom() - 1.0 * u - lh / 2, lw, lh);
+        if (label_free(where)) orbit_text(line, small, VALUE, plot.x + plot.w / 2.0, plot.bottom() - 1.0 * u, Anchor::Center);
     }
     {
         const double length = nice_length(plot.w * .22 / scale);
@@ -1662,7 +1682,16 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                         {static_cast<float>(p.x + std::cos(a) * 1.3 * u), static_cast<float>(p.y + std::sin(a) * 1.3 * u)},
                         static_cast<float>(std::max(1.0, .14 * u)), sun);
             }
-            orbit_text("SUN", small, Color{255, 206, 84}, p.x - dx * 3.6 * u, p.y + dy * 2.8 * u, Anchor::Center);
+            const double tw = c_.text_width(c_.font(small), "SUN"), th = small * 1.1 * u;
+            const Pt spots[] = {{static_cast<float>(p.x - dx * 3.6 * u), static_cast<float>(p.y + dy * 2.8 * u)},
+                                {p.x, static_cast<float>(p.y + 2.4 * u)}, {p.x, static_cast<float>(p.y - 2.4 * u)}};
+            Pt at = spots[0];
+            for (const Pt& q : spots)
+                if (label_free(Rect::f(q.x - tw / 2, q.y - th / 2, tw, th))) {
+                    at = q;
+                    break;
+                }
+            orbit_text("SUN", small, Color{255, 206, 84}, at.x, at.y, Anchor::Center);
             last_sun_marker = p;
         }
     }
@@ -1800,8 +1829,7 @@ void Display::target_marks(const Snapshot& s, const std::function<Pt(const Vec3&
                 {static_cast<float>(p.x + dx * (ring + .6 * u)), static_cast<float>(p.y + dy * (ring + .6 * u))}, width,
                 orbit_ink(ink));
     }
-    if (p.x >= cx) orbit_text(target.name, 2.0, ink, p.x + ring + 1.0 * u, p.y + ring * .6, Anchor::MidLeft);
-    else orbit_text(target.name, 2.0, ink, p.x - ring - 1.0 * u, p.y + ring * .6, Anchor::MidRight);
+    pin_value(Rect::f(p.x - ring - .6 * u, p.y - ring - .6 * u, 2 * ring + 1.2 * u, 2 * ring + 1.2 * u), cx, target.name, "", ink);
     last_target_marker = p;
 }
 
@@ -1862,11 +1890,12 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
     }
     auto apsis = [&](const char* label, double anomaly) {
         auto where = next.position(anomaly);
-        if (!where || behind_body(state, *where, std::max(s.body_radius, 1.0))) return;
+        const double body = std::max(s.body_radius, 1.0);
+        if (!where || behind_body(state, *where, body) || dot(*where, *where) < body * body) return;
         const Rect box = orbit_pin(point(*where), label, MANEUVER, 0);
         const double height = std::sqrt(dot(*where, *where)) - radius;
-        std::string when;
-        if (node_in)
+        std::string when;  // the small panel shows the height only
+        if (node_in && orbit_detail)
             if (auto t = seconds_between(next, state.mu, at_node, anomaly)) when = "T-" + fmt::duration(*node_in + *t);
         pin_value(box, cx, fmt::distance(height), when, height < 0 ? BAD : MANEUVER);
     };
