@@ -1314,9 +1314,20 @@ TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics)
         CHECK(std::find(gauges.begin(),gauges.end(),"Hydrogen")!=gauges.end());
         CHECK(std::find(text.begin(),text.end(),"UNKNOWN")!=text.end());
         CHECK(std::find(gauges.begin(),gauges.end(),"LiquidFuel")==gauges.end());
-        snap.systems->stages.clear();text.clear();screen.display->draw(snap,0);
-        CHECK(std::find(text.begin(),text.end(),"STAGE DATA UNAVAILABLE")!=text.end());
-        CHECK(std::find(text.begin(),text.end(),"LOW FUEL")!=text.end());
+        auto has=[&](const char* v){return std::find(text.begin(),text.end(),v)!=text.end();};
+        // STAGING: the burning stage in detail, the others as rows.
+        CHECK(has("STAGE 2  ACTIVE")&&has("1430 m/s")&&has("1.42")&&has("285 s")&&has("215 kN")&&has("18.4 > 11.2 t"));
+        CHECK(has("PENDING")&&has("820"));
+        // An active stage without engines (a decoupler): the next stage with delta-v is the detail, the active one a row.
+        snap.systems->stages[0].delta_v=0;text.clear();screen.display->draw(snap,0);
+        CHECK(has("STAGE 1  NEXT BURN")&&has("ACTIVE"));
+        CHECK(has("LOW FUEL"));
+        // KSP 2 Redux sends no stage data: no staging panel at all, NEXT EVENTS takes its place (new art).
+        snap.game="ksp2";snap.systems->stages.clear();text.clear();screen.display->draw(snap,0);
+        CHECK_EQ(renderer->builds,before+2);
+        CHECK(!has("STAGE 1  NEXT BURN")&&!has("STAGE 2  ACTIVE"));
+        CHECK(!has("NO LATER STAGES")&&!has("ACTIVE")&&!has("PENDING"));
+        CHECK(has("LOW FUEL"));
         snap.ut=std::numeric_limits<double>::quiet_NaN();text.clear();screen.display->draw(snap,0);
         // NEXT EVENTS: apsides need no UT; with nothing ahead the panel says so.
         CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T- ",0)==0;}));

@@ -1015,7 +1015,15 @@ periapsis there, and CLOSEST approach with the target's name; planned (post-mane
 ``(PLAN)``. Time warp above 1x shows in the title band. ``flight_events()`` (``events.cpp``) computes them from one
 sample: apsides and node from kRPC's own times, atmosphere/surface crossings from Kepler's equation on the current
 conic (the period for closed orbits, ``mu`` for open ones), SOI and approach from their UT. A periapsis under the
-surface is not listed: SURFACE comes first.
+surface is not listed: SURFACE comes first. Events within max(2 s, 1 %, warp/4) of each other (a node on an
+apsis) keep their listing order instead of swapping rows between samples.
+
+**STAGING / READ ONLY** (user, 2026-12-01) is split in two. The left half details the stage that burns now:
+delta-v, burn time, TWR (amber under 1 on the active stage), Isp, thrust and full > empty mass, from kRPC's
+``Stage`` (current gravity and atmosphere). When the active stage has no delta-v (a decoupler stage) it details the
+next stage that has some, titled ``NEXT BURN``. The right half keeps the per-stage rows (stage, parts, delta-v,
+ACTIVE/STAGED/PENDING) for every other stage. KSP 2 Redux sends no stage data, so with that game source the panel
+is not drawn at all and NEXT EVENTS takes its height; the art cache key includes the game for that reason.
 
 Skin and game source are independent: either skin works with KSP1 kRPC or Redux UDP.
 Resource lists use actual Redux names instead of inventing LiquidFuel/Oxidizer slots;

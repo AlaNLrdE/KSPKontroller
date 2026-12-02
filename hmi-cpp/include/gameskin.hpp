@@ -32,6 +32,7 @@ class GameSkin {
     void construction(Canvas& c, bool art, const Snapshot& s);
     void orbit(Canvas& c, const Rect& r, const Snapshot& s);
     void events(Canvas& c, bool art, const Rect& r, const Snapshot& s);
+    void staging(Canvas& c, bool art, const Rect& r, const Snapshot& s);
     Display& d_;
     bool redux_;
     SDL_Texture* panel_ = nullptr;

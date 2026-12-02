@@ -750,7 +750,7 @@ public:
             resources_.clear();
             stages_.clear();
             stage_numbers_.clear();
-            pending_delta_v_.clear();
+            pending_.clear();
             delta_v_retry_at_ = 0;
             key_ = key;
             key_valid_ = true;
@@ -774,7 +774,10 @@ public:
                     if (current && number > *current) continue;
                     if (count++ == 4) break;
                     stages_.add(std::to_string(number) + ".parts", sc("Stage_get_Parts", {obj(stage)}), 2);
-                    pending_delta_v_[number] = stage;
+                    pending_[std::to_string(number) + ".delta_v"] = sc("Stage_get_DeltaV", {obj(stage)});
+                    // Burn performance for the detail half, which shows the first of these stages that has delta-v.
+                    for (const auto& [key, name] : DETAIL_STREAMS)
+                            pending_[std::to_string(number) + "." + key] = sc(std::string("Stage_get_") + name, {obj(stage)});
                     stage_numbers_.push_back(number);
                 }
             } catch (const krpc::ConnectionError&) {
@@ -783,17 +786,15 @@ public:
                 key_valid_ = false;
             }
         }
-        if (key_valid_ && !pending_delta_v_.empty() && monotonic() >= delta_v_retry_at_) {
-            for (auto it = pending_delta_v_.begin(); it != pending_delta_v_.end();) {
-                const int number = it->first;
-                const uint64_t stage = it->second;
+        if (key_valid_ && !pending_.empty() && monotonic() >= delta_v_retry_at_) {
+            for (auto it = pending_.begin(); it != pending_.end();) {
                 bool added = false;
                 // KSP can reject AddStream until it has computed this stage's delta-v.
                 optional_step([&] {
-                    stages_.add(std::to_string(number) + ".delta_v", sc("Stage_get_DeltaV", {obj(stage)}), 2);
+                    stages_.add(it->first, it->second, 2);
                     added = true;
                 }, [] {});
-                if (added) it = pending_delta_v_.erase(it);
+                if (added) it = pending_.erase(it);
                 else ++it;
             }
             delta_v_retry_at_ = monotonic() + .5;  // retry only absent streams; keep working collections intact
@@ -814,6 +815,9 @@ public:
             st.number = number;
             if (p) st.parts = static_cast<int>(p->size());
             st.delta_v = dv;
+            auto detail = [&](const char* key) { return read<double>(stages_, std::to_string(number) + "." + key, fl); };
+            st.twr = detail("twr"), st.burn_time = detail("burn_time"), st.thrust = detail("thrust");
+            st.isp = detail("isp"), st.start_mass = detail("start_mass"), st.end_mass = detail("end_mass");
             s.stages.push_back(st);
         }
         return s;
@@ -843,8 +847,11 @@ private:
     uint64_t vessel_;
     Group common_, resources_, stages_;
     std::vector<int> stage_numbers_;
-    std::map<int, uint64_t> pending_delta_v_;
+    std::map<std::string, Call> pending_;  ///< stage streams KSP has not accepted yet, by stream key
     double delta_v_retry_at_ = 0;
+    static constexpr std::pair<const char*, const char*> DETAIL_STREAMS[] = {
+        {"twr", "TWR"}, {"burn_time", "BurnTime"}, {"thrust", "Thrust"},
+        {"isp", "SpecificImpulse"}, {"start_mass", "StartMass"}, {"end_mass", "EndMass"}};
     std::tuple<std::optional<int>, std::vector<uint64_t>, std::vector<uint64_t>> key_;
     bool key_valid_ = false;
 };
@@ -1729,6 +1736,8 @@ Snapshot DemoSource::sample(double ut) const {
     sys.resources = {{"ElectricCharge", 148, 200}, {"LiquidFuel", 820, 1440}, {"Oxidizer", 1002, 1760},
                      {"MonoPropellant", 24, 30}};
     sys.stages = {{2, 7, 1430}, {1, 4, 820}, {0, 2, 0}};
+    sys.stages[0].twr = 1.42, sys.stages[0].burn_time = 112, sys.stages[0].thrust = 215000;
+    sys.stages[0].isp = 285, sys.stages[0].start_mass = 18400, sys.stages[0].end_mass = 11200;
     s.systems = sys;
     Cockpit panel;  // the demo vessel: a probe with solar panels, an antenna, lights and three parachutes, no gear
     auto set = [&](CockpitSwitch w, bool on, bool fitted) { panel.at(w) = SwitchState{on, fitted}; };

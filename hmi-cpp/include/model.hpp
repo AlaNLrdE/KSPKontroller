@@ -50,9 +50,18 @@ struct Resource {
 };
 
 struct Stage {
+    Stage() = default;
+    Stage(int n, std::optional<int> p = {}, std::optional<double> dv = {}) : number(n), parts(p), delta_v(dv) {}
     int number = 0;
     std::optional<int> parts;
     std::optional<double> delta_v;
+    // Burn performance (kRPC; KSP 2 Redux sends none of it).
+    std::optional<double> twr;         ///< in the current gravity and atmosphere
+    std::optional<double> burn_time;   ///< seconds
+    std::optional<double> thrust;      ///< N
+    std::optional<double> isp;         ///< s
+    std::optional<double> start_mass;  ///< kg
+    std::optional<double> end_mass;    ///< kg, when this stage's propellant is spent
 };
 
 /// Vessel totals and the read-only activation-stage queue.

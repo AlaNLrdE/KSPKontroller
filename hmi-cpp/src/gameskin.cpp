@@ -336,8 +336,10 @@ void GameSkin::draw(const Snapshot& s, double now) {
     TypefaceScope face(c, game_skin_font(redux_));
     std::string key =
         std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + std::to_string(int(s.state)) + ":" + s.scene;
-    if (s.state == State::Flight)
+    if (s.state == State::Flight) {
+        key += ":" + s.game;  // KSP 2 has no staging panel
         for (const auto& item : visible_resources(s)) key += ":" + item.first;
+    }
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
     if (d_.cockpit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cockpit";
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
@@ -492,35 +494,13 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.text(value, 2.4f, ink, res.right() - u, y + rh * .5, Anchor::MidRight, res.w * .26);
         }
     }
-    events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
-    const Rect st = Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u);
-    if (art) {
-        p.group(st, "STAGING / READ ONLY");
-        const char* labels[] = {"STAGE", "PARTS", "DELTA-V (m/s)", "STATUS"};
-        for (int i = 0; i < 4; ++i)
-            p.text(labels[i], 1.8f, p.muted, st.x + st.w * (.10 + i * .25), st.y + 5.7 * u, Anchor::Center, st.w * .22);
-    } else if (s.systems && s.systems->native_resources && s.systems->stages.empty())
-        p.text("STAGE DATA UNAVAILABLE", 2.5f, AMBER, st.centerx(), st.centery(), Anchor::Center, st.w - 3 * u);
-    else
-        for (int i = 0; i < 4; ++i) {
-            std::string values[] = {"--", "--", "--", "--"};
-            bool active = false;
-            if (s.systems && i < int(s.systems->stages.size())) {
-                const auto& t = s.systems->stages[i];
-                active = s.systems->current_stage && *s.systems->current_stage == t.number;
-                values[0] = std::to_string(t.number);
-                values[1] = t.parts ? std::to_string(*t.parts) : "--";
-                values[2] = t.delta_v ? number(*t.delta_v) : "--";
-                values[3] = active                                                             ? "ACTIVE"
-                            : s.systems->current_stage && t.number > *s.systems->current_stage ? "STAGED"
-                                                                                               : "PENDING";
-            }
-            const double y = st.y + (8.5 + i * 3.3) * u;
-            c.line({float(st.x + u), float(y + 1.5 * u)}, {float(st.right() - u), float(y + 1.5 * u)}, 1, p.rail);
-            for (int j = 0; j < 4; ++j)
-                p.text(values[j], 2.7f, active ? p.green : p.muted, st.x + st.w * (.10 + j * .25), y, Anchor::Center,
-                       st.w * .22);
-        }
+    // KSP 2 Redux sends no stage data: NEXT EVENTS takes the staging panel's place instead of an empty table.
+    if (s.game == "ksp2")
+        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u), s);
+    else {
+        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
+        staging(c, art, Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u), s);
+    }
     const auto layout = flight_layout(c, true);
     if (art) {
         p.group(layout.orbit, "ORBIT");
@@ -678,6 +658,83 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         p.text("T- " + fmt::duration(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
                time_x - (r.x + 1.6 * u + label_w));
         p.text(ev.detail, 2.2f, p.muted, detail_x, y, Anchor::MidLeft, r.right() - u - detail_x);
+    }
+}
+// Left half: the stage that burns now in detail, or the next one with delta-v when the active stage has no engines
+// (a decoupler stage). Right half: every other stage, one row each.
+void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
+    Paint p(c, redux_);
+    const double u = c.u, half = r.w * .5;
+    const Rect cur = Rect::f(r.x + u, r.y + 4.4 * u, half - 1.6 * u, r.h - 5.2 * u);
+    const Rect oth = Rect::f(r.x + half + .6 * u, cur.y, half - 1.6 * u, cur.h);
+    const double cell_w = cur.w * .5, cell_top = cur.y + 3.2 * u, cell_h = (cur.bottom() - cell_top) / 3;
+    const char* cell_labels[] = {"DELTA-V", "BURN TIME", "TWR", "ISP", "THRUST", "MASS (FULL > EMPTY)"};
+    const double columns[] = {.10, .33, .60, .88};
+    if (art) {
+        p.group(r, "STAGING / READ ONLY");
+        c.line({float(r.x + half), float(cur.y)}, {float(r.x + half), float(cur.bottom())}, 1, p.rail);
+        for (int i = 0; i < 6; ++i)
+            p.text(cell_labels[i], 1.5f, p.muted, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + .9 * u,
+                   Anchor::MidLeft, cell_w - u);
+        const char* labels[] = {"STG", "PARTS", "DELTA-V", "STATUS"};
+        for (int i = 0; i < 4; ++i)
+            p.text(labels[i], 1.6f, p.muted, oth.x + oth.w * columns[i], oth.y + 1.2 * u, Anchor::Center, oth.w * .24);
+        return;
+    }
+    const std::vector<Stage> none;
+    const std::vector<Stage>& stages = s.systems ? s.systems->stages : none;
+    const std::optional<int> current = s.systems ? s.systems->current_stage : std::nullopt;
+    auto status = [&](const Stage& t) {
+        return current && t.number == *current ? "ACTIVE" : current && t.number > *current ? "STAGED" : "PENDING";
+    };
+    auto opt = [](const std::optional<double>& v, auto format) -> std::string {
+        return v && std::isfinite(*v) ? format(*v) : "--";
+    };
+    size_t burning = 0;
+    for (size_t i = 0; i < stages.size(); ++i)
+        if (stages[i].delta_v && *stages[i].delta_v > 0) {
+            burning = i;
+            break;
+        }
+    if (stages.empty()) {
+        p.text("--", 2.6f, p.muted, cur.x, cur.y + 1.2 * u, Anchor::MidLeft, cur.w);
+    } else {
+        const Stage& t = stages[burning];
+        const bool active = current && t.number == *current;
+        p.text(fmt::str("STAGE %d  %s", t.number, active ? "ACTIVE" : "NEXT BURN"), 2.4f, active ? p.green : WHITE, cur.x,
+               cur.y + 1.2 * u, Anchor::MidLeft, cur.w);
+        std::string mass = "--";
+        if (t.start_mass && t.end_mass && std::isfinite(*t.start_mass) && std::isfinite(*t.end_mass))
+            mass = number(*t.start_mass / 1000, 1) + " > " + number(*t.end_mass / 1000, 1) + " t";
+        const std::string values[] = {
+            opt(t.delta_v, [](double v) { return number(v) + " m/s"; }),
+            opt(t.burn_time, [](double v) { return fmt::duration(v); }),
+            opt(t.twr, [](double v) { return number(v, 2); }),
+            opt(t.isp, [](double v) { return number(v) + " s"; }),
+            opt(t.thrust, [](double v) { return number(v / 1000) + " kN"; }),
+            mass};
+        for (int i = 0; i < 6; ++i) {
+            Color ink = values[i] == "--" ? p.muted : p.green;
+            if (i == 2 && active && t.twr && *t.twr < 1 && *t.twr > 0) ink = AMBER;  // cannot lift off / climb here
+            p.text(values[i], 2.6f, ink, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + 2.9 * u,
+                   Anchor::MidLeft, cell_w - u);
+        }
+    }
+    if (stages.size() < 2) {
+        p.text(stages.empty() ? "--" : "NO LATER STAGES", 2.0f, p.muted, oth.centerx(), oth.centery() + u,
+               Anchor::Center, oth.w - u);
+        return;
+    }
+    for (size_t i = 0, row = 1; i < stages.size() && row <= 4; ++i) {
+        if (i == burning) continue;
+        const Stage& t = stages[i];
+        const double y = oth.y + (1.2 + double(row++) * 3.4) * u;
+        c.line({float(oth.x), float(y + 1.6 * u)}, {float(oth.right()), float(y + 1.6 * u)}, 1, p.rail);
+        const std::string values[] = {std::to_string(t.number), t.parts ? std::to_string(*t.parts) : "--",
+                                      opt(t.delta_v, [](double v) { return number(v); }), status(t)};
+        const bool active = current && t.number == *current;
+        for (int j = 0; j < 4; ++j)
+            p.text(values[j], 2.3f, active ? p.green : p.muted, oth.x + oth.w * columns[j], y, Anchor::Center, oth.w * .24);
     }
 }
 void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
