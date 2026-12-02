@@ -641,7 +641,7 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         }
         return;
     }
-    const std::optional<double> warp = s.cockpit ? s.cockpit->warp_rate : std::nullopt;
+    const std::optional<double> warp = s.warp_rate ? s.warp_rate : s.cockpit ? s.cockpit->warp_rate : std::nullopt;
     if (warp && std::isfinite(*warp) && *warp > 1)
         p.text(fmt::str("WARP %.0fx", *warp), 1.45f, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
     const std::vector<FlightEvent> list = flight_events(s);

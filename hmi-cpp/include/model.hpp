@@ -249,6 +249,7 @@ struct Snapshot {
     double inclination = 0;  ///< degrees
     double eccentricity = 0, period = 0, semi_major_axis = 0;
     double true_anomaly = 0;  ///< radians, 0 at periapsis
+    std::optional<double> warp_rate;  ///< time warp multiplier in flight (kRPC); empty when the source has none
     double orbital_speed = 0, surface_speed = 0, vertical_speed = 0;
     std::optional<Navigation> nav;
     std::optional<Systems> systems;

@@ -1331,6 +1331,7 @@ TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics)
         snap.ut=std::numeric_limits<double>::quiet_NaN();text.clear();screen.display->draw(snap,0);
         // NEXT EVENTS: apsides need no UT; with nothing ahead the panel says so.
         CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T- ",0)==0;}));
+        CHECK(!has("WARP 50x"));snap.warp_rate=50;text.clear();screen.display->draw(snap,0);CHECK(has("WARP 50x"));
         snap.time_to_apoapsis=snap.time_to_periapsis=-1;snap.nav.reset();snap.encounters.clear();snap.approach.reset();
         snap.periapsis=std::max(snap.periapsis,snap.atmosphere_depth+1);
         text.clear();screen.display->draw(snap,0);

@@ -1493,6 +1493,8 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     const double rate = 1.0 / period_;
     Group streams(c);
     streams.add("ut", sc("get_UT"), rate);
+    bool has_warp = false;  // NEXT EVENTS shows warp above 1x; optional, never a reason to drop the session
+    optional_step([&] { streams.add("warp", sc("get_WarpRate"), rate), has_warp = true; }, [] {});
     streams.add("name", sc("Vessel_get_Name", {obj(vessel)}), rate);  // streamed: a rename shows at once
     streams.add("situation", sc("Vessel_get_Situation", {obj(vessel)}), rate);
     streams.add("body", sc("Orbit_get_Body", {obj(orbit)}), rate);
@@ -1567,6 +1569,10 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         Snapshot s;
         s.state = State::Flight;
         s.ut = d("ut");
+        if (has_warp) optional_step([&] {
+            const double w = pb::dec_float(c.stream(streams.id("warp")).data);
+            if (std::isfinite(w) && w > 0) s.warp_rate = w;
+        }, [] {});
         s.vessel = pb::dec_string(c.stream(streams.id("name")).data);
         s.situation = enum_name(SITUATIONS, pb::dec_sint32(c.stream(streams.id("situation")).data));
         s.altitude = d("MeanAltitude");

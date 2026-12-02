@@ -267,8 +267,20 @@ Value Client::stream(uint64_t id, double wait) {
     if (!updated_.wait_for(lock, std::chrono::duration<double>(wait), ready))
         throw TimeoutError("no value from kRPC stream within " + fmt::str("%.0f s", wait));
     if (stream_error_.empty() && !latest_.empty() && monotonic() - stream_received_ > STREAM_IDLE_LIMIT) {
-        stream_error_ = "stream channel inactive for 3 s";
-        updated_.notify_all();
+        // kRPC updates streams from FixedUpdate, which stops while the game is paused (Esc menu): a silent channel
+        // is then normal. Ask over the RPC socket (which still answers) before calling the link dead.
+        lock.unlock();
+        bool paused = false;
+        try {
+            paused = pb::dec_bool(invoke({"KRPC", "get_Paused", {}}).data);
+        } catch (const RpcError&) {  // a server without KRPC.Paused: silence means a dead channel, as before
+        }  // ConnectionError / TimeoutError: the RPC socket is gone too, and propagates
+        lock.lock();
+        if (paused) stream_received_ = monotonic();  // probe again after another idle period
+        else if (stream_error_.empty()) {
+            stream_error_ = "stream channel inactive for 3 s";
+            updated_.notify_all();
+        }
     }
     if (!stream_error_.empty()) throw ConnectionError(stream_error_);
     auto it = latest_.find(id);

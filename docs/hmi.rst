@@ -181,6 +181,11 @@ The header shows ``LIVE``, ``CONNECTED`` (outside flight), ``OFFLINE`` (no kRPC)
 (connected, but no new sample for 3 s: the game froze or the link stalled). A periapsis inside the atmosphere is
 orange and one below the surface red.
 
+kRPC updates streams from ``FixedUpdate``, which stops while the game is paused (Esc menu), so a paused game
+leaves the stream channel silent. After 3 s of silence the client asks ``KRPC.Paused`` over the RPC socket: a
+paused game keeps the session (asked again every 3 s), otherwise the channel counts as dead and the session
+reconnects. Before this check every pause reconnected the Pi every ~6 s (2026-12-01: 265 drops in 30 min of pause).
+
 Apoapsis markers are omitted when the conic cannot supply a finite position near the parabolic limit,
 for both the current orbit and the maneuver preview.
 
@@ -1012,7 +1017,8 @@ it replaced an altitude/speed history that repeated the metric tiles and ORBIT) 
 first, with a ``T-`` countdown and a detail: MANEUVER (node delta-v and burn time), APOAPSIS, PERIAPSIS, ATMOSPHERE
 (amber) and SURFACE (red, sea level without drag or terrain) on a descending conic, ``SOI <BODY>`` with the
 periapsis there, and CLOSEST approach with the target's name; planned (post-maneuver) entries are cyan with
-``(PLAN)``. Time warp above 1x shows in the title band. ``flight_events()`` (``events.cpp``) computes them from one
+``(PLAN)``. Time warp above 1x shows in the title band (``get_WarpRate`` streamed with the flight data, so it
+no longer needs the cockpit scene). ``flight_events()`` (``events.cpp``) computes them from one
 sample: apsides and node from kRPC's own times, atmosphere/surface crossings from Kepler's equation on the current
 conic (the period for closed orbits, ``mu`` for open ones), SOI and approach from their UT. A periapsis under the
 surface is not listed: SURFACE comes first. Events within max(2 s, 1 %, warp/4) of each other (a node on an

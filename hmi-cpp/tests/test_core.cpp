@@ -1213,7 +1213,8 @@ TEST(krpc_stream_disconnect_overrides_cached_value) {
 }
 
 TEST(krpc_silent_stream_channel_expires_cached_values_while_rpc_stays_alive) {
-    FakeServer server([](const std::string&, const std::vector<std::string>&) -> FakeResult {
+    FakeServer server([](const std::string& proc, const std::vector<std::string>&) -> FakeResult {
+        if (proc == "get_Paused") return {pb::enc_bool(false)};
         return {pb::enc_double(1234.5)};
     });
     krpc::Client::Options o;
@@ -1230,6 +1231,33 @@ TEST(krpc_silent_stream_channel_expires_cached_values_while_rpc_stays_alive) {
     CHECK_EQ(pb::dec_double(c.stream(ut).data), 1234.5);  // a recent cached value remains valid
     std::this_thread::sleep_for(std::chrono::milliseconds(3200));
     CHECK_EQ(pb::dec_double(c.invoke(krpc::sc("get_UT")).data), 1234.5);
+    bool expired = false;
+    try {
+        c.stream(ut);
+    } catch (const krpc::ConnectionError& e) {
+        expired = std::string(e.what()).find("stream channel inactive") != std::string::npos;
+    }
+    CHECK(expired);
+}
+
+TEST(krpc_silent_stream_channel_stays_alive_while_the_game_is_paused) {
+    std::atomic<bool> paused{true};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>&) -> FakeResult {
+        if (proc == "get_Paused") return {pb::enc_bool(paused)};
+        return {pb::enc_double(1234.5)};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    uint64_t ut = c.add_stream(krpc::sc("get_UT"), 10);
+    CHECK_EQ(pb::dec_double(c.stream(ut).data), 1234.5);
+    server.pause_streams = true;  // kRPC sends nothing while the game is paused
+    std::this_thread::sleep_for(std::chrono::milliseconds(3200));
+    CHECK_EQ(pb::dec_double(c.stream(ut).data), 1234.5);  // paused: still connected
+    paused = false;  // unpaused but still silent: a dead channel
+    std::this_thread::sleep_for(std::chrono::milliseconds(3200));
     bool expired = false;
     try {
         c.stream(ut);

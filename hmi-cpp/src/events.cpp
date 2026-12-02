@@ -95,8 +95,8 @@ std::vector<FlightEvent> flight_events(const Snapshot& s) {
     // Soonest first. Events at practically the same time (a node on an apsis) come from different streams whose
     // samples are a few frames apart: a plain sort would swap them back and forth. Within that tolerance the order
     // they were listed in above wins, so the rows hold still.
-    const double warp = s.cockpit && s.cockpit->warp_rate && std::isfinite(*s.cockpit->warp_rate)
-                            ? std::max(1.0, *s.cockpit->warp_rate) : 1.0;
+    const std::optional<double> rate = s.warp_rate ? s.warp_rate : s.cockpit ? s.cockpit->warp_rate : std::nullopt;
+    const double warp = rate && std::isfinite(*rate) ? std::max(1.0, *rate) : 1.0;
     auto tied = [&](double a, double b) {
         return std::fabs(a - b) <= std::max({2.0, 0.01 * std::min(a, b), 0.25 * warp});
     };
