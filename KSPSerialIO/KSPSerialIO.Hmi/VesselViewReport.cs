@@ -8,8 +8,11 @@ namespace KSPSerialIO.Hmi
     /// Builds the VESSEL panel's data on Unity's main thread in flight. The shape (one convex outline per part, from
     /// its model meshes projected on the root part's right/up plane, the way Vessel Viewer measures parts) is rebuilt
     /// only when the active vessel changes, its part count changes or KSP reports it modified (staging, docking,
-    /// decoupling); each rebuild is a new revision. Fuel and heat are refreshed twice a second. Results go to
-    /// VesselViewCache, which the KSPHMIFlight service only reads.
+    /// decoupling); each rebuild is a new revision. The shape is measured again 1 s and 4 s after each rebuild and
+    /// published only when it changed: right after a scene load the meshes still stand in the model's rest pose, before
+    /// KSP applies the parts' animation states (a live Tundra Rodan pod showed its nose shroud open, its rest pose,
+    /// while the game showed it closed). Fuel and heat are refreshed twice a second. Results go to VesselViewCache,
+    /// which the KSPHMIFlight service only reads.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     public class VesselViewReport : MonoBehaviour
@@ -22,6 +25,10 @@ namespace KSPSerialIO.Hmi
         private readonly List<Part> parts = new List<Part>();
         private bool dirty = true;
         private float nextPoll;
+        /// <summary>Shape checks left after the last rebuild, and when the next one runs (unscaled time).</summary>
+        private int settlePasses;
+        private float settleAt;
+        private static readonly float[] SettleDelays = { 1f, 3f };
         private string lastError = "";
 
         public void Start()
@@ -48,7 +55,18 @@ namespace KSPSerialIO.Hmi
             {
                 Vessel active = FlightGlobals.ActiveVessel;
                 if (active != vessel || active == null || active.parts.Count != parts.Count) dirty = true;
-                if (dirty) Rebuild(active);
+                if (dirty)
+                {
+                    Rebuild(active, false);
+                    settlePasses = SettleDelays.Length;
+                    settleAt = Time.unscaledTime + SettleDelays[0];
+                }
+                else if (settlePasses > 0 && Time.unscaledTime >= settleAt)
+                {
+                    --settlePasses;
+                    if (settlePasses > 0) settleAt = Time.unscaledTime + SettleDelays[SettleDelays.Length - settlePasses];
+                    Rebuild(active, true);
+                }
                 var state = new List<int[]>(parts.Count);
                 foreach (Part p in parts)
                 {
@@ -75,7 +93,8 @@ namespace KSPSerialIO.Hmi
             }
         }
 
-        private void Rebuild(Vessel active)
+        /// <summary>Measures the shape again; with `onlyIfChanged` an identical shape keeps the current revision.</summary>
+        private void Rebuild(Vessel active, bool onlyIfChanged)
         {
             dirty = false;
             vessel = active;
@@ -118,6 +137,7 @@ namespace KSPSerialIO.Hmi
                     shapes.Add(shape);
                 }
             }
+            if (onlyIfChanged && VesselViewFormat.Shape(VesselViewCache.Revision, shapes) == VesselViewCache.Shape) return;
             Publish(shapes, null, false);
             Debug.Log(Tag + "vessel view rev " + VesselViewCache.Revision + ": " + shapes.Count + " parts");
         }

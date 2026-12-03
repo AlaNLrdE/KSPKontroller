@@ -799,8 +799,10 @@ below the engines) projected on the root part's
 right/up plane (forward/up when the vessel is wider that way, 0.19.7.2), then a convex hull of at most 32 points.
 Launch clamps and towers are skipped, and so is a mesh reaching well outside its part's colliders (logged once as
 ``vessel view: skipped mesh``). ``VesselViewReport`` rebuilds that shape only when
-the active vessel, its part count or ``onVesselWasModified`` change, and refreshes fuel and heat twice a
-second; ``KSPHMIFlight.VesselShape`` / ``VesselState`` only read its cache. The telemetry thread
+the active vessel, its part count or ``onVesselWasModified`` change, measures it again 1 s and 4 s later
+(published only if it changed: right after a scene load the meshes still stand in the model's rest pose, before KSP
+applies the parts' animation states, so a Tundra Rodan pod showed its closed nose shroud open), and refreshes fuel
+and heat twice a second; ``KSPHMIFlight.VesselShape`` / ``VesselState`` only read its cache. The telemetry thread
 (``VesselViewPoller``) calls ``VesselState`` every 0.5 s and ``VesselShape`` only when the state's revision
 differs from the shape it holds. A missing service (older DLL) or text that does not parse empties the panel,
 is logged once per reason and retried after 5 s; the session continues. Text format version 1, two decimals,

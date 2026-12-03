@@ -351,6 +351,12 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   forward axis when wider, and skips meshes far outside their part's colliders: struts and fuel lines are
   skipped that way by design (`vessel view: skipped mesh` in KSP.log names each one with its shader).
   Render a dumped shape with a stdlib PNG rasterizer to look at it before asking the user.
+  A bump on one part that the game does not show (2026-12-03, Tundra Rodan pod's nose shroud drawn open): the
+  shape was measured on the scene's first frames, in the model's rest pose, before KSP applied the part's
+  animation (read `ModuleAnimateGeneric` fields with kRPC: `m.field_list`, each `f.name` / `f.value`;
+  `animTime` vs the cfg's `closedPosition`). The address from WSL is the default gateway
+  (`ip route | awk '/default/{print $3}'`), not 127.0.0.1. Since 0.19.9.0 the shape is measured again 1 s and 4 s
+  after each rebuild; a part animated later (shroud, panels) only updates on the next vessel change.
 - ORBIT target / encounter (2026-11-16): this install's kRPC has no `Orbit.time_of_closest_approach` or
   `distance_at_closest_approach`; use `Orbit.next_closest_approach(target_orbit)` (a `ClosestApproach` object:
   `ut`, `distance`, `position(frame)`, `target_position(frame)`; C++ `Orbit_NextClosestApproach`,

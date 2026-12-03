@@ -264,7 +264,9 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   joystick always wins. ``tools/button-events-tests`` tests ``HmiKeyboard``.
 * ``VesselViewReport`` (``KSPAddon`` for flight, 0.19.7.0) builds the HMI's VESSEL panel on Unity's main thread:
   per-part convex outlines from the model meshes, rebuilt on a vessel or part-count change and on
-  ``onVesselWasModified``, and fuel / heat percentages twice a second, into ``VesselViewCache``.
+  ``onVesselWasModified`` (measured again 1 s and 4 s later and republished only if it changed, 0.19.9.0: the
+  first frames still show the meshes' rest pose), and fuel / heat percentages twice a second, into
+  ``VesselViewCache``.
   ``KSPHMIFlight.VesselShape`` / ``VesselState`` only read it. ``VesselViewFormat`` (plain C#) holds the hull,
   the fuel and heat rules and text format v1 (:doc:`hmi`, *VESSEL panel*). No service ``Id`` is set,
   so kRPC assigns one and cannot clash with another mod's.
