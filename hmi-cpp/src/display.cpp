@@ -421,6 +421,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
+    contracts_shown_ = contracts_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
     if (skin_ == "ksp1" || skin_ == "ksp2") {
@@ -443,6 +444,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     if (cockpit_shown_) cockpit(snap, now);
     else if (mechjeb_shown_) mechjeb(snap, now);
     else if (orbit_scene_shown_) orbit_scene_classic(snap);
+    else if (contracts_shown_) contracts_classic(snap, now);
     else if (snap.state == State::Flight) flight(snap);
     else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
@@ -494,6 +496,17 @@ void Display::orbit_scene_classic(const Snapshot& s) {
     };
     paint_orbit_scene(c_, true, s, *this, painter, draw);
     paint_orbit_scene(c_, false, s, *this, painter, draw);
+}
+
+std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {
+    if (!contracts_shown_) return std::nullopt;
+    return contracts_scene_hit(contracts_scene_layout(c_), x, y);
+}
+
+void Display::contracts_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    paint_contracts_scene(c_, true, s, painter, now, contracts_page_);
+    paint_contracts_scene(c_, false, s, painter, now, contracts_page_);
 }
 
 std::string Display::mechjeb_key(const Snapshot& s) const {

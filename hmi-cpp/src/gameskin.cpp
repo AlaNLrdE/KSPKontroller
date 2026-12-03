@@ -347,6 +347,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.cockpit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cockpit";
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
     if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
+    if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
     if (tracking_shown(s)) key += ":fleet";
     if (!panel_ || key != key_) build(s, key);
     c.image(panel_, 0, 0, float(c.w), float(c.h));
@@ -365,6 +366,9 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.orbit_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) { orbit(c, r, s); });
+    } else if (d_.contracts_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());
     } else if (s.state == State::Flight)
         flight(c, art, s, now);
     else if (s.state == State::NoVessel && s.scene == "vab" && s.ship) {

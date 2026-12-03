@@ -477,6 +477,13 @@ void ReduxSource::set_mechjeb(bool shown) {
     if (krpc_) krpc_->set_mechjeb(shown);
 }
 
+void ReduxSource::set_contracts(bool shown) {
+    // Contracts are KSP 1 only (the kRPC fallback); KSP 2 has none.
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    contracts_ = shown;
+    if (krpc_) krpc_->set_contracts(shown);
+}
+
 void ReduxSource::send_inputs(net::socket_t fd, uint64_t& sequence) {
     std::vector<Command> todo;
     Held held;
@@ -557,6 +564,7 @@ void ReduxSource::run() {
         krpc_ = krpc.get();
         krpc_->set_cockpit(cockpit_);
         krpc_->set_mechjeb(mechjeb_);
+        krpc_->set_contracts(contracts_);
     }
     log::info(LOG, "KSP 2 Redux UDP source at " + host + ":" + std::to_string(port) + (fallback_ ? ", kRPC fallback" : "") +
                        (resolver.preferring() ? ", preferring the PC's Ethernet MAC" : ""));

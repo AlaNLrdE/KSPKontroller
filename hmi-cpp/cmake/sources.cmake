@@ -10,6 +10,7 @@ set(KSPHMI_CORE_SOURCES
   src/cockpitinput.cpp
   src/descent.cpp
   src/config.cpp
+  src/contracts.cpp
   src/discovery.cpp
   src/endpoint.cpp
   src/events.cpp
@@ -41,6 +42,7 @@ set(KSPHMI_UI_SOURCES
   src/audioout.cpp
   src/canvas.cpp
   src/cockpit.cpp
+  src/contractscene.cpp
   src/descentview.cpp
   src/display.cpp
   src/fbdev.cpp

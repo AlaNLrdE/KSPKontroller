@@ -109,6 +109,15 @@ namespace KSPSerialIO.Hmi
             return DescentReport.Report();
         }
 
+        /// <summary>The active contracts (ContractsReport, format v1, docs/hmi.rst "CONTRACTS scene"): titles, agents,
+        /// parameter trees, rewards and deadlines, and the funds, reputation and science. Rebuilt at most once a
+        /// second; read only.</summary>
+        [KRPCProcedure]
+        public static string Contracts()
+        {
+            return ContractsReport.Report();
+        }
+
         /// <summary>Move the main throttle by `delta` (clamped to 0..1), like a frame of held Shift / Ctrl.</summary>
         [KRPCProcedure]
         public static void NudgeThrottle(float delta)

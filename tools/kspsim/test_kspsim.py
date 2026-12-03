@@ -582,6 +582,8 @@ class KrpcTest(unittest.TestCase):
             with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "mechjeb_report_v1.txt"), encoding="utf-8") as f:
                 fixture = f.read().replace("\r\n", "\n")
             self.assertEqual(call("MechJebReport"), fixture)  # byte for byte at start
+            with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "contracts_report_v1.txt"), encoding="utf-8") as f:
+                self.assertEqual(conn.ksphmi_flight.contracts(), f.read().replace("\r\n", "\n"))  # CONTRACTS scene
             self.assertNotIn("ascent.t_minus", fixture)  # idle vessel: no timed launch armed
             self.assertEqual(fixture_values()[1]["ascent.status"], "Awaiting liftoff")
             rev = call("MechJebRevision")

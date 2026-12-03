@@ -483,3 +483,24 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   1/window Hz wide, so a falling carrier (the ping, 1180 Hz) shows almost nothing 10 Hz off.
 - Signalling a local test instance: `pkill -USR2 -f build/hmi-cpp/ksphmi` also matches the Bash tool's own
   shell (its command line contains the pattern) and kills it; use `pkill -USR2 -x ksphmi`.
+
+## Adding a flight scene (CONTRACTS, 2026-12-03)
+
+A new scene in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
+`Ctl::Tab*` (cockpitinput.hpp/.cpp: name, parse, legend, press), `ribbon_layout` (tabs are computed from
+`FLIGHT_SCENES`), a `paint_X_scene(art, live)` + layout + hit file, `Display::X_scene/X_shown/X_hit`, the Classic
+draw branch, `GameSkin` (art key + paint branch), `ApolloSkin` (`Screen` enum, `key_for`, both build/draw branches
+and every `screen == ORBIT` header test), the click branch in main.cpp, `--flight-scene` usage text and the
+`[display] flight_scene` comment. Existing tests pin the cycle (`step_scene` checks in test_core, the tab list in
+the cockpit layout render test): update them.
+- Data polled only while the scene shows goes through a `Source::set_X(bool)` virtual: `KrpcSource` (atomic +
+  wake) AND `ReduxSource` (store + forward to `krpc_`, also when the fallback is created). `tools/verify.py`
+  `check_hmi_source_forwarding` fails if Redux does not forward it (the MechJeb "no data" bug of 2026-12-02).
+- Plugin data = a text report with a shared fixture in `hmi-cpp/tests/data/` (plain-C# formatter tested in
+  `tools/plugin-shipreport-tests`, HMI parser test, demo text, kspsim). Generate the fixture from the C# test's
+  output once the design is right, then all copies must match it byte for byte.
+- A poller that keeps the last report through errors must also clear `problem()` when the same text comes back
+  (the first ContractsPoller kept the old error forever).
+- Render captures: `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests <filter>` or
+  `ksphmi --demo --skin S --flight-scene X --size 1260x840 --screenshot F` with
+  `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu{,/pulseaudio}` in WSL.

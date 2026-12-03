@@ -96,8 +96,8 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
    * - Ctrl+0
      - VESSEL panel: fuel or heat (``--vessel-heat`` starts on heat)
    * - Ctrl+"+" / Ctrl+"-"
-     - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>` or the
-       :ref:`MechJeb scene <hmi-mechjeb>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
+     - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
+       :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT or :ref:`CONTRACTS <hmi-contracts>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
        the chord never ramps the throttle
    * - 0-9, ``.``, ``-``, Backspace, Enter, Esc
      - while the MechJeb scene's numeric keypad is open: type into it, delete, SET, CANCEL (Esc then only closes the
@@ -791,6 +791,55 @@ invariant culture::
 formatter must write them exactly (``tools/plugin-shipreport-tests``), the HMI parses them and kspsim serves
 them. ``./ci verify`` (*vessel view: contract*) checks that the three agree. ``--demo`` flies a three-stage
 rocket with two boosters.
+
+.. _hmi-contracts:
+
+CONTRACTS scene
+---------------
+
+The fifth flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
+with * or /"): after ORBIT in the cycle, so from INSTRUMENTS one numpad ``/`` on the game PC (or Ctrl+"-", or its
+ribbon tab) reaches it, and ``*`` / Ctrl+"+" from ORBIT. ``--flight-scene contracts`` / ``[display]
+flight_scene`` start on it. It is read only.
+
+* **SPACE PROGRAM** strip: funds, reputation, science (``--`` where the game keeps none), the number of active
+  contracts and the soonest deadline's countdown. A NEXT PAGE button and ``PAGE n/m`` when there are pages.
+* **ACTIVE CONTRACTS**: a card per contract, soonest deadline first and those without one last: one to three stars
+  (prestige), the title (red when a parameter has failed), required top-level parameters done / in all, the
+  deadline countdown (``T-8d 4h``; amber under five KSP days, red under one, ``NO DEADLINE`` for world firsts),
+  the agency, the completion rewards (``FUNDS +73,002   SCI +30   REP +18``) and the parameter tree, indented
+  by depth: a green dot when complete, a red cross when failed (red text), a ring when still to do, ``(OPTIONAL)``
+  after optional ones. Cards fill one column then the next (two columns when the list is 120u wide or more);
+  a card taller than the list keeps the rows that fit and a ``+N MORE`` line.
+* Pages turn every 12 s by themselves; a click or touch on the list or on NEXT PAGE turns one at once
+  (``Display::next_contracts_page``), so a Pi without a keyboard needs nothing else.
+* Empty list: ``READING CONTRACTS...`` before the first answer; ``NO CONTRACT DATA`` with the reason and the
+  plugin version it needs (0.19.9.0) when ``KSPHMIFlight.Contracts`` fails; ``SANDBOX GAME: NO CONTRACTS`` /
+  ``SCIENCE MODE: NO CONTRACTS``; ``NO ACTIVE CONTRACTS`` in a career without any; ``NO CONTRACTS IN KSP 2``
+  when the game is KSP 2 (Redux has none; the Redux source passes the scene to its kRPC fallback).
+
+The telemetry thread asks ``KSPHMIFlight.Contracts`` once a second, only while the scene is shown
+(``Source::set_contracts``, ``ContractsPoller``), and parses the text only when it changed. A server error or a
+text that does not parse keeps the last report, says why (``contracts unavailable: ...``, logged once per reason)
+and is retried after 10 s; a reconnection or leaving the scene forgets it. Deadlines count down from the vessel's
+UT (``Snapshot::ut``), so they move between reports. Text format v1 (``ContractsFormat`` in the plugin,
+``contracts.hpp`` here), one record per line, text percent-encoded UTF-8, unknown words and lines ignored::
+
+   v=1 mode=career count=4                  mode: career, science, sandbox, ... or none
+   ut=5012345.67                            the game's UT when it was built
+   funds=152340.5                           funds / reputation / science: only when the game keeps them
+   contract title=Explore%20Duna. agent=... prestige=2 accepted=4100000 advance=0 completion=180000 failure=0
+            science=30 reputation=45 reputation_failure=0         (deadline=UT when it has one)
+   param depth=0 state=complete optional=0 title=Fly%20by%20Duna  the last contract's tree, depth first
+
+``hmi-cpp/tests/data/contracts_report_v1.txt`` is the shared fixture: the plugin's formatter writes it exactly
+(``tools/plugin-shipreport-tests``), the HMI parses it (``contracts_report_v1_parses_the_shared_fixture``), the
+demo source shows it (moved to the demo's UT) and kspsim serves it (``KrpcTest.test_mechjeb_procedures``).
+Tests: ``contracts_report_rejects_other_versions_and_keeps_unknown_words``,
+``contracts_poller_keeps_the_last_report_through_errors`` (core) and
+``contracts_scene_fits_every_screen_and_pages_every_card_once`` (render: every skin and size, four and twenty
+contracts, every empty-list reason; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_contracts.png`` and
+``SKIN_contracts_page2.png``).
 
 .. _hmi-descent:
 

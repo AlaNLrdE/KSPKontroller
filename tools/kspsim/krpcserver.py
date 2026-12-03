@@ -130,6 +130,12 @@ def vessel_view_fixture(shape: bool) -> str:
         return f.read().replace("\r\n", "\n")
 
 
+def contracts_fixture() -> str:
+    """The CONTRACTS scene's text KSPSerialIO.Hmi writes (hmi-cpp/tests/data/contracts_report_v1.txt, shared)."""
+    with open(os.path.join(FIXTURES, "contracts_report_v1.txt"), encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
 # kRPC SpaceCenter.SASMode per kspsim sas_mode (autopilot mode + 1: hold, pro, ret, N+, N-, radial in, out, ...)
 SAS_MODE_KRPC = (0, 2, 3, 4, 5, 7, 6, 8, 9, 1)
 
@@ -226,7 +232,7 @@ def services_message(ksphmi: bool = True) -> K.Services:
         throttle = flight.procedures.add(name="Throttle")  # float Throttle(): the throttle KSP applies
         throttle.return_type.code = K.Type.FLOAT
         throttle.game_scenes.append(K.Procedure.FLIGHT)
-        for name in ("VesselShape", "VesselState"):  # the VESSEL panel (format v1, shared fixture)
+        for name in ("VesselShape", "VesselState", "Contracts"):  # VESSEL panel, CONTRACTS scene (shared fixtures)
             proc = flight.procedures.add(name=name)
             proc.return_type.code = K.Type.STRING
             proc.game_scenes.append(K.Procedure.FLIGHT)
@@ -489,6 +495,8 @@ class KrpcServer:
             raise RpcFailure("Procedure not available in game scene '%s'" % sim.scene, "KRPC", "InvalidOperationException")
         if proc in ("VesselShape", "VesselState"):
             return enc_string(vessel_view_fixture(proc == "VesselShape"))
+        if proc == "Contracts":  # the fixture's four contracts (read only)
+            return enc_string(contracts_fixture())
         if proc == "Throttle":
             with sim.lock:
                 return enc_float(sim.vessel.controls.throttle)

@@ -10,5 +10,6 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\VesselViewFormat.cs" Link="VesselViewFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MechJebFormat.cs" Link="MechJebFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MechJebMembers.cs" Link="MechJebMembers.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\ContractsFormat.cs" Link="ContractsFormat.cs" />
   </ItemGroup>
 </Project>

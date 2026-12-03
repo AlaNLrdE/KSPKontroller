@@ -57,6 +57,8 @@ public:
     virtual void set_cockpit(bool) {}
     /// Whether the MechJeb scene is on screen (display thread): MechJeb is polled only then.
     virtual void set_mechjeb(bool) {}
+    /// Whether the CONTRACTS scene is on screen (display thread): the contracts are polled only then.
+    virtual void set_contracts(bool) {}
 
 protected:
     explicit Source(const char* name);
@@ -217,6 +219,27 @@ private:
     std::string problem_;
 };
 
+/// KSPHMIFlight.Contracts (KSPSerialIO.Hmi 0.19.9.0) once a second while the CONTRACTS scene is shown. A server
+/// error (an older plugin, a scene change) or a report that does not parse keeps the last report, says why in
+/// problem() and retries after `retry_seconds`, logged once per reason. Link errors propagate.
+class ContractsPoller {
+public:
+    explicit ContractsPoller(double period = 1.0, double retry_seconds = 10.0)
+        : period_(period), retry_seconds_(retry_seconds) {}
+    std::shared_ptr<const ContractsReport> poll(krpc::Client& c, double now);
+    /// Forget the report (scene hidden, new connection).
+    void reset();
+    const std::string& problem() const { return problem_; }
+    int fetches = 0;  ///< Contracts calls made (tests)
+
+private:
+    double period_, retry_seconds_;
+    std::shared_ptr<const ContractsReport> report_;
+    std::string text_;
+    double next_ = -1e9;
+    std::string problem_;
+};
+
 /// KSPHMIFlight.MechJebSet(key, text) or MechJebAction(key) for a MechJeb command: the plugin's reply ("ok",
 /// "unknown key", "read only", "invalid value", "unavailable"). Errors propagate.
 std::string send_mechjeb(krpc::Client& c, const Command& cmd);
@@ -243,6 +266,7 @@ public:
     void hold(const Held& h) override;
     void set_cockpit(bool shown) override;
     void set_mechjeb(bool shown) override;
+    void set_contracts(bool shown) override;
 
 protected:
     void run() override;
@@ -296,6 +320,8 @@ private:
     std::atomic<bool> cockpit_{false};  ///< the cockpit panel scene is shown: follow() keeps CockpitStreams
     std::atomic<bool> mechjeb_{false};  ///< the MechJeb scene is shown: follow() polls MechJeb
     MechJebPoller mechjeb_poller_;
+    std::atomic<bool> contracts_{false};  ///< the CONTRACTS scene is shown: follow() polls the contracts
+    ContractsPoller contracts_poller_;
     std::optional<MechJebReply> mechjeb_reply_;  ///< the plugin's last MechJeb reply (input_mutex_)
     Held sent_;                      ///< held keys last sent (telemetry thread)
     double nudged_at_ = -1;          ///< last NudgeThrottle, -1 while no throttle key is held

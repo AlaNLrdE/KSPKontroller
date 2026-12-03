@@ -1,5 +1,12 @@
 # Changelog
 
+* **0.19.9.0**: 20261203
+  CONTRACTS scene (docs/hmi.rst, "CONTRACTS scene"; user, 2026-12-03): new procedure `KSPHMIFlight.Contracts`
+  (format v1, `ContractsReport` + plain `ContractsFormat`): the career's active contracts with their parameter tree
+  (state, optional, depth), agency, prestige, acceptance and deadline dates and rewards, plus funds, reputation,
+  science and the game mode; rebuilt on Unity's thread at most once a second, read only. KSP's rich-text tags and
+  line breaks are removed. Shared fixture `hmi-cpp/tests/data/contracts_report_v1.txt` (plugin tests, HMI parser,
+  demo, kspsim). `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.8.6**: 20261202
   MechJeb scene, phase 2 (docs/hmi.rst, "MechJeb scene"; user, 2026-12-02): every module of the approved menu now
   has a page on the Pi. Report format v1 gains the keys `node.*`, `maneuver.*`, `landing.*`, `rendezvous.*`,

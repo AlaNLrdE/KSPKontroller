@@ -20,6 +20,7 @@
 #include "cockpitinput.hpp"
 #include "descent.hpp"
 #include "config.hpp"
+#include "contracts.hpp"
 #include "endpoint.hpp"
 #include "events.hpp"
 #include "fake_krpc.hpp"
@@ -2687,8 +2688,11 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(step_scene(FlightScene::Instruments, 1) == FlightScene::Cockpit);
     CHECK(step_scene(FlightScene::Cockpit, 1) == FlightScene::MechJeb);
     CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Orbit);
-    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Instruments);
-    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Orbit);
+    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Contracts);
+    CHECK(step_scene(FlightScene::Contracts, 1) == FlightScene::Instruments);
+    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Contracts);  // numpad / once from instruments
+    CHECK(parse_flight_scene("contracts") == FlightScene::Contracts);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Contracts)), "contracts");
     CHECK(parse_flight_scene("mechjeb") == FlightScene::MechJeb);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::MechJeb)), "mechjeb");
     CHECK(parse_flight_scene("cockpit") == FlightScene::Cockpit);
@@ -3300,6 +3304,101 @@ TEST(mechjeb_poller_fetches_on_revision_change_and_commands_reach_krpc) {
     CHECK_EQ(send_mechjeb(c, act), "ok");
     std::lock_guard<std::mutex> lock(m);
     CHECK((args_seen == std::vector<std::string>{"ascent.altitude", "90000", "ascent.enabled", "0", "ascent.engage"}));
+}
+
+// ================================================================================================ CONTRACTS scene
+namespace {
+std::string contracts_fixture() {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/contracts_report_v1.txt", std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+}  // namespace
+
+TEST(contracts_report_v1_parses_the_shared_fixture) {
+    std::string error;
+    const std::string text = contracts_fixture();
+    CHECK(!text.empty());
+    CHECK_EQ(demo_contracts_text(), text);  // the demo shows exactly the fixture
+    auto r = parse_contracts(text, &error);
+    CHECK(r.has_value());
+    if (!r) return;
+    CHECK_EQ(r->mode, "career");
+    CHECK_NEAR(r->ut, 5012345.67, 1e-6);
+    CHECK(r->funds && std::fabs(*r->funds - 152340.5) < 1e-9);
+    CHECK(r->reputation && r->science);
+    CHECK_EQ(r->contracts.size(), size_t(4));
+    const Contract& sat = r->contracts[1];
+    CHECK_EQ(sat.title, "Position satellite in a specific orbit of the Mun.");
+    CHECK_EQ(sat.agent, "Zaltonic Electronics");  // rich text removed by the plugin
+    CHECK_EQ(sat.prestige, 1);
+    CHECK(sat.deadline && *sat.deadline == 6200000);
+    CHECK_NEAR(sat.advance, 18250.5, 1e-9);
+    CHECK_EQ(sat.params.size(), size_t(6));
+    CHECK_EQ(sat.params[1].title, "Inclination: 23.5\xC2\xB0");
+    CHECK_EQ(sat.params[1].depth, 1);
+    CHECK(sat.params[1].state == ContractParam::State::Complete);
+    CHECK_EQ(sat.required(), 3);  // top-level, not optional
+    CHECK_EQ(sat.done(), 2);
+    const Contract& test = r->contracts[2];
+    CHECK_EQ(test.title, "Test RT-10 \"Hammer\" Solid Fuel Booster in flight over Kerbin.");
+    CHECK(test.failing() && !sat.failing());
+    const Contract& explore = r->contracts[3];
+    CHECK(!explore.deadline);
+    CHECK(explore.params.back().optional);
+    CHECK_EQ(explore.required(), 3);
+    CHECK_EQ(explore.done(), 2);
+    // Soonest deadline first, none last.
+    const auto order = contracts_by_deadline(*r);
+    CHECK(order.size() == 4 && order[0] == &test && order[1] == &r->contracts[0] && order[2] == &sat && order[3] == &explore);
+}
+
+TEST(contracts_report_rejects_other_versions_and_keeps_unknown_words) {
+    std::string error;
+    CHECK(!parse_contracts("v=2 mode=career count=0\n", &error) && !error.empty());
+    CHECK(!parse_contracts("", &error));
+    CHECK(!parse_contracts("v=1 mode=career count=1\nparam depth=0 state=complete optional=0 title=x\n", &error));
+    CHECK(!parse_contracts("v=1 mode=career count=1\ncontract title=a deadline=soon\n", &error));
+    auto r = parse_contracts("v=1 mode=sandbox count=0 later=1\nut=100\nfuture=3\nwaypoint lat=1\n");
+    CHECK(r && r->mode == "sandbox" && r->contracts.empty() && !r->funds && r->ut == 100);
+    auto d = demo_contracts_report(1000);
+    CHECK(d && d->ut == 1000 && d->contracts[0].deadline);
+    if (d && d->contracts[0].deadline) CHECK_NEAR(*d->contracts[0].deadline - d->ut, 5480000 - 5012345.67, 1e-6);
+}
+
+TEST(contracts_poller_keeps_the_last_report_through_errors) {
+    std::atomic<int> mode{0};  // 0 serve, 1 no procedure, 2 malformed
+    std::atomic<int> calls{0};
+    const std::string good = contracts_fixture();
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>&) -> FakeResult {
+        if (proc != "Contracts" || mode == 1) return {"", false, "No such procedure Contracts"};
+        ++calls;
+        return {pb::enc_string(mode == 2 ? "v=9\n" : good)};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    ContractsPoller poller(1.0, 5.0);
+    auto r = poller.poll(c, 0);
+    CHECK(r && r->contracts.size() == 4 && poller.problem().empty());
+    CHECK(poller.poll(c, 0.5) == r);  // within the period: no call
+    CHECK_EQ(calls.load(), 1);
+    CHECK(poller.poll(c, 1.1) == r);  // same text: same report
+    CHECK_EQ(calls.load(), 2);
+    mode = 1;
+    CHECK(poller.poll(c, 2.2) == r && !poller.problem().empty());  // the last report stays
+    mode = 0;
+    CHECK(poller.poll(c, 3.0) == r && !poller.problem().empty());  // retried after 5 s only
+    CHECK(poller.poll(c, 7.3) == r && poller.problem().empty());
+    mode = 2;
+    CHECK(poller.poll(c, 8.4) == r && poller.problem().find("parse") != std::string::npos);
+    poller.reset();
+    CHECK(poller.problem().empty());
+    mode = 0;
+    CHECK(poller.poll(c, 8.5) && poller.poll(c, 8.5) != r);  // a fresh report after a reset
 }
 
 // ---------------------------------------------------------------------------------- PC endpoint (prefer_mac)

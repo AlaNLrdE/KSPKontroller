@@ -96,7 +96,7 @@ void usage(FILE* out) {
                  "                     frames over the cached layer; full frames when the layer cache is off)\n"
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
                  "  --vessel-heat      start the VESSEL panel on heat instead of fuel (Ctrl+0 switches)\n"
-                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb or orbit (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit or contracts (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
                  "  --mechjeb-page P   first MechJeb page: menu, ascent, maneuver, node, landing, rendezvous,\n"
@@ -730,6 +730,15 @@ int run(int argc, char** argv) {
                             }
                             last = nullptr;
                         }
+                        if (const auto ch = right ? std::nullopt : display->contracts_hit(x, y)) {
+                            if (ch->kind == ContractsHit::Tab) {
+                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch->index)));
+                                set_scene(static_cast<FlightScene>(ch->index));
+                            } else {
+                                display->next_contracts_page();
+                            }
+                            last = nullptr;
+                        }
                         const std::optional<Ctl> hit = right ? std::nullopt : display->cockpit_hit(x, y);
                         if (hit && shown) {
                             const CockpitPress press = cockpit_input.press(*hit, *shown, tick);
@@ -807,6 +816,7 @@ int run(int argc, char** argv) {
             // MechJeb is polled only while its scene is on screen; leaving it disarms and closes the keypad.
             const bool mechjeb = display->mechjeb_scene(*snap);
             if (source) source->set_mechjeb(scene == FlightScene::MechJeb);
+            if (source) source->set_contracts(scene == FlightScene::Contracts);
             if (mechjeb) mechjeb_input.update(*snap, tick);
             else if (mechjeb_input.busy(tick) || mechjeb_input.keypad().is_open()) mechjeb_input.reset();
             // Redraw on new data; animated or ageing screens (waiting, stale counter) every tick. Between samples

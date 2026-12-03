@@ -56,6 +56,7 @@ const char* flight_scene_name(FlightScene s) {
     return s == FlightScene::Cockpit   ? "cockpit"
            : s == FlightScene::MechJeb ? "mechjeb"
            : s == FlightScene::Orbit   ? "orbit"
+           : s == FlightScene::Contracts ? "contracts"
                                        : "instruments";
 }
 
@@ -64,6 +65,7 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "cockpit" || name == "panel") return FlightScene::Cockpit;
     if (name == "mechjeb") return FlightScene::MechJeb;
     if (name == "orbit") return FlightScene::Orbit;
+    if (name == "contracts") return FlightScene::Contracts;
     return std::nullopt;
 }
 
@@ -146,6 +148,7 @@ const char* ctl_legend(Ctl c) {
         case Ctl::TabCockpit: return "COCKPIT PANEL";
         case Ctl::TabMechJeb: return "MECHJEB";
         case Ctl::TabOrbit: return "ORBIT";
+        case Ctl::TabContracts: return "CONTRACTS";
         default: return "?";
     }
 }
@@ -217,6 +220,7 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
     if (c == Ctl::TabCockpit) return r.scene = FlightScene::Cockpit, r;
     if (c == Ctl::TabMechJeb) return r.scene = FlightScene::MechJeb, r;
     if (c == Ctl::TabOrbit) return r.scene = FlightScene::Orbit, r;
+    if (c == Ctl::TabContracts) return r.scene = FlightScene::Contracts, r;
     if (between(c, Ctl::Mode0, Ctl::Mode9)) {
         send({Command::SasMode, SAS_MODES_HMI[ctl_offset(c, Ctl::Mode0)].krpc});
         return r;

@@ -22,6 +22,7 @@
 #include "config.hpp"
 #include "display.hpp"
 #include "keyboard.hpp"
+#include "contractscene.hpp"
 #include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
@@ -1854,7 +1855,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
             const Rect& f = l.face[size_t(i)];
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
             const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
-                             Ctl(i) == Ctl::TabOrbit;
+                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabContracts;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
@@ -2190,5 +2191,105 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
             up.vertical_speed = 40;
             s.display->draw(up, monotonic());
             CHECK(!s.display->last_descent.has_value());
+        }
+}
+
+TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
+    // The CONTRACTS flight scene (user, 2026-12-03): the demo's four contracts (the shared fixture), then twenty
+    // to force pages, the reasons for an empty list, every skin and size. Text stays on screen, every card is
+    // inside the list on exactly one page, the cards never overlap, tabs and NEXT PAGE are hit.
+    ContractsReport many = *demo_contracts_report(0);
+    for (int i = 0; i < 4; ++i)
+        for (size_t k = 0; k < 4; ++k) many.contracts.push_back(many.contracts[k]);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Contracts);
+            Snapshot snap = demo(0);
+            CHECK(snap.contracts && snap.contracts->contracts.size() == 4);
+            s.display->draw(snap, 1);
+            CHECK(s.display->contracts_shown());
+            CHECK(lettered || (has("Explore Duna.") && has("NO DEADLINE") && has("Zaltonic Electronics") && has("152,340")));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contracts.png"));
+
+            const ContractsSceneLayout l = contracts_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.summary, l.list, l.next, l.page}) CHECK(screen.contains(r));
+            CHECK(l.summary.contains(l.next) && !l.summary.collides(l.list));
+            for (const Rect& cell : l.cells) CHECK(l.summary.contains(cell) && !cell.collides(l.next));
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                CHECK(screen.contains(t));
+                const auto hit = contracts_scene_hit(l, t.centerx(), t.centery());
+                CHECK(hit && hit->kind == ContractsHit::Tab && hit->index == i);
+            }
+            const auto next = contracts_scene_hit(l, l.next.centerx(), l.next.centery());
+            CHECK(next && next->kind == ContractsHit::NextPage);
+            const auto page = s.display->contracts_hit(l.list.centerx(), l.list.centery());
+            CHECK(page && page->kind == ContractsHit::NextPage);
+
+            const auto order = contracts_by_deadline(many);
+            const auto pages = contract_pages(l.list, s.canvas->u, order);
+            CHECK(pages.size() > 1);
+            std::map<const Contract*, int> placed;
+            for (const auto& cards : pages) {
+                CHECK(!cards.empty());
+                for (size_t i = 0; i < cards.size(); ++i) {
+                    ++placed[cards[i].contract];
+                    CHECK(l.list.contains(cards[i].r));
+                    CHECK(cards[i].rows >= 1 && cards[i].rows <= cards[i].contract->params.size());
+                    for (size_t j = 0; j < i; ++j) CHECK(!cards[i].r.collides(cards[j].r));
+                }
+            }
+            CHECK_EQ(placed.size(), order.size());
+            for (const auto& [c, n] : placed) CHECK_EQ(n, 1);
+            // Twenty contracts: a page counter, and a click turns the page.
+            snap.contracts = std::make_shared<const ContractsReport>(many);
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("PAGE 1/"));
+            s.display->next_contracts_page();
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("PAGE 2/"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contracts_page2.png"));
+            // Why the list is empty.
+            Snapshot none = snap;
+            none.contracts.reset();
+            none.contracts_problem = "No such procedure Contracts";
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || (has("NO CONTRACT DATA") && has("0.19.9.0")));
+            ContractsReport sandbox;
+            sandbox.mode = "sandbox";
+            none.contracts = std::make_shared<const ContractsReport>(sandbox);
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || has("SANDBOX GAME"));
+            ContractsReport empty;
+            empty.mode = "career";
+            none.contracts = std::make_shared<const ContractsReport>(empty);
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || has("NO ACTIVE CONTRACTS"));
+            none.game = "ksp2";
+            none.contracts.reset();
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || has("NO CONTRACTS IN KSP 2"));
         }
 }

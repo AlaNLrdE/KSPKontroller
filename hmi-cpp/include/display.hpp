@@ -12,6 +12,7 @@
 
 #include "canvas.hpp"
 #include "cockpitinput.hpp"
+#include "contractscene.hpp"
 #include "orbitscene.hpp"
 #include "config.hpp"
 #include "mechjebinput.hpp"
@@ -120,6 +121,18 @@ public:
     std::optional<OrbitHit> orbit_hit(int x, int y) const;
     /// Classic skin's ORBIT scene.
     void orbit_scene_classic(const Snapshot& s);
+
+    /// True when `s` is drawn as the CONTRACTS scene (in flight with that scene chosen).
+    bool contracts_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Contracts; }
+    /// Whether the last draw() showed the CONTRACTS scene: only then do clicks hit its tabs and pages.
+    bool contracts_shown() const { return contracts_shown_; }
+    /// The CONTRACTS scene's tab or page control under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<ContractsHit> contracts_hit(int x, int y) const;
+    /// Turn the CONTRACTS list one page on (a click); the pages also turn by themselves.
+    void next_contracts_page() { ++contracts_page_; }
+    int contracts_page() const { return contracts_page_; }
+    /// Classic skin's CONTRACTS scene.
+    void contracts_classic(const Snapshot& s, double now);
     /// The art cache key part of the MechJeb scene: page and ascent path.
     std::string mechjeb_key(const Snapshot& s) const;
 
@@ -288,6 +301,8 @@ private:
     const MechJebInput* mechjeb_input_ = nullptr;
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
+    bool contracts_shown_ = false;
+    int contracts_page_ = 0;  ///< pages turned by hand in the CONTRACTS scene
     int mechjeb_path_ = -1;  ///< ascent path of the last MechJeb frame (its layout)
     std::unique_ptr<OrbitArt> orbit_art_;
     std::unique_ptr<OrbitArt> target_art_;  ///< the target body's own cached material

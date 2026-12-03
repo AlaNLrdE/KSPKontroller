@@ -14,6 +14,7 @@
 
 #include "bodylooks.hpp"
 #include "descent.hpp"
+#include "contracts.hpp"
 #include "mechjeb.hpp"
 #include "shipreport.hpp"
 #include "vec.hpp"
@@ -399,6 +400,10 @@ struct Snapshot {
     /// the scene just opened, a kRPC error); `mechjeb_problem` says why.
     std::shared_ptr<const MechJebReport> mechjeb;
     std::string mechjeb_problem;
+    /// Flight only, while the CONTRACTS scene is shown: KSPHMIFlight.Contracts (contracts.hpp; null = no data yet,
+    /// an older plugin or a kRPC error); `contracts_problem` says why.
+    std::shared_ptr<const ContractsReport> contracts;
+    std::string contracts_problem;
     std::optional<MechJebReply> mechjeb_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
 };

@@ -85,6 +85,8 @@
     <Compile Include="EditorShipReport.cs" />
     <Compile Include="EditorDetails.cs" />
     <Compile Include="DescentReport.cs" />
+    <Compile Include="ContractsFormat.cs" />
+    <Compile Include="ContractsReport.cs" />
     <Compile Include="HmiService.cs" />
     <Compile Include="HmiFlightService.cs" />
     <Compile Include="NumpadRemoteKeys.cs" />

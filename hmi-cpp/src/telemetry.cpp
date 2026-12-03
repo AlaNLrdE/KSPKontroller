@@ -1209,6 +1209,42 @@ void ShipReportPoller::fail(const std::string& why, bool log_warning) {
     report_.reset();
 }
 
+std::shared_ptr<const ContractsReport> ContractsPoller::poll(Client& c, double now) {
+    if (now < next_) return report_;
+    next_ = now + period_;
+    std::string why;
+    try {
+        ++fetches;
+        std::string text = get_string(c, Call{"KSPHMIFlight", "Contracts", {}});
+        if (text == text_ && report_) why.clear();  // unchanged: the report held
+        else if (auto parsed = parse_contracts(text, &why)) {
+            report_ = std::make_shared<const ContractsReport>(std::move(*parsed));
+            text_ = std::move(text);
+            why.clear();
+        } else {
+            why = "report does not parse: " + why;
+        }
+        if (why.empty()) {
+            if (!problem_.empty()) log::info(LOG, "contracts: KSPHMIFlight.Contracts answers again");
+            problem_.clear();
+            return report_;
+        }
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.9.0, or the scene is changing
+        why = short_error(e);
+    }
+    if (why != problem_) log::info(LOG, "contracts unavailable: " + why);
+    problem_ = why;
+    next_ = now + retry_seconds_;
+    return report_;
+}
+
+void ContractsPoller::reset() {
+    report_.reset();
+    text_.clear();
+    next_ = -1e9;
+    problem_.clear();
+}
+
 DescentPoller::Result DescentPoller::poll(Client& c, double now, bool wanted) {
     if (!wanted) {
         last_ = {};
@@ -1589,6 +1625,10 @@ void KrpcSource::set_mechjeb(bool shown) {
     if (mechjeb_.exchange(shown) != shown) wake();
 }
 
+void KrpcSource::set_contracts(bool shown) {
+    if (contracts_.exchange(shown) != shown) wake();
+}
+
 void KrpcSource::send_inputs(Client& conn, uint64_t vessel, const std::string& scene) {
     std::vector<Command> todo;
     Held held;
@@ -1871,6 +1911,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     log::info(LOG, "following " + name + " around " + body_name);
     vessel_view_.reset();
     mechjeb_poller_.reset();
+    contracts_poller_.reset();
     auto d = [&](const std::string& key) { return pb::dec_double(c.stream(streams.id(key)).data); };
     while (!stopping()) {
         // Also a liveness probe: throws when the socket is gone (0 = left flight).
@@ -1958,6 +1999,12 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
             s.mechjeb_reply = mechjeb_reply_;
         } else {
             mechjeb_poller_.reset();
+        }
+        if (contracts_.load()) {  // once a second; read only
+            s.contracts = contracts_poller_.poll(c, monotonic());
+            s.contracts_problem = contracts_poller_.problem();
+        } else {
+            contracts_poller_.reset();
         }
         s.received = monotonic();
         publish(std::move(s));
@@ -2090,6 +2137,7 @@ Snapshot DemoSource::sample(double ut) const {
     panel.warp_rate = 1;
     s.cockpit = panel;
     s.mechjeb = demo_mechjeb_report();  // the shared fixture's values (--demo --flight-scene mechjeb)
+    s.contracts = demo_contracts_report(s.ut);  // the shared fixture, moved to this UT (--flight-scene contracts)
     s.orbit_state = OrbitState{position, velocity, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
     s.maneuver_orbit = demo_maneuver(a, e, mu);
     // ORBIT's context: Kerbin's moons on circular orbits (Minmus tilted 6 degrees), the Sun off to one side.
