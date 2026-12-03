@@ -96,7 +96,7 @@ void usage(FILE* out) {
                  "                     frames over the cached layer; full frames when the layer cache is off)\n"
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
                  "  --vessel-heat      start the VESSEL panel on heat instead of fuel (Ctrl+0 switches)\n"
-                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit or contracts (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel or contracts (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
                  "  --mechjeb-page P   first MechJeb page: menu, ascent, maneuver, node, landing, rendezvous,\n"
@@ -726,6 +726,17 @@ int run(int argc, char** argv) {
                             } else {
                                 KeyResult r;
                                 (oh->kind == OrbitHit::Side ? r.orbit_side : r.orbit_system) = true;
+                                apply_keys(r);
+                            }
+                            last = nullptr;
+                        }
+                        if (const auto vh = right ? std::nullopt : display->vessel_hit(x, y)) {
+                            if (vh->kind == VesselHit::Tab) {
+                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh->index)));
+                                set_scene(static_cast<FlightScene>(vh->index));
+                            } else if ((vh->kind == VesselHit::Heat) != display->vessel_heat()) {
+                                KeyResult r;
+                                r.vessel_mode = true;  // the same toggle as Ctrl+0 / numpad 0
                                 apply_keys(r);
                             }
                             last = nullptr;

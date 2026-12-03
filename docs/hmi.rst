@@ -97,7 +97,8 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
      - VESSEL panel: fuel or heat (``--vessel-heat`` starts on heat)
    * - Ctrl+"+" / Ctrl+"-"
      - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
-       :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT or :ref:`CONTRACTS <hmi-contracts>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
+       :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>` or
+       :ref:`CONTRACTS <hmi-contracts>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
        the chord never ramps the throttle
    * - 0-9, ``.``, ``-``, Backspace, Enter, Esc
      - while the MechJeb scene's numeric keypad is open: type into it, delete, SET, CANCEL (Esc then only closes the
@@ -799,14 +800,30 @@ formatter must write them exactly (``tools/plugin-shipreport-tests``), the HMI p
 them. ``./ci verify`` (*vessel view: contract*) checks that the three agree. ``--demo`` flies a three-stage
 rocket with two boosters.
 
+.. _hmi-vessel-scene:
+
+VESSEL scene
+------------
+
+A flight scene of its own for the VESSEL panel (user, 2026-12-03: "does VESSEL have a dedicated screen with *
+and /? if not, add it"), between ORBIT and CONTRACTS: two numpad ``/`` from INSTRUMENTS, one ``*`` from ORBIT,
+Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The shaded side view (``Display::vessel_contents``, each
+skin's ``VesselStyle``) fills a SIDE VIEW frame over a dark well, with FUEL / HEAT buttons (clicks, Ctrl+0 or
+numpad 0 toggle the same setting as the panel's). The VESSEL DATA column lists the part and tank counts, the
+hottest part (% of its maximum: amber from 65 %, red from 85 %), mass and thrust, every resource the vessel
+carries with amount / capacity, percentage and a bar, the stage KSP fires next (delta-v, TWR, burn time) and the
+total delta-v of every stage. A kerbal on EVA shows its card and name, trait and level instead. Layout
+``vessel_scene_layout``, hits ``vessel_scene_hit``; test ``vessel_scene_fits_every_screen_in_every_skin``
+(``KSPHMI_SHOTS=DIR`` writes ``SKIN_vessel_scene.png`` and ``SKIN_vessel_scene_heat.png``).
+
 .. _hmi-contracts:
 
 CONTRACTS scene
 ---------------
 
-The fifth flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
-with * or /"): after ORBIT in the cycle, so from INSTRUMENTS one numpad ``/`` on the game PC (or Ctrl+"-", or its
-ribbon tab) reaches it, and ``*`` / Ctrl+"+" from ORBIT. ``--flight-scene contracts`` / ``[display]
+The sixth flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
+with * or /"): last in the cycle (after VESSEL), so from INSTRUMENTS one numpad ``/`` on the game PC (or Ctrl+"-", or its
+ribbon tab) reaches it, and ``*`` / Ctrl+"+" from VESSEL. ``--flight-scene contracts`` / ``[display]
 flight_scene`` start on it. It is read only.
 
 * **SPACE PROGRAM** strip: funds, reputation, science (``--`` where the game keeps none), the number of active

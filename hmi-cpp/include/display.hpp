@@ -14,6 +14,7 @@
 #include "cockpitinput.hpp"
 #include "contractscene.hpp"
 #include "orbitscene.hpp"
+#include "vesselscene.hpp"
 #include "config.hpp"
 #include "mechjebinput.hpp"
 #include "model.hpp"
@@ -123,6 +124,15 @@ public:
     std::optional<OrbitHit> orbit_hit(int x, int y) const;
     /// Classic skin's ORBIT scene.
     void orbit_scene_classic(const Snapshot& s);
+
+    /// True when `s` is drawn as the VESSEL scene (in flight with that scene chosen).
+    bool vessel_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Vessel; }
+    /// Whether the last draw() showed the VESSEL scene: only then do clicks hit its tabs and buttons.
+    bool vessel_scene_shown() const { return vessel_scene_shown_; }
+    /// The VESSEL scene's tab or FUEL / HEAT button under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<VesselHit> vessel_hit(int x, int y) const;
+    /// Classic skin's VESSEL scene.
+    void vessel_scene_classic(const Snapshot& s);
 
     /// True when `s` is drawn as the CONTRACTS scene (in flight with that scene chosen).
     bool contracts_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Contracts; }
@@ -304,6 +314,7 @@ private:
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
     bool contracts_shown_ = false;
+    bool vessel_scene_shown_ = false;
     int contracts_page_ = 0;  ///< pages turned by hand in the CONTRACTS scene
     int mechjeb_path_ = -1;  ///< ascent path of the last MechJeb frame (its layout)
     std::unique_ptr<OrbitArt> orbit_art_;

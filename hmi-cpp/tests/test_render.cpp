@@ -23,6 +23,7 @@
 #include "display.hpp"
 #include "keyboard.hpp"
 #include "contractscene.hpp"
+#include "vesselscene.hpp"
 #include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
@@ -1855,7 +1856,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
             const Rect& f = l.face[size_t(i)];
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
             const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
-                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabContracts;
+                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
@@ -2291,5 +2292,59 @@ TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
             seen.clear();
             s.display->draw(none, 1);
             CHECK(lettered || has("NO CONTRACTS IN KSP 2"));
+        }
+}
+
+TEST(vessel_scene_fits_every_screen_in_every_skin) {
+    // The VESSEL flight scene (user, 2026-12-03): the side view full size with FUEL / HEAT and the data column,
+    // fuel and heat, a kerbal on EVA, every skin and size: text on screen, tabs and buttons hit.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Vessel);
+            Snapshot snap = demo(0);
+            s.display->draw(snap, 1);
+            CHECK(s.display->vessel_scene_shown());
+            CHECK(lettered || (has("PARTS") && has("HOTTEST PART") && has("TOTAL DELTA-V") && has("LIQUID FUEL")));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene.png"));
+            s.display->set_vessel_heat(true);
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("% OF MAX TEMP"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_heat.png"));
+            s.display->set_vessel_heat(false);
+            const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.view, l.data, l.fuel, l.heat, l.key, l.drawing}) CHECK(screen.contains(r));
+            CHECK(!l.view.collides(l.data) && l.view.contains(l.drawing) && l.view.contains(l.fuel) && l.view.contains(l.key));
+            CHECK(!l.drawing.collides(l.fuel) && !l.key.collides(l.fuel) && !l.fuel.collides(l.heat));
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                CHECK(screen.contains(t));
+                const auto hit = s.display->vessel_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->kind == VesselHit::Tab && hit->index == i);
+            }
+            const auto fuel = vessel_scene_hit(l, l.fuel.centerx(), l.fuel.centery());
+            const auto heat = vessel_scene_hit(l, l.heat.centerx(), l.heat.centery());
+            CHECK(fuel && fuel->kind == VesselHit::Fuel && heat && heat->kind == VesselHit::Heat);
+            Snapshot eva = demo(0);
+            eva.vessel_type = "eva";
+            seen.clear();
+            s.display->draw(eva, 1);
+            CHECK(lettered || (has("NAME") && !has("HOTTEST PART")));  // the kerbal, not the vessel
         }
 }

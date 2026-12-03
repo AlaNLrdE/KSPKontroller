@@ -2704,7 +2704,10 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(step_scene(FlightScene::Instruments, 1) == FlightScene::Cockpit);
     CHECK(step_scene(FlightScene::Cockpit, 1) == FlightScene::MechJeb);
     CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Orbit);
-    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Contracts);
+    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Vessel);
+    CHECK(step_scene(FlightScene::Vessel, 1) == FlightScene::Contracts);
+    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Vessel);  // numpad / twice from instruments
+    CHECK(parse_flight_scene("vessel") == FlightScene::Vessel);
     CHECK(step_scene(FlightScene::Contracts, 1) == FlightScene::Instruments);
     CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Contracts);  // numpad / once from instruments
     CHECK(parse_flight_scene("contracts") == FlightScene::Contracts);

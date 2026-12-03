@@ -348,6 +348,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
     if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
     if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
+    if (d_.vessel_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":vessel" + (s.eva() ? ":eva" : "");
     if (tracking_shown(s)) key += ":fleet";
     if (!panel_ || key != key_) build(s, key);
     c.image(panel_, 0, 0, float(c.w), float(c.h));
@@ -366,6 +367,11 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.orbit_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) { orbit(c, r, s); });
+    } else if (d_.vessel_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        Paint p(c, redux_);
+        const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
+        paint_vessel_scene(c, art, s, painter, d_.vessel_heat(), [&](const Rect& r) { d_.vessel_contents(r, s, style); });
     } else if (d_.contracts_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());

@@ -500,6 +500,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
     contracts_shown_ = contracts_scene(snap);
+    vessel_scene_shown_ = vessel_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
     if (skin_ == "ksp1" || skin_ == "ksp2") {
@@ -523,6 +524,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     else if (mechjeb_shown_) mechjeb(snap, now);
     else if (orbit_scene_shown_) orbit_scene_classic(snap);
     else if (contracts_shown_) contracts_classic(snap, now);
+    else if (vessel_scene_shown_) vessel_scene_classic(snap);
     else if (snap.state == State::Flight) flight(snap);
     else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
@@ -574,6 +576,18 @@ void Display::orbit_scene_classic(const Snapshot& s) {
     };
     paint_orbit_scene(c_, true, s, *this, painter, draw);
     paint_orbit_scene(c_, false, s, *this, painter, draw);
+}
+
+std::optional<VesselHit> Display::vessel_hit(int x, int y) const {
+    if (!vessel_scene_shown_) return std::nullopt;
+    return vessel_scene_hit(vessel_scene_layout(c_), x, y);
+}
+
+void Display::vessel_scene_classic(const Snapshot& s) {
+    ClassicCockpitPainter painter;
+    auto draw = [&](const Rect& r) { vessel_contents(r, s, VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL}); };
+    paint_vessel_scene(c_, true, s, painter, vessel_heat_, draw);
+    paint_vessel_scene(c_, false, s, painter, vessel_heat_, draw);
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {

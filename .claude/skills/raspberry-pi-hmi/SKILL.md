@@ -484,7 +484,7 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Signalling a local test instance: `pkill -USR2 -f build/hmi-cpp/ksphmi` also matches the Bash tool's own
   shell (its command line contains the pattern) and kills it; use `pkill -USR2 -x ksphmi`.
 
-## Adding a flight scene (CONTRACTS, 2026-12-03)
+## Adding a flight scene (CONTRACTS and VESSEL, 2026-12-03)
 
 A new scene in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
 `Ctl::Tab*` (cockpitinput.hpp/.cpp: name, parse, legend, press), `ribbon_layout` (tabs are computed from
@@ -504,3 +504,7 @@ the cockpit layout render test): update them.
 - Render captures: `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests <filter>` or
   `ksphmi --demo --skin S --flight-scene X --size 1260x840 --screenshot F` with
   `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu{,/pulseaudio}` in WSL.
+- Render tests with `on_text` only see live-pass text: GameSkin/Apollo bake frame titles into cached art, so
+  assert on rows drawn every frame. EVA is `Snapshot::vessel_type == "eva"` (`eva()`), not `nav->eva`.
+- A drawing placed on a light painted panel (Apollo) needs its own dark well (`p.well()` in the art pass), and
+  the style's text colour must be light on it.
