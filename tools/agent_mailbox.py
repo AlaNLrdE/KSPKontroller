@@ -876,10 +876,35 @@ class Journal:
                     receipt = dict(seq=m['seq'], sender=m['sender'], kind=m['kind'], owner=m['owner'],
                                    digest=m['send_digest'], core=core_digest(m), rev=self.rev + 1, closed=now,
                                    recipients={r: entry_state(e) for r, e in m['state'].items()})
-                    self._commit(dict(k='drop', id=m['id'], receipt=receipt))
+                    self._commit(dict(k='drop', id=m['id'], receipt=self._keep_text(m, receipt)))
             self.condition.notify_all()
             self._after_change(now)
             return self._agent_view(agent, now)
+
+    @staticmethod
+    def _keep_text(m, receipt):
+        """A message closed for a retired recipient keeps its text in the receipt: it may never have reached that
+        identity's own history file, and the hub that replaces it reads it with ``history``."""
+        if any(e.get('retired') for e in m['state'].values()):
+            receipt = dict(receipt, kept={key: m[key] for key in ('to', 'text', 'time')})
+        return receipt
+
+    def history(self, target, now=None):
+        """What the server still holds for an identity, retired or not: its agent record, every active message it
+        sent or receives (with text) and every closed one (receipts; with text when a retirement closed it)."""
+        now = time.time() if now is None else now
+        with self.condition:
+            agent = self.agents.get(target) if isinstance(target, str) else None
+            if agent is None:
+                raise NotFound('unknown identity %r' % target)
+            messages = [dict(self._inbox_view(m, target) if target in m['state'] else
+                             {key: m[key] for key in ('seq', 'id', 'sender', 'to', 'owner', 'kind', 'text', 'time')},
+                             recipients={r: entry_state(e) for r, e in m['state'].items()})
+                        for m in self.messages.values() if m['sender'] == target or target in m['state']]
+            closed = [dict(r, id=key) for key, r in self.receipts.items()
+                      if r.get('sender') == target or target in (r.get('recipients') or {}) or r.get('to') == target]
+            return dict(agent=self._agent_view(agent, now), messages=messages,
+                        closed=sorted(closed, key=lambda r: r.get('seq', 0)))
 
     def _live_lease(self, identity, now):
         agent = self.agents.get(identity)
@@ -1047,7 +1072,7 @@ class Journal:
             receipt = dict(seq=m['seq'], sender=m['sender'], kind=m['kind'], owner=m['owner'],
                            digest=m['send_digest'], core=core_digest(m), rev=self.rev + 1, closed=now,
                            recipients={r: entry_state(e) for r, e in m['state'].items()})
-            self._commit(dict(k='drop', id=message_id, receipt=receipt))
+            self._commit(dict(k='drop', id=message_id, receipt=self._keep_text(m, receipt)))
         return dict(id=message_id, recipient=recipient, state=state, entry=entry)
 
     def set_state(self, identity, session, message_id, state, copied_digest, recipient=None, now=None):
@@ -1192,6 +1217,30 @@ class Journal:
                                       send_digest(identity, ','.join(notify), text), now)
             self._after_change(now)
             return copy.deepcopy(m)
+
+    def reassign_all(self, identity, session, old_owner, new_owner, now=None):
+        """Move every unfinished REQUEST owned by ``old_owner`` (live, released or retired) to ``new_owner`` in one
+        step, e.g. a retired per-repo identity's work to its machine hub. Each move is a ``reassign`` (same checks,
+        same NOTICE); REQUESTs sent by the new owner itself are skipped and listed."""
+        now = time.time() if now is None else now
+        with self.condition:
+            self._touch(identity, session, now)
+            if identity not in self.coordinators:
+                raise Forbidden('only the coordinator (%s) may reassign; ask it with a message'
+                                % ', '.join(sorted(self.coordinators)))
+            if not isinstance(old_owner, str) or old_owner not in self.agents:
+                raise NotFound('unknown identity %r: only registered identities own REQUESTs' % old_owner)
+            if old_owner == new_owner:
+                raise ValueError('--from and --to are the same identity')
+            agent = self.agents.get(new_owner) if isinstance(new_owner, str) else None
+            if agent is None or agent.get('released') or agent.get('retired'):
+                raise ValueError('unknown recipient %r: the new owner must be registered' % new_owner)
+            owned = [m for m in self.messages.values() if m['kind'] == 'REQUEST' and m['owner'] == old_owner
+                     and not self._complete(m, old_owner, m['state'][old_owner])]
+            moved = [self.reassign(identity, session, m['id'], new_owner, now=now)
+                     for m in owned if m['sender'] != new_owner]
+            return dict(moved=moved, skipped=[dict(seq=m['seq'], id=m['id'], reason='sent by %s' % new_owner)
+                                              for m in owned if m['sender'] == new_owner])
 
     # -- protocol 3 interoperation ---------------------------------------------------------------------------
     def remove(self, seq, peer, copied_digest, now=None):
@@ -1369,6 +1418,8 @@ def make_server(host, port, journal, token, artifact_dir=None):
                                                                 args.get('seq')))
             if url.path == '/track':
                 return self.guarded(lambda: journal.track(args.get('id', '')))
+            if url.path == '/history':
+                return self.guarded(lambda: journal.history(args.get('identity', '')))
             if url.path == '/inbox':
                 try:
                     after_rev, wait = int(args.get('after_rev', '0')), int(args.get('wait', '0'))
@@ -1406,8 +1457,10 @@ def make_server(host, port, journal, token, artifact_dir=None):
                                                       d.get('state'), d.get('digest'), d.get('recipient')),
                 '/lookup': lambda d: journal.lookup(d.get('identity'), d.get('session'), d.get('ids'),
                                                     d.get('recipient')),
-                '/reassign': lambda d: journal.reassign(d.get('identity'), d.get('session'), d.get('id'),
-                                                        d.get('to')),
+                '/reassign': lambda d: (journal.reassign_all(d.get('identity'), d.get('session'), d['from'],
+                                                             d.get('to')) if d.get('from') is not None else
+                                        journal.reassign(d.get('identity'), d.get('session'), d.get('id'),
+                                                         d.get('to'))),
                 '/consent/use': lambda d: journal.consent_use(d.get('identity'), d.get('session'), d.get('seq')),
                 '/retire': lambda d: journal.retire(d.get('identity'), d.get('session'), d.get('target'),
                                                     bool(d.get('undo'))),
@@ -2127,6 +2180,8 @@ def main(argv=None):
     retiring = sub.add_parser('retire', help='Operator: drop a dead identity from agents/routing, keep history')
     retiring.add_argument('identity')
     retiring.add_argument('--undo', action='store_true', help='Lift the retirement (then register --takeover)')
+    past = sub.add_parser('history', help="Everything the server still holds for an identity (retired ones too)")
+    past.add_argument('identity')
     send = sub.add_parser('send')
     send.add_argument('--to', required=True, help='pc-claude, a comma list, a host group (mac, pc, pi) or all')
     send.add_argument('--owner', help='The one recipient that owns a REQUEST (required with several recipients)')
@@ -2143,8 +2198,12 @@ def main(argv=None):
     sub.add_parser('overdue', help='List overdue deliveries and requests')
     tracker = sub.add_parser('track', help='Show each recipient\'s state and times for a message')
     tracker.add_argument('--id', required=True)
-    move = sub.add_parser('reassign', help='Give an unfinished REQUEST to another owner; notifies both')
-    move.add_argument('--id', required=True)
+    move = sub.add_parser('reassign', help='Give an unfinished REQUEST (or all of one owner) to another owner; '
+                          'notifies both')
+    which = move.add_mutually_exclusive_group(required=True)
+    which.add_argument('--id')
+    which.add_argument('--from', dest='from_owner', help='Every unfinished REQUEST this identity owns '
+                       '(e.g. a retired one, to its hub)')
     move.add_argument('--to', required=True)
     sub.add_parser('inbox', help='Print incoming messages once without archiving them')
     collector = sub.add_parser('collect', help='Archive incoming messages to Markdown and ACK owned requests')
@@ -2286,8 +2345,28 @@ def main(argv=None):
             print(show_track(request(config, '/track?' + urllib.parse.urlencode({'id': args.id}))))
         except urllib.error.HTTPError as error:
             raise refusal(error)
+    elif args.command == 'reassign' and args.from_owner:
+        result = agent_request(config, config_path, '/reassign', {'from': args.from_owner, 'to': args.to})
+        for item in result['moved']:
+            print(show_track(item))
+        for item in result['skipped']:
+            print('SKIPPED #%d %s: %s' % (item['seq'], item['id'], item['reason']))
+        print('MOVED %d REQUEST(s) from %s to %s' % (len(result['moved']), args.from_owner, args.to))
     elif args.command == 'reassign':
         print(show_track(agent_request(config, config_path, '/reassign', dict(id=args.id, to=args.to))))
+    elif args.command == 'history':
+        result = request(config, '/history?' + urllib.parse.urlencode({'identity': args.identity}))
+        agent = result['agent']
+        print('HISTORY %s %s%s' % (agent['identity'], agent['state'], ' RETIRED %s by %s' % (
+            iso(agent['retired']), agent.get('retired_by', '?')) if agent.get('retired') else ''))
+        for m in result['messages']:
+            print('#%d %s %s %s -> %s: %s' % (m['seq'], m['id'], m['kind'], m['sender'], ','.join(m['to']),
+                                             m['text']))
+        for r in result['closed']:
+            kept = r.get('kept') or {}
+            print('#%s %s %s %s closed %s%s' % (r.get('seq', '?'), r['id'], r.get('kind', '?'), r.get('sender', '?'),
+                                               iso(r['closed']) if r.get('closed') else '?',
+                                               ': ' + kept['text'] if kept else ''))
     elif args.command == 'collect':
         collect(config, config_path, acknowledge=not args.no_ack, legacy_inbox=args.legacy_inbox)
     elif args.command == 'pending':

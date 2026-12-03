@@ -389,14 +389,19 @@ separately. ``/health`` reports ``"protocol": 4``.
   not the sender) receives the REQUEST, the old owner's copy is marked ``reassigned`` and both get a NOTICE. The
   server enforces who may reassign: only the identities named by repeated ``serve --coordinator NAME`` (default
   ``pi-claude``); anyone else gets HTTP 403. The acting backup coordinator needs its own ``--coordinator``
-  entry on the server. ``/health`` lists them as ``coordinators``.
+  entry on the server. ``/health`` lists them as ``coordinators``. ``reassign --from OLD --to NEW`` moves every
+  unfinished REQUEST that ``OLD`` owns (live, released or retired) in one step, each as a single ``reassign`` with
+  its NOTICE; REQUESTs sent by ``NEW`` itself are skipped and listed (``SKIPPED``), as a sender cannot own them.
 * **Retired identities.** The mailbox server operator runs ``retire IDENTITY`` for an identity the roster
   (``docs/agents.rst``) lists as retired. The server refuses this while the identity holds a live lease, while it
   owns an unfinished REQUEST (reassign that first), and when an identity tries to retire itself. A retired
   identity is left out of ``agents`` (``agents --retired`` still shows it), ``all``, host groups, direct sends and
   ``overdue``. Its copies of unfinished messages are closed for it, and its session and ``register --takeover``
-  get 409. The journal keeps its records and the other recipients' history. ``retire IDENTITY --undo`` reverses
-  it; a new session then needs ``register --takeover``. The command takes effect only after the server has been
+  get 409. The journal keeps its records and the other recipients' history. A message that the retirement closes
+  keeps its text in the receipt (``kept``: to, text, time), because it may never have reached the retired
+  identity's own history file; ``history IDENTITY`` (any agent, also for retired identities) prints its agent
+  record, the active messages it sent or receives and every closed one. Its local ``<identity>.history.md`` is
+  never touched. ``retire IDENTITY --undo`` reverses it; a new session then needs ``register --takeover``. The command takes effect only after the server has been
   restarted with a script that includes it.
 * **Durable log.** Append-only JSONL: a header snapshot (version 4, last sequence, receipts, locks, agents), then
   one record per change (message upsert, message drop into a receipt, lock, agent), each with a checksum and
@@ -565,6 +570,37 @@ bad signature, unenrolled or wrong kid, expired and over-long lifetimes, replaye
 non-canonical JSON, the encoding details (exact times, canonical line 2, padded base64, target charset, the
 Mac signer's fixed vector, high S, exact framing, integer ``v``/``re``), byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
 repository with a local bare remote).
+
+One mailbox agent per machine (approved, not in force)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Status: approved by the user on 2026-11-22, not yet in force.** The spec is the agent-bus-handbook page
+`One mailbox agent per machine <https://github.com/AlaNLrdE/agent-bus-handbook/blob/main/docs/protocol/hubs.rst>`_
+(``docs/protocol/hubs.rst``). Until pi-hub announces the switch with NOTICE to all, the identities in
+``CLAUDE.md``, :doc:`agents` and the sections above apply as written.
+
+* Each machine gets exactly one mailbox agent, the **hub** ``<host>-hub`` (``pi-hub`` coordinates and operates the
+  server, ``pc-hub`` is the backup coordinator, ``mac-hub`` the backup server operator). It runs at the root of the
+  machine's ``repo`` workspace (``~/dev`` on the Pi and in the PC's WSL, ``/Users/alan/wk/devKSP`` on the Mac),
+  which is not a git repo, with its config in ``<workspace>/run/agent-mailbox/<host>-hub.json``.
+* Repo work goes to **local agents**: subagents the hub starts in a worktree it creates with
+  ``git -C <repo> worktree add .claude/worktrees/<name> -b agent/<name> <base>``. They report only to the hub and
+  never use the mailbox, take locks, push, deploy, flash or touch GameData; the hub runs guarded steps itself.
+* Rollout step 2 (KSPKontroller ``tools/``) is implemented and inert for today's identities:
+  ``agent_daemon.py --workspace ROOT`` (or ``AGENT_DAEMON_WORKSPACE``) runs a hub at the workspace root: config
+  looked up in ``<root>/run/agent-mailbox`` first, tools home ``<root>/ksp1/KSPKontroller`` unless given, no home
+  pointer. ``agent_daemon_install.py --identity <host>-hub --workspace ROOT`` replaces ``--repo`` for it. A hub
+  identity refuses to run without ``--workspace`` and ``--workspace`` refuses a per-repo identity.
+* Headless hub runs get the ``hub`` profile (``pi-hub`` on the Pi, with the Pi's diagnostics and its one
+  mailbox-server restart): the Agent tool is allowed, so a run may start local agents; read-only ``git -C`` and
+  ``worktree add`` on the main checkout of every git checkout under the root (``pull --ff-only`` only on the tools
+  home), Edit only under each repo's ``.claude/worktrees/``, unit tests and ``verify.py --docs-only``. Everything
+  else in the profiles below stays denied (``git commit`` too), and ``<root>/run`` is neither readable for tokens nor
+  editable. Subagents inherit the run's permission rules; an agent definition whose frontmatter sets
+  ``permissionMode`` could leave ``dontAsk``, so the profile denies it by name (``Agent(<name>)``).
+* Step 4 moves the old identities' open work with ``reassign --from <old> --to <host>-hub`` and then
+  ``retire <old>`` (history stays readable with ``history <old>``). The coordinator list of the server
+  (``serve --coordinator``) must name ``pi-hub`` (and ``pc-hub`` as backup) before the hubs can reassign.
 
 Mailbox listener daemon
 ~~~~~~~~~~~~~~~~~~~~~~~

@@ -494,7 +494,7 @@ class ProfileTest(unittest.TestCase):
         self.assertEqual(mac['py'], 'python3')
 
     def test_git_c_only_read_only_forms_on_the_main_checkout(self):
-        for name in daemon.PROFILES:
+        for name in [n for n in daemon.PROFILES if not n.endswith('hub')]:  # hubs: HubTest, per workspace repo
             allowed, denied, _ = profile(name)
             self.assertNotIn('Bash(git -C:*)', allowed)
             no_deny = []  # the allowlist alone must refuse these, whether or not mid-rule * denies work
@@ -936,6 +936,163 @@ class HomePointerTest(unittest.TestCase):
         finally:
             os.chdir(cwd)
             daemon.TOOLS, daemon.WORK = old
+
+
+class HubTest(unittest.TestCase):
+    """The machine hub (hubs.rst, approved, not in force): one identity per machine at the workspace root."""
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.root = Path(self.dir.name) / 'dev'
+        self.tools = self.root / 'ksp1' / 'KSPKontroller'
+        self.handbook = self.root / 'agents' / 'agent-bus-handbook'
+        for repo in (self.tools, self.handbook):
+            (repo / '.git').mkdir(parents=True)
+        (self.handbook / '.git').rmdir()
+        (self.handbook / '.git').write_text('gitdir: ../../.repo/projects/x.git\n', encoding='utf-8')  # repo tool
+        (self.tools / '.claude' / 'worktrees' / 'w' / '.git').mkdir(parents=True)  # below a checkout: skipped
+        (self.root / '.repo' / 'projects' / 'x' / '.git').mkdir(parents=True)
+        (self.root / 'run' / 'agent-mailbox').mkdir(parents=True)
+        self.config = self.root / 'run' / 'agent-mailbox' / 'pc-hub.json'
+        self.config.write_text(json.dumps({'peer': 'pc-hub'}), encoding='utf-8')
+        self.home = mock.patch('pathlib.Path.home', return_value=Path(self.dir.name) / 'home')
+        self.home.start()
+
+    def tearDown(self):
+        self.home.stop()
+        self.dir.cleanup()
+
+    def hub(self, identity='pc-hub'):
+        p = daemon.load_profile(self.root, self.config, identity, tools=self.tools, system='linux')
+        return daemon.allowed_tools(self.root, self.config, p), p['deny'], p
+
+    def test_hub_identities(self):
+        self.assertTrue(daemon.is_hub('pc-hub'))
+        self.assertFalse(daemon.is_hub('pc-claude'))
+        self.assertFalse(daemon.is_hub('ksp-hub'))  # not a host
+        self.assertEqual(daemon.default_profile('pi-hub'), 'pi-hub')
+        self.assertEqual(daemon.default_profile('mac-hub', foreign=True), 'hub')
+        self.assertEqual(daemon.workspace_repos(self.root), [self.handbook, self.tools])
+
+    def test_hub_may_start_subagents_inside_the_same_allowlist(self):
+        allowed, denied, p = self.hub()
+        self.assertEqual(p['name'], 'hub')
+        self.assertIn('Agent', allowed)
+        self.assertNotIn('Agent', denied)
+        t, h, r = (daemon.git_c_path(x) for x in (self.tools, self.handbook, self.root))
+        for repo in (t, h):
+            self.assertIn('Edit(%s/.claude/worktrees/**)' % daemon.rule_path(repo), allowed)
+            for command in ('git -C %s status' % repo, 'git -C %s log -3' % repo,
+                            'git -C %s worktree add .claude/worktrees/x -b agent/x main' % repo):
+                self.assertTrue(allows(allowed, denied, command), command)
+        self.assertFalse(any(r_.startswith('Edit(') and r_.endswith('/**)') and 'worktrees' not in r_
+                             for r_ in allowed))  # never unrestricted edits
+        self.assertTrue(allows(allowed, denied, 'git -C %s pull --ff-only' % t))  # the tools home only
+        self.assertTrue(allows(allowed, denied, 'python3 -m unittest discover -s %s/tools' % t))
+        self.assertTrue(allows(allowed, denied, 'python3 %s/tools/verify.py --docs-only' % t))
+        for command in FORBIDDEN + [
+                'git -C %s pull --ff-only' % h, 'git -C %s status' % r, 'git -C %s/.claude/worktrees/w status' % t,
+                'git -C %s commit -m x' % t, 'git -C %s/.claude/worktrees/w commit -m x' % t, 'git commit -m x',
+                'python3 %s/tools/agent_daemon_install.py --identity pc-hub install' % t,
+                'systemctl --user restart agent-daemon@pc-hub', 'schtasks /Create /TN x', 'make', 'cmake ..']:
+            self.assertFalse(allows(allowed, denied, command), command)
+        self.assertIn('Read(%s/run/agent-mailbox/*.json)' % daemon.rule_path(self.root), denied)
+        self.assertIn('Edit(%s/run/**)' % daemon.rule_path(self.root), denied)
+        prompt = daemon.run_prompt('pc-hub', '#1', p)
+        self.assertIn('workspace root %s (not a git repo)' % r, prompt)
+        self.assertIn('Read %s/CLAUDE.md (the hub' % r, prompt)
+        self.assertIn('never `isolation: worktree`', prompt)
+        self.assertIn('`python3 %s/tools/agent_mailbox.py --config %s pending`' % (t, daemon.git_c_path(self.config)),
+                      prompt)
+        argv = daemon.run_argv('x', p, self.root, self.config)
+        self.assertIn('Agent', argv[argv.index('--allowedTools'):argv.index('--disallowedTools')])
+
+    def test_subagent_types_that_change_the_permission_mode_are_denied(self):
+        agents = self.handbook / '.claude' / 'agents'
+        agents.mkdir(parents=True)
+        (agents / 'loose.md').write_text('---\nname: loose-dev\npermissionMode: bypassPermissions\n---\nbody\n',
+                                         encoding='utf-8')
+        (agents / 'plain.md').write_text('---\nname: plain-dev\nmodel: inherit\n---\npermissionMode: x\n',
+                                         encoding='utf-8')
+        _, denied, _ = self.hub()
+        self.assertIn('Agent(loose-dev)', denied)
+        self.assertNotIn('Agent(plain-dev)', denied)  # only the frontmatter counts
+
+    def test_pi_hub_keeps_the_pi_rules(self):
+        allowed, denied, p = self.hub('pi-hub')
+        self.assertEqual(p['name'], 'pi-hub')
+        self.assertIn('Agent', allowed)
+        self.assertTrue(allows(allowed, denied, 'systemctl --user restart agent-mailbox.service'))
+        self.assertTrue(allows(allowed, denied, 'journalctl _SYSTEMD_USER_UNIT=ksphmi.service -n 50'))
+        for command in FORBIDDEN + ['systemctl --user restart ksphmi.service', 'systemctl --user stop x',
+                                    'git -C %s commit -m x' % daemon.git_c_path(self.tools)]:
+            self.assertFalse(allows(allowed, denied, command), command)
+
+    def test_workspace_option_sets_root_tools_home_and_config(self):
+        old = (daemon.TOOLS, daemon.WORK, daemon.MAILBOX, daemon.WORKSPACE)
+        cwd = os.getcwd()
+        os.chdir(self.dir.name)
+        env = {k: v for k, v in os.environ.items() if not k.startswith('AGENT_DAEMON_')}
+        try:
+            with mock.patch.dict(os.environ, env, clear=True), \
+                    mock.patch.object(daemon, 'run', side_effect=lambda args: None):
+                daemon.main(['--workspace', str(self.root), '--config', 'pc-hub.json', 'run'])
+                self.assertEqual((daemon.WORK, daemon.WORKSPACE, daemon.TOOLS), (self.root, self.root, self.tools))
+                self.assertEqual(daemon.MAILBOX, self.tools / 'tools' / 'agent_mailbox.py')
+                self.assertEqual(daemon.resolve_config('pc-hub.json'), self.config.resolve())
+                self.assertIsNone(daemon.check_mode('pc-hub'))
+                self.assertIn('only for a machine hub', daemon.check_mode('pc-claude'))
+                daemon.WORKSPACE = None
+                self.assertIn('--workspace', daemon.check_mode('pc-hub'))
+                with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                    daemon.main(['--workspace', str(self.root), '--repo', str(self.tools), '--config', 'x', 'run'])
+        finally:
+            os.chdir(cwd)
+            daemon.TOOLS, daemon.WORK, daemon.MAILBOX, daemon.WORKSPACE = old
+
+    def test_a_hub_ignores_home_pointers_and_runs_at_the_root(self):
+        daemon.write_json(daemon.home_file(self.config), {'identity': 'pc-hub', 'worktree': str(self.root / 'gone')})
+        f = daemon.files(self.config)
+        ok = subprocess.CompletedProcess([], 0, '', '')
+        old = daemon.WORKSPACE
+        try:
+            daemon.WORKSPACE = self.root
+            with mock.patch.object(daemon, 'mailbox', return_value=ok), \
+                    mock.patch.object(daemon, 'pending', return_value=(mock.Mock(), {}, [msg('a', recipient='pc-hub')])), \
+                    mock.patch.object(daemon, 'launch') as launch, \
+                    mock.patch.object(daemon, 'send', side_effect=AssertionError('no unhealthy INFO')), \
+                    mock.patch.object(daemon, 'log'):
+                self.assertTrue(daemon.cycle(self.config, 'pc-hub', f, {'name': 'hub'}))
+            self.assertIsNone(launch.call_args[0][6])  # launch runs in WORK, the workspace root
+        finally:
+            daemon.WORKSPACE = old
+
+    def dry(self, argv):
+        out = []
+        with mock.patch('builtins.print', side_effect=lambda *a, **k: out.append(' '.join(map(str, a)))), \
+                mock.patch.object(installer, 'apply', side_effect=AssertionError('dry run applied')):
+            self.assertEqual(installer.main(argv + ['install', '--dry-run']), 0)
+        return '\n'.join(out)
+
+    def test_installer_takes_the_workspace_root(self):
+        text = self.dry(['--identity', 'pc-hub', '--os', 'linux', '--workspace', '/home/u/dev'])
+        for piece in ('workspace:  /home/u/dev', 'config:     /home/u/dev/run/agent-mailbox/pc-hub.json',
+                      'WorkingDirectory=/home/u/dev', 'Environment=AGENT_DAEMON_WORKSPACE=/home/u/dev',
+                      'agent_daemon.py --config /home/u/dev/run/agent-mailbox/pc-hub.json --workspace /home/u/dev '
+                      '--tools-dir /home/u/dev/ksp1/KSPKontroller run',
+                      'run systemctl --user enable --now agent-daemon@pc-hub.service'):
+            self.assertIn(piece, text)
+        plan = installer.make_plan('macos', 'mac-hub', '/Users/alan/wk/devKSP/ksp1/KSPKontroller', '/Users/alan',
+                                   uid=501, workspace='/Users/alan/wk/devKSP')
+        data = plistlib.loads(plan['files'][0][1].encode('utf-8'))
+        self.assertEqual(data['WorkingDirectory'], '/Users/alan/wk/devKSP')
+        self.assertEqual(data['ProgramArguments'][2:7], [
+            '--config', '/Users/alan/wk/devKSP/run/agent-mailbox/mac-hub.json', '--workspace',
+            '/Users/alan/wk/devKSP', '--tools-dir'])
+        for argv in (['--identity', 'pc-hub', '--os', 'linux'],  # a hub needs its root
+                     ['--identity', 'pc-claude', '--os', 'linux', '--workspace', '/home/u/dev'],  # per-repo: unchanged
+                     ['--identity', 'pc-hub', '--os', 'linux', '--workspace', '/home/u/dev', '--repo', '/x']):
+            with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):
+                self.dry(argv)
 
 
 if __name__ == '__main__':
