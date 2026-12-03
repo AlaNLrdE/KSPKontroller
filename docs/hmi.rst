@@ -90,6 +90,9 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
      - quicksave / quickload
    * - Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5
      - classic / apollo / steampunk / ksp1 / ksp2 skin until the HMI exits, over the context reply and ``[display] skin``
+   * - Ctrl+M
+     - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
+       KSP's map view) and never ramps the throttle
    * - Ctrl+0
      - VESSEL panel: fuel or heat (``--vessel-heat`` starts on heat)
    * - Ctrl+"+" / Ctrl+"-"
@@ -295,6 +298,93 @@ signals the worker without waiting for a system DNS lookup; its shared state sur
 The service log is read with ``journalctl _SYSTEMD_USER_UNIT=ksphmi.service`` (``./ci hmi_logs``): Raspberry
 Pi OS keeps no per-user journal, so ``journalctl --user`` finds nothing.
 
+.. _hmi-audio:
+
+Audio
+-----
+
+The HMI plays its own cockpit sounds (phase 1, user-approved 2026-11-21, mailbox #978/#980), synthesized in
+code at startup; no sound files and no SDL2_mixer, so the Pi sysroot needs no new package. ``src/audio.cpp``
+(``ksphmi_core``, no SDL) holds the logic and ``src/audioout.cpp`` (``ksphmi_ui``) the device.
+
+**Genre.** Every skin sounds like an Apollo-era spacecraft and Mission Control (user, 2026-11-21: the first
+version's blips sounded like a cheap video game). Skins may vary materials, never the genre, and no cue is a
+plain sine or square blip. All sounds are physically inspired synthesis rather than recordings: seeded noise,
+resonant band-pass filters, envelopes, an S-band voice-loop channel (300-3400 Hz after a soft ``tanh``
+saturation) and a small Schroeder cabin reverb (four damped combs, two all-passes). Synthesis was chosen over
+NASA archive clips because the Quindar tones are pure sines by definition (the texture comes from the loop
+static around them), archive recordings carry voices and lossy-codec artefacts, and code is deterministic,
+unit-testable, a few kilobytes and free of licence questions. Everything is computed once at startup (about
+3 MB of float samples, mostly the 16 s ambient loop); the audio callback only adds samples.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 18 60
+
+   * - Cue
+     - Category
+     - When
+   * - radar ping: a soft 1.18 kHz sonar return (noise-excited resonance plus a slightly falling, jittered
+       carrier), two darker echoes at 0.31 and 0.62 s, a faint receiver-hiss bed
+     - feedback
+     - the waiting screen's LINK SEARCH scan dot completes a turn; softer (0.45) in NoVessel than while
+       connecting
+   * - lamp click: an annunciator relay tick (strike and bounce through 0.9 / 2.9 / 5.2 kHz resonances),
+       very low level
+     - feedback
+     - each time the 1 Hz waiting annunciator lights, only while connecting (State::Connecting)
+   * - link acquired: squelch opening on band-limited loop static that rises and settles, the 2525 Hz Quindar
+       intro tone (250 ms) over it
+     - events
+     - once on the edge Connecting/NoVessel to Flight
+   * - link lost: the 2475 Hz Quindar release tone (250 ms), then static decaying into a squelch tail
+     - alerts
+     - once on the edge into Connecting from Flight or NoVessel (the link is really gone); leaving flight for
+       the Space Center or an editor keeps the link and plays no link cue
+   * - cabin ambience: ECS fans (filtered pink noise with a noisy blade-pass band), coolant pumps (brown noise
+       with ~4.3 Hz strokes), a faint 400 Hz AC hum with harmonics and slow modulation; a seamless 16 s loop
+     - ambient
+     - always while audio is on (the category is on by default)
+
+``AudioDirector`` gets each frame's state, skin, whether the waiting screen is shown and the time the painters
+drew with, and returns the cues. The scan dot angle and the lamp blink come from the same functions the skins
+draw with (``waiting_sweep_angle``, ``waiting_lamp_lit``), so a ping lands within one frame of the dot's
+crossing and cannot drift from the picture. There is no cue on the first frame (startup), none when the skin
+changes mid-sweep, and identical cues closer than 150 ms are dropped. The frame loop only queues cues into a
+lock-free single-producer/single-consumer ring; the SDL audio callback (48 kHz, 16-bit stereo, 512-sample
+buffer, 8 voices) mixes them. A missing device or audio subsystem is one log line and silence, never a
+startup failure; an opened one is logged as ``audio: device "NAME" (driver D), 48000 Hz, 2 ch, 512 samples``.
+Screenshots, ``--bench`` and ``--offscreen`` never open a device.
+
+``[audio]`` settings (gains are finite and within 0..1, otherwise the configuration is rejected):
+
+=============  =========  ======================================================================
+Key            Default    Meaning
+=============  =========  ======================================================================
+``enabled``    ``true``   ``false`` (or ``--no-audio``) opens no device
+``volume``     ``0.6``    master gain
+``alerts``     ``1.0``    link lost
+``feedback``   ``0.8``    radar ping, lamp click
+``events``     ``0.7``    link acquired
+``ambient``    ``0.5``    the cabin ambience
+``device``     ``""``     SDL output device name; ``""`` = the system default
+``dump_dir``   ``""``     a directory: each run records its whole session as
+                          ``ksphmi-audio-YYYYmmdd-HHMMSS.wav`` there
+=============  =========  ======================================================================
+
+**Dumps.** The device keeps a ring buffer of the last 60 s of the exact mixed samples it played (about 11 MB).
+``kill -USR2 <pid>`` sets a flag; the frame loop then writes them to ``$XDG_RUNTIME_DIR/ksphmi-audio.wav``
+(``/tmp`` without it) and logs ``audio dump: PATH``. ``./ci hmi_audio_dump`` does that on the Pi over SSH and
+copies the file to ``build/audio-dumps/``. With ``dump_dir`` a background thread appends what is new every
+0.25 s and rewrites the WAV header each time, so the file stays valid if the HMI is killed. Reads copy the ring
+in 16384-sample chunks, so the audio callback never waits for a whole 60 s copy.
+
+**Previews.** ``./ci hmi_audio_previews`` builds the HMI and runs ``ksphmi_audio_preview``, which writes 48 kHz
+mono 16-bit WAV files to ``build/audio-previews/`` without a device or KSP: ``radar-ping``, ``lamp-click``,
+``link-acquired`` and ``link-lost`` (dry, as synthesized), ``ambient-loop`` (one 16 s loop) and
+``telemetry-link-scene`` (30 s through the real ``AudioDirector`` and ``Mixer`` at the default gains: link
+search on the ksp1 waiting screen, link acquired at 13 s, lost at 21 s). It prints peak, RMS and loudest-400 ms
+RMS per file, and fails (also as the ``audio_preview`` ctest) when a file reaches -1 dBFS or clips.
 
 .. _hmi-cockpit:
 
@@ -1129,7 +1219,7 @@ when the Pi resolves it to the address the SSH session comes from, so a DHCP cha
 redeploy; otherwise to the PC's address as the Pi sees it, or to ``HMI_KRPC_ADDRESS`` if set. The HMI resolves
 the name again at every reconnect (user, 2026-11-16: Mac, PC and Pi reach each other by name). Options: ``--demo --demo-eva --address --windowed --desktop --monitor auto|N --size WxH
 --screenshot FILE --seconds S --config FILE --fps N --bench N [--bench-anim] --offscreen --skin NAME
---layer-cache auto|on|off`` (``ksphmi --help``). ``--bench N --bench-anim`` keeps one sample and turns only the attitude, so it times
+--layer-cache auto|on|off --no-audio`` (``ksphmi --help``). ``--bench N --bench-anim`` keeps one sample and turns only the attitude, so it times
 NavBall-only frames (full frames when the cache is off).
 
 **PC on Ethernet and Wi-Fi (prefer_mac).** A PC connected both ways announces its mDNS name with one address
@@ -1750,6 +1840,7 @@ Commands
 ``./ci install_hmi``        On the Pi itself: native build from its checkout, then the same steps as
                             ``deploy_hmi`` with local commands
 ``./ci hmi_logs [N]``       Last N lines of the service log on the Pi
+``./ci hmi_audio_dump``     The Pi HMI's last 60 s of sound (SIGUSR2) as WAV into ``build/audio-dumps/``
 ``./ci verify``             ``hmi:`` lines: views and resources, local test build current, service state and
                             unit, kRPC address still this PC, screen, cursor, kiosk, Pi render budget
 ==========================  ===========================================================================
