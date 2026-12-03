@@ -119,11 +119,15 @@ connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``
 **Numpad scene remote.** On the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
 (all unbound in KSP 1; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to
 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` / ``0``
-toggle ORBIT's side view, its system zoom and the VESSEL panel's fuel / heat like Ctrl+8 / Ctrl+9 / Ctrl+0. Not
+toggle ORBIT's side view, its system zoom and the VESSEL panel's fuel / heat like Ctrl+8 / Ctrl+9 / Ctrl+0, and
+numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
+flight; user, 2026-12-03: "Ctrl+1 / Ctrl+2 do not change the skin as with a keyboard on the Pi"). Not
 Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.GetKeyDown`` checks the key code
 only), so those would also fire action groups 8-10. Num Lock must be on (off, Windows reports arrow keys).
 ``KSPSerialIO.Hmi`` (``NumpadRemoteKeys``) counts the presses while KSP has the focus and
-``KSPHMIFlight.RemoteKeys`` hands the counts out as one stream, format v1 ``v1 steps=N side=N system=N vessel=N``
+``KSPHMIFlight.RemoteKeys`` hands the counts out as one stream, format v1 ``v1 steps=N side=N system=N vessel=N
+skin=K skins=N`` (``skin``: the last numpad 1-5 pressed, ``skins``: how many; the HMI picks skin K when ``skins``
+changes)
 (``SceneSteps``, the scene count alone, for 0.19.8.2). The HMI acts on the change of each count between samples
 (``SceneRemote``; an even number of toggle presses cancels out), so presses between two samples are all applied
 and nothing is acknowledged. A sample without the counts keeps the baseline for 10 s, so a failed sample loses no

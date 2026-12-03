@@ -582,7 +582,7 @@ int run(int argc, char** argv) {
         // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin.
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
         FlightScene scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
-        SceneRemote scene_remote, side_remote, system_remote, vessel_remote;  // the numpad remote's counts
+        SceneRemote scene_remote, side_remote, system_remote, vessel_remote, skin_remote;  // the numpad remote's counts
         if (!parse_flight_scene(scene_name)) log::warning(LOG, "unknown flight scene '" + scene_name + "', using instruments");
         CockpitInput cockpit_input;  // clicks on the cockpit panel: armed STAGE, open guards, sent/rejected lamps
         MechJebInput mechjeb_input;  // the MechJeb scene: page (kept while the HMI runs), ARM, keypad, sent/rejected
@@ -816,7 +816,14 @@ int run(int argc, char** argv) {
                 toggle(side_remote, k.side, toggles.orbit_side, "ORBIT side view");
                 toggle(system_remote, k.system, toggles.orbit_system, "ORBIT system zoom");
                 toggle(vessel_remote, k.vessel, toggles.vessel_mode, "VESSEL fuel/heat");
-                if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode) apply_keys(toggles);
+                // Numpad 1-5: the skin, like Ctrl+1..5 here (the last one pressed wins).
+                if (skin_remote.step(k.skins, tick) && k.skin && *k.skin >= 1 && *k.skin <= 5) {
+                    static const char* const skins[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2"};
+                    toggles.skin = skins[*k.skin - 1];
+                    log::info(LOG, std::string("numpad remote: skin ") + toggles.skin);
+                }
+                if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode || !toggles.skin.empty())
+                    apply_keys(toggles);
             }
             // The cockpit panel's own kRPC streams exist only while it is on screen. Clicks are compared with the
             // newest sample (confirmed or rejected); leaving the panel releases what it held.

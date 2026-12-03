@@ -89,6 +89,8 @@ std::optional<RemoteKeys> parse_remote_keys(const std::string& text) {
         else if (key == "side") k.side = v;
         else if (key == "system") k.system = v;
         else if (key == "vessel") k.vessel = v;
+        else if (key == "skin") k.skin = v;
+        else if (key == "skins") k.skins = v;
     }
     if (!steps) return std::nullopt;
     return k;

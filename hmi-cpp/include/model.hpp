@@ -237,6 +237,9 @@ struct SystemBody {
 struct RemoteKeys {
     int steps = 0;                          ///< * presses minus / presses: flight scene forward / back
     std::optional<int> side, system, vessel;  ///< numpad 8 / 9 / 0 (empty: KSPSerialIO.Hmi 0.19.8.2, SceneSteps only)
+    /// Numpad 1-5 choose the skin (0.19.9.0): the last one pressed (1 Classic .. 5 KSP2, 0 none yet) and how many
+    /// such presses so far; empty from an older plugin.
+    std::optional<int> skin, skins;
 };
 
 // ---- the Tracking Station (tracking.cpp draws it, FleetPoller reads it) ----

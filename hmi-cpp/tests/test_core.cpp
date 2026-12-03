@@ -2740,6 +2740,9 @@ TEST(numpad_scene_remote_steps_by_the_change_in_ksps_count) {
     CHECK(!parse_remote_keys("v1 steps=x"));
     const auto old = parse_remote_keys("v1 steps=4");
     CHECK(old && old->steps == 4 && !old->side);
+    CHECK(!old->skin && !old->skins);
+    const auto skin = parse_remote_keys("v1 steps=0 side=0 system=0 vessel=0 skin=4 skins=7");  // 0.19.9.0: numpad 1-5
+    CHECK(skin && skin->skin == 4 && skin->skins == 7);
 }
 
 namespace {
