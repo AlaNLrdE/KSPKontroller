@@ -20,7 +20,9 @@
 
 namespace ksphmi {
 
-/// The page the MechJeb scene shows; kept while the HMI runs. Module tile i of the menu opens page i + 1.
+/// The module the MechJeb scene shows beside its menu; kept while the HMI runs. Menu button i opens page i + 1.
+/// Menu is no longer a view of its own (user, 2026-12-03: menu on the left, the module's page beside it): it
+/// stands for Ascent Guidance.
 enum class MjPage { Menu, Ascent, Maneuver, Node, Landing, Rendezvous, Docking, Translatron, Spaceplane, SmartAss };
 constexpr int MJ_PAGE_COUNT = 10;
 /// "menu", "ascent", "maneuver", "node", "landing", "rendezvous", "docking", "translatron", "spaceplane", "smartass"
@@ -116,13 +118,13 @@ const char* mj_pad_legend(int key);
 
 /// Something clickable in the MechJeb scene.
 struct MjControl {
-    enum Kind { Tab, Module, Back, Minus, Plus, Value, Flag, Path, Arm, Action, Pad, Choice };
+    enum Kind { Tab, Module, Back, Minus, Plus, Value, Flag, Path, Arm, Action, Pad, Choice, Sheet };
     Kind kind = Back;
     /// Tab: FlightScene; Module: MJ_MODULES index; Path: 0-2; Action: mj_actions() index; Pad: key; Choice: value
     int index = 0;
     std::string key{};  ///< Minus / Plus / Value / Flag / Choice: the report key
     /// What its feedback is kept under: the key for Minus / Plus / Value / Flag (they change the same setting),
-    /// "path:N", "action:N", "arm", "module:N", "choice:KEY:N".
+    /// "path:N", "action:N", "arm", "module:N", "choice:KEY:N", "sheet".
     std::string id() const;
     bool operator==(const MjControl& o) const { return kind == o.kind && index == o.index && key == o.key; }
 };
@@ -165,7 +167,10 @@ public:
     using Feedback = CockpitInput::Feedback;
 
     MjPage page() const { return page_; }
-    void set_page(MjPage p) { page_ = p; }
+    /// Show module page `p` from its first sheet (Menu: Ascent Guidance).
+    void set_page(MjPage p) { page_ = p == MjPage::Menu ? MjPage::Ascent : p, sheet_ = 0; }
+    /// Sheets turned on the module page (PAGE n/m on the page bar); the layout wraps it to its sheet count.
+    int sheet() const { return sheet_; }
 
     /// Mouse button down on `c` with the snapshot shown at that moment; `coarse` (a right click): ten steps per
     /// - / +. Not Shift: the left Shift key ramps the throttle in flight.
@@ -198,7 +203,8 @@ private:
     void send_action(int a, double now, MechJebPress& out);
     void reject(const std::string& id, const std::string& why, double now);
 
-    MjPage page_ = MjPage::Menu;
+    MjPage page_ = MjPage::Ascent;
+    int sheet_ = 0;
     Keypad keypad_;
     double armed_until_ = -1;
     std::map<std::string, Pending> pending_;

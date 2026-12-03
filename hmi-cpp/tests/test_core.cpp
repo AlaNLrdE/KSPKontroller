@@ -3093,13 +3093,16 @@ TEST(mechjeb_clicks_send_settings_and_wait_for_the_report) {
     const std::string text = mechjeb_fixture();
     const Snapshot s = mechjeb_snapshot(text);
     MechJebInput in;
-    CHECK(in.page() == MjPage::Menu);
-    // every module tile opens its page (tile i, page i + 1); < MECHJEB returns
+    CHECK(in.page() == MjPage::Ascent);  // the menu is beside the module page; Ascent Guidance first
+    // every menu button opens its module (button i, page i + 1) from its first sheet
+    in.press({MjControl::Sheet}, s, 0);
+    CHECK_EQ(in.sheet(), 1);
     CHECK(in.press({MjControl::Module, 3}, s, 0).commands.empty());
-    CHECK(in.page() == MjPage::Landing);
-    in.press({MjControl::Back}, s, 0);
+    CHECK(in.page() == MjPage::Landing && in.sheet() == 0);
     in.press({MjControl::Module, 0}, s, 0);
     CHECK(in.page() == MjPage::Ascent);
+    in.set_page(MjPage::Menu);
+    CHECK(in.page() == MjPage::Ascent);  // --mechjeb-page menu: Ascent Guidance
     // + on the altitude: one MechJebSet with the SI value, "sent" until the report carries it
     auto p = in.press({MjControl::Plus, 0, "ascent.altitude"}, s, 1);
     CHECK_EQ(p.commands.size(), size_t(1));
@@ -3138,8 +3141,9 @@ TEST(mechjeb_clicks_send_settings_and_wait_for_the_report) {
     CHECK(in.press({MjControl::Tab, 1}, s, 7).scene == FlightScene::Cockpit);
     in.reset();
     CHECK(in.page() == MjPage::Ascent && !in.busy(7));
-    in.press({MjControl::Back}, s, 7);
-    CHECK(in.page() == MjPage::Menu);
+    in.press({MjControl::Arm}, s, 7);
+    in.press({MjControl::Module, 4}, s, 7);  // another module: disarmed
+    CHECK(in.page() == MjPage::Rendezvous && !in.armed(7));
 }
 
 TEST(mechjeb_engage_needs_arm_and_keypad_sets_values) {

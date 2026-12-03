@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <functional>
 
 #include "fmt.hpp"
 
@@ -134,311 +135,337 @@ struct Rows {
     }
 };
 
-/// The phase 2 module pages: three columns of groups, like Ascent Guidance.
-void module_layout(MechJebLayout& l, const Canvas& c, MjPage page, double top, double bottom) {
-    const double u = c.u, W = c.w, m = 2.5 * u, g = 1.8 * u;
-    const double colw = (W - 2 * m - 2 * g) / 3, iw = colw - 2 * PAD * u;
-    const double xs[3] = {m, m + colw + g, m + 2 * (colw + g)};
-    double ys[3] = {top, top, top};
-    // A group of `rows` row pitches (plus `extra` units) in column `col`; -1 rows: to the bottom.
-    auto group = [&](int col, double rows, const char* title, double extra = 0) {
-        const double h = rows < 0 ? bottom - ys[col] : (IN + rows * PITCH + .4 + extra) * u;
-        l.groups.push_back({Rect::f(xs[col], ys[col], colw, h), title});
-        Rows r{l, u, xs[col] + PAD * u, iw, ys[col] + IN * u};
-        ys[col] += h + g;
-        return r;
-    };
-    constexpr double ARM = 10.2 / PITCH, STATUS = 10 / PITCH;  // in row pitches
+/// Places a module page's groups down the detail columns, then on further sheets: each group is built where it
+/// would go, measured, and moved to the next column (or sheet) when it does not fit. Only the wanted sheet's
+/// controls, captions and readouts stay in the layout; the last group of each column reaches the bottom.
+struct Flow {
+    MechJebLayout& l;
+    double u, top, bottom, g, colw;
+    std::vector<double> xs;
+    int want = 0;
+    int sheet = 0, col = 0;
+    double y = 0;
+    std::vector<int> last;  ///< per column, the wanted sheet's last group (index in l.groups), -1 none
+
+    Flow(MechJebLayout& layout, double unit, double x0, double width, double top_, double bottom_, int wanted)
+        : l(layout), u(unit), top(top_), bottom(bottom_), g(1.8 * unit), want(wanted), y(top_) {
+        const int n = width >= 3 * 44 * u + 2 * g ? 3 : 2;
+        colw = (width - (n - 1) * g) / n;
+        for (int i = 0; i < n; ++i) xs.push_back(x0 + i * (colw + g));
+        last.assign(size_t(n), -1);
+    }
+    double inner() const { return colw - 2 * PAD * u; }
+
+    void add(const char* title, const std::function<void(Rows&)>& build) {
+        const size_t ni = l.items.size(), nc = l.captions.size(), nr = l.readouts.size();
+        const Rect arm = l.arm_text, status = l.status, notice = l.notice;
+        const auto flight = l.flight;
+        Rows r{l, u, xs[size_t(col)] + PAD * u, inner(), y + IN * u};
+        build(r);
+        const double h = r.y - y + .4 * u;
+        const double x_built = xs[size_t(col)], y_built = y;
+        if (y > top + 1 && y + h > bottom + 1) {  // does not fit below the groups already in this column
+            if (++col == int(xs.size())) col = 0, ++sheet;
+            y = top;
+        }
+        const double dx = xs[size_t(col)] - x_built, dy = y - y_built;
+        if (sheet != want) {  // another sheet: nothing of it in this layout
+            l.items.resize(ni), l.captions.resize(nc), l.readouts.resize(nr);
+            l.arm_text = arm, l.status = status, l.notice = notice, l.flight = flight;
+        } else {
+            for (size_t i = ni; i < l.items.size(); ++i) l.items[i].face = l.items[i].face.move(dx, dy);
+            for (size_t i = nc; i < l.captions.size(); ++i) l.captions[i].x += dx, l.captions[i].y += dy;
+            for (size_t i = nr; i < l.readouts.size(); ++i) l.readouts[i].face = l.readouts[i].face.move(dx, dy);
+            auto moved = [&](Rect& now, const Rect& before) {
+                if (!(now == before)) now = now.move(dx, dy);
+            };
+            moved(l.arm_text, arm), moved(l.status, status), moved(l.notice, notice);
+            for (size_t i = 0; i < l.flight.size(); ++i) moved(l.flight[i], flight[i]);
+            l.groups.push_back({Rect::f(xs[size_t(col)], y, colw, h), title});
+            last[size_t(col)] = int(l.groups.size()) - 1;
+        }
+        y += h + g;
+    }
+    /// Stretch each column's last group to the bottom; the number of sheets.
+    int finish() {
+        for (int gi : last)
+            if (gi >= 0) l.groups[size_t(gi)].rect.h = int(bottom - l.groups[size_t(gi)].rect.y);
+        return sheet + 1;
+    }
+};
+
+/// Every module page's groups, the one with ARM / ENGAGE first so it is always on the first sheet.
+void page_groups(Flow& f, MjPage page, int path) {
+    const double u = f.u;
     switch (page) {
-        case MjPage::Maneuver: {
-            Rows op = group(0, 4, "OPERATION");
-            op.choices("maneuver.operation", mj_operations(), 2);
-            Rows par = group(0, 3, "PARAMETERS");
-            for (const char* k : {"maneuver.apoapsis", "maneuver.periapsis", "maneuver.inclination"}) par.number(k);
-            Rows when = group(1, 9, "WHEN");
-            when.choices("maneuver.time_ref", mj_time_refs(), 2);
-            when.number("maneuver.lead_time");
-            when.number("maneuver.time_altitude");
-            Rows nodes = group(2, 3 + STATUS, "NODES");
-            nodes.actions({"maneuver.create", "maneuver.replace"});
-            nodes.actions({"maneuver.remove_all"});
-            nodes.readout("node.count");
-            nodes.status();
-            Rows ex = group(2, -1, "EXECUTE");
-            ex.arm({"node.execute_one", "node.abort"});
-            ex.readout("node.next_in");
-            ex.readout("node.next_dv");
+        case MjPage::Ascent:
+            f.add("LAUNCH", [&](Rows& r) {
+                const double ix = r.x, iw = r.w, bh = 7 * u, aw = iw * .2, dw = iw * .3, ew = iw - aw - dw - 1.6 * u;
+                MechJebLayout& l = r.l;
+                const Rect arm = Rect::f(ix, r.y, aw, bh);
+                l.items.push_back({MjControl{MjControl::Arm}, arm, "ARM"});
+                l.items.push_back({MjControl{MjControl::Action, int(MjAction::Engage)}, Rect::f(arm.right() + .8 * u, r.y, ew, bh),
+                                   mj_action_legend(MjAction::Engage)});
+                l.items.push_back({MjControl{MjControl::Action, int(MjAction::Disengage)}, Rect::f(ix + iw - dw, r.y, dw, bh),
+                                   mj_action_legend(MjAction::Disengage)});
+                l.arm_text = Rect::f(ix, r.y + bh + .3 * u, aw + 4 * u, 2.4 * u);
+                r.y += bh + 3.2 * u;
+                const double hw = (iw - .8 * u) / 2;
+                l.items.push_back({MjControl{MjControl::Action, int(MjAction::LaunchRendezvous)}, Rect::f(ix, r.y, hw, RH * u),
+                                   mj_action_legend(MjAction::LaunchRendezvous)});
+                l.items.push_back({MjControl{MjControl::Action, int(MjAction::LaunchTargetPlane)},
+                                   Rect::f(ix + hw + .8 * u, r.y, hw, RH * u), mj_action_legend(MjAction::LaunchTargetPlane)});
+                r.y += PITCH * u;
+                l.items.push_back({MjControl{MjControl::Action, int(MjAction::AbortTimedLaunch)}, Rect::f(ix, r.y, iw, RH * u),
+                                   mj_action_legend(MjAction::AbortTimedLaunch)});
+                r.y += (PITCH + .6) * u;
+                r.status();
+                r.flight();
+            });
+            f.add("TARGET ORBIT", [&](Rows& r) {
+                r.number("ascent.altitude");
+                r.number("ascent.inclination");
+            });
+            f.add("ASCENT PATH", [&](Rows& r) {
+                const double pw = (r.w - 1.6 * u) / 3;
+                for (int i = 0; i < 3; ++i)
+                    r.l.items.push_back({MjControl{MjControl::Path, i}, Rect::f(r.x + i * (pw + .8 * u), r.y, pw, RH * u), MJ_PATHS[i]});
+                r.y += (PITCH + .6) * u;
+                if (path == 0) {
+                    r.flags({"ascent.classic.auto"});
+                    for (const char* k : {"ascent.classic.turn_start_altitude", "ascent.classic.turn_start_velocity",
+                                          "ascent.classic.turn_end_altitude", "ascent.classic.turn_end_angle",
+                                          "ascent.classic.turn_shape_exponent"})
+                        r.number(k);
+                } else if (path == 1) {
+                    r.number("ascent.classic.turn_start_altitude");
+                    r.number("ascent.classic.turn_start_velocity");
+                    r.caption("MORE GRAVITY TURN SETTINGS IN A LATER VERSION", 1.4f, r.x, r.y + RH * u / 2, Anchor::MidLeft, r.w, true);
+                    r.y += PITCH * u;
+                } else if (path == 2) {
+                    for (const char* k : {"ascent.pvg.desired_apoapsis", "ascent.pvg.desired_attach_alt", "ascent.pvg.desired_fpa",
+                                          "ascent.pvg.pitch_start_velocity", "ascent.pvg.pitch_rate"})
+                        r.number(k);
+                } else {
+                    r.caption("PATH SETTINGS: NO DATA", 1.5f, r.x, r.y + RH * u / 2, Anchor::MidLeft, r.w, true);
+                    r.y += PITCH * u;
+                }
+            });
+            f.add("STAGING & FINISH", [&](Rows& r) {
+                r.flag_number("ascent.autostage", "ascent.last_stage");
+                r.flags({"ascent.autodeploy_solar_panels", "ascent.autodeploy_antennas"});
+                r.flags({"ascent.skip_circularization"});
+            });
+            f.add("GUIDANCE", [&](Rows& r) {
+                r.flag_number("ascent.force_roll", "ascent.vertical_roll");
+                r.number("ascent.turn_roll");
+                r.flag_number("ascent.limit_aoa", "ascent.max_aoa");
+                r.flag_number("ascent.limit_qa", "ascent.max_qa");
+                r.flag_number("ascent.corrective_steering", "ascent.corrective_steering_gain");
+            });
+            f.add("THRUST", [&](Rows& r) {
+                r.flag_number("thrust.limit_q", "thrust.max_q");
+                r.flag_number("thrust.limit_acceleration", "thrust.max_acceleration");
+                r.flag_number("thrust.limit_throttle", "thrust.max_throttle");
+                r.flag_number("thrust.limit_min_throttle", "thrust.min_throttle");
+                r.flags({"thrust.limit_overheat", "thrust.smooth_throttle"});
+            });
             break;
-        }
-        case MjPage::Node: {
-            Rows set = group(0, 4, "EXECUTOR SETTINGS");
-            set.flags({"node.autowarp"});
-            set.flags({"node.rcs_only", "node.kill_roll"});
-            set.number("node.lead_time");
-            set.caption("LEAD TIME: START THE BURN THIS EARLY", 1.3f, set.x, set.y + RH * u / 2, Anchor::MidLeft, iw, true);
-            Rows next = group(1, 4, "NEXT NODE");
-            next.readout("node.count");
-            next.readout("node.next_in");
-            next.readout("node.next_dv");
-            next.text("node.burn_time", "BURN TIME");
-            Rows ex = group(2, -1, "EXECUTE");
-            ex.arm({"node.execute_one", "node.abort"});
-            ex.actions({"node.execute_all"});
-            ex.status();
-            ex.flight();
+        case MjPage::Maneuver:
+            f.add("EXECUTE", [&](Rows& r) {
+                r.arm({"node.execute_one", "node.abort"});
+                r.readout("node.next_in");
+                r.readout("node.next_dv");
+            });
+            f.add("NODES", [&](Rows& r) {
+                r.actions({"maneuver.create", "maneuver.replace"});
+                r.actions({"maneuver.remove_all"});
+                r.readout("node.count");
+                r.status();
+            });
+            f.add("OPERATION", [&](Rows& r) { r.choices("maneuver.operation", mj_operations(), 2); });
+            f.add("PARAMETERS", [&](Rows& r) {
+                for (const char* k : {"maneuver.apoapsis", "maneuver.periapsis", "maneuver.inclination"}) r.number(k);
+            });
+            f.add("WHEN", [&](Rows& r) {
+                r.choices("maneuver.time_ref", mj_time_refs(), 2);
+                r.number("maneuver.lead_time");
+                r.number("maneuver.time_altitude");
+            });
             break;
-        }
-        case MjPage::Landing: {
-            Rows t = group(0, 4, "TARGET");
-            t.number("landing.target_lat");
-            t.number("landing.target_lon");
-            t.actions({"landing.target_ksc"});
-            t.caption("A TYPED LATITUDE OR LONGITUDE SETS THE TARGET", 1.3f, t.x, t.y + RH * u / 2, Anchor::MidLeft, iw, true);
-            Rows o = group(1, 4, "OPTIONS");
-            o.number("landing.touchdown_speed");
-            o.flag_number("landing.deploy_gears", "landing.limit_gears_stage");
-            o.flag_number("landing.deploy_chutes", "landing.limit_chutes_stage");
-            o.flags({"landing.rcs_adjustment"});
-            Rows ap = group(2, -1, "AUTOPILOT");
-            ap.arm({"landing.land_target", "landing.stop"});
-            ap.actions({"landing.land_somewhere"});
-            ap.status();
-            ap.flight();
+        case MjPage::Node:
+            f.add("EXECUTE", [&](Rows& r) {
+                r.arm({"node.execute_one", "node.abort"});
+                r.actions({"node.execute_all"});
+                r.status();
+                r.flight();
+            });
+            f.add("NEXT NODE", [&](Rows& r) {
+                r.readout("node.count");
+                r.readout("node.next_in");
+                r.readout("node.next_dv");
+                r.text("node.burn_time", "BURN TIME");
+            });
+            f.add("EXECUTOR SETTINGS", [&](Rows& r) {
+                r.flags({"node.autowarp"});
+                r.flags({"node.rcs_only", "node.kill_roll"});
+                r.number("node.lead_time");
+                r.caption("LEAD TIME: START THE BURN THIS EARLY", 1.3f, r.x, r.y + RH * u / 2, Anchor::MidLeft, r.w, true);
+                r.y += PITCH * u;
+            });
             break;
-        }
+        case MjPage::Landing:
+            f.add("AUTOPILOT", [&](Rows& r) {
+                r.arm({"landing.land_target", "landing.stop"});
+                r.actions({"landing.land_somewhere"});
+                r.status();
+                r.flight();
+            });
+            f.add("TARGET", [&](Rows& r) {
+                r.number("landing.target_lat");
+                r.number("landing.target_lon");
+                r.actions({"landing.target_ksc"});
+                r.caption("A TYPED LATITUDE OR LONGITUDE SETS THE TARGET", 1.3f, r.x, r.y + RH * u / 2, Anchor::MidLeft, r.w, true);
+                r.y += PITCH * u;
+            });
+            f.add("OPTIONS", [&](Rows& r) {
+                r.number("landing.touchdown_speed");
+                r.flag_number("landing.deploy_gears", "landing.limit_gears_stage");
+                r.flag_number("landing.deploy_chutes", "landing.limit_chutes_stage");
+                r.flags({"landing.rcs_adjustment"});
+            });
+            break;
         case MjPage::Rendezvous:
         case MjPage::Docking: {
             const bool rdv = page == MjPage::Rendezvous;
-            Rows t = group(0, 3, "TARGET");
-            t.text("target.name", "NAME");
-            t.readout("target.distance");
-            t.readout("target.speed");
-            if (rdv) {
-                Rows set = group(1, 3, "SETTINGS");
-                for (const char* k : {"rendezvous.desired_distance", "rendezvous.max_phasing_orbits", "rendezvous.max_closing_speed"})
-                    set.number(k);
-            } else {
-                Rows set = group(1, 4, "SETTINGS");
-                set.number("docking.speed_limit");
-                set.flag_number("docking.force_roll", "docking.roll");
-                set.flag_number("docking.override_safe_distance", "docking.safe_distance");
-                set.flag_number("docking.override_target_size", "docking.target_size");
-            }
-            Rows ap = group(2, -1, "AUTOPILOT");
-            ap.arm({rdv ? "rendezvous.engage" : "docking.engage", rdv ? "rendezvous.disengage" : "docking.disengage"});
-            ap.status();
-            ap.caption(rdv ? "NEEDS A TARGET VESSEL" : "NEEDS A TARGET DOCKING PORT AND RCS", 1.3f, ap.x,
-                       ap.y + RH * u / 2, Anchor::MidLeft, iw, true);
+            f.add("AUTOPILOT", [&](Rows& r) {
+                r.arm({rdv ? "rendezvous.engage" : "docking.engage", rdv ? "rendezvous.disengage" : "docking.disengage"});
+                r.status();
+                r.caption(rdv ? "NEEDS A TARGET VESSEL" : "NEEDS A TARGET DOCKING PORT AND RCS", 1.3f, r.x,
+                          r.y + RH * u / 2, Anchor::MidLeft, r.w, true);
+                r.y += PITCH * u;
+            });
+            f.add("TARGET", [&](Rows& r) {
+                r.text("target.name", "NAME");
+                r.readout("target.distance");
+                r.readout("target.speed");
+            });
+            f.add("SETTINGS", [&](Rows& r) {
+                if (rdv) {
+                    for (const char* k : {"rendezvous.desired_distance", "rendezvous.max_phasing_orbits", "rendezvous.max_closing_speed"})
+                        r.number(k);
+                } else {
+                    r.number("docking.speed_limit");
+                    r.flag_number("docking.force_roll", "docking.roll");
+                    r.flag_number("docking.override_safe_distance", "docking.safe_distance");
+                    r.flag_number("docking.override_target_size", "docking.target_size");
+                }
+            });
             break;
         }
-        case MjPage::Translatron: {
-            Rows sp = group(0, 4, "SPEED");
-            sp.number("translatron.speed");
-            sp.actions({"translatron.exec"});
-            sp.readout("translatron.active_speed");
-            sp.flags({"translatron.kill_h"});
-            Rows mode = group(1, 4 + ARM, "MODE");
-            mode.arm({"translatron.off"});
-            mode.actions({"translatron.keep_orbital", "translatron.keep_surface"});
-            mode.actions({"translatron.keep_vertical", "translatron.direct"});
-            mode.actions({"translatron.panic"});
-            mode.caption("PANIC: KILL THE BURN, STAGE AWAY, HOLD VERTICAL", 1.3f, mode.x, mode.y + RH * u / 2,
-                         Anchor::MidLeft, iw, true);
-            Rows st = group(2, -1, "STATE");
-            st.status();
-            st.flight();
+        case MjPage::Translatron:
+            f.add("MODE", [&](Rows& r) {
+                r.arm({"translatron.off"});
+                r.actions({"translatron.keep_orbital", "translatron.keep_surface"});
+                r.actions({"translatron.keep_vertical", "translatron.direct"});
+                r.actions({"translatron.panic"});
+                r.caption("PANIC: KILL THE BURN, STAGE AWAY, HOLD VERTICAL", 1.3f, r.x, r.y + RH * u / 2, Anchor::MidLeft, r.w, true);
+                r.y += PITCH * u;
+            });
+            f.add("STATE", [&](Rows& r) {
+                r.status();
+                r.flight();
+            });
+            f.add("SPEED", [&](Rows& r) {
+                r.number("translatron.speed");
+                r.actions({"translatron.exec"});
+                r.readout("translatron.active_speed");
+                r.flags({"translatron.kill_h"});
+            });
             break;
-        }
-        case MjPage::Spaceplane: {
-            Rows land = group(0, 7, "AUTOLAND");
-            land.number("spaceplane.runway");
-            land.text("spaceplane.runway_name", "NAME");
-            for (const char* k : {"spaceplane.glideslope", "spaceplane.approach_speed", "spaceplane.touchdown_speed",
-                                  "spaceplane.max_bank"})
-                land.number(k);
-            land.flags({"spaceplane.brake_on_landing"});
-            Rows holds = group(1, 5, "HOLDS");
-            holds.flag_number("airplane.heading_hold", "airplane.heading");
-            holds.flag_number("airplane.altitude_hold", "airplane.altitude");
-            holds.flag_number("airplane.vspeed_hold", "airplane.vspeed");
-            holds.flag_number("airplane.speed_hold", "airplane.speed");
-            holds.flag_number("airplane.roll_hold", "airplane.roll");
-            Rows ap = group(2, -1, "AUTOPILOT");
-            ap.arm({"spaceplane.autoland", "spaceplane.off"});
-            ap.actions({"airplane.engage", "airplane.disengage"});
-            ap.status();
-            ap.flight();
+        case MjPage::Spaceplane:
+            f.add("AUTOPILOT", [&](Rows& r) {
+                r.arm({"spaceplane.autoland", "spaceplane.off"});
+                r.actions({"airplane.engage", "airplane.disengage"});
+                r.status();
+                r.flight();
+            });
+            f.add("AUTOLAND", [&](Rows& r) {
+                r.number("spaceplane.runway");
+                r.text("spaceplane.runway_name", "NAME");
+                for (const char* k : {"spaceplane.glideslope", "spaceplane.approach_speed", "spaceplane.touchdown_speed",
+                                      "spaceplane.max_bank"})
+                    r.number(k);
+                r.flags({"spaceplane.brake_on_landing"});
+            });
+            f.add("HOLDS", [&](Rows& r) {
+                r.flag_number("airplane.heading_hold", "airplane.heading");
+                r.flag_number("airplane.altitude_hold", "airplane.altitude");
+                r.flag_number("airplane.vspeed_hold", "airplane.vspeed");
+                r.flag_number("airplane.speed_hold", "airplane.speed");
+                r.flag_number("airplane.roll_hold", "airplane.roll");
+            });
             break;
-        }
         case MjPage::SmartAss: {
             const auto& all = mj_smartass_targets();
             const std::vector<MjChoice> orbital(all.begin(), all.begin() + 9), surface(all.begin() + 9, all.begin() + 15),
                 target(all.begin() + 15, all.end());
-            Rows o = group(0, 5, "ORBITAL");
-            o.choices("smartass.target", orbital, 2);
-            Rows sf = group(0, 3, "SURFACE");
-            sf.choices("smartass.target", surface, 2);
-            Rows t = group(1, 3, "TARGET");
-            t.choices("smartass.target", target, 2);
-            Rows att = group(1, 3, "SURFACE ATTITUDE");
-            for (const char* k : {"smartass.surface_heading", "smartass.surface_pitch", "smartass.surface_roll"}) att.number(k);
-            Rows opt = group(2, -1, "OPTIONS");
-            opt.flag_number("smartass.force_roll", "smartass.roll");
-            opt.flags({"smartass.auto_disable"});
-            opt.status();
-            opt.caption("A CHOICE ENGAGES AT ONCE, LIKE MECHJEB'S BUTTONS", 1.3f, opt.x, opt.y + RH * u / 2,
-                        Anchor::MidLeft, iw, true);
+            f.add("OPTIONS", [&](Rows& r) {
+                r.flag_number("smartass.force_roll", "smartass.roll");
+                r.flags({"smartass.auto_disable"});
+                r.status();
+                r.caption("A CHOICE ENGAGES AT ONCE, LIKE MECHJEB'S BUTTONS", 1.3f, r.x, r.y + RH * u / 2, Anchor::MidLeft, r.w, true);
+                r.y += PITCH * u;
+            });
+            f.add("ORBITAL", [&](Rows& r) { r.choices("smartass.target", orbital, 2); });
+            f.add("SURFACE", [&](Rows& r) { r.choices("smartass.target", surface, 2); });
+            f.add("TARGET", [&](Rows& r) { r.choices("smartass.target", target, 2); });
+            f.add("SURFACE ATTITUDE", [&](Rows& r) {
+                for (const char* k : {"smartass.surface_heading", "smartass.surface_pitch", "smartass.surface_roll"}) r.number(k);
+            });
             break;
         }
         default: break;
     }
 }
 
-/// `s` cut with "..." until it fits `room` pixels at `units` (the painter may still shrink it a little).
 }  // namespace
 
 // ============================================================================================ layout
-MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path) {
+MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet) {
+    if (page == MjPage::Menu) page = MjPage::Ascent;  // the menu is always beside a module page
     const double u = c.u, W = c.w, m = 2.5 * u, g = 1.8 * u;
-    MechJebLayout l;
-    l.ribbon = ribbon_layout(c);
-    for (int i = 0; i < FLIGHT_SCENES; ++i)
-        l.items.push_back({MjControl{MjControl::Tab, i}, l.ribbon.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))});
-    l.bar = Rect::f(m, 15.8 * u, W - 2 * m, 4.8 * u);
-    const double top = 21.8 * u, bottom = 98.5 * u;
-
-    if (page == MjPage::Menu) {
-        l.captions.push_back({"MECHJEB 2  \xC2\xB7  MODULES", 2.2f, l.bar.x + 1.2 * u, double(l.bar.centery()),
-                              Anchor::MidLeft, (W - 2 * m) * .5, false, true});
-        const double tw = (W - 2 * m - 2 * g) / 3, th = (bottom - top - 2 * g) / 3;
-        for (int i = 0; i < MJ_MODULE_COUNT; ++i) {
-            const Rect tile = Rect::f(m + (i % 3) * (tw + g), top + (i / 3) * (th + g), tw, th);
-            l.groups.push_back({tile, MJ_MODULES[i].title});
-            l.items.push_back({MjControl{MjControl::Module, i}, tile, ""});
-            const double ix = tile.x + PAD * u, iw = tile.w - 2 * PAD * u;
-            l.captions.push_back({MJ_MODULES[i].summary, 1.6f, ix, tile.y + (IN + 1.6) * u, Anchor::MidLeft, iw, true});
-            l.tile_state[size_t(i)] = Rect::f(ix, tile.bottom() - 6.4 * u, iw, 4.6 * u);
-            const double info_top = tile.y + (IN + 3.6) * u;
-            l.tile_info[size_t(i)] = Rect::f(ix, info_top, iw, std::max(0.0, l.tile_state[size_t(i)].y - .6 * u - info_top));
-            if (!MJ_MODULES[i].live)
-                l.captions.push_back({"COMING LATER", 1.6f, double(tile.centerx()),
-                                      double(l.tile_state[size_t(i)].centery()), Anchor::Center, iw, true});
-        }
-        return l;
-    }
-
-    // A module page: back button and title on the page bar, then three columns of groups.
-    const Rect back = Rect::f(l.bar.x + .6 * u, l.bar.y + .5 * u, 14 * u, l.bar.h - 1.0 * u);
-    l.items.push_back({MjControl{MjControl::Back}, back, "< MECHJEB"});
+    const RibbonLayout ribbon = ribbon_layout(c);
+    const double bar_y = ribbon.ribbon.bottom() + .6 * u, top = bar_y + 5.8 * u, bottom = c.h - 1.5 * u;
+    const double menu_w = (W - 2 * m - 2 * g) / 3, detail_x = m + menu_w + g;
     const int module = std::clamp(int(page) - 1, 0, MJ_MODULE_COUNT - 1);
-    l.captions.push_back({MJ_MODULES[module].title, 2.2f, back.right() + 1.6 * u, double(l.bar.centery()), Anchor::MidLeft,
-                          (W - 2 * m) * .4, false, true});
-    if (page != MjPage::Ascent) {
-        module_layout(l, c, page, top, bottom);
+    auto build = [&](int want) {
+        MechJebLayout l;
+        l.ribbon = ribbon;
+        for (int i = 0; i < FLIGHT_SCENES; ++i)
+            l.items.push_back({MjControl{MjControl::Tab, i}, l.ribbon.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))});
+        l.bar = Rect::f(m, bar_y, W - 2 * m, 4.6 * u);
+        // The menu: every module, the shown one lit, a dot that turns green while its autopilot runs.
+        const Rect menu = Rect::f(m, top, menu_w, bottom - top);
+        l.groups.push_back({menu, "MODULES"});
+        const double mx = menu.x + PAD * u, mw = menu.w - 2 * PAD * u, my = menu.y + IN * u, gap = .8 * u;
+        const double bh = std::min(7.0 * u, (menu.bottom() - PAD * u - my - (MJ_MODULE_COUNT - 1) * gap) / MJ_MODULE_COUNT);
+        for (int i = 0; i < MJ_MODULE_COUNT; ++i)
+            l.items.push_back({MjControl{MjControl::Module, i}, Rect::f(mx, my + i * (bh + gap), mw, bh), MJ_MODULES[i].title});
+        // The module's page beside it.
+        Flow f(l, u, detail_x, W - m - detail_x, top, bottom, want);
+        page_groups(f, page, page == MjPage::Ascent ? path : -1);
+        l.sheets = f.finish();
+        l.sheet = want;
+        l.captions.push_back({std::string("MECHJEB 2  \xC2\xB7  ") + MJ_MODULES[module].title, 2.2f, l.bar.x + 1.2 * u,
+                              double(l.bar.centery()), Anchor::MidLeft, l.bar.w * .36, false, true});
+        if (l.sheets > 1)  // PAGE n/m: the next sheet of this module
+            l.items.push_back({MjControl{MjControl::Sheet}, Rect::f(l.bar.x + l.bar.w * .385, l.bar.y + .5 * u, 15 * u, l.bar.h - u),
+                               fmt::str("PAGE %d/%d  >", want + 1, l.sheets)});
         return l;
-    }
-    const double colw = (W - 2 * m - 2 * g) / 3, iw = colw - 2 * PAD * u;
-    const double x0 = m, x1 = m + colw + g, x2 = m + 2 * (colw + g);
-    auto group = [&](double x, double y, double h, const char* title) {
-        l.groups.push_back({Rect::f(x, y, colw, h), title});
-        return Rows{l, u, x + PAD * u, iw, y + IN * u};
     };
-    auto height = [&](int rows, double extra = 0) { return (IN + rows * PITCH + .4 + extra) * u; };
-
-    // column 1: TARGET ORBIT, ASCENT PATH
-    double y = top;
-    {
-        Rows r = group(x0, y, height(2), "TARGET ORBIT");
-        r.number("ascent.altitude");
-        r.number("ascent.inclination");
-        y += height(2) + g;
-    }
-    {
-        Rows r = group(x0, y, bottom - y, "ASCENT PATH");
-        const double pw = (iw - 1.6 * u) / 3;
-        for (int i = 0; i < 3; ++i)
-            l.items.push_back({MjControl{MjControl::Path, i}, Rect::f(r.x + i * (pw + .8 * u), r.y, pw, RH * u), MJ_PATHS[i]});
-        r.y += (PITCH + .6) * u;
-        if (path == 0) {
-            r.flags({"ascent.classic.auto"});
-            for (const char* k : {"ascent.classic.turn_start_altitude", "ascent.classic.turn_start_velocity",
-                                  "ascent.classic.turn_end_altitude", "ascent.classic.turn_end_angle",
-                                  "ascent.classic.turn_shape_exponent"})
-                r.number(k);
-        } else if (path == 1) {
-            r.number("ascent.classic.turn_start_altitude");
-            r.number("ascent.classic.turn_start_velocity");
-            r.caption("MORE GRAVITY TURN SETTINGS IN A LATER VERSION", 1.4f, r.x, r.y + RH * u / 2, Anchor::MidLeft, iw, true);
-        } else if (path == 2) {
-            for (const char* k : {"ascent.pvg.desired_apoapsis", "ascent.pvg.desired_attach_alt", "ascent.pvg.desired_fpa",
-                                  "ascent.pvg.pitch_start_velocity", "ascent.pvg.pitch_rate"})
-                r.number(k);
-        } else {
-            r.caption("PATH SETTINGS: NO DATA", 1.5f, r.x, r.y + RH * u / 2, Anchor::MidLeft, iw, true);
-        }
-    }
-    // column 2: GUIDANCE, THRUST
-    y = top;
-    {
-        Rows r = group(x1, y, height(5), "GUIDANCE");
-        r.flag_number("ascent.force_roll", "ascent.vertical_roll");
-        r.number("ascent.turn_roll");
-        r.flag_number("ascent.limit_aoa", "ascent.max_aoa");
-        r.flag_number("ascent.limit_qa", "ascent.max_qa");
-        r.flag_number("ascent.corrective_steering", "ascent.corrective_steering_gain");
-        y += height(5) + g;
-    }
-    {
-        Rows r = group(x1, y, bottom - y, "THRUST");
-        r.flag_number("thrust.limit_q", "thrust.max_q");
-        r.flag_number("thrust.limit_acceleration", "thrust.max_acceleration");
-        r.flag_number("thrust.limit_throttle", "thrust.max_throttle");
-        r.flag_number("thrust.limit_min_throttle", "thrust.min_throttle");
-        r.flags({"thrust.limit_overheat", "thrust.smooth_throttle"});
-    }
-    // column 3: STAGING & FINISH, LAUNCH
-    y = top;
-    {
-        Rows r = group(x2, y, height(3), "STAGING & FINISH");
-        r.flag_number("ascent.autostage", "ascent.last_stage");
-        r.flags({"ascent.autodeploy_solar_panels", "ascent.autodeploy_antennas"});
-        r.flags({"ascent.skip_circularization"});
-        y += height(3) + g;
-    }
-    {
-        Rows r = group(x2, y, bottom - y, "LAUNCH");
-        const double ix = r.x, bh = 7 * u, aw = iw * .2, dw = iw * .3, ew = iw - aw - dw - 1.6 * u;
-        const Rect arm = Rect::f(ix, r.y, aw, bh);
-        l.items.push_back({MjControl{MjControl::Arm}, arm, "ARM"});
-        l.items.push_back({MjControl{MjControl::Action, int(MjAction::Engage)}, Rect::f(arm.right() + .8 * u, r.y, ew, bh),
-                           mj_action_legend(MjAction::Engage)});
-        l.items.push_back({MjControl{MjControl::Action, int(MjAction::Disengage)},
-                           Rect::f(ix + iw - dw, r.y, dw, bh), mj_action_legend(MjAction::Disengage)});
-        l.arm_text = Rect::f(ix, r.y + bh + .3 * u, aw + 4 * u, 2.4 * u);
-        r.y += bh + 3.2 * u;
-        const double hw = (iw - .8 * u) / 2;
-        l.items.push_back({MjControl{MjControl::Action, int(MjAction::LaunchRendezvous)}, Rect::f(ix, r.y, hw, RH * u),
-                           mj_action_legend(MjAction::LaunchRendezvous)});
-        l.items.push_back({MjControl{MjControl::Action, int(MjAction::LaunchTargetPlane)},
-                           Rect::f(ix + hw + .8 * u, r.y, hw, RH * u), mj_action_legend(MjAction::LaunchTargetPlane)});
-        r.y += PITCH * u;
-        l.items.push_back({MjControl{MjControl::Action, int(MjAction::AbortTimedLaunch)}, Rect::f(ix, r.y, iw, RH * u),
-                           mj_action_legend(MjAction::AbortTimedLaunch)});
-        r.y += (PITCH + .6) * u;
-        r.caption("STATUS", 1.4f, ix, r.y, Anchor::TopLeft, iw, true);
-        l.status = Rect::f(ix, r.y + 2 * u, iw, 4.6 * u);
-        l.notice = Rect::f(ix, l.status.bottom() + .2 * u, iw, 2.4 * u);
-        r.y = l.notice.bottom() + .8 * u;
-        r.caption("FLIGHT", 1.4f, ix, r.y, Anchor::TopLeft, iw, true);
-        r.y += 2.2 * u;
-        static const char* const names[4] = {"APOAPSIS  km", "PERIAPSIS  km", "ALTITUDE  km", "VERTICAL  m/s"};
-        const double fw = (iw - 1.2 * u) / 2;
-        for (int i = 0; i < 4; ++i) {
-            const double fx = ix + (i % 2) * (fw + 1.2 * u), fy = r.y + (i / 2) * 6.6 * u;
-            l.flight[size_t(i)] = Rect::f(fx, fy, fw, 4.2 * u);
-            r.caption(names[i], 1.3f, fx, fy + 4.4 * u, Anchor::TopLeft, fw, true);
-        }
-    }
+    MechJebLayout l = build(std::max(0, sheet));
+    if (sheet < 0 || sheet >= l.sheets) l = build(((sheet % l.sheets) + l.sheets) % l.sheets);
     return l;
 }
 
@@ -489,8 +516,8 @@ int mechjeb_path(const Snapshot& s) {
 // ============================================================================================ composition
 void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v, CockpitPainter& p) {
     const MechJebInput* in = art ? nullptr : v.input;
-    const MjPage page = v.input ? v.input->page() : MjPage::Menu;
-    const MechJebLayout l = mechjeb_layout(c, page, mechjeb_path(s));
+    const MjPage page = v.input && v.input->page() != MjPage::Menu ? v.input->page() : MjPage::Ascent;
+    const MechJebLayout l = mechjeb_layout(c, page, mechjeb_path(s), v.input ? v.input->sheet() : 0);
     const double u = c.u, now = v.now;
     const MechJebReport* mj = s.mechjeb && s.mechjeb->ok() ? s.mechjeb.get() : nullptr;
 
@@ -533,27 +560,17 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
         switch (k.kind) {
             case MjControl::Tab: break;  // paint_ribbon
             case MjControl::Module: {
-                const Rect& st = l.tile_state[size_t(k.index)];
-                if (MJ_MODULES[k.index].live) {
-                    // The tile's live summary: label on the left, value on the right, as many lines as fit.
-                    const Rect& info = l.tile_info[size_t(k.index)];
-                    if (!art && mj && info.h > 0) {
-                        const auto lines = mj_module_lines(k.index, *mj);
-                        const double pitch = std::min(4.2 * u, info.h / 4.0);  // four lines' room in every tile, one size
-                        const float units = float(std::min(2.0, pitch / u * .6));
-                        for (size_t n = 0; n < lines.size() && (n + 1) * pitch <= info.h + 1; ++n) {
-                            const double y = info.y + (n + .5) * pitch;
-                            p.text(c, lines[n].first, units, p.dim_ink(), info.x, y, Anchor::MidLeft, info.w * .42);
-                            p.text(c, shorten_to(p, c, lines[n].second, units, info.w * .56), units, p.ink(), info.right(), y,
-                                   Anchor::MidRight, info.w * .56);
-                        }
-                    }
-                    const bool lit = mj && mj_module_engaged(k.index, *mj).value_or(false);
-                    p.lamp(c, st, MJ_MODULES[k.index].state, lit ? Lamp::Green : Lamp::Off, art);
-                    if (!art && !mj) p.veil(c, st);
-                } else if (!art) {
-                    p.veil(c, item.face.inflate(-.8 * u, -.8 * u));
+                // The menu: the shown module lit; a dot at the left, green while that module's autopilot runs.
+                const bool shown = int(page) - 1 == k.index;
+                p.lamp(c, item.face, item.legend, shown ? Lamp::White : Lamp::Off, art);
+                const float dx = float(item.face.x + 1.6 * u), dy = float(item.face.centery()), dr = float(.6 * u);
+                if (art) {
+                    c.ring(dx, dy, dr, float(.15 * u), p.dim_ink());
+                } else if (mj && mj_module_engaged(k.index, *mj).value_or(false)) {
+                    c.circle(dx, dy, dr, p.lamp_color(Lamp::Green));
+                    c.ring(dx, dy, dr, float(.15 * u), shown ? p.lit_ink() : p.dim_ink());
                 }
+                if (!art && !MJ_MODULES[k.index].live) p.veil(c, item.face);
                 break;
             }
             case MjControl::Value: {
@@ -602,7 +619,8 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;  // Back, Minus, Plus
         }
         // Without MechJeb data the page's controls cannot act: veiled, with no value behind them.
-        const bool setting = k.kind != MjControl::Tab && k.kind != MjControl::Back && k.kind != MjControl::Module;
+        const bool setting = k.kind != MjControl::Tab && k.kind != MjControl::Back && k.kind != MjControl::Module &&
+                             k.kind != MjControl::Sheet;
         if (!art && setting && !mj) p.veil(c, item.face);
         else if (!art && mj && (k.kind == MjControl::Value || k.kind == MjControl::Flag) && !mj->has(k.key))
             p.veil(c, item.face);  // this MechJeb has no such setting

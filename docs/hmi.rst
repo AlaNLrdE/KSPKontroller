@@ -503,6 +503,20 @@ Docking, Translatron, Spaceplane, Smart A.S.S. last. Phase 2 was implemented on 
 the MechJeb screen"; plugin 0.19.8.6): every menu tile opens its page, described under *Phase 2 pages* below. It has
 not been tried in the game yet.
 
+**Menu beside the module** (user, 2026-12-03: "replace the three left rectangles with a menu like MechJeb's to pick
+ASCENT GUIDANCE or DOCKING, and show the chosen one's options where the middle and right rectangles are"). The
+scene is no longer a grid of tiles with pages behind it: the left third is a MODULES group with the nine modules
+as buttons (the shown one lit white; a dot at the left turns green while ``mj_module_engaged`` says its autopilot
+runs), and the rest is the chosen module's full page. There is no **< MECHJEB** button any more. The scene opens on
+the module last shown (Ascent Guidance first; ``--mechjeb-page menu`` means Ascent Guidance); choosing another
+module disarms ARM and closes the keypad. The page's groups flow down two columns (three when the detail area is
+at least 3 x 44u wide), the group with ARM / ENGAGE first (``Flow`` and ``page_groups`` in ``mechjebpage.cpp``);
+groups that do not fit go to a second sheet, reached with **PAGE n/m >** on the page bar (``MjControl::Sheet``,
+``MechJebInput::sheet``, wrapped by ``mechjeb_layout``). On the Pi's 3:2 screen Ascent Guidance (GUIDANCE and
+THRUST), the Maneuver Planner (WHEN) and Spaceplane (HOLDS) have two sheets. The art cache key holds page, path and
+sheet. ``mj_module_lines`` (the tiles' summaries) is kept for tests but no longer drawn. The paragraphs below
+describe the groups; the page bar and the tiles they mention are this layout's.
+
 **Service.** ``KSPSerialIO.Hmi.dll`` reads and changes MechJeb by reflection (``MuMech.MechJebCore`` of the active
 vessel), so MechJeb stays an optional mod: without it the scene says so and shows no values. Procedures of
 ``KSPHMIFlight`` (flight scene, Unity's thread):
@@ -750,7 +764,7 @@ Tests: ``mechjeb_report_*``, ``mechjeb_fields_format_step_and_validate``, ``mech
 ``mechjeb_phase2_pages_send_choices_and_actions`` (core);
 ``mechjeb_layout_fits_every_screen_and_every_control_is_hit`` (every page, every path, the keypad, at 1260x840,
 1920x1080, 2520x1680, 2940x1846 and 1024x768) and ``mechjeb_renders_inside_its_groups_in_every_skin`` (render).
-``KSPHMI_SHOTS=DIR`` writes ``SKIN_mechjeb_menu.png``, ``SKIN_mechjeb_ascent.png``, ``SKIN_mechjeb_keypad.png`` and
+``KSPHMI_SHOTS=DIR`` writes ``SKIN_mechjeb_menu.png``, ``SKIN_mechjeb_ascent.png``, ``SKIN_mechjeb_ascent_sheet2.png``, ``SKIN_mechjeb_keypad.png`` and
 ``SKIN_mechjeb_PAGE.png`` for every phase 2 page;
 ``--demo --flight-scene mechjeb`` shows the fixture's values. ``tools/kspsim`` simulates MechJeb
 (``KrpcTest.test_mechjeb_procedures``, :doc:`simulator`).

@@ -1952,7 +1952,16 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
             for (int path = -1; path <= 2; ++path) {
                 const MjPage page = MjPage(pi);
                 if (page != MjPage::Ascent && path != 0) continue;  // only Ascent Guidance depends on the path
-                const MechJebLayout l = mechjeb_layout(*s.canvas, page, path);
+                int values = 0, sheets = mechjeb_layout(*s.canvas, page, path).sheets;
+                CHECK(sheets >= 1 && sheets <= 2);
+                for (int sheet = 0; sheet < sheets; ++sheet) {
+                const MechJebLayout l = mechjeb_layout(*s.canvas, page, path, sheet);
+                CHECK(l.sheet == sheet && l.sheets == sheets);
+                for (const MjItem& item : l.items) values += item.ctl.kind == MjControl::Value;
+                int modules = 0, arms = 0;
+                for (const MjItem& item : l.items) modules += item.ctl.kind == MjControl::Module, arms += item.ctl.kind == MjControl::Arm;
+                CHECK_EQ(modules, MJ_MODULE_COUNT);  // the menu on every sheet
+                if (sheet == 0 && page != MjPage::Menu && page != MjPage::SmartAss) CHECK_EQ(arms, 1);  // ARM on the first sheet
                 const std::vector<Rect> blocks = mechjeb_blocks(l);
                 for (const Rect& b : blocks) CHECK(screen.contains(b));
                 for (size_t i = 0; i < l.groups.size(); ++i) {
@@ -1966,10 +1975,9 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
                     bool inside = false;
                     for (const Rect& b : blocks) inside = inside || b.contains(item.face);
                     if (!inside) check::fail(__FILE__, __LINE__, "control outside its group: " + name);
-                    if (item.ctl.kind != MjControl::Module)  // a module tile is its group
-                        for (const Rect& o : placed)
-                            if (o.collides(item.face)) check::fail(__FILE__, __LINE__, "controls overlap: " + name);
-                    if (item.ctl.kind != MjControl::Module) placed.push_back(item.face);
+                    for (const Rect& o : placed)
+                        if (o.collides(item.face)) check::fail(__FILE__, __LINE__, "controls overlap: " + name);
+                    placed.push_back(item.face);
                     const KeypadLayout none;
                     const auto hit = mechjeb_hit(l, false, none, item.face.centerx(), item.face.centery());
                     if (!hit || !(*hit == item.ctl)) check::fail(__FILE__, __LINE__, "not hit at its centre: " + name);
@@ -1995,11 +2003,9 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
                     if (!item.ctl.key.empty() && !mj_field(item.ctl.key))
                         check::fail(__FILE__, __LINE__, "no field for " + item.ctl.key);
                 CHECK(!mechjeb_hit(l, false, KeypadLayout{}, 1, 1));  // the header is not a control
-                if (page == MjPage::Ascent) {
-                    int values = 0;
-                    for (const MjItem& item : l.items) values += item.ctl.kind == MjControl::Value;
-                    CHECK_EQ(values, path == 0 || path == 2 ? 17 : path == 1 ? 14 : 12);
                 }
+                if (page == MjPage::Ascent)  // every setting on one of the sheets
+                    CHECK_EQ(values, path == 0 || path == 2 ? 17 : path == 1 ? 14 : 12);
             }
         // the keypad: inside the screen, its keys inside it, no overlaps, each one hit; nothing else while open
         const KeypadLayout k = keypad_layout(*s.canvas);
@@ -2012,8 +2018,8 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
             const auto hit = mechjeb_hit(l, true, k, r.centerx(), r.centery());
             CHECK(hit && hit->kind == MjControl::Pad && hit->index == i);
         }
-        const Rect& back = l.items[size_t(FLIGHT_SCENES)].face;  // < MECHJEB, outside the keypad
-        CHECK(!mechjeb_hit(l, true, k, back.centerx(), back.centery()));
+        const Rect& menu = l.items[size_t(FLIGHT_SCENES)].face;  // ASCENT GUIDANCE in the menu, beside the keypad
+        CHECK(!mechjeb_hit(l, true, k, menu.centerx(), menu.centery()));
     }
 }
 
@@ -2038,7 +2044,7 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
                                                         ": text outside its group: " + t + " at " + std::to_string(r.x) + "," + std::to_string(r.y) + " " + std::to_string(r.w) + "x" + std::to_string(r.h));
             };
             auto draw = [&](const Snapshot& sn, double now) {
-                blocks = mechjeb_blocks(mechjeb_layout(*s.canvas, input.page(), mechjeb_path(sn)));
+                blocks = mechjeb_blocks(mechjeb_layout(*s.canvas, input.page(), mechjeb_path(sn), input.sheet()));
                 if (input.keypad().is_open())  // its painted backdrop (Apollo writes frame titles on the frame line)
                     blocks.push_back(keypad_layout(*s.canvas).rect.inflate(2 * s.canvas->u, 2 * s.canvas->u));
                 d.draw(sn, now);
@@ -2064,6 +2070,8 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
                 sn.mechjeb_reply = MechJebReply{uint32_t(path + 1), "ascent.limit_qa", "invalid value"};
                 input.update(sn, 2.1);
                 draw(sn, 2.2);
+                input.press({MjControl::Sheet}, sn, 2.2);  // the second sheet (PAGE 2/2)
+                draw(sn, 2.25);
             }
             for (int pi = int(MjPage::Maneuver); pi < MJ_PAGE_COUNT; ++pi) {  // phase 2 pages, live and long texts
                 input.set_page(MjPage(pi));
@@ -2078,6 +2086,8 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
                 sn.mechjeb = r;
                 input.press({MjControl::Arm}, sn, 2);
                 draw(sn, 2.2);
+                input.press({MjControl::Sheet}, sn, 2.2);  // a second sheet where the page has one
+                draw(sn, 2.25);
                 draw(snap, 2.3);
             }
             input.set_page(MjPage::Ascent);
@@ -2117,6 +2127,10 @@ TEST(mechjeb_review_screenshots_on_request) {
         input.press({MjControl::Arm}, snap, 1), input.press({MjControl::Plus, 0, "ascent.altitude"}, snap, 1.2);
         s.display->draw(snap, 1.6);
         CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_ascent.png"));
+        input.press({MjControl::Sheet}, snap, 1.6);
+        s.display->draw(snap, 1.7);
+        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_ascent_sheet2.png"));
+        input.set_page(MjPage::Ascent);
         input.press({MjControl::Value, 0, "ascent.altitude"}, snap, 2);
         for (int k : {9, 5, int(PAD_POINT), 5}) input.press({MjControl::Pad, k}, snap, 2);
         s.display->draw(snap, 2.1);

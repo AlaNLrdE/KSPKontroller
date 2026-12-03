@@ -549,9 +549,10 @@ void Display::cockpit(const Snapshot& s, double now) {
 
 std::optional<MjControl> Display::mechjeb_hit(int x, int y) const {
     if (!mechjeb_shown_) return std::nullopt;
-    const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Menu;
+    const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Ascent;
     const bool pad = mechjeb_input_ && mechjeb_input_->keypad().is_open();
-    return ksphmi::mechjeb_hit(mechjeb_layout(c_, page, mechjeb_path_), pad, keypad_layout(c_), x, y);
+    const int sheet = mechjeb_input_ ? mechjeb_input_->sheet() : 0;
+    return ksphmi::mechjeb_hit(mechjeb_layout(c_, page, mechjeb_path_, sheet), pad, keypad_layout(c_), x, y);
 }
 
 void Display::mechjeb(const Snapshot& s, double now) {
@@ -602,8 +603,11 @@ void Display::contracts_classic(const Snapshot& s, double now) {
 }
 
 std::string Display::mechjeb_key(const Snapshot& s) const {
-    const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Menu;
-    return std::string(mj_page_name(page)) + ":" + std::to_string(page == MjPage::Ascent ? mechjeb_path(s) : -1);
+    const MjPage page = mechjeb_input_ && mechjeb_input_->page() != MjPage::Menu ? mechjeb_input_->page() : MjPage::Ascent;
+    const int path = page == MjPage::Ascent ? mechjeb_path(s) : -1;
+    // the art holds the page, its path's rows and the sheet's groups (PAGE n/m)
+    const int sheet = mechjeb_layout(c_, page, path, mechjeb_input_ ? mechjeb_input_->sheet() : 0).sheet;
+    return std::string(mj_page_name(page)) + ":" + std::to_string(path) + ":" + std::to_string(sheet);
 }
 
 void Display::header(const Snapshot& snap, double now) {

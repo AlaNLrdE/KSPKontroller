@@ -444,6 +444,7 @@ std::string MjControl::id() const {
         case Tab: return "tab:" + std::to_string(index);
         case Back: return "back";
         case Pad: return "pad:" + std::to_string(index);
+        case Sheet: return "sheet";
     }
     return "?";
 }
@@ -594,14 +595,18 @@ MechJebPress MechJebInput::press(const MjControl& c, const Snapshot& s, double n
     const MechJebReport* mj = s.mechjeb && s.mechjeb->ok() ? s.mechjeb.get() : nullptr;
     switch (c.kind) {
         case MjControl::Tab: r.scene = static_cast<FlightScene>(c.index); return r;
-        case MjControl::Back:
-            page_ = MjPage::Menu;
-            keypad_.close();
-            armed_until_ = -1;
+        case MjControl::Back:  // no longer on any page (the menu is always beside the module)
             return r;
         case MjControl::Module:
-            if (c.index >= 0 && c.index < MJ_MODULE_COUNT && MJ_MODULES[c.index].live) page_ = MjPage(c.index + 1);
-            else reject(c.id(), "", now);
+            if (c.index >= 0 && c.index < MJ_MODULE_COUNT && MJ_MODULES[c.index].live) {
+                if (page_ != MjPage(c.index + 1)) keypad_.close(), armed_until_ = -1;  // ARM belongs to one module
+                page_ = MjPage(c.index + 1), sheet_ = 0;
+            } else {
+                reject(c.id(), "", now);
+            }
+            return r;
+        case MjControl::Sheet:
+            if (!keypad_.is_open()) ++sheet_;
             return r;
         case MjControl::Pad: {
             if (!keypad_.is_open()) return r;

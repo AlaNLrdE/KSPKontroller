@@ -512,3 +512,7 @@ the cockpit layout render test): update them.
   measure() (floor 1.95u). Three implementations must apply it: base CockpitPainter, GameCockpitPainter
   (gameskin.cpp, `Paint::text`) and InstrumentCockpitPainter (apollo.cpp, plus its lamp legends). Check the
   result with screenshots at 1260x840 of cockpit, mechjeb, orbit, contracts in ksp1 and apollo.
+- MechJeb scene (2026-12-03): MODULES menu on the left, the module page flows its groups (`Flow::add` builds a
+  group where it would go, measures it, then moves it or drops it if it lands on another sheet) with PAGE n/m.
+  New groups go into `page_groups`, the ARM / ENGAGE group first. Any rect a group sets (arm_text, status,
+  notice, flight) must be restored when the group lands on another sheet; Flow does this for those four.

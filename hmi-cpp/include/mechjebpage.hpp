@@ -55,13 +55,12 @@ struct MechJebLayout {
     // Module pages, live areas (w = 0 when the page has none)
     Rect arm_text, status, notice;
     std::array<Rect, 4> flight{};  ///< APOAPSIS, PERIAPSIS, ALTITUDE (km), VERTICAL SPEED (m/s)
-    // Menu page: the state line inside each module tile
-    std::array<Rect, MJ_MODULE_COUNT> tile_state{};
-    // Menu page: the live summary lines inside each module tile (mj_module_lines)
-    std::array<Rect, MJ_MODULE_COUNT> tile_info{};
+    int sheet = 0, sheets = 1;  ///< the module page's sheet shown and how many it has (PAGE n/m)
 };
-/// `path`: ascent.path of the report shown (0-2), -1 when unknown (no per-path settings); only Ascent Guidance uses it.
-MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path);
+/// The MODULES menu on the left (a third of the width), the module page beside it in columns of groups, the ones
+/// that do not fit on further sheets (user, 2026-12-03). `path`: ascent.path of the report shown (0-2), -1 when
+/// unknown (no per-path settings); only Ascent Guidance uses it. `sheet` wraps to the page's sheet count.
+MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet = 0);
 
 struct KeypadLayout {
     Rect rect, entry;
