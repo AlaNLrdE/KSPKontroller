@@ -284,7 +284,7 @@ public:
     }
     void frame(Canvas&, const Rect& r, const std::string& title) override { p_.group(r, title); }
     void text(Canvas&, const std::string& s, float units, Color color, double x, double y, Anchor a, double room) override {
-        p_.text(s, units, color, x, y, a, room > 0 ? room : 1e9);
+        p_.text(s, readable_units(units), color, x, y, a, room > 0 ? room : 1e9);
     }
     void lamp(Canvas&, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
         if (art) p_.button(r, legend, false);

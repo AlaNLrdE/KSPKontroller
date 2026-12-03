@@ -586,7 +586,9 @@ public:
         }
     }
     void frame(Canvas& c, const Rect& r, const std::string& title) override { panel_frame(c, r, title); }
-    int measure(Canvas& c, const std::string& s, float units) override { return spaced_width(c, s, units, .06f); }
+    int measure(Canvas& c, const std::string& s, float units) override {
+        return spaced_width(c, s, readable_units(units), .06f);
+    }
     void text(Canvas& c, const std::string& s, float units, Color color, double x, double y, Anchor a,
               double room) override {
         if (s.empty()) return;
@@ -596,11 +598,12 @@ public:
             while (size > .8f && measure(c, shown, size) > room) size -= .05f;
             shown = shorten_to(*this, c, shown, size, room);
         }
-        label(c, shown, size, x, y, a, color, false, .06f);
+        label(c, shown, readable_units(size), x, y, a, color, false, .06f);
     }
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
         const double u = c.u;
-        const float units = std::min(float(r.h / u * .42), fit(c, {legend.empty() ? " " : legend}, 1.6f, r.w - 1.8 * u));
+        // Legends as readable as the scenes' text (readable_units), never taller than the lamp or wider than its face.
+        const float units = std::min(float(r.h / u * .5), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * u));
         const Color color = lamp_color(lit);
         panel_lamp(c, r, legend, std::max(.8f, units), art, lit == Lamp::Off ? nullptr : &color);
     }

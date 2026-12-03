@@ -508,3 +508,7 @@ the cockpit layout render test): update them.
   assert on rows drawn every frame. EVA is `Snapshot::vessel_type == "eva"` (`eva()`), not `nav->eva`.
 - A drawing placed on a light painted panel (Apollo) needs its own dark well (`p.well()` in the art pass), and
   the style's text colour must be light on it.
+- Scene text size is not set per call: `readable_units()` in cockpit.hpp scales every CockpitPainter text()/
+  measure() (floor 1.95u). Three implementations must apply it: base CockpitPainter, GameCockpitPainter
+  (gameskin.cpp, `Paint::text`) and InstrumentCockpitPainter (apollo.cpp, plus its lamp legends). Check the
+  result with screenshots at 1260x840 of cockpit, mechjeb, orbit, contracts in ksp1 and apollo.

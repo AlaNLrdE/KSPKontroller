@@ -85,8 +85,10 @@ void sas_icon(Canvas& c, int mode, double cx, double cy, double r, Color ink) {
 RibbonLayout ribbon_layout(const Canvas& c) {
     const double u = c.u, W = c.w, m = 2.5 * u;
     RibbonLayout r;
-    r.ribbon = Rect::f(m, 12 * u, W - 2 * m, 2.8 * u);
-    const double tw = 16 * u, th = 2.2 * u, ty = r.ribbon.y + .3 * u, gap = u;
+    r.ribbon = Rect::f(m, 11.4 * u, W - 2 * m, 4.4 * u);
+    const double gap = u, th = 3.6 * u, ty = r.ribbon.y + .4 * u;
+    // Tabs as wide as the ribbon allows between its "< CTRL -" / "CTRL + >" captions, at most 17u each.
+    const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (FLIGHT_SCENES - 1) * gap) / FLIGHT_SCENES);
     const double x0 = W / 2 - (FLIGHT_SCENES * tw + (FLIGHT_SCENES - 1) * gap) / 2;
     for (int i = 0; i < FLIGHT_SCENES; ++i) r.tabs[size_t(i)] = Rect::f(x0 + i * (tw + gap), ty, tw, th);
     return r;
@@ -269,9 +271,10 @@ void CockpitPainter::text(Canvas& c, const std::string& s, float units, Color co
     if (room > 0) {
         const int w = measure(c, s, units);
         if (w > room) size = std::max(.8f, float(units * room / std::max(1, w)));
+        while (size > .8f && measure(c, s, size) > room) size = std::max(.8f, size - .05f);
         shown = shorten_to(*this, c, s, size, room);
     }
-    c.text(shown, size, color, x, y, a);
+    c.text(shown, readable_units(size), color, x, y, a);
 }
 
 void CockpitPainter::lever(Canvas& c, const Rect& r, std::optional<bool> on, bool fitted, bool art) {

@@ -800,6 +800,13 @@ formatter must write them exactly (``tools/plugin-shipreport-tests``), the HMI p
 them. ``./ci verify`` (*vessel view: contract*) checks that the three agree. ``--demo`` flies a three-stage
 rocket with two boosters.
 
+**Scene lettering** (user, 2026-12-03: "the font in COCKPIT PANEL, MECHJEB, ORBIT and CONTRACTS is very small;
+only INSTRUMENTS reads well"). Every scene drawn through a ``CockpitPainter`` (cockpit panel, MechJeb, ORBIT,
+VESSEL, CONTRACTS, the Tracking Station) letters text at ``readable_units(units)``: under 2.8u it is 40 % larger,
+at least 1.95u and at most 2.8u. Each painter's ``text()`` and ``measure()`` apply it (and the Apollo / Steampunk
+lamp legends), so layouts keep their order of sizes and text with a room still shrinks to fit it. The scene
+ribbon is 4.4u tall with 3.6u tabs, as wide as the ribbon allows (at most 17u).
+
 .. _hmi-vessel-scene:
 
 VESSEL scene
