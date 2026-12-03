@@ -854,6 +854,22 @@ def check_hmi_cpp_layout(ctx):
            ", ".join(bad) if bad else "src/ only .cpp, include/ only headers, deploy_hmi ships every folder")
 
 
+def check_hmi_source_forwarding(ctx):
+    """ReduxSource (the Pi's default source) wraps a kRPC fallback for KSP 1: it must override every Source setter
+    and pass it on, or a KSP 1 scene silently gets nothing (MechJeb said "no data" in the game, 2026-12-02)."""
+    base = read(os.path.join(HMI_DIR, "include", "telemetry.hpp"))
+    redux = read(os.path.join(HMI_DIR, "include", "redux_source.hpp"))
+    source = read(os.path.join(HMI_DIR, "src", "redux_source.cpp"))
+    m = re.search(r"^class Source \{.*?^\};", base, re.M | re.S)
+    setters = sorted(set(re.findall(r"virtual void (set_\w+)\(", m.group() if m else "")))
+    missing = [n for n in setters if not re.search(r"void %s\(bool \w+\) override;" % n, redux)
+               or "krpc_->%s(" % n not in source]
+    if not setters:
+        missing = ["no Source setters found"]
+    report("FAIL" if missing else "PASS", "hmi: Redux source forwards setters",
+           ("not forwarded to the kRPC fallback: " + ", ".join(missing)) if missing else ", ".join(setters))
+
+
 def check_hmi_cpp(ctx):
     """The HMI (hmi-cpp/) must have a view for every scene the plugin and the simulator report, read the resources
     the simulator serves, and keep its LF rule (it is built on the Pi)."""
@@ -1525,7 +1541,7 @@ def check_board(ctx):
 
 
 CHECKS = [check_protocol_sizes, check_pins, check_baud, check_versions, check_config_defaults, check_ci_deploy, check_firmware_receiver, check_firmware_matrix, check_button_events, check_plugin_receiver, check_plugin_connection, check_plugin_safety, check_no_direct_debug_log,
-          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_hmi_cpp_layout, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
+          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_hmi_cpp_layout, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
 
 
 def main():

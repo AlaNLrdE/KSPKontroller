@@ -470,6 +470,13 @@ void ReduxSource::set_cockpit(bool shown) {
     if (krpc_) krpc_->set_cockpit(shown);  // KSP 1 through the fallback
 }
 
+void ReduxSource::set_mechjeb(bool shown) {
+    // MechJeb is KSP 1 only: without this the fallback never polled it and the scene said "no data" (2026-12-02).
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    mechjeb_ = shown;
+    if (krpc_) krpc_->set_mechjeb(shown);
+}
+
 void ReduxSource::send_inputs(net::socket_t fd, uint64_t& sequence) {
     std::vector<Command> todo;
     Held held;
@@ -549,6 +556,7 @@ void ReduxSource::run() {
         std::lock_guard<std::mutex> lock(input_mutex_);
         krpc_ = krpc.get();
         krpc_->set_cockpit(cockpit_);
+        krpc_->set_mechjeb(mechjeb_);
     }
     log::info(LOG, "KSP 2 Redux UDP source at " + host + ":" + std::to_string(port) + (fallback_ ? ", kRPC fallback" : "") +
                        (resolver.preferring() ? ", preferring the PC's Ethernet MAC" : ""));
