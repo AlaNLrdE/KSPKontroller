@@ -273,8 +273,12 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   takes the active vessel's master core from ``MuMech.VesselExtensions.GetMasterMechJeb`` and rebuilds the report
   twice a second (and on the frame after a change) into ``MechJebCache``. ``KSPHMIFlight.MechJebRevision`` /
   ``MechJebReport`` only read the cache; ``MechJebSet`` and ``MechJebAction`` run on Unity's thread and mark it
-  dirty. In phase 1 ``all.disengage`` stops only the ascent autopilot, the only module the bridge drives; phase 2
-  modules add theirs. ``MechJebMembers`` (plain C#) holds the key to member map, the cached reflection accessors (``Editable*``
+  dirty. ``all.disengage`` stops every autopilot the HMI can engage (ascent, node executor, landing, rendezvous,
+  docking, Translatron, autoland, airplane holds, Smart A.S.S.; 0.19.8.6). The phase 2 modules (0.19.8.6) go through
+  ``MechJebObjects.cs`` (game types): ``MechJebInfo`` builds the numbers MechJeb keeps in no member (next node,
+  target, autoland state, runway name), ``MechJebHmi`` routes settings that need a MechJeb method (landing target,
+  airplane holds, Smart A.S.S. target, runway), ``MechJebPlanner`` drives the Maneuver Planner's own operations and
+  ``MechJebActions`` runs each action as MechJeb's window does. ``MechJebMembers`` (plain C#) holds the key to member map, the cached reflection accessors (``Editable*``
   through ``.Val``) and the cache, tested by ``tools/plugin-shipreport-tests`` against the v1 fixture. The log says
   ``mechjeb: <state> (MechJeb X)`` on each state change and ``mechjeb: <key>: ... has no <member>`` once per
   member the installed MechJeb lacks.

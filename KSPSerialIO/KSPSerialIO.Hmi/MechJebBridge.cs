@@ -42,7 +42,7 @@ namespace KSPSerialIO.Hmi
                 object core;
                 state = Availability(out core);
                 if (core == null) MechJebCache.Publish(state, version, null);
-                else MechJebCache.Publish(state, version, MechJebValues.Collect(m => Module(core, m), LogOnce));
+                else MechJebCache.Publish(state, version, MechJebValues.Collect(Modules(core), LogOnce));
             }
             catch (Exception e)
             {
@@ -115,13 +115,22 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>"ok" with the active vessel's master core, else "missing" / "nocore" and null.</summary>
-        private static string Availability(out object core)
+        internal static string Availability(out object core)
         {
             Resolve();
             core = null;
             if (coreType == null) return "missing";
             core = Core(FlightGlobals.ActiveVessel);
             return core != null ? "ok" : "nocore";
+        }
+
+        internal static Type VesselExtensions
+        {
+            get
+            {
+                Resolve();
+                return coreType != null ? coreType.Assembly.GetType("MuMech.VesselExtensions", false) : null;
+            }
         }
 
         private static object Core(Vessel v)
@@ -142,14 +151,42 @@ namespace KSPSerialIO.Hmi
             return null;
         }
 
-        /// <summary>A computer module by MechJebMap module name ("Ascent", "AscentSettings", "Thrust", "Staging").</summary>
-        private static object Module(object core, string name)
+        /// <summary>A module by MechJebMap module name: a MechJebCore member ("Ascent", "Thrust", "Node"...), a computer
+        /// module by type name ("MechJebModuleSmartASS", via GetComputerModule), or one of the bridge's own objects
+        /// (Info, Planner, Hmi). Null when this MechJeb has none.</summary>
+        internal static object Module(object core, string name)
         {
+            switch (name)
+            {
+                case MechJebMap.Info: return new MechJebInfo(core);
+                case MechJebMap.Planner: return new MechJebPlanner(core);
+                case MechJebMap.Hmi: return new MechJebHmi(core);
+            }
+            if (name.StartsWith("MechJebModule", StringComparison.Ordinal)) return Call(core, "GetComputerModule", name);
             return Get(core, name, false);
         }
 
+        /// <summary>Module lookups for one report: each module is found (and Info built) once.</summary>
+        private static Func<string, object> Modules(object core)
+        {
+            var found = new Dictionary<string, object>();
+            return name =>
+            {
+                object m;
+                if (found.TryGetValue(name, out m)) return m;
+                try { m = Module(core, name); }
+                catch (Exception e)
+                {
+                    LogOnce("module " + name + ": " + ((e is TargetInvocationException && e.InnerException != null) ? e.InnerException : e).Message);
+                    m = null;  // its keys are omitted, the rest of the report stands
+                }
+                found[name] = m;
+                return m;
+            };
+        }
+
         /// <summary>A field or property (Editable* unwrapped to .Val). Missing: null, or MissingMemberException.</summary>
-        private static object Get(object target, string name, bool required = true)
+        internal static object Get(object target, string name, bool required = true)
         {
             MechJebMember m = target != null ? MechJebMember.Find(target.GetType(), name) : null;
             if (m == null)
@@ -160,7 +197,7 @@ namespace KSPSerialIO.Hmi
             return m.Read(target);
         }
 
-        private static void Set(object target, string name, double number)
+        internal static void Set(object target, string name, double number)
         {
             MechJebMember m = MechJebMember.Find(target.GetType(), name);
             if (m == null) throw new MissingMemberException(target.GetType().Name, name);
@@ -168,7 +205,7 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>Invoke a method found by name and argument count (cached per type).</summary>
-        private static object Call(object target, Type type, string name, params object[] args)
+        internal static object Call(object target, Type type, string name, params object[] args)
         {
             string key = type.AssemblyQualifiedName + "." + name + "/" + args.Length;
             MethodInfo method;
@@ -183,7 +220,7 @@ namespace KSPSerialIO.Hmi
             return method.Invoke(method.IsStatic ? null : target, args);
         }
 
-        private static object Call(object target, string name, params object[] args)
+        internal static object Call(object target, string name, params object[] args)
         {
             return Call(target, target.GetType(), name, args);
         }
@@ -211,14 +248,25 @@ namespace KSPSerialIO.Hmi
                 catch (ArgumentException) { return "invalid value"; }
                 catch (OverflowException) { return "invalid value"; }
                 member.Write(module, number);
+                // Smart A.S.S. applies its settings when it engages (its EXECUTE button): re-engage a running hold.
+                if (entry.Module == MechJebMap.SmartAss && MechJebMember.ToDouble(Get(module, "target")) != 0)
+                    Call(module, "Engage", false);
                 MechJebCache.Dirty = true;
                 return "ok";
             }
             catch (Exception e)
             {
-                LogOnce("set " + key + " failed: " + (e.InnerException ?? e).Message);
+                Exception inner = Unwrap(e);
+                if (inner is ArgumentException) return "invalid value";  // the bridge's objects refuse it
+                LogOnce("set " + key + " failed: " + inner.Message);
                 return "unavailable";
             }
+        }
+
+        private static Exception Unwrap(Exception e)
+        {
+            while (e is TargetInvocationException && e.InnerException != null) e = e.InnerException;
+            return e;
         }
 
         /// <summary>KSPHMIFlight.MechJebAction, mirroring MechJeb 2.15.3's Ascent Guidance window
@@ -231,6 +279,12 @@ namespace KSPSerialIO.Hmi
             {
                 object core;
                 if (Availability(out core) != "ok") return "unavailable";
+                if (!action.StartsWith("ascent.", StringComparison.Ordinal) && action != "all.disengage")
+                {
+                    string phase2 = MechJebActions.Run(core, action);
+                    MechJebCache.Dirty = true;
+                    return phase2;
+                }
                 object ap = Module(core, MechJebMap.Ascent);
                 object settings = Module(core, MechJebMap.Settings);
                 object menu = Call(core, "GetComputerModule", "MechJebModuleAscentMenu");
@@ -244,8 +298,12 @@ namespace KSPSerialIO.Hmi
                         result = "ok";
                         break;
                     case "ascent.disengage":
-                    case "all.disengage":  // the ascent autopilot is the only one this bridge drives (v1)
                         Disengage(ap, menu);
+                        result = "ok";
+                        break;
+                    case "all.disengage":  // every autopilot the HMI can engage
+                        Disengage(ap, menu);
+                        MechJebActions.StopAll(core);
                         result = "ok";
                         break;
                     case "ascent.launch_rendezvous":
@@ -266,14 +324,14 @@ namespace KSPSerialIO.Hmi
             }
             catch (Exception e)
             {
-                LogOnce("action " + action + " failed: " + (e.InnerException ?? e).Message);
+                LogOnce("action " + action + " failed: " + Unwrap(e).Message);
                 return "unavailable";
             }
         }
 
         /// <summary>Remove the Ascent Guidance window as a user; if another user keeps the autopilot on (another mod),
         /// clear its users so it really disengages.</summary>
-        private static void Disengage(object ap, object menu)
+        internal static void Disengage(object ap, object menu)
         {
             object users = Get(ap, "Users");
             if (menu != null) Call(users, "Remove", menu);

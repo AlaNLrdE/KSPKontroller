@@ -1,5 +1,16 @@
 # Changelog
 
+* **0.19.8.6**: 20261202
+  MechJeb scene, phase 2 (docs/hmi.rst, "MechJeb scene"; user, 2026-12-02): every module of the approved menu now
+  has a page on the Pi. Report format v1 gains the keys `node.*`, `maneuver.*`, `landing.*`, `rendezvous.*`,
+  `docking.*`, `target.*`, `translatron.*`, `spaceplane.*`, `airplane.*` and `smartass.*` (readers ignore unknown
+  keys, so the version stays 1) and `MechJebAction` gains the node executor, Maneuver Planner, landing,
+  rendezvous, docking, Translatron, spaceplane and airplane actions, each the call MechJeb 2.15.3's own window
+  makes (read from its IL). New `MechJebObjects.cs`: `MechJebInfo` (next node, target, autoland state, runway
+  name), `MechJebHmi` (landing target through `SetPositionTarget`, airplane holds through `Enable*Hold`, Smart
+  A.S.S. target then `Engage`, runway index), `MechJebPlanner` (the Maneuver Planner's own operations, time
+  selector and node placement) and `MechJebActions`. `all.disengage` now stops every autopilot the HMI can
+  engage. Not yet tried in the game. `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.8.5**: 20261202
   DESCENT view (docs/hmi.rst, "DESCENT view"; user, 2026-12-02): new procedure `KSPHMIFlight.Descent` (format v1,
   `DescentReport`): the ballistic path from now to the first point where it meets the real terrain or the sea, on

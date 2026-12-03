@@ -497,7 +497,7 @@ void Display::orbit_scene_classic(const Snapshot& s) {
 
 std::string Display::mechjeb_key(const Snapshot& s) const {
     const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Menu;
-    return std::string(page == MjPage::Ascent ? "ascent" : "menu") + ":" + std::to_string(mechjeb_path(s));
+    return std::string(mj_page_name(page)) + ":" + std::to_string(page == MjPage::Ascent ? mechjeb_path(s) : -1);
 }
 
 void Display::header(const Snapshot& snap, double now) {

@@ -3012,9 +3012,8 @@ TEST(mechjeb_fields_format_step_and_validate) {
     }
     CHECK(!mj_field("nope"));
     CHECK_EQ(std::string(MJ_MODULES[0].title), "ASCENT GUIDANCE");
-    CHECK(MJ_MODULES[0].live);
     CHECK_EQ(std::string(MJ_MODULES[MJ_MODULE_COUNT - 1].title), "SMART A.S.S.");
-    for (int i = 1; i < MJ_MODULE_COUNT; ++i) CHECK(!MJ_MODULES[i].live);
+    for (int i = 0; i < MJ_MODULE_COUNT; ++i) CHECK(MJ_MODULES[i].live && *MJ_MODULES[i].state);  // phase 2: all live
 }
 
 TEST(mechjeb_keypad_types_edits_and_validates) {
@@ -3054,9 +3053,10 @@ TEST(mechjeb_clicks_send_settings_and_wait_for_the_report) {
     const Snapshot s = mechjeb_snapshot(text);
     MechJebInput in;
     CHECK(in.page() == MjPage::Menu);
-    // phase 2 modules do nothing but blink; Ascent Guidance opens its page, < MECHJEB returns
+    // every module tile opens its page (tile i, page i + 1); < MECHJEB returns
     CHECK(in.press({MjControl::Module, 3}, s, 0).commands.empty());
-    CHECK(in.page() == MjPage::Menu && in.feedback("module:3", 0) == CockpitInput::Feedback::Rejected);
+    CHECK(in.page() == MjPage::Landing);
+    in.press({MjControl::Back}, s, 0);
     in.press({MjControl::Module, 0}, s, 0);
     CHECK(in.page() == MjPage::Ascent);
     // + on the altitude: one MechJebSet with the SI value, "sent" until the report carries it
@@ -3156,6 +3156,75 @@ TEST(mechjeb_engage_needs_arm_and_keypad_sets_values) {
     in.press({MjControl::Value, 0, "ascent.altitude"}, off, 24);
     in.press({MjControl::Pad, PAD_CANCEL}, off, 24);
     CHECK(!in.keypad().is_open());
+}
+
+TEST(mechjeb_phase2_pages_send_choices_and_actions) {
+    // "Finish phase 2 of the MechJeb screen" (user, 2026-12-02): every module page writes its settings, sends its
+    // actions (ARM first for the ones that start an autopilot) and waits for the report like Ascent Guidance.
+    const std::string text = mechjeb_fixture();
+    const Snapshot s = mechjeb_snapshot(text);
+    for (int i = 0; i < MJ_PAGE_COUNT; ++i) CHECK(mj_page_named(mj_page_name(MjPage(i))) == MjPage(i));
+    CHECK(!mj_page_named("nope"));
+    // the first five actions are Ascent Guidance's, in MjAction order; names are unique and known to the plugin's list
+    CHECK_EQ(std::string(mj_action_name(MjAction::AbortTimedLaunch)), "ascent.abort_timed_launch");
+    for (size_t i = 0; i < mj_actions().size(); ++i) {
+        CHECK_EQ(mj_action_index(mj_actions()[i].name), int(i));
+        if (*mj_actions()[i].confirm) CHECK(mj_field(mj_actions()[i].confirm) || s.mechjeb->has(mj_actions()[i].confirm));
+    }
+    CHECK_EQ(mj_action_index("all.disengage"), -1);  // the plugin has it; no page sends it
+    // menu tiles follow the report
+    const MechJebReport& r = *s.mechjeb;
+    CHECK(*mj_module_engaged(1, r));   // one node planned
+    CHECK(!*mj_module_engaged(2, r));  // not executing
+    CHECK(!*mj_module_engaged(8, r));  // Smart A.S.S. off
+    // statuses
+    CHECK_EQ(mechjeb_status(MjPage::Maneuver, r), "1 NODE PLANNED");
+    CHECK_EQ(mechjeb_status(MjPage::Landing, r), "OFF  \xC2\xB7  TARGET SET");
+    CHECK_EQ(mechjeb_status(MjPage::SmartAss, *mechjeb_snapshot(replace_line(text, "smartass.target", "4")).mechjeb),
+             "HOLDING PROGRADE");
+    CHECK(mechjeb_status(MjPage::Maneuver, *mechjeb_snapshot(replace_line(text, "maneuver.error", "Target%20required")).mechjeb) ==
+          "TARGET REQUIRED");
+
+    MechJebInput in;
+    in.press({MjControl::Module, 1}, s, 0);
+    CHECK(in.page() == MjPage::Maneuver);
+    // a choice lamp writes its value and waits for the report
+    auto p = in.press({MjControl::Choice, 4, "maneuver.operation"}, s, 1);
+    CHECK(p.commands.size() == 1 && p.commands[0].key == "maneuver.operation" && p.commands[0].text == "4");
+    in.update(s, 1.1);
+    CHECK(in.feedback("choice:maneuver.operation:4", 1.1) == CockpitInput::Feedback::Sent);
+    in.update(mechjeb_snapshot(replace_line(text, "maneuver.operation", "4")), 1.5);
+    CHECK(in.feedback("choice:maneuver.operation:4", 1.5) == CockpitInput::Feedback::None);
+    CHECK(in.press({MjControl::Choice, 99, "maneuver.time_ref"}, s, 2).commands.empty());  // out of range
+    // CREATE NODE needs no ARM and only flashes; EXECUTE NEXT NODE needs ARM and node.enabled=1 confirms it
+    p = in.press({MjControl::Action, mj_action_index("maneuver.create")}, s, 3);
+    CHECK(p.commands.size() == 1 && p.commands[0].kind == Command::MechJebAction && p.commands[0].key == "maneuver.create");
+    const MjControl execute{MjControl::Action, mj_action_index("node.execute_one")};
+    CHECK(in.press(execute, s, 4).commands.empty());
+    CHECK(in.feedback("arm", 4) == CockpitInput::Feedback::Rejected);
+    in.press({MjControl::Arm}, s, 5);
+    CHECK_EQ(in.press(execute, s, 5.5).commands[0].key, "node.execute_one");
+    in.update(mechjeb_snapshot(replace_line(text, "node.enabled", "1")), 6);
+    CHECK(in.feedback(execute.id(), 6) == CockpitInput::Feedback::None);
+    // a refusal names the action
+    Snapshot refused = s;
+    refused.mechjeb_reply = MechJebReply{7, "landing.land_target", "unavailable"};
+    in.update(refused, 7);
+    CHECK_EQ(in.notice(7), "LAND AT TARGET: UNAVAILABLE");
+    // Translatron modes take the throttle: ARM first; OFF does not need it
+    in.set_page(MjPage::Translatron);
+    CHECK(in.press({MjControl::Action, mj_action_index("translatron.keep_vertical")}, s, 8).commands.empty());
+    CHECK_EQ(in.press({MjControl::Action, mj_action_index("translatron.off")}, s, 8).commands[0].key, "translatron.off");
+    // Smart A.S.S. choices engage at once, like MechJeb's buttons
+    in.set_page(MjPage::SmartAss);
+    p = in.press({MjControl::Choice, 5, "smartass.target"}, s, 9);
+    CHECK(p.commands.size() == 1 && p.commands[0].key == "smartass.target" && p.commands[0].text == "5");
+    // a landing target typed on the keypad
+    in.set_page(MjPage::Landing);
+    in.press({MjControl::Value, 0, "landing.target_lat"}, s, 10);
+    for (int k : {1, 2}) in.press({MjControl::Pad, k}, s, 10);
+    p = in.press({MjControl::Pad, PAD_SET}, s, 10);
+    CHECK(p.commands.size() == 1 && p.commands[0].key == "landing.target_lat" && p.commands[0].text == "12");
 }
 
 TEST(mechjeb_poller_fetches_on_revision_change_and_commands_reach_krpc) {

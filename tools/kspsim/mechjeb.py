@@ -13,7 +13,12 @@ FIXTURE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "
                        "mechjeb_report_v1.txt")
 
 # Values only MechJeb itself changes (MechJebSet answers "read only").
-READ_ONLY = {"ascent.enabled", "ascent.status", "ascent.t_minus", "ascent.classic.auto_turn_start_altitude"}
+READ_ONLY = {"ascent.enabled", "ascent.status", "ascent.t_minus", "ascent.classic.auto_turn_start_altitude",
+             "node.enabled", "node.state", "node.count", "node.next_in", "node.next_dv", "node.burn_time",
+             "maneuver.time_refs", "maneuver.error", "landing.enabled", "landing.status", "landing.target_set",
+             "rendezvous.enabled", "rendezvous.status", "docking.enabled", "docking.status", "target.name",
+             "target.distance", "target.speed", "translatron.mode", "translatron.active_speed", "spaceplane.enabled",
+             "spaceplane.status", "spaceplane.runway_name", "airplane.enabled"}
 # Reported only while armed (MechJeb's TimedLaunch): absent from the fixture, inserted after ascent.status.
 T_MINUS, T_MINUS_AFTER = "ascent.t_minus", "ascent.status"
 # 0/1 settings: anything else is an invalid value.
@@ -22,11 +27,31 @@ FLAGS = {"ascent.classic.auto", "ascent.force_roll", "ascent.limit_aoa", "ascent
          "ascent.autodeploy_antennas", "ascent.skip_circularization", "thrust.limit_q", "thrust.limit_overheat",
          "thrust.limit_acceleration", "thrust.limit_throttle", "thrust.limit_min_throttle", "thrust.smooth_throttle",
          "thrust.prevent_flameout", "thrust.prevent_unstable_ignition", "thrust.differential_throttle",
-         "staging.hot_staging", "staging.drop_solids", "staging.autostaging_once"}
+         "staging.hot_staging", "staging.drop_solids", "staging.autostaging_once", "node.autowarp", "node.rcs_only",
+         "node.kill_roll", "landing.deploy_gears", "landing.deploy_chutes", "landing.rcs_adjustment",
+         "docking.force_roll", "docking.override_safe_distance", "docking.override_target_size", "translatron.kill_h",
+         "spaceplane.brake_on_landing", "airplane.heading_hold", "airplane.altitude_hold", "airplane.vspeed_hold",
+         "airplane.speed_hold", "airplane.roll_hold", "smartass.force_roll", "smartass.auto_disable"}
 # Whole numbers with their allowed range.
-INTEGERS = {"ascent.path": (0, 2), "ascent.last_stage": (0, 99), "staging.autostage_limit": (0, 99)}
+INTEGERS = {"ascent.path": (0, 2), "ascent.last_stage": (0, 99), "staging.autostage_limit": (0, 99),
+            "maneuver.operation": (0, 7), "maneuver.time_ref": (0, 13), "landing.limit_gears_stage": (0, 99),
+            "landing.limit_chutes_stage": (0, 99), "spaceplane.runway": (0, 1), "smartass.target": (0, 22)}
+# Ranges the plugin's own objects check (MechJebHmi), else "invalid value".
+RANGES = {"landing.target_lat": (-90, 90), "landing.target_lon": (-180, 180)}
+RUNWAYS = ("KSC Runway 09", "Island Airfield 09")
 ACTIONS = ("ascent.engage", "ascent.disengage", "ascent.launch_rendezvous", "ascent.launch_target_plane",
-           "ascent.abort_timed_launch", "all.disengage")
+           "ascent.abort_timed_launch", "all.disengage",
+           "node.execute_one", "node.execute_all", "node.abort",
+           "maneuver.create", "maneuver.replace", "maneuver.remove_all",
+           "landing.land_target", "landing.land_somewhere", "landing.stop", "landing.target_ksc",
+           "rendezvous.engage", "rendezvous.disengage", "docking.engage", "docking.disengage",
+           "translatron.off", "translatron.keep_orbital", "translatron.keep_surface", "translatron.keep_vertical",
+           "translatron.direct", "translatron.exec", "translatron.panic",
+           "spaceplane.autoland", "spaceplane.off", "airplane.engage", "airplane.disengage")
+# The plugin's allowed time references per Maneuver Planner operation (MechJeb 2.15.3's TimeSelectors).
+TIME_REFS = ("2,3,4,1", "2,3,4,1", "2,3,4,1", "2,3,1", "5,6,11,10,1", "7,8,13,12", "0", "9,1")
+TRANSLATRON = ("translatron.off", "translatron.keep_orbital", "translatron.keep_surface", "translatron.keep_vertical",
+               "translatron.direct")
 STATES = ("ok", "missing", "nocore")
 
 
@@ -54,6 +79,7 @@ class MechJebSim:
     def __init__(self) -> None:
         self.lock = threading.Lock()
         self.version, self.values = fixture_values()
+        self.order = list(self.values)  # the plugin's key order, kept when keys come and go
         self.state = "ok"  # ok, missing (MechJeb not installed) or nocore (no MechJeb part on the vessel)
         self.revision = 42
         self.t_minus: str | None = None  # ascent.t_minus while a timed launch is armed, else omitted
@@ -74,7 +100,10 @@ class MechJebSim:
             if self.state != "ok":
                 return head
             items = []
-            for k, v in self.values.items():
+            for k in self.order:
+                if k not in self.values:
+                    continue
+                v = self.values[k]
                 items.append((k, v))
                 if k == T_MINUS_AFTER and self.t_minus is not None:
                     items.append((T_MINUS, self.t_minus))
@@ -102,9 +131,21 @@ class MechJebSim:
                 low, high = INTEGERS[key]
                 if number != int(number) or not low <= number <= high:
                     return "invalid value"
-            text = number_text(number)
-            if self.values[key] != text:
-                self.values[key] = text
+            if key in RANGES and not RANGES[key][0] <= number <= RANGES[key][1]:
+                return "invalid value"
+            v = self.values
+            if key == "maneuver.time_ref" and number_text(number) not in v["maneuver.time_refs"].split(","):
+                return "invalid value"  # not offered by the current operation
+            before = dict(v)
+            v[key] = number_text(number)
+            if key == "maneuver.operation":
+                v["maneuver.time_refs"] = TIME_REFS[int(number)]
+                v["maneuver.time_ref"] = TIME_REFS[int(number)].split(",")[0]
+            elif key == "spaceplane.runway":
+                v["spaceplane.runway_name"] = RUNWAYS[int(number)]
+            elif key in ("landing.target_lat", "landing.target_lon"):
+                v["landing.target_set"] = "1"
+            if v != before:
                 self.revision += 1
             return "ok"
 
@@ -127,5 +168,71 @@ class MechJebSim:
                     "Launching to target plane"
             elif action == "ascent.abort_timed_launch":
                 self.t_minus, v["ascent.status"] = None, "Timed launch aborted"
+            else:
+                reply = self._phase2(action)
+                if reply != "ok":
+                    return reply
+            if action == "all.disengage":
+                self._phase2_stop_all()
             self.revision += 1
             return "ok"
+
+    def _phase2(self, action: str) -> str:
+        """The phase 2 actions (lock held): the same effects the plugin's MechJebActions have on the report."""
+        v = self.values
+        nodes = int(v["node.count"])
+        if action in ("node.execute_one", "node.execute_all"):
+            if nodes == 0:
+                return "unavailable"
+            v["node.enabled"], v["node.state"] = "1", "0"
+        elif action == "node.abort":
+            v["node.enabled"], v["node.state"] = "0", "3"
+        elif action in ("maneuver.create", "maneuver.replace"):
+            if action == "maneuver.create" or nodes == 0:
+                nodes += 1
+            v["node.count"], v["maneuver.error"] = str(nodes), ""
+            v.setdefault("node.next_in", "754.2")
+            v.setdefault("node.next_dv", "212.4")
+            v.setdefault("node.burn_time", "24s")
+        elif action == "maneuver.remove_all":
+            v["node.count"] = "0"
+            for k in ("node.next_in", "node.next_dv", "node.burn_time"):
+                v.pop(k, None)
+        elif action in ("landing.land_target", "landing.land_somewhere"):
+            if action == "landing.land_target" and v["landing.target_set"] != "1":
+                return "unavailable"
+            v["landing.enabled"], v["landing.status"] = "1", "Coasting toward deceleration burn"
+        elif action == "landing.stop":
+            v["landing.enabled"], v["landing.status"] = "0", ""
+        elif action == "landing.target_ksc":
+            v["landing.target_set"], v["landing.target_lat"], v["landing.target_lon"] = "1", "-0.0972", "-74.5577"
+        elif action in ("rendezvous.engage", "docking.engage"):
+            if "target.name" not in v:
+                return "unavailable"
+            kind = action.split(".")[0]
+            v[kind + ".enabled"] = "1"
+            v[kind + ".status"] = "Planning to match planes" if kind == "rendezvous" else "Moving to docking start"
+        elif action in ("rendezvous.disengage", "docking.disengage"):
+            kind = action.split(".")[0]
+            v[kind + ".enabled"], v[kind + ".status"] = "0", ""
+        elif action in TRANSLATRON:
+            v["translatron.mode"] = str(TRANSLATRON.index(action))
+        elif action == "translatron.exec":
+            v["translatron.active_speed"] = v["translatron.speed"]
+        elif action == "translatron.panic":
+            v["translatron.mode"] = "3"
+        elif action == "spaceplane.autoland":
+            v["spaceplane.enabled"], v["spaceplane.status"] = "1", "Proceeding to the initial approach point"
+        elif action == "spaceplane.off":
+            v["spaceplane.enabled"], v["spaceplane.status"] = "0", ""
+        elif action == "airplane.engage":
+            v["airplane.enabled"] = "1"
+        elif action == "airplane.disengage":
+            v["airplane.enabled"] = "0"
+        return "ok"
+
+    def _phase2_stop_all(self) -> None:
+        for action in ("node.abort", "landing.stop", "rendezvous.disengage", "docking.disengage", "translatron.off",
+                       "spaceplane.off", "airplane.disengage"):
+            self._phase2(action)
+        self.values["smartass.target"] = "0"

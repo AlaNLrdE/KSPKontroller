@@ -33,6 +33,13 @@ struct MjText {
     bool bar = false;  ///< on the page bar (key cap colours)
 };
 
+/// A value the page shows but does not edit (the next node, the target, the runway name, the active speed).
+struct MjReadout {
+    Rect face;
+    std::string key;
+    bool text = false;  ///< report text (drawn as text), else a number in its field's units (a segment window)
+};
+
 /// Where everything of a MechJeb page goes, in pixels, from the screen size, the page and the ascent path alone.
 struct MechJebLayout {
     RibbonLayout ribbon;
@@ -44,13 +51,14 @@ struct MechJebLayout {
     std::vector<Group> groups;
     std::vector<MjItem> items;
     std::vector<MjText> captions;  ///< static painted captions (labels, units, module summaries)
-    // Ascent Guidance page, live areas
+    std::vector<MjReadout> readouts;
+    // Module pages, live areas (w = 0 when the page has none)
     Rect arm_text, status, notice;
     std::array<Rect, 4> flight{};  ///< APOAPSIS, PERIAPSIS, ALTITUDE (km), VERTICAL SPEED (m/s)
     // Menu page: the state line inside each module tile
     std::array<Rect, MJ_MODULE_COUNT> tile_state{};
 };
-/// `path`: ascent.path of the report shown (0-2), -1 when unknown (no per-path settings).
+/// `path`: ascent.path of the report shown (0-2), -1 when unknown (no per-path settings); only Ascent Guidance uses it.
 MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path);
 
 struct KeypadLayout {
@@ -65,6 +73,7 @@ std::optional<MjControl> mechjeb_hit(const MechJebLayout& l, bool keypad_open, c
 
 /// ascent.path of the snapshot's report, -1 when unknown.
 int mechjeb_path(const Snapshot& s);
+
 
 struct MechJebView {
     const MechJebInput* input = nullptr;  ///< page, arming, feedback and keypad; null = the menu

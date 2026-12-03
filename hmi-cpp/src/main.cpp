@@ -89,7 +89,8 @@ void usage(FILE* out) {
                  "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb or orbit (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
-                 "  --mechjeb-page P   first MechJeb page: menu or ascent\n"
+                 "  --mechjeb-page P   first MechJeb page: menu, ascent, maneuver, node, landing, rendezvous,\n"
+                 "                     docking, translatron, spaceplane or smartass\n"
                  "  --offscreen        draw in memory only (never touches the screen; for --bench)\n"
                  "  --splash           animate the boot loading screen on $KSPHMI_FBDEV (default /dev/fb0) until\n"
                  "                     the HMI writes $XDG_RUNTIME_DIR/ksphmi.ready; reads no settings\n"
@@ -564,8 +565,8 @@ int run(int argc, char** argv) {
         if (!parse_flight_scene(scene_name)) log::warning(LOG, "unknown flight scene '" + scene_name + "', using instruments");
         CockpitInput cockpit_input;  // clicks on the cockpit panel: armed STAGE, open guards, sent/rejected lamps
         MechJebInput mechjeb_input;  // the MechJeb scene: page (kept while the HMI runs), ARM, keypad, sent/rejected
-        if (args.mechjeb_page == "ascent") mechjeb_input.set_page(MjPage::Ascent);
-        else if (!args.mechjeb_page.empty() && args.mechjeb_page != "menu")
+        if (const auto page = mj_page_named(args.mechjeb_page)) mechjeb_input.set_page(*page);
+        else if (!args.mechjeb_page.empty())
             log::warning(LOG, "unknown MechJeb page '" + args.mechjeb_page + "', using the menu");
         std::shared_ptr<const Snapshot> shown;  // the snapshot on screen: what a click acts on
         auto build_view = [&] {

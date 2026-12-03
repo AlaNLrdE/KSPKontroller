@@ -611,6 +611,34 @@ class KrpcTest(unittest.TestCase):
             self.assertEqual(call("MechJebSet", "ascent.t_minus", "5"), "read only")
             self.assertIn("\nthrust.flameout_safety_pct=0.05\n", call("MechJebReport"))  # a fraction
             self.assertEqual(call("MechJebAction", "ascent.fly_me_to_the_mun"), "unknown key")
+            # Phase 2 modules: the plugin's checks and effects on the report.
+            self.assertEqual(call("MechJebSet", "maneuver.operation", "4"), "ok")
+            self.assertIn("\nmaneuver.time_refs=5%2C6%2C11%2C10%2C1\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebSet", "maneuver.time_ref", "2"), "invalid value")  # not offered
+            self.assertEqual(call("MechJebSet", "maneuver.time_ref", "6"), "ok")
+            self.assertEqual(call("MechJebAction", "maneuver.create"), "ok")
+            self.assertIn("\nnode.count=2\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebAction", "maneuver.remove_all"), "ok")
+            report = call("MechJebReport")
+            self.assertIn("\nnode.count=0\n", report)
+            self.assertNotIn("node.next_in", report)
+            self.assertEqual(call("MechJebAction", "node.execute_one"), "unavailable")  # no node
+            self.assertEqual(call("MechJebAction", "maneuver.create"), "ok")
+            self.assertLess(call("MechJebReport").index("node.next_in"), call("MechJebReport").index("maneuver."))
+            self.assertEqual(call("MechJebSet", "landing.target_lat", "91"), "invalid value")
+            self.assertEqual(call("MechJebAction", "landing.land_target"), "ok")
+            self.assertIn("\nlanding.enabled=1\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebAction", "translatron.keep_vertical"), "ok")
+            self.assertIn("\ntranslatron.mode=3\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebSet", "translatron.mode", "1"), "read only")  # modes are actions
+            self.assertEqual(call("MechJebSet", "spaceplane.runway", "1"), "ok")
+            self.assertIn("\nspaceplane.runway_name=Island%20Airfield%2009\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebSet", "smartass.target", "4"), "ok")
+            self.assertEqual(call("MechJebSet", "smartass.target", "23"), "invalid value")
+            self.assertEqual(call("MechJebAction", "all.disengage"), "ok")
+            report = call("MechJebReport")
+            for line in ("landing.enabled=0", "translatron.mode=0", "smartass.target=0", "ascent.enabled=0"):
+                self.assertIn("\n%s\n" % line, report)
             sim.mechjeb.set_state("nocore")
             self.assertEqual(call("MechJebReport"), "v=1 rev=%d mj=nocore version=2.15.3.0\n" % sim.mechjeb.revision)
             self.assertEqual(call("MechJebSet", "ascent.altitude", "80000"), "unavailable")

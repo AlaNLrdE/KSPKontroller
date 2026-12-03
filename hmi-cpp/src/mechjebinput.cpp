@@ -73,6 +73,73 @@ const std::vector<MjField>& mj_fields() {
         flag("ascent.autodeploy_solar_panels", "DEPLOY SOLAR"),
         flag("ascent.autodeploy_antennas", "DEPLOY ANTENNAS"),
         flag("ascent.skip_circularization", "SKIP CIRCULARIZATION"),
+        // NODE EXECUTOR
+        flag("node.autowarp", "AUTOWARP"),
+        flag("node.rcs_only", "RCS ONLY"),
+        flag("node.kill_roll", "KILL ROLL"),
+        number("node.lead_time", "LEAD TIME", "s", 1, 1, 0, 0, 999),
+        number("node.count", "NODES", "", 1, 1, 0, 0, 99, true),
+        number("node.next_in", "TIME TO NODE", "s", 1, 1, 0, -9999999, 99999999),
+        number("node.next_dv", "NODE DELTA-V", "m/s", 1, 1, 1, 0, 99999),
+        // MANEUVER PLANNER
+        number("maneuver.operation", "OPERATION", "", 1, 1, 0, 0, 7, true),
+        number("maneuver.time_ref", "WHEN", "", 1, 1, 0, 0, 13, true),
+        number("maneuver.lead_time", "AFTER", "s", 1, 10, 0, 0, 9999999),
+        number("maneuver.time_altitude", "AT ALTITUDE", "km", .001, 1, 1, 0, 99999),
+        number("maneuver.apoapsis", "NEW APOAPSIS", "km", .001, 1, 1, -9999, 999999),
+        number("maneuver.periapsis", "NEW PERIAPSIS", "km", .001, 1, 1, -9999, 999999),
+        number("maneuver.inclination", "NEW INCLINATION", DEG, 1, 1, 1, -180, 180),
+        // LANDING GUIDANCE
+        number("landing.target_lat", "TARGET LATITUDE", DEG, 1, .1, 3, -90, 90),
+        number("landing.target_lon", "TARGET LONGITUDE", DEG, 1, .1, 3, -180, 180),
+        number("landing.touchdown_speed", "TOUCHDOWN SPEED", "m/s", 1, .5, 1, 0, 99.9),
+        flag("landing.deploy_gears", "DEPLOY GEAR"),
+        number("landing.limit_gears_stage", "GEAR STAGE", "", 1, 1, 0, 0, 99, true),
+        flag("landing.deploy_chutes", "DEPLOY CHUTES"),
+        number("landing.limit_chutes_stage", "CHUTE STAGE", "", 1, 1, 0, 0, 99, true),
+        flag("landing.rcs_adjustment", "RCS ADJUSTMENT"),
+        // RENDEZVOUS, DOCKING and their target
+        number("rendezvous.desired_distance", "FINAL DISTANCE", "m", 1, 10, 0, 0, 99999),
+        number("rendezvous.max_phasing_orbits", "MAX PHASING ORBITS", "", 1, 1, 0, 0, 99),
+        number("rendezvous.max_closing_speed", "MAX CLOSING SPEED", "m/s", 1, 10, 0, 0, 9999),
+        number("docking.speed_limit", "SPEED LIMIT", "m/s", 1, .1, 1, 0, 99.9),
+        flag("docking.force_roll", "FORCE ROLL"),
+        number("docking.roll", "DOCKING ROLL", DEG, 1, 5, 0, -360, 360),
+        flag("docking.override_safe_distance", "SAFE DISTANCE"),
+        number("docking.safe_distance", "SAFE DISTANCE", "m", 1, 1, 1, 0, 9999),
+        flag("docking.override_target_size", "TARGET SIZE"),
+        number("docking.target_size", "TARGET SIZE", "m", 1, 1, 1, 0, 9999),
+        number("target.distance", "DISTANCE", "km", .001, 1, 1, 0, 9999999),
+        number("target.speed", "RELATIVE SPEED", "m/s", 1, 1, 1, 0, 99999),
+        // TRANSLATRON
+        number("translatron.speed", "TARGET SPEED", "m/s", 1, 1, 1, -9999, 9999),
+        number("translatron.active_speed", "ACTIVE SPEED", "m/s", 1, 1, 1, -9999, 9999),
+        flag("translatron.kill_h", "KILL HORIZONTAL SPEED"),
+        // SPACEPLANE
+        number("spaceplane.runway", "RUNWAY", "", 1, 1, 0, 0, 99, true),
+        number("spaceplane.glideslope", "GLIDESLOPE", DEG, 1, .5, 1, 0, 30),
+        number("spaceplane.approach_speed", "APPROACH SPEED", "m/s", 1, 5, 0, 0, 999),
+        number("spaceplane.touchdown_speed", "TOUCHDOWN SPEED", "m/s", 1, 5, 0, 0, 999),
+        number("spaceplane.max_bank", "MAX BANK", DEG, 1, 5, 0, 0, 90),
+        flag("spaceplane.brake_on_landing", "BRAKE ON TOUCHDOWN"),
+        flag("airplane.heading_hold", "HEADING"),
+        number("airplane.heading", "HEADING", DEG, 1, 1, 0, 0, 360),
+        flag("airplane.altitude_hold", "ALTITUDE"),
+        number("airplane.altitude", "ALTITUDE", "km", .001, .1, 2, 0, 999),
+        flag("airplane.vspeed_hold", "VERT SPEED"),
+        number("airplane.vspeed", "VERTICAL SPEED", "m/s", 1, 1, 1, -999, 999),
+        flag("airplane.speed_hold", "SPEED"),
+        number("airplane.speed", "SPEED", "m/s", 1, 5, 0, 0, 9999),
+        flag("airplane.roll_hold", "ROLL"),
+        number("airplane.roll", "ROLL", DEG, 1, 5, 0, -90, 90),
+        // SMART A.S.S.
+        number("smartass.target", "ATTITUDE", "", 1, 1, 0, 0, 22, true),
+        flag("smartass.force_roll", "FORCE ROLL"),
+        number("smartass.roll", "ROLL", DEG, 1, 5, 0, -180, 180),
+        number("smartass.surface_heading", "HEADING", DEG, 1, 1, 1, 0, 360),
+        number("smartass.surface_pitch", "PITCH", DEG, 1, 1, 1, -90, 90),
+        number("smartass.surface_roll", "SURFACE ROLL", DEG, 1, 5, 1, -180, 180),
+        flag("smartass.auto_disable", "AUTO DISABLE"),
     };
     return fields;
 }
@@ -119,44 +186,143 @@ double mj_step(const MjField& f, double si, int direction, bool coarse) {
 }
 
 const MjModule MJ_MODULES[MJ_MODULE_COUNT] = {
-    {"ASCENT GUIDANCE", "LAUNCH INTO A TARGET ORBIT", true},
-    {"MANEUVER PLANNER", "PLAN MANEUVER NODES", false},
-    {"NODE EXECUTOR", "EXECUTE THE NEXT NODE", false},
-    {"LANDING GUIDANCE", "LAND ON A TARGET", false},
-    {"RENDEZVOUS", "MEET A TARGET VESSEL", false},
-    {"DOCKING", "DOCKING AUTOPILOT", false},
-    {"TRANSLATRON", "HOLD A VERTICAL SPEED", false},
-    {"SPACEPLANE", "AIRCRAFT AUTOPILOT", false},
-    {"SMART A.S.S.", "ATTITUDE HOLD", false},
+    {"ASCENT GUIDANCE", "LAUNCH INTO A TARGET ORBIT", true, "AUTOPILOT ENGAGED"},
+    {"MANEUVER PLANNER", "PLAN MANEUVER NODES", true, "NODES PLANNED"},
+    {"NODE EXECUTOR", "EXECUTE THE NEXT NODE", true, "EXECUTING"},
+    {"LANDING GUIDANCE", "LAND ON A TARGET", true, "AUTOPILOT ENGAGED"},
+    {"RENDEZVOUS", "MEET A TARGET VESSEL", true, "AUTOPILOT ENGAGED"},
+    {"DOCKING", "DOCKING AUTOPILOT", true, "AUTOPILOT ENGAGED"},
+    {"TRANSLATRON", "HOLD A VERTICAL SPEED", true, "THROTTLE CONTROL"},
+    {"SPACEPLANE", "AIRCRAFT AUTOPILOT", true, "AUTOPILOT ENGAGED"},
+    {"SMART A.S.S.", "ATTITUDE HOLD", true, "ATTITUDE HOLD"},
 };
+
+std::optional<bool> mj_module_engaged(int i, const MechJebReport& r) {
+    auto positive = [&](const char* key) -> std::optional<bool> {
+        if (const auto v = r.number(key)) return *v > 0;
+        return std::nullopt;
+    };
+    switch (i) {
+        case 0: return r.flag("ascent.enabled");
+        case 1: return positive("node.count");
+        case 2: return r.flag("node.enabled");
+        case 3: return r.flag("landing.enabled");
+        case 4: return r.flag("rendezvous.enabled");
+        case 5: return r.flag("docking.enabled");
+        case 6: return positive("translatron.mode");
+        case 7: {
+            const auto a = r.flag("spaceplane.enabled"), b = r.flag("airplane.enabled");
+            if (!a && !b) return std::nullopt;
+            return a.value_or(false) || b.value_or(false);
+        }
+        case 8: return positive("smartass.target");
+        default: return std::nullopt;
+    }
+}
+
+const char* mj_page_name(MjPage p) {
+    static const char* const names[MJ_PAGE_COUNT] = {"menu",       "ascent",  "maneuver",    "node",       "landing",
+                                                     "rendezvous", "docking", "translatron", "spaceplane", "smartass"};
+    const int i = int(p);
+    return i >= 0 && i < MJ_PAGE_COUNT ? names[i] : "menu";
+}
+
+std::optional<MjPage> mj_page_named(const std::string& name) {
+    for (int i = 0; i < MJ_PAGE_COUNT; ++i)
+        if (name == mj_page_name(MjPage(i))) return MjPage(i);
+    return std::nullopt;
+}
+
+const std::vector<MjActionInfo>& mj_actions() {
+    static const std::vector<MjActionInfo> actions = {
+        // Ascent Guidance (MjAction order)
+        {"ascent.engage", "ENGAGE AUTOPILOT", true, "ascent.enabled", 1},
+        {"ascent.disengage", "DISENGAGE", false, "ascent.enabled", 0},
+        {"ascent.launch_rendezvous", "LAUNCH TO RENDEZVOUS", true, "ascent.enabled", 1},
+        {"ascent.launch_target_plane", "LAUNCH TO TARGET PLANE", true, "ascent.enabled", 1},
+        {"ascent.abort_timed_launch", "ABORT TIMED LAUNCH", false, "", 0},
+        // Node executor and planner
+        {"node.execute_one", "EXECUTE NEXT NODE", true, "node.enabled", 1},
+        {"node.execute_all", "EXECUTE ALL NODES", true, "node.enabled", 1},
+        {"node.abort", "ABORT", false, "node.enabled", 0},
+        {"maneuver.create", "CREATE NODE", false, "", 0},
+        {"maneuver.replace", "REPLACE LAST NODE", false, "", 0},
+        {"maneuver.remove_all", "REMOVE ALL NODES", false, "node.count", 0},
+        // Landing
+        {"landing.land_target", "LAND AT TARGET", true, "landing.enabled", 1},
+        {"landing.land_somewhere", "LAND SOMEWHERE", true, "landing.enabled", 1},
+        {"landing.stop", "STOP", false, "landing.enabled", 0},
+        {"landing.target_ksc", "TARGET KSC", false, "landing.target_set", 1},
+        // Rendezvous, docking
+        {"rendezvous.engage", "ENGAGE AUTOPILOT", true, "rendezvous.enabled", 1},
+        {"rendezvous.disengage", "DISENGAGE", false, "rendezvous.enabled", 0},
+        {"docking.engage", "ENGAGE AUTOPILOT", true, "docking.enabled", 1},
+        {"docking.disengage", "DISENGAGE", false, "docking.enabled", 0},
+        // Translatron: a mode other than OFF takes the throttle
+        {"translatron.off", "OFF", false, "translatron.mode", 0},
+        {"translatron.keep_orbital", "KEEP ORBITAL", true, "translatron.mode", 1},
+        {"translatron.keep_surface", "KEEP SURFACE", true, "translatron.mode", 2},
+        {"translatron.keep_vertical", "KEEP VERTICAL", true, "translatron.mode", 3},
+        {"translatron.direct", "DIRECT", true, "translatron.mode", 4},
+        {"translatron.exec", "EXEC", false, "", 0},
+        {"translatron.panic", "PANIC", true, "", 0},
+        // Spaceplane
+        {"spaceplane.autoland", "AUTOLAND", true, "spaceplane.enabled", 1},
+        {"spaceplane.off", "AUTOLAND OFF", false, "spaceplane.enabled", 0},
+        {"airplane.engage", "ENGAGE HOLDS", true, "airplane.enabled", 1},
+        {"airplane.disengage", "DISENGAGE HOLDS", false, "airplane.enabled", 0},
+    };
+    return actions;
+}
+
+int mj_action_index(const std::string& name) {
+    const auto& a = mj_actions();
+    for (size_t i = 0; i < a.size(); ++i)
+        if (name == a[i].name) return int(i);
+    return -1;
+}
+
+const std::vector<MjChoice>& mj_operations() {
+    static const std::vector<MjChoice> c = {
+        {0, "CIRCULARIZE"},      {1, "NEW APOAPSIS"},     {2, "NEW PERIAPSIS"},      {3, "NEW AP + PE"},
+        {4, "NEW INCLINATION"},  {5, "MATCH PLANES"},     {6, "TRANSFER TO TARGET"}, {7, "MATCH VELOCITY"},
+    };
+    return c;
+}
+
+const std::vector<MjChoice>& mj_time_refs() {
+    static const std::vector<MjChoice> c = {
+        {2, "AT APOAPSIS"},     {3, "AT PERIAPSIS"},    {1, "AFTER A TIME"},    {4, "AT AN ALTITUDE"},
+        {5, "EQ ASC NODE"},     {6, "EQ DESC NODE"},    {11, "EQ NEAREST AN/DN"}, {10, "EQ HIGHEST AN/DN"},
+        {7, "REL ASC NODE"},    {8, "REL DESC NODE"},   {13, "REL NEAREST AN/DN"}, {12, "REL HIGHEST AN/DN"},
+        {9, "CLOSEST APPROACH"}, {0, "COMPUTED"},
+    };
+    return c;
+}
+
+const std::vector<MjChoice>& mj_smartass_targets() {
+    static const std::vector<MjChoice> c = {
+        {0, "OFF"},          {1, "KILL ROT"},      {2, "NODE"},          {4, "PROGRADE"},
+        {5, "RETROGRADE"},   {6, "NORMAL +"},      {7, "NORMAL -"},      {8, "RADIAL +"},
+        {9, "RADIAL -"},     {3, "SURFACE"},       {18, "SRF PROGRADE"}, {19, "SRF RETROGRADE"},
+        {20, "HORIZONTAL +"}, {21, "HORIZONTAL -"}, {22, "UP"},           {12, "TARGET +"},
+        {13, "TARGET -"},    {10, "REL VEL +"},    {11, "REL VEL -"},    {14, "PARALLEL +"},
+        {15, "PARALLEL -"},
+    };
+    return c;
+}
+
+const char* mj_choice_legend(const std::vector<MjChoice>& choices, int value) {
+    for (const MjChoice& c : choices)
+        if (c.value == value) return c.legend;
+    return "";
+}
 
 const char* const MJ_PATHS[3] = {"CLASSIC", "GRAVITY TURN", "PVG"};
 
-const char* mj_action_name(MjAction a) {
-    switch (a) {
-        case MjAction::Engage: return "ascent.engage";
-        case MjAction::Disengage: return "ascent.disengage";
-        case MjAction::LaunchRendezvous: return "ascent.launch_rendezvous";
-        case MjAction::LaunchTargetPlane: return "ascent.launch_target_plane";
-        case MjAction::AbortTimedLaunch: return "ascent.abort_timed_launch";
-    }
-    return "?";
-}
-
-const char* mj_action_legend(MjAction a) {
-    switch (a) {
-        case MjAction::Engage: return "ENGAGE AUTOPILOT";
-        case MjAction::Disengage: return "DISENGAGE";
-        case MjAction::LaunchRendezvous: return "LAUNCH TO RENDEZVOUS";
-        case MjAction::LaunchTargetPlane: return "LAUNCH TO TARGET PLANE";
-        case MjAction::AbortTimedLaunch: return "ABORT TIMED LAUNCH";
-    }
-    return "?";
-}
-
-bool mj_action_needs_arm(MjAction a) {
-    return a == MjAction::Engage || a == MjAction::LaunchRendezvous || a == MjAction::LaunchTargetPlane;
-}
+const char* mj_action_name(MjAction a) { return mj_actions()[size_t(a)].name; }
+const char* mj_action_legend(MjAction a) { return mj_actions()[size_t(a)].legend; }
+bool mj_action_needs_arm(MjAction a) { return mj_actions()[size_t(a)].arm; }
 
 const char* mj_pad_legend(int key) {
     static const char* const digits[10] = {"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"};
@@ -178,6 +344,7 @@ std::string MjControl::id() const {
         case Value:
         case Flag: return key;
         case Path: return "path:" + std::to_string(index);
+        case Choice: return "choice:" + key + ":" + std::to_string(index);
         case Action: return "action:" + std::to_string(index);
         case Arm: return "arm";
         case Module: return "module:" + std::to_string(index);
@@ -186,6 +353,66 @@ std::string MjControl::id() const {
         case Pad: return "pad:" + std::to_string(index);
     }
     return "?";
+}
+
+std::string mechjeb_status(MjPage page, const MechJebReport& r) {
+    const std::string dot = "  \xC2\xB7  ";
+    auto on_off = [&](const char* key, const char* status_key) {
+        const std::optional<bool> on = r.flag(key);
+        std::string text = upper(r.text(status_key).value_or(""));
+        std::string head = !on ? "--" : *on ? "ENGAGED" : "OFF";
+        return text.empty() ? head : head + dot + text;
+    };
+    switch (page) {
+        case MjPage::Maneuver: {
+            const std::string error = upper(r.text("maneuver.error").value_or(""));
+            if (!error.empty()) return error;
+            const std::optional<double> n = r.number("node.count");
+            if (!n) return "--";
+            return *n == 0 ? "NO NODES" : fmt::str("%.0f NODE%s PLANNED", *n, *n == 1 ? "" : "S");
+        }
+        case MjPage::Node: {
+            static const char* const states[4] = {"WARPING AND ALIGNING", "LEAD", "BURNING", "IDLE"};
+            const std::optional<bool> on = r.flag("node.enabled");
+            const std::optional<double> st = r.number("node.state");
+            std::string text = !on ? "--" : *on ? "EXECUTING" : "OFF";
+            if (st && *st >= 0 && *st <= 3 && on.value_or(false)) text += dot + states[int(*st)];
+            return text;
+        }
+        case MjPage::Landing: {
+            std::string text = on_off("landing.enabled", "landing.status");
+            if (const auto t = r.flag("landing.target_set")) text += dot + (*t ? "TARGET SET" : "NO TARGET");
+            return text;
+        }
+        case MjPage::Rendezvous:
+        case MjPage::Docking: {
+            const bool rdv = page == MjPage::Rendezvous;
+            std::string text = on_off(rdv ? "rendezvous.enabled" : "docking.enabled", rdv ? "rendezvous.status" : "docking.status");
+            if (!r.has("target.name")) text += dot + "NO TARGET";
+            return text;
+        }
+        case MjPage::Translatron: {
+            static const char* const modes[5] = {"OFF", "KEEP ORBITAL SPEED", "KEEP SURFACE SPEED", "KEEP VERTICAL SPEED",
+                                                 "DIRECT THROTTLE"};
+            const std::optional<double> m = r.number("translatron.mode");
+            std::string text = m && *m >= 0 && *m <= 4 ? modes[int(*m)] : "--";
+            if (m && *m > 0)
+                if (const auto v = r.number("translatron.active_speed")) text += dot + fmt::str("%.1f M/S", *v);
+            return text;
+        }
+        case MjPage::Spaceplane: {
+            std::string text = "AUTOLAND " + on_off("spaceplane.enabled", "spaceplane.status");
+            if (const auto a = r.flag("airplane.enabled")) text += dot + (*a ? "HOLDS ENGAGED" : "HOLDS OFF");
+            return text;
+        }
+        case MjPage::SmartAss: {
+            const std::optional<double> t = r.number("smartass.target");
+            if (!t) return "--";
+            const std::string name = mj_choice_legend(mj_smartass_targets(), int(*t));
+            return *t == 0 ? "OFF" : "HOLDING " + (name.empty() ? fmt::str("MODE %.0f", *t) : name);
+        }
+        default: return "";
+    }
 }
 
 // ============================================================================================ keypad
@@ -253,15 +480,14 @@ void MechJebInput::send_set(const std::string& id, const MjField& f, double si, 
     rejected_.erase(id);
 }
 
-void MechJebInput::send_action(MjAction a, double now, MechJebPress& out) {
+void MechJebInput::send_action(int a, double now, MechJebPress& out) {
+    const MjActionInfo& info = mj_actions()[size_t(a)];
     Command cmd{Command::MechJebAction};
-    cmd.key = mj_action_name(a);
+    cmd.key = info.name;
     out.commands.push_back(cmd);
-    const std::string id = MjControl{MjControl::Action, int(a)}.id();
-    Pending p{now, cmd.key, "", 0};
-    if (a == MjAction::AbortTimedLaunch) p.key.clear();  // nothing in the report says it happened
-    else p.key = "ascent.enabled", p.expect = a == MjAction::Disengage ? 0 : 1;
-    pending_[id] = p;
+    const std::string id = MjControl{MjControl::Action, a}.id();
+    // "" = nothing in the report says it happened (ABORT TIMED LAUNCH, CREATE NODE...): a "sent" flash only
+    pending_[id] = Pending{now, cmd.key, info.confirm, info.expect};
     rejected_.erase(id);
 }
 
@@ -281,8 +507,8 @@ MechJebPress MechJebInput::press(const MjControl& c, const Snapshot& s, double n
             armed_until_ = -1;
             return r;
         case MjControl::Module:
-            if (c.index >= 0 && c.index < MJ_MODULE_COUNT && MJ_MODULES[c.index].live) page_ = MjPage::Ascent;
-            else reject(c.id(), "", now);  // phase 2: coming later
+            if (c.index >= 0 && c.index < MJ_MODULE_COUNT && MJ_MODULES[c.index].live) page_ = MjPage(c.index + 1);
+            else reject(c.id(), "", now);
             return r;
         case MjControl::Pad: {
             if (!keypad_.is_open()) return r;
@@ -302,7 +528,7 @@ MechJebPress MechJebInput::press(const MjControl& c, const Snapshot& s, double n
         }
         default: break;
     }
-    if (keypad_.is_open() || page_ != MjPage::Ascent) return r;  // the keypad is modal
+    if (keypad_.is_open() || page_ == MjPage::Menu) return r;  // the keypad is modal
     if (!mj) return r;  // no MechJeb data: the controls are veiled and do nothing
     const MjField* f = mj_field(c.key);
     switch (c.kind) {
@@ -327,18 +553,21 @@ MechJebPress MechJebInput::press(const MjControl& c, const Snapshot& s, double n
             if (c.index < 0 || c.index > 2 || !mj->has("ascent.path")) return reject(c.id(), "", now), r;
             send_set(c.id(), *mj_field("ascent.path"), c.index, now, r);
             break;
+        case MjControl::Choice:
+            if (!f || f->flag || !mj->has(c.key) || !mj_si(*f, c.index)) return reject(c.id(), "", now), r;
+            send_set(c.id(), *f, *mj_si(*f, c.index), now, r);
+            break;
         case MjControl::Arm:
             armed_until_ = armed(now) ? -1 : now + ARM_WINDOW;
             rejected_.erase("arm");
             break;
         case MjControl::Action: {
-            if (c.index < 0 || c.index >= MJ_ACTION_COUNT) return r;
-            const MjAction a = static_cast<MjAction>(c.index);
-            if (mj_action_needs_arm(a)) {
+            if (c.index < 0 || c.index >= int(mj_actions().size())) return r;
+            if (mj_actions()[size_t(c.index)].arm) {
                 if (!armed(now)) return rejected_["arm"] = now + REJECT_FLASH, r;  // the ARM lamp flashes: arm first
                 armed_until_ = -1;  // one engage per arming
             }
-            send_action(a, now, r);
+            send_action(c.index, now, r);
             break;
         }
         default: break;
@@ -378,8 +607,7 @@ void MechJebInput::update(const Snapshot& s, double now) {
             }
             std::string name = reply.target;
             if (const MjField* f = mj_field(reply.target)) name = f->label;
-            for (int i = 0; i < MJ_ACTION_COUNT; ++i)
-                if (reply.target == mj_action_name(MjAction(i))) name = mj_action_legend(MjAction(i));
+            if (const int a = mj_action_index(reply.target); a >= 0) name = mj_actions()[size_t(a)].legend;
             notice_ = name + ": " + upper(reply.reply);
             notice_until_ = now + NOTICE_TIME;
         }

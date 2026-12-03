@@ -1946,8 +1946,10 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
     for (const auto& size : {std::pair<int, int>{1260, 840}, {1920, 1080}, {2520, 1680}, {2940, 1846}, {1024, 768}}) {
         Screen s(size.first, size.second);
         const Rect screen(0, 0, size.first, size.second);
-        for (MjPage page : {MjPage::Menu, MjPage::Ascent})
+        for (int pi = 0; pi < MJ_PAGE_COUNT; ++pi)
             for (int path = -1; path <= 2; ++path) {
+                const MjPage page = MjPage(pi);
+                if (page != MjPage::Ascent && path != 0) continue;  // only Ascent Guidance depends on the path
                 const MechJebLayout l = mechjeb_layout(*s.canvas, page, path);
                 const std::vector<Rect> blocks = mechjeb_blocks(l);
                 for (const Rect& b : blocks) CHECK(screen.contains(b));
@@ -1972,6 +1974,24 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
                 }
                 for (const Rect& r : l.flight)
                     for (const Rect& f : placed) CHECK(!r.collides(f));
+                for (const MjReadout& r : l.readouts) {  // readouts: inside a group, clear of every control
+                    bool inside = false;
+                    for (const Rect& b : blocks) inside = inside || b.contains(r.face);
+                    if (!inside) check::fail(__FILE__, __LINE__, std::string(mj_page_name(page)) + ": readout outside: " + r.key);
+                    for (const Rect& f : placed)
+                        if (f.collides(r.face)) check::fail(__FILE__, __LINE__, std::string(mj_page_name(page)) + ": readout overlaps: " + r.key);
+                }
+                for (const Rect& r : {l.status, l.notice})
+                    if (r.w > 0) {
+                        bool inside = false;
+                        for (const Rect& b : blocks) inside = inside || b.contains(r);
+                        CHECK(inside);
+                        for (const Rect& f : placed) CHECK(!r.collides(f));
+                    }
+                // every key a page shows has a field and is in the fixture's report
+                for (const MjItem& item : l.items)
+                    if (!item.ctl.key.empty() && !mj_field(item.ctl.key))
+                        check::fail(__FILE__, __LINE__, "no field for " + item.ctl.key);
                 CHECK(!mechjeb_hit(l, false, KeypadLayout{}, 1, 1));  // the header is not a control
                 if (page == MjPage::Ascent) {
                     int values = 0;
@@ -2043,6 +2063,22 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
                 input.update(sn, 2.1);
                 draw(sn, 2.2);
             }
+            for (int pi = int(MjPage::Maneuver); pi < MJ_PAGE_COUNT; ++pi) {  // phase 2 pages, live and long texts
+                input.set_page(MjPage(pi));
+                Snapshot sn = snap;
+                auto r = std::make_shared<MechJebReport>(*snap.mechjeb);
+                for (const char* k : {"landing.status", "rendezvous.status", "docking.status", "spaceplane.status",
+                                      "maneuver.error", "target.name", "spaceplane.runway_name", "node.burn_time"})
+                    r->values[k] = "An extremely long MechJeb text that never fits on one line of its group";
+                r->values["translatron.mode"] = "3", r->values["node.enabled"] = "1", r->values["smartass.target"] = "6";
+                r->values["target.distance"] = "1e15";  // off the scale
+                r->values.erase("airplane.speed");      // unknown
+                sn.mechjeb = r;
+                input.press({MjControl::Arm}, sn, 2);
+                draw(sn, 2.2);
+                draw(snap, 2.3);
+            }
+            input.set_page(MjPage::Ascent);
             Snapshot bare = snap;  // no data, not installed, no core, error: veiled controls, no values
             bare.mechjeb.reset();
             bare.mechjeb_problem = "No such procedure KSPHMIFlight.MechJebRevision (an older KSPSerialIO.Hmi.dll)";
@@ -2083,6 +2119,12 @@ TEST(mechjeb_review_screenshots_on_request) {
         for (int k : {9, 5, int(PAD_POINT), 5}) input.press({MjControl::Pad, k}, snap, 2);
         s.display->draw(snap, 2.1);
         CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_keypad.png"));
+        input.press({MjControl::Pad, PAD_CANCEL}, snap, 2.2);
+        for (int pi = int(MjPage::Maneuver); pi < MJ_PAGE_COUNT; ++pi) {
+            input.set_page(MjPage(pi));
+            s.display->draw(snap, 3 + pi);
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_" + mj_page_name(MjPage(pi)) + ".png"));
+        }
     }
 }
 

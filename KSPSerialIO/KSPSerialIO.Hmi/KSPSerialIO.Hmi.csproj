@@ -95,6 +95,7 @@
     <Compile Include="VesselViewReport.cs" />
     <Compile Include="MechJebMembers.cs" />
     <Compile Include="MechJebBridge.cs" />
+    <Compile Include="MechJebObjects.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Target Name="CheckKspReferences" BeforeTargets="ResolveAssemblyReferences">

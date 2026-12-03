@@ -38,6 +38,20 @@ namespace KSPSerialIO.Hmi
         }
 
         public const string Ascent = "Ascent", Settings = "AscentSettings", Thrust = "Thrust", Staging = "Staging";
+        // Phase 2 (2026-12-02): MechJebCore fields, computer modules found by type name (GetComputerModule) and the
+        // bridge's own objects: Info (numbers MechJeb shows but does not keep in a member: the next node, the
+        // target), Planner (the Maneuver Planner's chosen operation and its parameters) and Hmi (settings whose
+        // change must go through a MechJeb method: the landing target, Smart A.S.S., the airplane holds, the runway).
+        public const string Node = "Node", Landing = "Landing", Target = "Target", Airplane = "Airplane";
+        public const string Rendezvous = "MechJebModuleRendezvousAutopilot", Docking = "MechJebModuleDockingAutopilot",
+            Translatron = "MechJebModuleTranslatron", Spaceplane = "MechJebModuleSpaceplaneAutopilot",
+            SpaceplaneGuidance = "MechJebModuleSpaceplaneGuidance", SmartAss = "MechJebModuleSmartASS";
+        public const string Info = "Info", Planner = "Planner", Hmi = "Hmi";
+
+        /// <summary>Every module name an entry may use (tests).</summary>
+        public static readonly string[] Modules = {
+            Ascent, Settings, Thrust, Staging, Node, Landing, Target, Airplane, Rendezvous, Docking, Translatron,
+            Spaceplane, SpaceplaneGuidance, SmartAss, Info, Planner, Hmi };
 
         private static Entry E(string key, string module, params string[] members)
         {
@@ -124,6 +138,84 @@ namespace KSPSerialIO.Hmi
             E("staging.fairing_max_q", Staging, "FairingMaxDynamicPressure"),
             E("staging.fairing_min_altitude", Staging, "FairingMinAltitude"),
             E("staging.fairing_max_flux", Staging, "FairingMaxAerothermalFlux"),
+            E("node.enabled", Node, "Enabled"),
+            E("node.state", Node, "State"),
+            E("node.autowarp", Node, "Autowarp"),
+            E("node.lead_time", Node, "LeadTime"),
+            E("node.rcs_only", Node, "RCSOnly"),
+            E("node.kill_roll", Node, "KillRollRotation"),
+            E("node.count", Info, "NodeCount"),
+            W(E("node.next_in", Info, "NextNodeIn"), "HasNode"),
+            W(E("node.next_dv", Info, "NextNodeDeltaV"), "HasNode"),
+            W(E("node.burn_time", Info, "NextNodeBurnTime"), "HasNode"),
+            E("maneuver.operation", Planner, "Operation"),
+            E("maneuver.time_ref", Planner, "TimeReference"),
+            E("maneuver.time_refs", Planner, "TimeReferences"),
+            E("maneuver.lead_time", Planner, "LeadTime"),
+            E("maneuver.time_altitude", Planner, "TimeAltitude"),
+            E("maneuver.apoapsis", Planner, "NewApoapsis"),
+            E("maneuver.periapsis", Planner, "NewPeriapsis"),
+            E("maneuver.inclination", Planner, "NewInclination"),
+            E("maneuver.error", Planner, "Error"),
+            E("landing.enabled", Landing, "Enabled"),
+            E("landing.status", Landing, "Status"),
+            E("landing.touchdown_speed", Landing, "TouchdownSpeed"),
+            E("landing.deploy_gears", Landing, "DeployGears"),
+            E("landing.limit_gears_stage", Landing, "LimitGearsStage"),
+            E("landing.deploy_chutes", Landing, "DeployChutes"),
+            E("landing.limit_chutes_stage", Landing, "LimitChutesStage"),
+            E("landing.rcs_adjustment", Landing, "RCSAdjustment"),
+            E("landing.target_set", Hmi, "PositionTargetExists"),
+            W(E("landing.target_lat", Hmi, "TargetLatitude"), "PositionTargetExists"),
+            W(E("landing.target_lon", Hmi, "TargetLongitude"), "PositionTargetExists"),
+            E("rendezvous.enabled", Rendezvous, "Enabled"),
+            E("rendezvous.status", Rendezvous, "status"),
+            E("rendezvous.desired_distance", Rendezvous, "desiredDistance"),
+            E("rendezvous.max_phasing_orbits", Rendezvous, "maxPhasingOrbits"),
+            E("rendezvous.max_closing_speed", Rendezvous, "maxClosingSpeed"),
+            E("docking.enabled", Docking, "Enabled"),
+            E("docking.status", Docking, "status"),
+            E("docking.speed_limit", Docking, "speedLimit"),
+            E("docking.force_roll", Docking, "forceRol"),
+            E("docking.roll", Docking, "rol"),
+            E("docking.override_safe_distance", Docking, "overrideSafeDistance"),
+            E("docking.safe_distance", Docking, "overridenSafeDistance"),
+            E("docking.override_target_size", Docking, "overrideTargetSize"),
+            E("docking.target_size", Docking, "overridenTargetSize"),
+            W(E("target.name", Info, "TargetName"), "HasTarget"),
+            W(E("target.distance", Info, "TargetDistance"), "HasTarget"),
+            W(E("target.speed", Info, "TargetSpeed"), "HasTarget"),
+            E("translatron.mode", Thrust, "Tmode"),
+            E("translatron.speed", Translatron, "trans_spd"),
+            E("translatron.active_speed", Thrust, "TransSpdAct"),
+            E("translatron.kill_h", Thrust, "TransKillH"),
+            E("spaceplane.enabled", Spaceplane, "Enabled"),
+            E("spaceplane.status", Info, "AutolandStatus"),
+            E("spaceplane.runway", Hmi, "Runway"),
+            E("spaceplane.runway_name", Info, "RunwayName"),
+            E("spaceplane.glideslope", Spaceplane, "glideslope"),
+            E("spaceplane.approach_speed", Spaceplane, "approachSpeed"),
+            E("spaceplane.touchdown_speed", Spaceplane, "touchdownSpeed"),
+            E("spaceplane.max_bank", Spaceplane, "maximumSafeBankAngle"),
+            E("spaceplane.brake_on_landing", Spaceplane, "bBreakAsSoonAsLanded"),
+            E("airplane.enabled", Airplane, "Enabled"),
+            E("airplane.heading_hold", Hmi, "HeadingHold"),
+            E("airplane.heading", Airplane, "HeadingTarget"),
+            E("airplane.altitude_hold", Hmi, "AltitudeHold"),
+            E("airplane.altitude", Airplane, "AltitudeTarget"),
+            E("airplane.vspeed_hold", Hmi, "VertSpeedHold"),
+            E("airplane.vspeed", Airplane, "VertSpeedTarget"),
+            E("airplane.speed_hold", Hmi, "SpeedHold"),
+            E("airplane.speed", Airplane, "SpeedTarget"),
+            E("airplane.roll_hold", Airplane, "RollHoldEnabled"),
+            E("airplane.roll", Airplane, "RollTarget"),
+            E("smartass.target", Hmi, "SmartAssTarget"),
+            E("smartass.force_roll", SmartAss, "forceRol"),
+            E("smartass.roll", SmartAss, "rol"),
+            E("smartass.surface_heading", SmartAss, "srfHdg"),
+            E("smartass.surface_pitch", SmartAss, "srfPit"),
+            E("smartass.surface_roll", SmartAss, "srfRol"),
+            E("smartass.auto_disable", SmartAss, "autoDisableSmartASS"),
         };
 
         private static Dictionary<string, Entry> byKey;
@@ -250,6 +342,8 @@ namespace KSPSerialIO.Hmi
         /// <summary>A report number as `type`: bool (non-zero), an enum (only defined values), int, float, double...</summary>
         public static object Convert(double number, Type type)
         {
+            Type inner = Nullable.GetUnderlyingType(type);
+            if (inner != null) type = inner;  // the bridge's objects report "unknown" as null
             if (type == typeof(bool)) return number != 0;
             if (type.IsEnum)
             {

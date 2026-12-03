@@ -394,8 +394,8 @@ and the Mac's 2940x1846; every control placed, no overlaps, hit test) and
 
 .. _hmi-mechjeb:
 
-MechJeb scene (approved, in progress)
--------------------------------------
+MechJeb scene (approved; phase 2 implemented 2026-12-02)
+--------------------------------------------------------
 
 Approved 2026-11-16 (design with mockups, in Spanish: `Escena MechJeb
 <https://claude.ai/artifact/Bz6w131YJtZfeRaCCtNcKG>`_): a third flight scene in the ``Ctrl+"+"`` / ``Ctrl+"-"``
@@ -404,7 +404,9 @@ opens its page, which mirrors that module's options and has a **< MECHJEB** butt
 is kept when the scene is left. Decisions: our own kRPC service (no KRPC.MechJeb), ENGAGE needs ARM first (the
 cockpit panel's 5 s window), values are edited with an on-screen numeric keypad (the physical keyboard types into
 it too) or − / + steps. Phase 2 modules, in order: Maneuver Planner + Node Executor, Landing Guidance, Rendezvous,
-Docking, Translatron, Spaceplane, Smart A.S.S. last.
+Docking, Translatron, Spaceplane, Smart A.S.S. last. Phase 2 was implemented on 2026-12-02 (user: "finish phase 2 of
+the MechJeb screen"; plugin 0.19.8.6): every menu tile opens its page, described under *Phase 2 pages* below. It has
+not been tried in the game yet.
 
 **Service.** ``KSPSerialIO.Hmi.dll`` reads and changes MechJeb by reflection (``MuMech.MechJebCore`` of the active
 vessel), so MechJeb stays an optional mod: without it the scene says so and shows no values. Procedures of
@@ -490,6 +492,81 @@ Keys map to MechJeb 2.15.3 members (reflected on the shared install, 2026-11-17)
    * - ``staging.fairing_max_q``, ``fairing_min_altitude``, ``fairing_max_flux``
      - ``SC.FairingMaxDynamicPressure``, ``FairingMinAltitude``, ``FairingMaxAerothermalFlux``
 
+**Phase 2 keys** (same rules; the fixture now shows a vessel with one node, a target vessel and a landing target).
+Module names are MechJebCore fields (``Node``, ``Landing``, ``Target``, ``Airplane``, ``Thrust``), computer modules
+found with ``GetComputerModule`` (``MechJebModuleRendezvousAutopilot``, ``...DockingAutopilot``, ``...Translatron``,
+``...SpaceplaneAutopilot``, ``...SpaceplaneGuidance``, ``...SmartASS``) or the bridge's own objects (``Info``,
+``Planner``, ``Hmi``).
+
+.. list-table::
+   :header-rows: 1
+   :widths: 40 60
+
+   * - Keys
+     - MechJeb 2.15.3 member or source
+   * - ``node.enabled`` (RO), ``node.state`` (RO; 0 warp/align, 1 lead, 2 burn, 3 idle), ``node.autowarp``,
+       ``node.lead_time`` (s), ``node.rcs_only``, ``node.kill_roll``
+     - ``Node.Enabled``, ``State``, ``Autowarp``, ``LeadTime``, ``RCSOnly``, ``KillRollRotation``
+   * - ``node.count``, ``node.next_in`` (s), ``node.next_dv`` (m/s), ``node.burn_time`` (text) (RO; the last three
+       only while a node exists)
+     - ``Info``: the vessel's maneuver nodes, ``Node.NextNodeBurnTime()``
+   * - ``maneuver.operation`` (0 circularize, 1 apoapsis, 2 periapsis, 3 Ap + Pe, 4 inclination, 5 match planes,
+       6 transfer to target, 7 match velocity), ``maneuver.time_ref`` (MechJeb's TimeReference number),
+       ``maneuver.time_refs`` (RO, the ones the operation offers, ``2,3,4,1``), ``maneuver.lead_time`` (s),
+       ``maneuver.time_altitude`` (m), ``maneuver.apoapsis``, ``maneuver.periapsis`` (m), ``maneuver.inclination``
+       (degrees), ``maneuver.error`` (RO text)
+     - ``Planner``: ``MechJebModuleManeuverPlanner._operation`` / ``_operationId`` (shared with MechJeb's window),
+       each operation's static ``_timeSelector`` (``_allowedTimeRef``, ``_currentTimeRef``, ``LeadTime``,
+       ``CircularizeAltitude``), ``NewApA`` / ``NewPeA`` (Apoapsis, Periapsis and Ellipticize), ``NewInc``
+   * - ``landing.enabled``, ``landing.status`` (RO), ``landing.touchdown_speed``, ``landing.deploy_gears``,
+       ``landing.limit_gears_stage``, ``landing.deploy_chutes``, ``landing.limit_chutes_stage``,
+       ``landing.rcs_adjustment``
+     - ``Landing.Enabled``, ``Status``, ``TouchdownSpeed``, ``DeployGears``, ``LimitGearsStage``, ``DeployChutes``,
+       ``LimitChutesStage``, ``RCSAdjustment``
+   * - ``landing.target_set`` (RO), ``landing.target_lat``, ``landing.target_lon`` (degrees, only while set)
+     - ``Hmi``: ``Target.PositionTargetExists``, ``targetLatitude`` / ``targetLongitude``; a write calls
+       ``Target.SetPositionTarget(mainBody, lat, lon)``
+   * - ``rendezvous.enabled``, ``rendezvous.status`` (RO), ``desired_distance`` (m), ``max_phasing_orbits``,
+       ``max_closing_speed`` (m/s)
+     - ``MechJebModuleRendezvousAutopilot``: ``Enabled``, ``status``, ``desiredDistance``, ``maxPhasingOrbits``,
+       ``maxClosingSpeed``
+   * - ``docking.enabled``, ``docking.status`` (RO), ``speed_limit``, ``force_roll`` / ``roll``,
+       ``override_safe_distance`` / ``safe_distance``, ``override_target_size`` / ``target_size``
+     - ``MechJebModuleDockingAutopilot``: ``Enabled``, ``status``, ``speedLimit``, ``forceRol`` / ``rol``,
+       ``overrideSafeDistance`` / ``overridenSafeDistance``, ``overrideTargetSize`` / ``overridenTargetSize``
+   * - ``target.name`` (text), ``target.distance`` (m), ``target.speed`` (m/s) (RO, only with a target)
+     - ``Info``: ``Target.Name``, ``Distance``, ``RelativeVelocity``
+   * - ``translatron.mode`` (RO; 0 off, 1 keep orbital, 2 keep surface, 3 keep vertical, 4 direct),
+       ``translatron.speed``, ``translatron.active_speed`` (RO), ``translatron.kill_h``
+     - ``Thrust.Tmode``, ``MechJebModuleTranslatron.trans_spd``, ``Thrust.TransSpdAct``, ``Thrust.TransKillH``
+   * - ``spaceplane.enabled``, ``spaceplane.status`` (RO), ``spaceplane.runway`` / ``runway_name`` (RO),
+       ``glideslope``, ``approach_speed``, ``touchdown_speed``, ``max_bank``, ``brake_on_landing``
+     - ``MechJebModuleSpaceplaneAutopilot``: ``Enabled``, ``AutolandApproachStateToHumanReadableDescription()``,
+       ``MechJebModuleSpaceplaneGuidance.runwayIndex`` into the static ``runways``, ``glideslope``,
+       ``approachSpeed``, ``touchdownSpeed``, ``maximumSafeBankAngle``, ``bBreakAsSoonAsLanded``
+   * - ``airplane.enabled`` (RO), ``airplane.heading_hold`` / ``heading``, ``altitude_hold`` / ``altitude`` (m),
+       ``vspeed_hold`` / ``vspeed``, ``speed_hold`` / ``speed``, ``roll_hold`` / ``roll``
+     - ``Airplane.Enabled``, ``Enable*Hold()`` / ``Disable*Hold()`` (through ``Hmi``), ``HeadingTarget``,
+       ``AltitudeTarget``, ``VertSpeedTarget``, ``SpeedTarget``, ``RollHoldEnabled`` / ``RollTarget``
+   * - ``smartass.target`` (MechJeb's Target number, 0 off ... 22 up), ``force_roll`` / ``roll``,
+       ``surface_heading``, ``surface_pitch``, ``surface_roll``, ``auto_disable``
+     - ``Hmi``: sets ``target`` and ``mode = Target2Mode[target]``, then ``Engage(true)``, like its buttons;
+       ``forceRol``, ``rol``, ``srfHdg``, ``srfPit``, ``srfRol``, ``autoDisableSmartASS`` (a change re-engages a
+       running hold)
+
+**Phase 2 actions**, each the call MechJeb's own window makes (read from its IL): ``node.execute_one`` /
+``node.execute_all`` (``Node.ExecuteOneNode`` / ``ExecuteAllNodes`` with the Maneuver Planner as controller;
+``unavailable`` without nodes), ``node.abort``; ``maneuver.create`` (the operation's nodes after the last node, as
+its Create), ``maneuver.replace`` (in place of the last one, as its Change), ``maneuver.remove_all``
+(``VesselExtensions.RemoveAllManeuverNodes``); ``landing.land_target`` (``LandAtPositionTarget``; needs a target),
+``landing.land_somewhere``, ``landing.stop``, ``landing.target_ksc`` (``SetTargetKSC``); ``rendezvous.engage`` /
+``docking.engage`` (their window module added as a user; need a target), ``*.disengage``; ``translatron.off``,
+``keep_orbital``, ``keep_surface``, ``keep_vertical``, ``direct`` (``SetMode``), ``translatron.exec`` (the target
+speed becomes the active one), ``translatron.panic`` (``PanicSwitch``: kills the burn and stages away);
+``spaceplane.autoland`` (the chosen runway, ``Autoland``), ``spaceplane.off``; ``airplane.engage`` /
+``airplane.disengage``. A setting the bridge's objects refuse (a time reference the operation does not offer, a
+latitude out of range, a runway index past the list) answers ``invalid value``.
+
 GravityTurn-only settings (pitch at turn start, intermediate apoapsis, hold time) are added as ``ascent.gt.*`` once
 their 2.15.3 members are confirmed by reflection, under the same rule.
 
@@ -498,7 +575,8 @@ MechJeb scene: HMI
 
 ``FlightScene::MechJeb`` is the third scene of the cycle (``--flight-scene mechjeb``, ``[display] flight_scene``)
 and has the third ribbon tab; the ribbon (``ribbon_layout`` / ``paint_ribbon`` in ``src/cockpit.cpp``) is shared with
-the cockpit panel. ``--mechjeb-page ascent`` opens on the Ascent Guidance page instead of the menu (screenshots).
+the cockpit panel. ``--mechjeb-page NAME`` (``menu``, ``ascent``, ``maneuver``, ``node``, ``landing``,
+``rendezvous``, ``docking``, ``translatron``, ``spaceplane``, ``smartass``) opens on that page (screenshots).
 
 **Model** (``include/mechjeb.hpp``, core): ``parse_mechjeb_report`` reads report v1: the first line's ``v``,
 ``rev``, ``mj`` and ``version``; every other line one ``key=value``, percent-decoded; CRLF and unknown keys are
@@ -526,13 +604,39 @@ Backspace, Enter and Esc type into it (Esc only closes it); every other key stay
 screen size, page and ascent path alone, ``mechjeb_hit`` finds the control under a click (only keypad keys while
 it is open) and ``paint_mechjeb`` draws it with the skin's ``CockpitPainter``: Classic cards, Apollo lamp tiles
 and segment windows, Steampunk bulbs and brass, the KSP 1 / KSP 2 buttons. The menu is a 3 x 3 grid of module
-tiles in the approved order (Ascent Guidance first, the phase 2 modules veiled as "PHASE 2 · COMING LATER", Smart
+tiles in the approved order (Ascent Guidance first, Smart
 A.S.S. last). The Ascent Guidance page has a page bar (**< MECHJEB**, title, MechJeb's state) and the groups
 TARGET ORBIT, ASCENT PATH (CLASSIC / GRAVITY TURN / PVG and the chosen path's settings), GUIDANCE, THRUST,
 STAGING & FINISH and LAUNCH (ARM, ENGAGE AUTOPILOT, DISENGAGE, the timed launches, status with ``T-``, and the
 flight's apoapsis, periapsis, altitude and vertical speed from the snapshot). Without data (``mj=missing``,
 ``nocore``, ``error``, or no report: an older plugin, the scene just opened) the bar says so, every setting is
 veiled and no value is drawn. Apollo and the KSP skins cache the static art per screen size, page and path.
+
+**Phase 2 pages** (2026-12-02): the same page bar and three columns of groups (``module_layout`` in
+``src/mechjebpage.cpp``); controls are the same lamps, steppers and windows, plus choice lamps
+(``MjControl::Choice``: a lamp that writes one value of an integer setting) and read-only windows
+(``MjReadout``). Actions come from one table, ``mj_actions()`` (its first five are Ascent Guidance's): an action that
+starts an autopilot needs ARM first and is lit green while the report says it runs (``confirm`` key and value).
+``mechjeb_status`` builds each page's STATUS line. Menu tiles light their state lamp from ``mj_module_engaged``.
+
+* **Maneuver Planner**: OPERATION (eight choices), PARAMETERS (new apoapsis, periapsis, inclination), WHEN (MechJeb's
+  time references; the ones the operation does not offer are veiled, from ``maneuver.time_refs``; after a time, at an
+  altitude), NODES (CREATE NODE, REPLACE LAST NODE, REMOVE ALL NODES, node count, the planner's error as STATUS) and
+  EXECUTE (ARM, EXECUTE NEXT NODE, ABORT, time to node, delta-v).
+* **Node Executor**: settings (autowarp, RCS only, kill roll, lead time), the next node (count, time, delta-v, burn
+  time) and EXECUTE (ARM, EXECUTE NEXT NODE, ABORT, EXECUTE ALL NODES, state, FLIGHT).
+* **Landing Guidance**: TARGET (latitude and longitude: typing one sets the target; TARGET KSC), OPTIONS (touchdown
+  speed, gear and chutes with their stage limits, RCS adjustment), AUTOPILOT (ARM, LAND AT TARGET, STOP, LAND
+  SOMEWHERE, status, FLIGHT). The DESCENT view still shows MechJeb's predicted site while its predictions run.
+* **Rendezvous** and **Docking**: TARGET (name, distance, relative speed), SETTINGS, AUTOPILOT (ARM, ENGAGE,
+  DISENGAGE, status).
+* **Translatron**: SPEED (target speed, EXEC, active speed, kill horizontal speed), MODE (ARM; OFF, KEEP ORBITAL,
+  KEEP SURFACE, KEEP VERTICAL, DIRECT and PANIC need ARM except OFF), STATE (mode and active speed, FLIGHT).
+* **Spaceplane**: AUTOLAND (runway index and name, glideslope, approach and touchdown speeds, maximum bank, brake on
+  touchdown), HOLDS (heading, altitude, vertical speed, speed, roll: a lamp and its target each), AUTOPILOT (ARM,
+  AUTOLAND, AUTOLAND OFF, ENGAGE HOLDS, DISENGAGE HOLDS, status, FLIGHT).
+* **Smart A.S.S.**: ORBITAL, SURFACE and TARGET choice lamps (a choice engages at once, like MechJeb's buttons; OFF
+  releases), SURFACE ATTITUDE (heading, pitch, roll) and OPTIONS (force roll, auto disable, status).
 
 **Telemetry**: ``Source::set_mechjeb`` tells the telemetry thread whether the scene is shown; only then
 ``MechJebPoller`` calls ``KSPHMIFlight.MechJebRevision`` every 0.5 s and ``MechJebReport`` only for a new revision
@@ -543,10 +647,12 @@ MechJeb ascent.altitude=90000 -> ok (queued 1 ms, kRPC 48 ms)``.
 
 Tests: ``mechjeb_report_*``, ``mechjeb_fields_format_step_and_validate``, ``mechjeb_keypad_*``,
 ``mechjeb_clicks_send_settings_and_wait_for_the_report``, ``mechjeb_engage_needs_arm_and_keypad_sets_values``,
-``mechjeb_poller_fetches_on_revision_change_and_commands_reach_krpc`` (core);
-``mechjeb_layout_fits_every_screen_and_every_control_is_hit`` (both pages, every path, the keypad, at 1260x840,
+``mechjeb_poller_fetches_on_revision_change_and_commands_reach_krpc``,
+``mechjeb_phase2_pages_send_choices_and_actions`` (core);
+``mechjeb_layout_fits_every_screen_and_every_control_is_hit`` (every page, every path, the keypad, at 1260x840,
 1920x1080, 2520x1680, 2940x1846 and 1024x768) and ``mechjeb_renders_inside_its_groups_in_every_skin`` (render).
-``KSPHMI_SHOTS=DIR`` writes ``SKIN_mechjeb_menu.png``, ``SKIN_mechjeb_ascent.png`` and ``SKIN_mechjeb_keypad.png``;
+``KSPHMI_SHOTS=DIR`` writes ``SKIN_mechjeb_menu.png``, ``SKIN_mechjeb_ascent.png``, ``SKIN_mechjeb_keypad.png`` and
+``SKIN_mechjeb_PAGE.png`` for every phase 2 page;
 ``--demo --flight-scene mechjeb`` shows the fixture's values. ``tools/kspsim`` simulates MechJeb
 (``KrpcTest.test_mechjeb_procedures``, :doc:`simulator`).
 

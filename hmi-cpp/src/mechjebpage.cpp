@@ -60,7 +60,239 @@ struct Rows {
         }
         y += PITCH * u;
     }
+    /// Lamps that write `key`, `per_row` to a row.
+    void choices(const std::string& key, const std::vector<MjChoice>& options, int per_row) {
+        const double g = .8 * u, fw = (w - g * (per_row - 1)) / per_row;
+        for (size_t i = 0; i < options.size(); ++i) {
+            const int col = int(i) % per_row;
+            if (i > 0 && col == 0) y += PITCH * u;
+            l.items.push_back({MjControl{MjControl::Choice, options[i].value, key}, Rect::f(x + col * (fw + g), y, fw, RH * u),
+                               options[i].legend});
+        }
+        y += PITCH * u;
+    }
+    /// One row of action buttons (mj_actions() names), equal widths.
+    void actions(const std::vector<const char*>& names) {
+        const double g = .8 * u, fw = (w - g * (names.size() - 1)) / names.size();
+        for (size_t i = 0; i < names.size(); ++i) {
+            const int a = mj_action_index(names[i]);
+            l.items.push_back({MjControl{MjControl::Action, a}, Rect::f(x + i * (fw + g), y, fw, RH * u),
+                               a >= 0 ? mj_actions()[size_t(a)].legend : names[i]});
+        }
+        y += PITCH * u;
+    }
+    /// ARM and the module's main buttons, tall, with the arming countdown below ARM.
+    void arm(const std::vector<const char*>& names) {
+        const double bh = 7 * u, aw = w * .2, g = .8 * u;
+        const Rect a = Rect::f(x, y, aw, bh);
+        l.items.push_back({MjControl{MjControl::Arm}, a, "ARM"});
+        const double rest = w - aw - g, bw = (rest - g * (names.size() - 1)) / names.size();
+        for (size_t i = 0; i < names.size(); ++i) {
+            const int k = mj_action_index(names[i]);
+            l.items.push_back({MjControl{MjControl::Action, k}, Rect::f(a.right() + g + i * (bw + g), y, bw, bh),
+                               k >= 0 ? mj_actions()[size_t(k)].legend : names[i]});
+        }
+        l.arm_text = Rect::f(x, y + bh + .3 * u, aw + 4 * u, 2.4 * u);
+        y += bh + 3.2 * u;
+    }
+    /// A reported number: its label, a window where the stepper would be and the unit.
+    void readout(const std::string& key, const char* label = nullptr) {
+        const MjField* f = mj_field(key);
+        const double uw = 5.2 * u, vw = 11 * u + 2 * (3.8 + .4) * u;
+        const Rect face = Rect::f(x + w - uw - .4 * u - vw, y, vw, RH * u);
+        l.readouts.push_back({face, key, false});
+        if (f && *f->unit) caption(f->unit, 1.4f, x + w - uw + .5 * u, y + RH * u / 2, Anchor::MidLeft, uw - .6 * u, true);
+        caption(label ? label : f ? f->label : key, 1.5f, x, y + RH * u / 2, Anchor::MidLeft, face.x - .8 * u - x);
+        y += PITCH * u;
+    }
+    /// A reported text: its label on the left, the text in the rest of the row.
+    void text(const std::string& key, const char* label) {
+        const double lw = w * .34;
+        caption(label, 1.5f, x, y + RH * u / 2, Anchor::MidLeft, lw - .6 * u);
+        l.readouts.push_back({Rect::f(x + lw, y, w - lw, RH * u), key, true});
+        y += PITCH * u;
+    }
+    /// STATUS, MechJeb's text (two lines) and the last refusal.
+    void status() {
+        caption("STATUS", 1.4f, x, y, Anchor::TopLeft, w, true);
+        l.status = Rect::f(x, y + 2 * u, w, 4.6 * u);
+        l.notice = Rect::f(x, l.status.bottom() + .2 * u, w, 2.4 * u);
+        y = l.notice.bottom() + .8 * u;
+    }
+    /// FLIGHT: apoapsis, periapsis, altitude and vertical speed from the snapshot.
+    void flight() {
+        caption("FLIGHT", 1.4f, x, y, Anchor::TopLeft, w, true);
+        y += 2.2 * u;
+        static const char* const names[4] = {"APOAPSIS  km", "PERIAPSIS  km", "ALTITUDE  km", "VERTICAL  m/s"};
+        const double fw = (w - 1.2 * u) / 2;
+        for (int i = 0; i < 4; ++i) {
+            const double fx = x + (i % 2) * (fw + 1.2 * u), fy = y + (i / 2) * 6.6 * u;
+            l.flight[size_t(i)] = Rect::f(fx, fy, fw, 4.2 * u);
+            caption(names[i], 1.3f, fx, fy + 4.4 * u, Anchor::TopLeft, fw, true);
+        }
+        y += 13.2 * u;
+    }
 };
+
+/// The phase 2 module pages: three columns of groups, like Ascent Guidance.
+void module_layout(MechJebLayout& l, const Canvas& c, MjPage page, double top, double bottom) {
+    const double u = c.u, W = c.w, m = 2.5 * u, g = 1.8 * u;
+    const double colw = (W - 2 * m - 2 * g) / 3, iw = colw - 2 * PAD * u;
+    const double xs[3] = {m, m + colw + g, m + 2 * (colw + g)};
+    double ys[3] = {top, top, top};
+    // A group of `rows` row pitches (plus `extra` units) in column `col`; -1 rows: to the bottom.
+    auto group = [&](int col, double rows, const char* title, double extra = 0) {
+        const double h = rows < 0 ? bottom - ys[col] : (IN + rows * PITCH + .4 + extra) * u;
+        l.groups.push_back({Rect::f(xs[col], ys[col], colw, h), title});
+        Rows r{l, u, xs[col] + PAD * u, iw, ys[col] + IN * u};
+        ys[col] += h + g;
+        return r;
+    };
+    constexpr double ARM = 10.2 / PITCH, STATUS = 10 / PITCH;  // in row pitches
+    switch (page) {
+        case MjPage::Maneuver: {
+            Rows op = group(0, 4, "OPERATION");
+            op.choices("maneuver.operation", mj_operations(), 2);
+            Rows par = group(0, 3, "PARAMETERS");
+            for (const char* k : {"maneuver.apoapsis", "maneuver.periapsis", "maneuver.inclination"}) par.number(k);
+            Rows when = group(1, 9, "WHEN");
+            when.choices("maneuver.time_ref", mj_time_refs(), 2);
+            when.number("maneuver.lead_time");
+            when.number("maneuver.time_altitude");
+            Rows nodes = group(2, 3 + STATUS, "NODES");
+            nodes.actions({"maneuver.create", "maneuver.replace"});
+            nodes.actions({"maneuver.remove_all"});
+            nodes.readout("node.count");
+            nodes.status();
+            Rows ex = group(2, -1, "EXECUTE");
+            ex.arm({"node.execute_one", "node.abort"});
+            ex.readout("node.next_in");
+            ex.readout("node.next_dv");
+            break;
+        }
+        case MjPage::Node: {
+            Rows set = group(0, 4, "EXECUTOR SETTINGS");
+            set.flags({"node.autowarp"});
+            set.flags({"node.rcs_only", "node.kill_roll"});
+            set.number("node.lead_time");
+            set.caption("LEAD TIME: START THE BURN THIS EARLY", 1.3f, set.x, set.y + RH * u / 2, Anchor::MidLeft, iw, true);
+            Rows next = group(1, 4, "NEXT NODE");
+            next.readout("node.count");
+            next.readout("node.next_in");
+            next.readout("node.next_dv");
+            next.text("node.burn_time", "BURN TIME");
+            Rows ex = group(2, -1, "EXECUTE");
+            ex.arm({"node.execute_one", "node.abort"});
+            ex.actions({"node.execute_all"});
+            ex.status();
+            ex.flight();
+            break;
+        }
+        case MjPage::Landing: {
+            Rows t = group(0, 4, "TARGET");
+            t.number("landing.target_lat");
+            t.number("landing.target_lon");
+            t.actions({"landing.target_ksc"});
+            t.caption("A TYPED LATITUDE OR LONGITUDE SETS THE TARGET", 1.3f, t.x, t.y + RH * u / 2, Anchor::MidLeft, iw, true);
+            Rows o = group(1, 4, "OPTIONS");
+            o.number("landing.touchdown_speed");
+            o.flag_number("landing.deploy_gears", "landing.limit_gears_stage");
+            o.flag_number("landing.deploy_chutes", "landing.limit_chutes_stage");
+            o.flags({"landing.rcs_adjustment"});
+            Rows ap = group(2, -1, "AUTOPILOT");
+            ap.arm({"landing.land_target", "landing.stop"});
+            ap.actions({"landing.land_somewhere"});
+            ap.status();
+            ap.flight();
+            break;
+        }
+        case MjPage::Rendezvous:
+        case MjPage::Docking: {
+            const bool rdv = page == MjPage::Rendezvous;
+            Rows t = group(0, 3, "TARGET");
+            t.text("target.name", "NAME");
+            t.readout("target.distance");
+            t.readout("target.speed");
+            if (rdv) {
+                Rows set = group(1, 3, "SETTINGS");
+                for (const char* k : {"rendezvous.desired_distance", "rendezvous.max_phasing_orbits", "rendezvous.max_closing_speed"})
+                    set.number(k);
+            } else {
+                Rows set = group(1, 4, "SETTINGS");
+                set.number("docking.speed_limit");
+                set.flag_number("docking.force_roll", "docking.roll");
+                set.flag_number("docking.override_safe_distance", "docking.safe_distance");
+                set.flag_number("docking.override_target_size", "docking.target_size");
+            }
+            Rows ap = group(2, -1, "AUTOPILOT");
+            ap.arm({rdv ? "rendezvous.engage" : "docking.engage", rdv ? "rendezvous.disengage" : "docking.disengage"});
+            ap.status();
+            ap.caption(rdv ? "NEEDS A TARGET VESSEL" : "NEEDS A TARGET DOCKING PORT AND RCS", 1.3f, ap.x,
+                       ap.y + RH * u / 2, Anchor::MidLeft, iw, true);
+            break;
+        }
+        case MjPage::Translatron: {
+            Rows sp = group(0, 4, "SPEED");
+            sp.number("translatron.speed");
+            sp.actions({"translatron.exec"});
+            sp.readout("translatron.active_speed");
+            sp.flags({"translatron.kill_h"});
+            Rows mode = group(1, 4 + ARM, "MODE");
+            mode.arm({"translatron.off"});
+            mode.actions({"translatron.keep_orbital", "translatron.keep_surface"});
+            mode.actions({"translatron.keep_vertical", "translatron.direct"});
+            mode.actions({"translatron.panic"});
+            mode.caption("PANIC: KILL THE BURN, STAGE AWAY, HOLD VERTICAL", 1.3f, mode.x, mode.y + RH * u / 2,
+                         Anchor::MidLeft, iw, true);
+            Rows st = group(2, -1, "STATE");
+            st.status();
+            st.flight();
+            break;
+        }
+        case MjPage::Spaceplane: {
+            Rows land = group(0, 7, "AUTOLAND");
+            land.number("spaceplane.runway");
+            land.text("spaceplane.runway_name", "NAME");
+            for (const char* k : {"spaceplane.glideslope", "spaceplane.approach_speed", "spaceplane.touchdown_speed",
+                                  "spaceplane.max_bank"})
+                land.number(k);
+            land.flags({"spaceplane.brake_on_landing"});
+            Rows holds = group(1, 5, "HOLDS");
+            holds.flag_number("airplane.heading_hold", "airplane.heading");
+            holds.flag_number("airplane.altitude_hold", "airplane.altitude");
+            holds.flag_number("airplane.vspeed_hold", "airplane.vspeed");
+            holds.flag_number("airplane.speed_hold", "airplane.speed");
+            holds.flag_number("airplane.roll_hold", "airplane.roll");
+            Rows ap = group(2, -1, "AUTOPILOT");
+            ap.arm({"spaceplane.autoland", "spaceplane.off"});
+            ap.actions({"airplane.engage", "airplane.disengage"});
+            ap.status();
+            ap.flight();
+            break;
+        }
+        case MjPage::SmartAss: {
+            const auto& all = mj_smartass_targets();
+            const std::vector<MjChoice> orbital(all.begin(), all.begin() + 9), surface(all.begin() + 9, all.begin() + 15),
+                target(all.begin() + 15, all.end());
+            Rows o = group(0, 5, "ORBITAL");
+            o.choices("smartass.target", orbital, 2);
+            Rows sf = group(0, 3, "SURFACE");
+            sf.choices("smartass.target", surface, 2);
+            Rows t = group(1, 3, "TARGET");
+            t.choices("smartass.target", target, 2);
+            Rows att = group(1, 3, "SURFACE ATTITUDE");
+            for (const char* k : {"smartass.surface_heading", "smartass.surface_pitch", "smartass.surface_roll"}) att.number(k);
+            Rows opt = group(2, -1, "OPTIONS");
+            opt.flag_number("smartass.force_roll", "smartass.roll");
+            opt.flags({"smartass.auto_disable"});
+            opt.status();
+            opt.caption("A CHOICE ENGAGES AT ONCE, LIKE MECHJEB'S BUTTONS", 1.3f, opt.x, opt.y + RH * u / 2,
+                        Anchor::MidLeft, iw, true);
+            break;
+        }
+        default: break;
+    }
+}
 
 /// `s` cut with "..." until it fits `room` pixels at `units` (the painter may still shrink it a little).
 }  // namespace
@@ -87,17 +319,22 @@ MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path) {
             l.captions.push_back({MJ_MODULES[i].summary, 1.6f, ix, tile.y + (IN + 1.6) * u, Anchor::MidLeft, iw, true});
             l.tile_state[size_t(i)] = Rect::f(ix, tile.bottom() - 6.4 * u, iw, 4.6 * u);
             if (!MJ_MODULES[i].live)
-                l.captions.push_back({"PHASE 2  \xC2\xB7  COMING LATER", 1.6f, double(tile.centerx()),
+                l.captions.push_back({"COMING LATER", 1.6f, double(tile.centerx()),
                                       double(l.tile_state[size_t(i)].centery()), Anchor::Center, iw, true});
         }
         return l;
     }
 
-    // Ascent Guidance: back button and title on the page bar, then three columns of groups.
+    // A module page: back button and title on the page bar, then three columns of groups.
     const Rect back = Rect::f(l.bar.x + .6 * u, l.bar.y + .5 * u, 14 * u, l.bar.h - 1.0 * u);
     l.items.push_back({MjControl{MjControl::Back}, back, "< MECHJEB"});
-    l.captions.push_back({"ASCENT GUIDANCE", 2.2f, back.right() + 1.6 * u, double(l.bar.centery()), Anchor::MidLeft,
+    const int module = std::clamp(int(page) - 1, 0, MJ_MODULE_COUNT - 1);
+    l.captions.push_back({MJ_MODULES[module].title, 2.2f, back.right() + 1.6 * u, double(l.bar.centery()), Anchor::MidLeft,
                           (W - 2 * m) * .4, false, true});
+    if (page != MjPage::Ascent) {
+        module_layout(l, c, page, top, bottom);
+        return l;
+    }
     const double colw = (W - 2 * m - 2 * g) / 3, iw = colw - 2 * PAD * u;
     const double x0 = m, x1 = m + colw + g, x2 = m + 2 * (colw + g);
     auto group = [&](double x, double y, double h, const char* title) {
@@ -277,6 +514,18 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
 
     const std::optional<bool> engaged = mj ? mj->flag("ascent.enabled") : std::nullopt;
     const bool armed = in && in->armed(now);
+    // maneuver.time_ref choices the current operation does not offer are veiled
+    std::vector<std::string> offered;
+    if (mj)
+        if (const auto refs = mj->text("maneuver.time_refs")) {
+            size_t start = 0;
+            while (start <= refs->size()) {
+                const size_t comma = refs->find(',', start);
+                offered.push_back(refs->substr(start, comma == std::string::npos ? std::string::npos : comma - start));
+                if (comma == std::string::npos) break;
+                start = comma + 1;
+            }
+        }
     for (const MjItem& item : l.items) {
         const MjControl& k = item.ctl;
         switch (k.kind) {
@@ -284,7 +533,8 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             case MjControl::Module: {
                 const Rect& st = l.tile_state[size_t(k.index)];
                 if (MJ_MODULES[k.index].live) {
-                    p.lamp(c, st, "AUTOPILOT ENGAGED", engaged.value_or(false) ? Lamp::Green : Lamp::Off, art);
+                    const bool lit = mj && mj_module_engaged(k.index, *mj).value_or(false);
+                    p.lamp(c, st, MJ_MODULES[k.index].state, lit ? Lamp::Green : Lamp::Off, art);
                     if (!art && !mj) p.veil(c, st);
                 } else if (!art) {
                     p.veil(c, item.face.inflate(-.8 * u, -.8 * u));
@@ -309,11 +559,26 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             case MjControl::Path:
                 p.lamp(c, item.face, item.legend, mechjeb_path(s) == k.index ? Lamp::Green : Lamp::Off, art);
                 break;
+            case MjControl::Choice: {
+                const std::optional<double> v = mj ? mj->number(k.key) : std::nullopt;
+                p.lamp(c, item.face, item.legend, v && *v == k.index ? Lamp::Green : Lamp::Off, art);
+                if (!art && mj && k.key == "maneuver.time_ref" && mj->has("maneuver.time_refs") &&
+                    std::find(offered.begin(), offered.end(), std::to_string(k.index)) == offered.end())
+                    p.veil(c, item.face);  // not offered by this operation
+                break;
+            }
             case MjControl::Arm: p.lamp(c, item.face, item.legend, armed ? Lamp::Amber : Lamp::Off, art); break;
             case MjControl::Action: {
+                // An action that starts something is lit green while the report says it runs (white while armed);
+                // ABORT TIMED LAUNCH amber while a countdown runs.
                 Lamp lit = Lamp::Off;
-                if (k.index == int(MjAction::Engage) && engaged.value_or(false)) lit = Lamp::Green;
-                if (k.index == int(MjAction::Engage) && armed && !engaged.value_or(false)) lit = Lamp::White;
+                if (k.index >= 0 && k.index < int(mj_actions().size())) {
+                    const MjActionInfo& a = mj_actions()[size_t(k.index)];
+                    const std::optional<double> v = mj && *a.confirm ? mj->number(a.confirm) : std::nullopt;
+                    const bool on = a.arm && a.expect != 0 && v && *v == a.expect;
+                    if (on) lit = Lamp::Green;
+                    else if (a.arm && armed && a.expect != 0 && std::string(a.confirm) != "translatron.mode") lit = Lamp::White;
+                }
                 if (k.index == int(MjAction::AbortTimedLaunch) && mj && mj->number("ascent.t_minus").value_or(0) > 0)
                     lit = Lamp::Amber;
                 p.lamp(c, item.face, item.legend, lit, art);
@@ -328,8 +593,27 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             p.veil(c, item.face);  // this MechJeb has no such setting
     }
 
-    if (page == MjPage::Ascent) {
-        for (int i = 0; i < 4; ++i) {
+    for (const MjReadout& r : l.readouts) {
+        if (r.text) {
+            if (!art && mj)
+                if (const auto t = mj->text(r.key); t && !t->empty())
+                    p.text(c, shorten_to(p, c, upper(*t), 1.6f, r.face.w), 1.6f, p.ink(), r.face.x, r.face.centery(),
+                           Anchor::MidLeft, r.face.w);
+            continue;
+        }
+        const MjField* f = mj_field(r.key);
+        const std::string pattern = f ? mj_pattern(*f) : "88888";
+        std::string text;
+        if (!art && mj && f)
+            if (const std::optional<double> x = mj->number(r.key)) {
+                text = mj_format(*f, *x);
+                if (text.size() > pattern.size() + 1) text = std::string(pattern.size(), 'E');
+            }
+        p.readout(c, r.face, pattern, text, art);
+    }
+
+    if (page != MjPage::Menu) {
+        for (int i = 0; i < 4 && l.flight[0].w > 0; ++i) {
             std::string text;
             if (!art && s.state == State::Flight) {
                 const double values[4] = {s.apoapsis / 1000, s.periapsis / 1000, s.altitude / 1000, s.vertical_speed};
@@ -339,13 +623,18 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             p.readout(c, l.flight[size_t(i)], i == 3 ? "-88888" : "888888.8", text, art);
         }
         if (!art) {
-            p.text(c, armed ? fmt::str("ARMED  %.0f S", std::ceil(in->armed_left(now))) : "SAFE", 1.5f,
-                   armed ? p.lamp_color(Lamp::Amber) : p.dim_ink(), l.arm_text.x, l.arm_text.centery(), Anchor::MidLeft,
-                   l.arm_text.w);
+            if (l.arm_text.w > 0)
+                p.text(c, armed ? fmt::str("ARMED  %.0f S", std::ceil(in->armed_left(now))) : "SAFE", 1.5f,
+                       armed ? p.lamp_color(Lamp::Amber) : p.dim_ink(), l.arm_text.x, l.arm_text.centery(),
+                       Anchor::MidLeft, l.arm_text.w);
             std::string status;
             Color color = p.ink();
             if (!mj) status = state, color = tone == Lamp::Off ? p.dim_ink() : p.lamp_color(tone);
-            else {
+            else if (page != MjPage::Ascent) {
+                status = mechjeb_status(page, *mj);
+                if (page == MjPage::Maneuver && !mj->text("maneuver.error").value_or("").empty())
+                    color = p.lamp_color(Lamp::Amber);
+            } else {
                 status = upper(mj->text("ascent.status").value_or(""));
                 if (status.empty()) status = "--";
                 const double t = mj->number("ascent.t_minus").value_or(0);
@@ -355,7 +644,9 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             // One line when it fits, else two (split at the space nearest the middle), each shortened with "..."
             // if MechJeb's text is longer still: the status never leaves its group.
             const float units = 1.7f, small = 1.4f;
-            if (p.measure(c, status, units) <= l.status.w) {
+            if (l.status.w <= 0) {
+                // no STATUS on this page
+            } else if (p.measure(c, status, units) <= l.status.w) {
                 p.text(c, status, units, color, l.status.x, l.status.centery(), Anchor::MidLeft, l.status.w);
             } else {
                 size_t cut = status.size() / 2;
@@ -369,7 +660,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             }
             if (in) {
                 const std::string notice = in->notice(now);
-                if (!notice.empty())
+                if (!notice.empty() && l.notice.w > 0)
                     p.text(c, notice, 1.4f, p.lamp_color(Lamp::Amber), l.notice.x, l.notice.centery(), Anchor::MidLeft,
                            l.notice.w);
             }
