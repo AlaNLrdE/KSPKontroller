@@ -318,6 +318,8 @@ MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path) {
             const double ix = tile.x + PAD * u, iw = tile.w - 2 * PAD * u;
             l.captions.push_back({MJ_MODULES[i].summary, 1.6f, ix, tile.y + (IN + 1.6) * u, Anchor::MidLeft, iw, true});
             l.tile_state[size_t(i)] = Rect::f(ix, tile.bottom() - 6.4 * u, iw, 4.6 * u);
+            const double info_top = tile.y + (IN + 3.6) * u;
+            l.tile_info[size_t(i)] = Rect::f(ix, info_top, iw, std::max(0.0, l.tile_state[size_t(i)].y - .6 * u - info_top));
             if (!MJ_MODULES[i].live)
                 l.captions.push_back({"COMING LATER", 1.6f, double(tile.centerx()),
                                       double(l.tile_state[size_t(i)].centery()), Anchor::Center, iw, true});
@@ -533,6 +535,19 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             case MjControl::Module: {
                 const Rect& st = l.tile_state[size_t(k.index)];
                 if (MJ_MODULES[k.index].live) {
+                    // The tile's live summary: label on the left, value on the right, as many lines as fit.
+                    const Rect& info = l.tile_info[size_t(k.index)];
+                    if (!art && mj && info.h > 0) {
+                        const auto lines = mj_module_lines(k.index, *mj);
+                        const double pitch = std::min(4.2 * u, info.h / 4.0);  // four lines' room in every tile, one size
+                        const float units = float(std::min(2.0, pitch / u * .6));
+                        for (size_t n = 0; n < lines.size() && (n + 1) * pitch <= info.h + 1; ++n) {
+                            const double y = info.y + (n + .5) * pitch;
+                            p.text(c, lines[n].first, units, p.dim_ink(), info.x, y, Anchor::MidLeft, info.w * .42);
+                            p.text(c, shorten_to(p, c, lines[n].second, units, info.w * .56), units, p.ink(), info.right(), y,
+                                   Anchor::MidRight, info.w * .56);
+                        }
+                    }
                     const bool lit = mj && mj_module_engaged(k.index, *mj).value_or(false);
                     p.lamp(c, st, MJ_MODULES[k.index].state, lit ? Lamp::Green : Lamp::Off, art);
                     if (!art && !mj) p.veil(c, st);

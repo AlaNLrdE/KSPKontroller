@@ -707,7 +707,11 @@ veiled and no value is drawn. Apollo and the KSP skins cache the static art per 
 (``MjControl::Choice``: a lamp that writes one value of an integer setting) and read-only windows
 (``MjReadout``). Actions come from one table, ``mj_actions()`` (its first five are Ascent Guidance's): an action that
 starts an autopilot needs ARM first and is lit green while the report says it runs (``confirm`` key and value).
-``mechjeb_status`` builds each page's STATUS line. Menu tiles light their state lamp from ``mj_module_engaged``.
+``mechjeb_status`` builds each page's STATUS line. Menu tiles light their state lamp from ``mj_module_engaged``
+and show up to four live lines of their module (``mj_module_lines``: target orbit and status, the planner's
+operation and next node, the landing target, the rendezvous target and distance, the Translatron mode, the
+runway and holds, Smart A.S.S.'s attitude), "--" for what the report lacks (user, 2026-12-02: the menu looked
+empty). A tile click opens its page.
 
 * **Maneuver Planner**: OPERATION (eight choices), PARAMETERS (new apoapsis, periapsis, inclination), WHEN (MechJeb's
   time references; the ones the operation does not offer are veiled, from ``maneuver.time_refs``; after a time, at an

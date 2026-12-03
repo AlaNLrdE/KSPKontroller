@@ -3192,6 +3192,15 @@ TEST(mechjeb_phase2_pages_send_choices_and_actions) {
     CHECK(*mj_module_engaged(1, r));   // one node planned
     CHECK(!*mj_module_engaged(2, r));  // not executing
     CHECK(!*mj_module_engaged(8, r));  // Smart A.S.S. off
+    // menu tiles carry a live summary of every module (user, 2026-12-02: "the panels look empty")
+    for (int i = 0; i < MJ_MODULE_COUNT; ++i) {
+        const auto lines = mj_module_lines(i, r);
+        CHECK(!lines.empty() && lines.size() <= 4);
+        for (const auto& l : lines) CHECK(!l.first.empty() && !l.second.empty());
+    }
+    CHECK(mj_module_lines(0, r)[0].second == "80.0 km" && mj_module_lines(1, r)[0].second == "CIRCULARIZE");
+    CHECK_EQ(mj_module_lines(4, r)[1].second, "KERBIN STATION");
+    CHECK_EQ(mj_module_lines(0, *parse_mechjeb_report("v=1 rev=1 mj=ok\n"))[0].second, "--");  // never a made-up value
     // statuses
     CHECK_EQ(mechjeb_status(MjPage::Maneuver, r), "1 NODE PLANNED");
     CHECK_EQ(mechjeb_status(MjPage::Landing, r), "OFF  \xC2\xB7  TARGET SET");

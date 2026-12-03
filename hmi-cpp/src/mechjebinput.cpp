@@ -220,6 +220,99 @@ std::optional<bool> mj_module_engaged(int i, const MechJebReport& r) {
     }
 }
 
+std::vector<std::pair<std::string, std::string>> mj_module_lines(int i, const MechJebReport& r) {
+    const std::string none = "--";
+    auto num = [&](const char* key, const char* f, double scale = 1) {
+        const auto v = r.number(key);
+        return v ? fmt::str(f, *v * scale) : none;
+    };
+    auto txt = [&](const char* key) {
+        const std::string t = upper(r.text(key).value_or(""));
+        return t.empty() ? none : t;
+    };
+    auto onoff = [&](const char* key) {
+        const auto v = r.flag(key);
+        return !v ? none : *v ? std::string("ENGAGED") : std::string("OFF");
+    };
+    auto choice = [&](const std::vector<MjChoice>& c, const char* key) {
+        const auto v = r.number(key);
+        if (!v) return none;
+        const std::string l = mj_choice_legend(c, int(*v));
+        return l.empty() ? fmt::str("%.0f", *v) : l;
+    };
+    auto timer = [&](const char* key) {
+        const auto v = r.number(key);
+        return v ? fmt::duration(*v) : none;
+    };
+    switch (i) {
+        case 0: {
+            static const char* const paths[3] = {"CLASSIC", "GRAVITY TURN", "PVG"};
+            const auto p = r.number("ascent.path");
+            return {{"TARGET ORBIT", num("ascent.altitude", "%.1f km", .001)},
+                    {"INCLINATION", num("ascent.inclination", "%.1f\xC2\xB0")},
+                    {"PATH", p && *p >= 0 && *p <= 2 ? paths[int(*p)] : none},
+                    {"STATUS", txt("ascent.status")}};
+        }
+        case 1:
+            return {{"OPERATION", choice(mj_operations(), "maneuver.operation")},
+                    {"WHEN", choice(mj_time_refs(), "maneuver.time_ref")},
+                    {"NODES", num("node.count", "%.0f")},
+                    {"NEXT NODE", r.has("node.next_in") ? timer("node.next_in") + "  " + num("node.next_dv", "%.1f m/s") : none}};
+        case 2: {
+            static const char* const states[4] = {"WARP / ALIGN", "LEAD", "BURN", "IDLE"};
+            const auto st = r.number("node.state");
+            return {{"EXECUTOR", onoff("node.enabled")},
+                    {"STATE", st && *st >= 0 && *st <= 3 ? states[int(*st)] : none},
+                    {"NEXT NODE IN", timer("node.next_in")},
+                    {"DELTA-V / BURN", num("node.next_dv", "%.1f m/s") + "  " + txt("node.burn_time")}};
+        }
+        case 3:
+            return {{"AUTOPILOT", onoff("landing.enabled")},
+                    {"TARGET", r.flag("landing.target_set").value_or(false)
+                                   ? num("landing.target_lat", "%.3f\xC2\xB0") + "  " + num("landing.target_lon", "%.3f\xC2\xB0")
+                                   : std::string("NONE")},
+                    {"TOUCHDOWN", num("landing.touchdown_speed", "%.1f m/s")},
+                    {"STATUS", txt("landing.status")}};
+        case 4:
+        case 5: {
+            const bool rdv = i == 4;
+            std::vector<std::pair<std::string, std::string>> l = {
+                {"AUTOPILOT", onoff(rdv ? "rendezvous.enabled" : "docking.enabled")},
+                {"TARGET", r.has("target.name") ? txt("target.name") : std::string("NONE")},
+                {"DISTANCE", r.has("target.distance") ? fmt::distance(*r.number("target.distance")) : none}};
+            if (rdv) l.push_back({"REL SPEED", num("target.speed", "%.1f m/s")});
+            else l.push_back({"SPEED LIMIT", num("docking.speed_limit", "%.1f m/s")});
+            return l;
+        }
+        case 6: {
+            static const char* const modes[5] = {"OFF", "KEEP ORBITAL", "KEEP SURFACE", "KEEP VERTICAL", "DIRECT"};
+            const auto m = r.number("translatron.mode");
+            return {{"MODE", m && *m >= 0 && *m <= 4 ? modes[int(*m)] : none},
+                    {"TARGET SPEED", num("translatron.speed", "%.1f m/s")},
+                    {"ACTIVE SPEED", num("translatron.active_speed", "%.1f m/s")},
+                    {"KILL HORIZONTAL", r.flag("translatron.kill_h") ? (*r.flag("translatron.kill_h") ? "ON" : "OFF") : none}};
+        }
+        case 7: {
+            std::string holds;
+            for (const auto& [key, name] : std::vector<std::pair<const char*, const char*>>{
+                     {"airplane.heading_hold", "HDG"}, {"airplane.altitude_hold", "ALT"}, {"airplane.vspeed_hold", "VS"},
+                     {"airplane.speed_hold", "SPD"}, {"airplane.roll_hold", "ROLL"}})
+                if (r.flag(key).value_or(false)) holds += (holds.empty() ? "" : " ") + std::string(name);
+            return {{"AUTOLAND", onoff("spaceplane.enabled")},
+                    {"RUNWAY", txt("spaceplane.runway_name")},
+                    {"HOLDS", onoff("airplane.enabled") + (holds.empty() ? "" : "  " + holds)},
+                    {"STATUS", txt("spaceplane.status")}};
+        }
+        case 8: {
+            const auto t = r.number("smartass.target");
+            return {{"ATTITUDE", t ? (*t == 0 ? std::string("OFF") : choice(mj_smartass_targets(), "smartass.target")) : none},
+                    {"FORCE ROLL", r.flag("smartass.force_roll") ? (*r.flag("smartass.force_roll") ? num("smartass.roll", "%.0f\xC2\xB0") : "OFF") : none},
+                    {"SURFACE HDG / PITCH", num("smartass.surface_heading", "%.0f\xC2\xB0") + " / " + num("smartass.surface_pitch", "%.0f\xC2\xB0")}};
+        }
+        default: return {};
+    }
+}
+
 const char* mj_page_name(MjPage p) {
     static const char* const names[MJ_PAGE_COUNT] = {"menu",       "ascent",  "maneuver",    "node",       "landing",
                                                      "rendezvous", "docking", "translatron", "spaceplane", "smartass"};

@@ -65,6 +65,8 @@ struct MjModule {
 };
 /// Whether module `i`'s state lamp is lit for this report (nothing when the report does not say).
 std::optional<bool> mj_module_engaged(int i, const MechJebReport& r);
+/// The menu tile's live summary of module `i` (label, value), at most four lines; a value the report lacks is "--".
+std::vector<std::pair<std::string, std::string>> mj_module_lines(int i, const MechJebReport& r);
 extern const MjModule MJ_MODULES[9];
 constexpr int MJ_MODULE_COUNT = 9;
 

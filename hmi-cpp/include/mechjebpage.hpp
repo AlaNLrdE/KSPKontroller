@@ -57,6 +57,8 @@ struct MechJebLayout {
     std::array<Rect, 4> flight{};  ///< APOAPSIS, PERIAPSIS, ALTITUDE (km), VERTICAL SPEED (m/s)
     // Menu page: the state line inside each module tile
     std::array<Rect, MJ_MODULE_COUNT> tile_state{};
+    // Menu page: the live summary lines inside each module tile (mj_module_lines)
+    std::array<Rect, MJ_MODULE_COUNT> tile_info{};
 };
 /// `path`: ascent.path of the report shown (0-2), -1 when unknown (no per-path settings); only Ascent Guidance uses it.
 MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path);
