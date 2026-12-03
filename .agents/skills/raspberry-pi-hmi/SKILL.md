@@ -417,6 +417,30 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   `TMinus` is a countdown only while `AP.TimedLaunch` is true (set by StartCountdown): the bridge omits
   `ascent.t_minus` otherwise. `TC.FlameoutSafetyPct` is a percent (5), the report a fraction (0.05):
   `MechJebMap.Entry.Divisor` converts both ways; check each `*Pct` member's unit before mapping it.
+- Reading a managed DLL's members and calls (2026-12-02): `tools/managed-inspect/` (`members` = fields/properties/
+  methods, `il` = only call/field/ldstr/ldc.i4 operands as `Type::Member`; README there). This is how the MechJeb
+  2.15.3 phase 2 members and each window's engage calls were read. Copy the DLL to a scratch folder first.
+- MechJeb 2.15.3 phase 2 (2026-12-02): core fields `Attitude`, `Thrust`, `Target`, `Node`, `Landing`, `Airplane`;
+  others via `core.GetComputerModule("MechJebModuleX")`. Autopilots engage with `module.Users.Add(window)` and
+  disengage with `Users.Remove(window)` (window = its display module): Rendezvous ->
+  MechJebModuleRendezvousAutopilotWindow, Docking -> MechJebModuleDockingGuidance, Airplane ->
+  MechJebModuleAirplaneGuidance. Node executor: `Node.ExecuteOneNode(controller)` / `ExecuteAllNodes(controller)` /
+  `Abort()` (controller = the Maneuver Planner module). Landing: `Landing.LandAtPositionTarget(guidance)`,
+  `LandUntargeted(guidance)`, `StopLanding()`, `SetTargetKSC(core)`; target via `Target.SetPositionTarget(body, lat,
+  lon)`; `targetLatitude/Longitude` are EditableAngle (implicit to double). Translatron: `SetMode(TMode)` (OFF,
+  KEEP_ORBITAL, KEEP_SURFACE, KEEP_VERTICAL, DIRECT), EXEC = `Thrust.TransSpdAct = trans_spd.Val`, `PanicSwitch()`
+  (stages away). Smart A.S.S.: set `target` (Target enum 0-22) then `Engage(true)`; `mode` follows
+  `Target2Mode[target]`. Spaceplane: `autoland.runway = runways[guidance.runwayIndex]` then `Autoland(guidance)`,
+  `AutopilotOff()`; airplane holds via `EnableHeadingHold()`/`Disable...` etc.
+- MechJeb Maneuver Planner (2026-12-02): static `MechJebModuleManeuverPlanner._operation` (Operation instances
+  shared with its window), chosen `_operationId`; each operation's static `_timeSelector` has private
+  `_allowedTimeRef` (TimeReference values) and `_currentTimeRef` (an index into it), `LeadTime`,
+  `CircularizeAltitude`. `MakeNodes(orbit, UT, core.Target)` returns ManeuverParameters (dV, UT), placed with
+  `VesselExtensions.PlaceManeuverNode(vessel, orbit, dV, UT)`; Create appends after the last node (its nextPatch
+  and UT), Change replaces it.
+- MechJeb report contract (2026-12-02): fixture `hmi-cpp/tests/data/mechjeb_report_v1.txt`; keep four copies in step
+  (plugin MechJebFormat/MechJebMap, hmi-cpp, kspsim, fixture). The plugin test builds the report from fake classes
+  named like MechJeb's members and must match the fixture byte for byte: adding keys means adding fake members too.
 - A new member of an aggregate such as `Command` or `MjControl` needs a default initializer (`std::string key{};`):
   clang's -Wmissing-field-initializers otherwise warns at every `{Command::Kind, value}` brace in the code base.
 - Apollo/Steampunk frame titles sit on the frame line, a few pixels above the frame rect: an overlay (the MechJeb
