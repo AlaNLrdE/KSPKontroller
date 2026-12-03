@@ -204,7 +204,45 @@ Color heat_color(int percent) {
     return stops[std::size(stops) - 1].second;
 }
 
+/// `c` lit like a vertical cylinder at `t` across it (-1 left edge, +1 right edge): light from the upper left, a
+/// highlight a third of the way in, dark edges. `dim` darkens the whole part (depth).
+Color cylinder_shade(Color c, double t, double dim) {
+    t = std::clamp(t, -1.0, 1.0);
+    const double n = std::sqrt(std::max(0.0, 1 - t * t));
+    double f = .38 + .78 * std::max(0.0, -.42 * t + .91 * n);
+    f *= dim;
+    const double spec = .38 * std::exp(-std::pow((t + .38) / .2, 2)) * dim;
+    auto ch = [&](uint8_t v) { return uint8_t(std::clamp(v * f + 255 * spec, 0.0, 255.0)); };
+    return Color{ch(c.r), ch(c.g), ch(c.b), c.a};
+}
+
 }  // namespace
+
+void Display::shaded(const std::vector<Point2>& polygon, Color base, double dim) {
+    if (polygon.size() < 3) return;
+    double l = 1e18, r = -1e18;
+    for (const Point2& q : polygon) l = std::min(l, q.first), r = std::max(r, q.first);
+    const double w = r - l;
+    if (w < 1.5) {  // a sliver: one colour
+        std::vector<Pt> pts;
+        for (const Point2& q : polygon) pts.push_back(Pt{float(q.first), float(q.second)});
+        c_.polygon(pts, cylinder_shade(base, 0, dim));
+        return;
+    }
+    // Vertical strips, each coloured at its points, so the shade runs smoothly across the part.
+    const int strips = std::clamp(int(w / 4), 2, 12);
+    for (int i = 0; i < strips; ++i) {
+        const auto strip = clip_between_x(polygon, l + w * i / strips, l + w * (i + 1) / strips);
+        if (strip.empty()) continue;
+        std::vector<Pt> pts;
+        std::vector<Color> colors;
+        for (const Point2& q : strip) {
+            pts.push_back(Pt{float(q.first), float(q.second)});
+            colors.push_back(cylinder_shade(base, (q.first - l) / w * 2 - 1, dim));
+        }
+        c_.gradient_polygon(pts, colors);
+    }
+}
 
 void Display::vessel(const Rect& rect, const Snapshot& s) {
     const double u = c_.u;
@@ -271,16 +309,42 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
     const double legend_h = 3.4 * u;
     const Rect plot = Rect::f(area.x + .6 * u, area.y + .6 * u, area.w - 1.2 * u, area.h - legend_h - 1.2 * u);
     const VesselView* view = s.vessel_view.get();
+    // Derived materials: bare metal between the well and the outline colour, tank walls a little darker, edges
+    // halfway to the background, so every skin's palette (the green CRT too) keeps its own hue.
+    const Color metal = mix(style.empty, style.outline, .42), tank = mix(style.empty, style.outline, .22);
+    const Color edge = mix(style.outline, style.background, .5), grid = mix(style.background, style.outline, .09);
     if (!view || view->parts.empty()) {
         c_.text("NO VESSEL DATA", 1.5, style.text, plot.centerx(), plot.centery(), Anchor::Center);
     } else {
-        double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
-        for (const VesselPart& p : view->parts)
+        double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18, d0 = 1e18, d1 = -1e18;
+        for (const VesselPart& p : view->parts) {
             for (const Point2& q : p.hull)
                 x0 = std::min(x0, q.first), x1 = std::max(x1, q.first), y0 = std::min(y0, q.second), y1 = std::max(y1, q.second);
-        const double scale = std::min(plot.w / std::max(x1 - x0, .01), plot.h / std::max(y1 - y0, .01));
-        const double cx = plot.x + plot.w / 2.0, cy = plot.y + plot.h / 2.0, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-        const float lw = std::max(1.0f, float(.15 * u));
+            d0 = std::min(d0, p.depth), d1 = std::max(d1, p.depth);
+        }
+        const double inner_w = plot.w - 1.0 * u, inner_h = plot.h - 2.6 * u;  // room for the scale bar
+        const double scale = std::min(inner_w / std::max(x1 - x0, .01), inner_h / std::max(y1 - y0, .01));
+        const double cx = plot.x + plot.w / 2.0, cy = plot.y + inner_h / 2.0 + .3 * u, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        // A faint grid every `step` metres (1, 2, 5, 10, ...) and a scale bar of one step.
+        const double target = 4.5 * u / scale;  // metres between lines, about 4.5u apart
+        double step = 0.5;
+        for (double decade = .1; step < target && decade < 1e5; decade *= 10)
+            for (double k : {1.0, 2.0, 5.0})
+                if (step < target) step = k * decade;
+        const double pitch = step * scale;
+        if (pitch >= 6) {
+            const float gw = std::max(1.0f, float(.08 * u));
+            for (double gx = cx - std::floor((cx - plot.x) / pitch) * pitch; gx <= plot.right(); gx += pitch)
+                c_.line({float(gx), float(plot.y)}, {float(gx), float(plot.bottom())}, gw, grid);
+            for (double gy = cy - std::floor((cy - plot.y) / pitch) * pitch; gy <= plot.bottom(); gy += pitch)
+                c_.line({float(plot.x), float(gy)}, {float(plot.right()), float(gy)}, gw, grid);
+            const float sx = float(plot.x + .8 * u), sy = float(plot.bottom() - .9 * u), lw2 = std::max(1.0f, float(.14 * u));
+            c_.line({sx, sy}, {float(sx + pitch), sy}, lw2, style.text);
+            c_.line({sx, sy - float(.4 * u)}, {sx, sy + float(.4 * u)}, lw2, style.text);
+            c_.line({float(sx + pitch), sy - float(.4 * u)}, {float(sx + pitch), sy + float(.4 * u)}, lw2, style.text);
+            c_.text(fmt::str("%g m", step), 1.1, style.text, sx + pitch + .6 * u, sy, Anchor::MidLeft);
+        }
+        const float lw = std::max(1.0f, float(.1 * u));
         for (size_t index : vessel_draw_order(*view)) {
             const VesselPart& part = view->parts[index];
             std::vector<Point2> screen;
@@ -289,25 +353,36 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
                 screen.push_back({cx + (q.first - mx) * scale, cy - (q.second - my) * scale});
                 pts.push_back(Pt{float(screen.back().first), float(screen.back().second)});
             }
+            // Farther parts (radial ones behind the stack) a little darker: depth without a 3D model.
+            const double far = d1 - d0 > 1e-3 ? (part.depth - d0) / (d1 - d0) : 0;
+            const double dim = 1 - .28 * far;
             if (vessel_heat_) {
-                c_.polygon(pts, heat_color(part.heat));
+                shaded(screen, heat_color(part.heat), dim);
+                if (part.heat >= 85) c_.polyline(pts, true, float(.35 * u), Color{255, 80, 40, 150});  // glowing hot
                 c_.polyline(pts, true, lw, style.heat_outline);
                 continue;
             }
-            c_.polygon(pts, part.fuel >= 0 ? style.empty : style.background);
+            shaded(screen, part.fuel >= 0 ? tank : metal, dim);
             if (part.fuel > 0) {
                 double top = 1e18, bottom = -1e18;
                 for (const Point2& q : screen) top = std::min(top, q.second), bottom = std::max(bottom, q.second);
-                std::vector<Pt> fill;
-                for (const Point2& q : clip_below(screen, bottom - (bottom - top) * part.fuel / 100.0))
-                    fill.push_back(Pt{float(q.first), float(q.second)});
-                if (fill.size() >= 3) c_.polygon(fill, style.fuel);
+                const double level = bottom - (bottom - top) * part.fuel / 100.0;
+                const auto fill = clip_below(screen, level);
+                if (fill.size() >= 3) {
+                    shaded(fill, style.fuel, dim);
+                    double l = 1e18, r = -1e18;  // the surface: a bright line across the tank at the level
+                    for (const Point2& q : fill)
+                        if (std::fabs(q.second - level) < .5) l = std::min(l, q.first), r = std::max(r, q.first);
+                    if (part.fuel < 100 && r > l)
+                        c_.line({float(l), float(level)}, {float(r), float(level)}, std::max(1.0f, float(.14 * u)),
+                                mix(style.fuel, Color{255, 255, 255}, .55));
+                }
             }
-            c_.polyline(pts, true, lw, style.outline);
+            c_.polyline(pts, true, lw, edge);
         }
     }
-    // legend
-    const double lx = area.x + 1.5 * u, lr = area.right() - 1.5 * u, ly = area.bottom() - legend_h;
+    // legend: swatches drawn like the parts
+    const double ly = area.bottom() - legend_h + .4 * u, lx = area.x + 1.5 * u, lr = area.right() - 1.5 * u;
     const double bar_h = 1.0 * u;
     if (vessel_heat_) {
         const int steps = 40;
@@ -318,11 +393,14 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
         c_.text("% OF MAX TEMP", 1.1, style.text, (lx + lr) / 2, ly + bar_h + .3 * u, Anchor::MidTop);
         c_.text("100", 1.1, style.text, lr, ly + bar_h + .3 * u, Anchor::TopRight);
     } else {
-        const double mid = (lx + lr) / 2;
-        c_.fill_rect(float(lx), float(ly), float(mid - lx - u), float(bar_h), style.fuel);
-        c_.fill_rect(float(mid + u), float(ly), float(lr - mid - u), float(bar_h), style.empty);
-        c_.text("FUEL", 1.1, style.text, (lx + mid - u) / 2, ly + bar_h + .3 * u, Anchor::MidTop);
-        c_.text("EMPTY", 1.1, style.text, (mid + u + lr) / 2, ly + bar_h + .3 * u, Anchor::MidTop);
+        static const char* const names[] = {"FUEL", "EMPTY", "NO TANK"};
+        const Color colors[] = {style.fuel, tank, metal};
+        const double cell = (lr - lx) / 3, sw = std::min(2.4 * u, cell * .3);
+        for (int i = 0; i < 3; ++i) {
+            const double x = lx + i * cell;
+            shaded({{x, ly}, {x + sw, ly}, {x + sw, ly + bar_h * 1.3}, {x, ly + bar_h * 1.3}}, colors[i], 1);
+            c_.text(names[i], 1.1, style.text, x + sw + .5 * u, ly + bar_h * .65, Anchor::MidLeft);
+        }
     }
     c_.set_clip(previous_clip);
 }

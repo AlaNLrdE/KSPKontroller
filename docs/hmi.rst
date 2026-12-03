@@ -762,6 +762,13 @@ Ctrl+0 switches. **FUEL** fills each tank from the bottom to its propellant leve
 ElectricCharge, Ablator, IntakeAir and Ore); parts without tanks are outlines only. **HEAT** colours each
 part blue, green, yellow, orange and red by the hotter of its internal and skin temperature, as a percentage
 of its maximum. Parts are drawn farthest first; the panel clips to its well and restores the caller's clip.
+Each part is shaded like a vertical cylinder lit from the upper left (vertical strips with a colour per point,
+``Canvas::gradient_polygon``, ``clip_between_x``; user, 2026-12-03: "the render looks very basic"): bare metal
+for parts without tanks, darker walls for tanks, the propellant in the skin's fuel colour with a bright line at its
+level, the heat colours in HEAT (a red glow from 85 %). Farther parts (radial ones behind the stack) are up to
+28 % darker. Every colour is derived from the skin's ``VesselStyle``, so the green CRT stays green. A faint grid
+every 1-2-5 metres (about 4.5u apart) and a scale bar of one step sit behind the vessel; the FUEL legend shows
+shaded swatches for FUEL, EMPTY and NO TANK.
 Without data it says ``NO VESSEL DATA``. On the shorter NavBall panel the apollo readout rows close up
 above the SAS MODE lamps, and the classic globe moves and then shrinks so the speed box and the HDG caption
 fit (``Navball::globe_geometry``).

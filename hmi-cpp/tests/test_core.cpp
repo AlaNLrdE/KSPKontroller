@@ -1097,6 +1097,22 @@ TEST(vessel_view_draw_order_and_fuel_clip) {
     for (const Point2& p : lower) CHECK(p.second >= 4);
     CHECK(clip_below(square, 11).empty());
     CHECK_EQ(clip_below(square, -1).size(), size_t(4));
+    // The shaded side view's vertical strips: inside the band, and the strips together cover the polygon.
+    const std::vector<Point2> diamond{{5, 0}, {10, 5}, {5, 10}, {0, 5}};
+    double area = 0;
+    for (int i = 0; i < 4; ++i) {
+        const auto strip = clip_between_x(diamond, i * 2.5, (i + 1) * 2.5);
+        CHECK(strip.size() >= 3);
+        for (const Point2& p : strip) CHECK(p.first >= i * 2.5 - 1e-9 && p.first <= (i + 1) * 2.5 + 1e-9);
+        for (size_t k = 0; k < strip.size(); ++k) {
+            const Point2& a = strip[k];
+            const Point2& b = strip[(k + 1) % strip.size()];
+            area += a.first * b.second - b.first * a.second;
+        }
+    }
+    CHECK_NEAR(std::fabs(area) / 2, 50.0, 1e-9);  // the diamond's area
+    CHECK(clip_between_x(diamond, 11, 12).empty());
+    CHECK(clip_between_x(diamond, 3, 3).empty());
 }
 
 TEST(vessel_view_poller_fetches_the_shape_only_on_a_new_revision) {

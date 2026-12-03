@@ -282,6 +282,18 @@ void Canvas::polygon(const std::vector<Pt>& p, Color c, bool feather) {
     }
 }
 
+void Canvas::gradient_polygon(const std::vector<Pt>& p, const std::vector<Color>& colors) {
+    if (p.size() < 3 || colors.size() != p.size()) return;
+    float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
+    for (const Pt& q : p) x0 = std::min(x0, q.x), y0 = std::min(y0, q.y), x1 = std::max(x1, q.x), y1 = std::max(y1, q.y);
+    if (outside(x0, y0, x1, y1)) return;
+    const int n = static_cast<int>(p.size());
+    begin(nullptr, n, (n - 2) * 3);
+    const int first = static_cast<int>(vertices_.size());
+    for (int i = 0; i < n; ++i) vertex(p[size_t(i)].x, p[size_t(i)].y, colors[size_t(i)]);
+    for (int i = 1; i + 1 < n; ++i) tri(first, first + i, first + i + 1);
+}
+
 void Canvas::rounded_rect(const Rect& r, float radius, Color c) {
     float rr = std::floor(std::min({radius, r.w / 2.0f, r.h / 2.0f}));
     if (rr < 1 || c.a < 255) {  // translucent: one polygon, so no overlap is blended twice

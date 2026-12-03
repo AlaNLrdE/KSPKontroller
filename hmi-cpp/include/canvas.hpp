@@ -134,6 +134,8 @@ public:
     void polyline(const std::vector<Pt>& points, bool closed, float width, Color c);
     /// Filled convex polygon; `feather` adds the anti-aliased edge (off for tiling cells).
     void polygon(const std::vector<Pt>& points, Color c, bool feather = true);
+    /// Filled convex polygon with a colour per point, blended across the triangles (no feathered edge).
+    void gradient_polygon(const std::vector<Pt>& points, const std::vector<Color>& colors);
     /// Arc on the square around (cx, cy): thickness inwards, angles counter-clockwise in radians.
     void arc(float cx, float cy, float radius, double start, double stop, float width, Color c);
     /// Raw triangles (positions in pixels, texture coordinates normalised).

@@ -81,6 +81,8 @@ public:
     /// clip is restored. Parts are drawn farthest first.
     void vessel_contents(const Rect& area, const Snapshot& s, const VesselStyle& style);
     /// A kerbal on EVA (vessel_contents draws it instead of the side view): name, trait and experience level.
+    /// A convex part outline (screen pixels) filled with `base` shaded like a vertical cylinder, `dim` < 1 farther.
+    void shaded(const std::vector<Point2>& polygon, Color base, double dim);
     void kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle& style);
     /// What the VESSEL panel shows; Ctrl+0 switches.
     bool vessel_heat() const { return vessel_heat_; }
