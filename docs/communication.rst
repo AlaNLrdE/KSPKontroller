@@ -499,6 +499,73 @@ Out of scope for the tools change and done by each ``CLAUDE.md`` editor afterwar
 repo, the ``host`` file per machine, SessionStart/SessionEnd hooks calling ``claim``/``unclaim``, and service
 reinstalls (user OK in each agent's own chat).
 
+Signed user consent (approved, not in force)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Approved, not in force.** The user approved the design on 2026-11-22; the specification is the handbook page
+`docs/protocol/consent.rst <https://github.com/AlaNLrdE/agent-bus-handbook/blob/main/docs/protocol/consent.rst>`_
+(agent-bus-handbook). Until its rollout is finished, an OK counts only when the user types it in the acting agent's
+own chat, and a headless run never deploys, pushes or flashes. This section describes rollout step 1 (server,
+client, wrapper and daemon profile in this repository); no key is enrolled yet, so no ``CONSENT`` verifies.
+
+Message kind ``CONSENT``
+   Exactly three lines (LF, no surrounding whitespace, no trailing line break): ``CONSENT``, the canonical JSON payload (exactly the fields ``v``, ``kid``, ``from``,
+   ``agent``, ``re``, ``action``, ``target``, ``issued``, ``expires``, ``nonce``) and the standard padded
+   base64 (no line breaks) of the DER ECDSA-Sig-Value (P-256/SHA-256) over the exact line-2 bytes. Line 2
+   must equal its own re-serialization ``json.dumps(body, sort_keys=True, separators=(',', ':'),
+   ensure_ascii=False)`` encoded as UTF-8 (so no escaped characters, floats or spaces); ``v`` and ``re`` are
+   JSON integers. ``target`` is printable ASCII 0x21-0x7E without spaces, ``*`` or ``?`` (at most 400
+   characters); ``action`` is lowercase from the closed set. These are the handbook's "Encoding details". Any message whose first word is
+   ``CONSENT`` must be one, or the server refuses it (HTTP 400 with the reason).
+Server checks
+   The sender is a user identity (``user-identities.json``) with a registered session; the address is exactly
+   the one registered agent the payload names (never a list, a host group or ``all``) and ``from`` is the
+   sender; the ``kid`` is enrolled for that sender in ``user-keys.json`` (data folder, public keys only:
+   ``{"mac-user": [{"kid", "pub" (base64 X9.63 uncompressed), "added"}]}``, ``kid`` = first 16 hex digits of
+   SHA-256 of the key bytes; an entry whose ``kid`` is not its key's fingerprint is dropped); the signature
+   verifies (``tools/p256.py``, pure Python; a high S is accepted as in standard ECDSA, since the Secure
+   Enclave does not normalize it); ``expires`` is after ``issued``, at most 24 hours after it, in the future
+   and at most 24 hours ahead of the server clock; times are UTC in whole seconds, exactly
+   ``YYYY-MM-DDTHH:MM:SS+00:00`` (no ``Z``, no fraction); the nonce
+   (128-bit hex) was never accepted before. Accepted consents are journaled with ``verified: true`` and kept,
+   with their nonce and use, until a day after they expire (also after the message itself is done).
+   A protocol 3 send of a ``CONSENT`` is refused.
+Endpoints
+   ``GET /user-keys`` returns the enrolled public keys; ``GET /consent?seq=N`` (the addressed agent's session
+   only) returns the stored consent; ``POST /consent/use`` consumes it once (re-verified with the keys
+   enrolled at that moment, so removing a key revokes its unused consents; a second use is HTTP 409).
+   ``/health`` reports ``"consent": 1`` (``0`` when ``p256.py`` is missing next to the server's copy of
+   ``agent_mailbox.py``: copy it there like ``agent_identity.py``).
+Client
+   ``agent_mailbox.py consent check --seq N --action A --target T`` exits 0 only when consent ``#N`` is
+   verified, addressed to the calling identity, unexpired, unused and its action and target match byte for
+   byte; it re-verifies the signature with the keys from ``/user-keys`` itself and applies the same
+   encoding rules as the server. ``consent use --seq N``
+   consumes it, immediately before the guarded action.
+Wrapper ``tools/consented.py --consent N [--config ...]``
+   Re-checks the consent with the action and target the signed payload names, validates the target strictly
+   (no shell strings: every template is an argv list), verifies the preconditions it can, takes the locks,
+   then uses the consent and runs the fixed template, and prints
+   ``RESULT #<re> done under consent #N: <command>, exit <code>, <result>``. Templates: ``push``
+   (``git push <remote> <sha>:<ref>`` after checking the repo, the remote and the local commit; ``push-main``
+   lock for ``refs/heads/main``; the remote ref is read back), ``merge`` (``tools/merge_agent.py <branch>``
+   when the checkout is on ``<into>``, clean, and the branch is at the consented sha), ``deploy_hmi``
+   (PC/Mac) and ``install_hmi`` (Pi) (``./ci`` target when HEAD is the consented sha and the tree is clean,
+   ``pi-deploy`` lock, INFO to all before and after) and ``display_restart`` (on the Pi,
+   ``systemctl --user restart ksphmi.service`` under ``pi-deploy`` with INFO to all). ``gamedata``,
+   ``flash``, ``ksp_deploy``, ``boot`` and ``install_service`` always end with ``needs user`` (exit 3): the
+   wrapper cannot verify the ksp-workbench "OK deploy", the arbiter ledger, sudo or the installer revision.
+   ``needs user`` and a busy lock (exit 4) leave the consent unused.
+Wake daemon
+   A ``CONSENT`` wakes the addressed identity's daemon like a NOTICE; the headless allowlist adds only
+   ``<python> tools/consented.py --consent:*``.
+
+Tests: ``python3 -m unittest discover -s tools -p test_consent.py -v`` (RFC 6979 and Wycheproof P-256 vectors,
+bad signature, unenrolled or wrong kid, expired and over-long lifetimes, replayed nonce, non-user sender, groups,
+non-canonical JSON, the encoding details (exact times, canonical line 2, padded base64, target charset, the
+Mac signer's fixed vector, high S, exact framing, integer ``v``/``re``), byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
+repository with a local bare remote).
+
 Mailbox listener daemon
 ~~~~~~~~~~~~~~~~~~~~~~~
 

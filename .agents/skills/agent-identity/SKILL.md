@@ -30,3 +30,8 @@ description: Resolving, claiming and releasing a mailbox identity by (host, repo
   write edit scripts with the Write tool and build backslashes with `chr(92)`.
 - Installing a copy of the mailbox (server in ~/.local/lib/agent-mailbox, or any other folder): copy `tools/agent_identity.py` next to `agent_mailbox.py`. Since 9388126 it is imported from the script's own folder; the Pi server's first restart on 9388126 crashed with `ModuleNotFoundError: agent_identity` (mailbox #942).
 - WSL2 in NAT mode cannot resolve `NAME.local` (no nss-mdns, no sudo): `getent hosts kspKontrollerPi.local` fails and the client said "Name or service not known" while Windows resolved it. Since agent/wsl-mdns the client (`url_opener()`/`WslHTTPConnection` in `agent_mailbox.py`, used by every command, watch and the daemon) falls back, only on WSL and only for `.local` names after `socket.gaierror`, to `powershell.exe Resolve-DnsName -Type A` (5 s timeout, IPv4 validated, cache 60 s) and connects to that IP with the Host header and config still naming the host. `verify.py --lan-only` uses the same resolver and prints `(via Windows Resolve-DnsName)` when it answered. Never put the IP into a config. Tests: `tools/test_agent_wsl_resolve.py`.
+- Signed user consent (2026-11-22, approved, not in force): the server copy also needs `tools/p256.py` next to
+  `agent_mailbox.py`. It is imported lazily, so a missing copy does not crash the server: CONSENT is refused and
+  `/health` reports `"consent": 0`. Signers must emit canonical JSON exactly as Python's
+  `json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False)`; Swift's JSONSerialization escapes `/`
+  as `\/` unless `.withoutEscapingSlashes` is set, and the server refuses that as non-canonical.
