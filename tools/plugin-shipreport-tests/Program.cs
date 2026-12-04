@@ -75,6 +75,9 @@ internal static partial class Program
               VesselViewFormat.IsEffectShader("Legacy Shaders/Particles/Additive") &&
               !VesselViewFormat.IsEffectShader("KSP/Bumped Specular") && !VesselViewFormat.IsEffectShader("TU/Metallic") &&
               !VesselViewFormat.IsEffectShader(null), "vessel view effect shaders");
+        Check(VesselViewFormat.IsMaskShader("DepthMask") && VesselViewFormat.IsMaskShader("Depth Mask") &&
+              VesselViewFormat.IsMaskShader("KSP/Depth Mask") && !VesselViewFormat.IsMaskShader("KSP/Bumped Specular") &&
+              !VesselViewFormat.IsMaskShader("KSP/Alpha/Cutoff") && !VesselViewFormat.IsMaskShader(null), "vessel view depth mask shaders");
         Check(ShipMath.Situation("vac", 1000, 2328, 2452) == 2452, "vacuum situation uses the vacuum value");
         Check(ShipMath.Situation("vac", 4.9, 5.15, 5.42) == 5.42, "vacuum situation TWR");
         Check(ShipMath.Situation("asl", 631, 700, 2452) == 631, "sea level");

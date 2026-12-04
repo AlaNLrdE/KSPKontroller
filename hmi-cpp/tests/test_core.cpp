@@ -1512,6 +1512,42 @@ TEST(vessel_model_geometry_culls_back_faces_and_sorts_far_first) {
     CHECK(frame.indices.size() >= 6 * 2 && frame.indices.size() <= 6 * 3);
 }
 
+TEST(vessel_model_sorts_by_the_nearest_corner) {
+    // A tank's near wall (one tall quad facing the viewer on -z) and a small piece of its interior behind it near the
+    // top (a dome seen through the open top): seen from above, the interior's centre is nearer than the wall's (it is
+    // higher), so a sort by centres drew it over the wall (a live tank, 2026-12-04); the wall's top corners are nearer
+    // still, so it must be drawn last.
+    const std::string body = "b=-500000:-1500000:-1000000:500000:1500000:-900000\n"
+                             "p=0:0:0,0:65535:0,65535:0:0,65535:65535:0,26214:63350:65535,26214:64443:65535,39321:63350:65535\n"
+                             "n=\nu=\nt=0:1:2,2:1:3,4:5:6\n";
+    const std::string key = fnv64_hex(body);
+    auto mesh = parse_model_mesh("v=1 mesh=" + key + " verts=7 tris=3 subs=1\n" + body);
+    CHECK(mesh.has_value());
+    if (!mesh) return;
+    VesselModel model;
+    model.manifest.revision = 1, model.manifest.parts = 1;
+    ModelInstance inst;
+    inst.mesh = key;
+    inst.materials.push_back(ModelMaterial{});
+    model.manifest.instances.push_back(inst);
+    model.meshes[key] = std::make_shared<const ModelMesh>(*mesh);
+    const ModelGeometry g = build_model_geometry(model);
+    VesselWire wire;
+    wire.parts.push_back(WirePart{});
+    wire.radius = 1, wire.half_height = 1.5;
+    const WireProjection proj = fit_vessel_wire(wire, 0, 0, 300, 400, 0);
+    auto depth = [&](const Vec3f& p) {  // project_model's view depth
+        const double dx = p[0] - proj.cx, dy = p[1] - proj.cy, dz = p[2] - proj.cz, z1 = -dx * proj.sn + dz * proj.cs;
+        return dy * proj.st + z1 * proj.ct;
+    };
+    auto centre = [&](size_t t) { return (depth(g.pos[g.tris[t]]) + depth(g.pos[g.tris[t + 1]]) + depth(g.pos[g.tris[t + 2]])) / 3; };
+    CHECK(centre(6) < centre(0) && centre(6) < centre(3));  // the case: the interior's centre is the nearer one
+    ModelFrame frame;
+    project_model(g, wire, VesselMode::Real, proj, frame);
+    CHECK_EQ(frame.indices.size(), size_t(9));
+    CHECK(frame.indices.size() == 9 && frame.indices[0] == int(g.tris[6]));  // the interior first, under the wall
+}
+
 TEST(vessel_model_cuts_triangles_across_texture_repeats) {
     // KSP tiles textures (UV past 1); one atlas cell cannot repeat, so a triangle across u = 1 or v = 1 is cut along it
     // and each piece samples its own repeat of the cell: no piece may span the cell edge to edge (the old clamp

@@ -618,6 +618,15 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   `vessel_wire_state.txt`, `vessel_model.txt` (manifest + every text) and run `KSPHMI_DEMO_VESSEL=DIR ksphmi --demo
   --flight-scene vessel --vessel-3d on ...` (`--screenshot`, or `--bench N --windowed` for WSLg GL numbers). Never
   commit game-derived data. Before/after binaries: `git worktree add --detach <scratch>/before HEAD` and build there.
+- Artifacts 2026-12-04 (0.19.19.0, docs/hmi.rst "Artifacts found on a live vessel"): a flat WHITE patch = a depth
+  mask (`ModuleDepthMask`, shader `DepthMask`: no `_MainTex`/`_Color`, draws nothing in game) exported as a mesh; a
+  manifest material `-/ffffff` on a chute or engine part is the clue, `.mu` files list the mask transform
+  (`*_MASK`, `*_DEPTHMASK`) and the cfg names it. Skipped since 0.19.19.0 (needs a re-export). "Transparent" bands /
+  interior over hull = painter's sort: sort by the nearest corner (not the centre); splitting big triangles fixed it
+  but zigzagged coplanar ribs/pipes, so it was dropped. WIRE missing an engine bell = edge ranking by angle only
+  (bolts won); now angle x length. Offline tools: `--vessel-spin DEG` holds the angle; isolate parts by filtering
+  the manifest's `i=` lines; rebuild a dumped vessel's wire from its model meshes with VesselWireFormat in a scratch
+  dotnet project to try ranking changes without the game.
 - Black patches = decimation, not the HMI: vertex clustering kept the cell's first UV, so decimated triangles spanned
   KSP's texture atlases (black gaps). Check a dumped mesh's `u=` against its `p=`: a tank side whose vertices all share
   one u is broken. Fixed in the plugin (UV squares in the cluster key, 0.19.15.0) and needs a new export in the game;

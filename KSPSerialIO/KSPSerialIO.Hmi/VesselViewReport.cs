@@ -232,7 +232,7 @@ namespace KSPSerialIO.Hmi
 
         /// <summary>
         /// A part's wireframe: every enabled model mesh (MeshFilter and SkinnedMeshRenderer, baked) in the root part's
-        /// frame, skipping what Points skips (effect renderers, the TransparentFX layer as Vessel Viewer does, meshes
+        /// frame, skipping what Points skips (effect and depth mask renderers, the TransparentFX layer as Vessel Viewer does, meshes
         /// far outside the part's colliders); an unreadable mesh gives its bounding box's twelve edges. Its engine is
         /// Vessel Viewer's: the first ModuleEngines and its first thrust transform.
         /// </summary>
@@ -244,7 +244,7 @@ namespace KSPSerialIO.Hmi
             foreach (MeshFilter mf in p.FindModelComponents<MeshFilter>())
             {
                 MeshRenderer r = mf.GetComponent<MeshRenderer>();
-                if (r == null || !r.enabled || !mf.gameObject.activeInHierarchy || IsEffect(r) ||
+                if (r == null || !r.enabled || !mf.gameObject.activeInHierarchy || IsHidden(r) ||
                     mf.gameObject.layer == TransparentFxLayer || mf.sharedMesh == null) continue;
                 Matrix4x4 m = toRoot * mf.transform.localToWorldMatrix;
                 if (AddMesh(w, mf.sharedMesh, m, body))
@@ -252,7 +252,7 @@ namespace KSPSerialIO.Hmi
             }
             foreach (SkinnedMeshRenderer smr in p.FindModelComponents<SkinnedMeshRenderer>())
             {
-                if (!smr.enabled || !smr.gameObject.activeInHierarchy || IsEffect(smr) ||
+                if (!smr.enabled || !smr.gameObject.activeInHierarchy || IsHidden(smr) ||
                     smr.gameObject.layer == TransparentFxLayer || smr.sharedMesh == null) continue;
                 Mesh mesh = smr.sharedMesh;
                 Matrix4x4 toWorld = smr.transform.localToWorldMatrix;
@@ -369,10 +369,10 @@ namespace KSPSerialIO.Hmi
             foreach (MeshFilter mf in p.FindModelComponents<MeshFilter>())
             {
                 MeshRenderer r = mf.GetComponent<MeshRenderer>();
-                if (r != null && r.enabled && mf.gameObject.activeInHierarchy && !IsEffect(r)) add(r, mf.sharedMesh, mf.transform);
+                if (r != null && r.enabled && mf.gameObject.activeInHierarchy && !IsHidden(r)) add(r, mf.sharedMesh, mf.transform);
             }
             foreach (SkinnedMeshRenderer smr in p.FindModelComponents<SkinnedMeshRenderer>())
-                if (smr.enabled && smr.gameObject.activeInHierarchy && !IsEffect(smr)) add(smr, smr.sharedMesh, smr.transform);
+                if (smr.enabled && smr.gameObject.activeInHierarchy && !IsHidden(smr)) add(smr, smr.sharedMesh, smr.transform);
             return points;
         }
 
@@ -410,15 +410,17 @@ namespace KSPSerialIO.Hmi
         /// <summary>
         /// A renderer whose materials all use effect shaders or the transparent render queue (engine plumes such as
         /// Waterfall's live under the part model, enabled even at zero throttle, and reached 60 m below a 55 m
-        /// rocket's engines in a live test).
+        /// rocket's engines in a live test) or depth mask shaders (they draw nothing; 0.19.19.0, a white patch over a
+        /// live Rodan pod's parachute doors). Neither the wireframe nor the 3D model draws it.
         /// </summary>
-        private static bool IsEffect(Renderer r)
+        private static bool IsHidden(Renderer r)
         {
             Material[] materials = r.sharedMaterials;
             if (materials == null || materials.Length == 0) return false;
             foreach (Material m in materials)
                 if (m == null || m.shader == null ||
-                    !(VesselViewFormat.IsEffectShader(m.shader.name) || m.renderQueue >= 3000)) return false;
+                    !(VesselViewFormat.IsEffectShader(m.shader.name) || VesselViewFormat.IsMaskShader(m.shader.name) ||
+                      m.renderQueue >= 3000)) return false;
             return true;
         }
     }
