@@ -2735,6 +2735,18 @@ TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
         CHECK_NEAR(f.distance, 1.2e6, 1e3);
         CHECK(marked(f, "vessel") && !marked(f, "impact") && f.spheres >= 1);
         shot("pad_follow");
+        // The vessel on Kerbin's far side (the Pi, 2026-12-04: KSP's map framing looked at the pad through the
+        // planet and MAP VIEW drew no vessel at all). KSP's MapNode fades icons behind a body to
+        // MAPNODE_BEHINDBODY_OPACITY (0.5) instead of hiding them: the vessel and its Ap stay, dimmed, the arc
+        // itself stays hidden behind the planet.
+        CHECK(control.configure("free,-71,10,3600,vessel"));
+        s.display->set_map_control(&control);
+        s.display->draw(snap, 1);
+        f = s.display->last_map();
+        CHECK(!f.following && f.spheres >= 1);
+        CHECK(marked(f, "vessel") && marked(f, "Ap"));
+        CHECK(f.vessels >= 2);  // the active one and the relay beside it (the far relay is outside the view)
+        shot("suborbital_far_side");
         s.display->set_map_control(nullptr);
     }
 }

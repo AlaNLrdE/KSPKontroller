@@ -178,9 +178,17 @@ namespace KSPSerialIO.Hmi
             };
             if (b != sun && b.orbitDriver != null)
             {
-                data.Color = Rgb(b.orbitDriver.orbitColor);
+                // OrbitDriver.orbitColor stays grey; the map's colours are the renderer's (OrbitRenderer.Start takes
+                // them from PSystemManager.OrbitRendererDataCache: Duna red, Eve purple...). nodeColor is the
+                // body's icon, its line is half of it (OrbitRendererBase.SetColor).
                 OrbitRendererBase renderer = b.orbitDriver.Renderer;
+                data.Color = Rgb(renderer != null ? renderer.nodeColor : b.orbitDriver.orbitColor);
                 data.OrbitShown = renderer == null || renderer.drawMode != OrbitRendererBase.DrawMode.OFF;
+                if (renderer != null)
+                {
+                    data.FadeLower = renderer.lowerCamVsSmaRatio;
+                    data.FadeUpper = renderer.upperCamVsSmaRatio;
+                }
                 data.Orbit = OrbitOf(b.orbit, ut);
             }
             double[] uv;
@@ -267,7 +275,12 @@ namespace KSPSerialIO.Hmi
                     OrbitShown = v == active || v == target || (renderer != null && renderer.drawMode != OrbitRendererBase.DrawMode.OFF),
                     Pos = V(E(v.GetWorldPos3D() - v.mainBody.position)),
                 };
-                if (renderer != null) data.Color = Rgb(renderer.orbitColor);
+                if (renderer != null)
+                {
+                    data.Color = Rgb(renderer.orbitColor);
+                    data.FadeLower = renderer.lowerCamVsSmaRatio;
+                    data.FadeUpper = renderer.upperCamVsSmaRatio;
+                }
                 if (!data.Fixed) data.Orbit = OrbitOf(v.orbit, ut);
                 d.Vessels.Add(data);
             }

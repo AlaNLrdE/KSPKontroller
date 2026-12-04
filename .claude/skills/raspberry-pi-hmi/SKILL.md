@@ -552,6 +552,20 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   ellipse, not the halo's circle (black ring). 8 ms per redraw on the PC at 2520x1680. A conic with periapsis
   under the surface ends at `surface_crossing` (IMPACT ring); `Frame::hidden` hides points inside a body.
   KSP's map draws no orbit for landed/splashed/prelaunch vessels.
+- KSP's map rules read from the IL (2026-12-04, plugin 0.19.18.0): `MapNode.NodeUpdate` raycasts every icon against
+  "Scaled Scenery" and fades it to `GameSettings.MAPNODE_BEHINDBODY_OPACITY` (0.5) behind a body: icons are never
+  hidden by a planet (`Frame::marker` sets `dim`, draw with `f.k(colour)`); lines are. On the pad KSP's framing (and
+  its live map camera after M) often looks at the vessel through Kerbin: that was "no vessel in MAP VIEW".
+  `OrbitRendererBase.SplineOpacityUpdate` shows an orbit only while `PlanetariumCamera.Distance * ScaleFactor / |sma|`
+  lies in (lowerCamVsSmaRatio 0.03, upperCamVsSmaRatio 25): without it the outer planets' orbits crossed the view as
+  straight lines near Kerbin. `OrbitDriver.orbitColor` is always grey; the colours are the renderer's `nodeColor`
+  (from `PSystemManager.OrbitRendererDataCache`), line = nodeColor x 0.5 (`SetColor`). Vessel renderers are grey 0.71.
+- Framing check (2026-12-04): a poll of `map_camera()` across the M press showed the framed pose and KSP's live pose
+  agree (a few degrees: the live camera was still lerping in). Unity `Space.World` is 0, `Space.Self` 1 in IL.
+- MAP VIEW redraws every tick (main.cpp `map_due = map`): the old "full frame when 50 ms passed" skipped every other
+  33 ms tick and held the Pi at 20 fps.
+- `build/managed-inspect/il` may predate `IL_ALL`: rebuild it into the scratchpad
+  (`dotnet build -c Release -o $SCRATCH/il tools/managed-inspect/il`) when IL_ALL prints no arithmetic.
 
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 

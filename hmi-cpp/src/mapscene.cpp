@@ -80,6 +80,22 @@ struct Frame {
     std::vector<Rect> labels;
     MapFrameInfo& info;
 
+    /// KSP's MapNode.NodeUpdate raycasts each icon (vessels, Ap/Pe, impact, nodes, bodies) against the scaled
+    /// planets and fades it to GameSettings.MAPNODE_BEHINDBODY_OPACITY (0.5) behind one instead of hiding it.
+    static constexpr double BEHIND_BODY_OPACITY = .5;
+    /// Opacity of what marker() / node() last placed: 1, or BEHIND_BODY_OPACITY behind a body.
+    double dim = 1;
+    /// `c` at the current marker's opacity.
+    Color k(Color c) const { return Color{c.r, c.g, c.b, uint8_t(std::lround(c.a * dim))}; }
+    /// Deep inside a body (the part of an orbit under the surface): never drawn, not even faded.
+    bool buried(const Vec3& p) const {
+        for (const Occluder& o : occluders) {
+            const Vec3 d = p - o.center;
+            const double d2 = dot(d, d), r2 = o.radius * o.radius;
+            if (d2 >= 1 && d2 < r2 * .81) return true;
+        }
+        return false;
+    }
     bool hidden(const Vec3& p) const {
         for (const Occluder& o : occluders) {
             const Vec3 d = p - o.center;
@@ -103,11 +119,16 @@ struct Frame {
         if (std::fabs(q->first) > 1e6 || std::fabs(q->second) > 1e6) return std::nullopt;
         return Pt{float(q->first), float(q->second)};
     }
-    /// visible() and inside the view: where a marker may go.
-    std::optional<Pt> marker(const Vec3& p) const {
-        auto q = visible(p);
-        if (!q || q->x < area.x || q->x >= area.right() || q->y < area.y || q->y >= area.bottom()) return std::nullopt;
-        return q;
+    /// Where an icon may go (inside the view, in front of the camera, not buried in a body); sets `dim` to
+    /// BEHIND_BODY_OPACITY when a body hides it, as KSP fades its map icons behind planets.
+    std::optional<Pt> marker(const Vec3& p) {
+        dim = 1;
+        auto q = P.project(p);
+        if (!q || buried(p)) return std::nullopt;
+        const Pt at{float(q->first), float(q->second)};
+        if (at.x < area.x || at.x >= area.right() || at.y < area.y || at.y >= area.bottom()) return std::nullopt;
+        if (hidden(p)) dim = BEHIND_BODY_OPACITY;
+        return at;
     }
     bool free(const Rect& box) const {
         if (!area.contains(box)) return false;  // labels stay whole inside the view
@@ -128,8 +149,8 @@ struct Frame {
         const Rect box = Rect::f(left - 2, top - 1, w + 4, h + 2);
         if (!area.contains(box) || (!force && !free(box))) return false;
         labels.push_back(box);
-        c.text(s, units, SHADOW, x + 1, y + 1, a);
-        c.text(s, units, ink, x, y, a);
+        c.text(s, units, k(SHADOW), x + 1, y + 1, a);
+        c.text(s, units, k(ink), x, y, a);
         return true;
     }
     void mark(const std::string& name, Pt p) { info.marks.emplace_back(name, p); }
@@ -273,11 +294,11 @@ Rect pin(Frame& f, Pt p, const std::string& legend, Color fill) {
         const double dx = q.x - cx, dy = q.y - cy, k = std::hypot(dx, dy);
         rim.push_back(P(q.x + (k > 0 ? dx / k : 0) * .15 * u, q.y + (k > 0 ? dy / k : 0) * .15 * u));
     }
-    c.polygon({rim[0], rim[1], rim[2], rim[6]}, Color{0, 0, 0, 220});
-    c.polygon({rim[3], rim[4], rim[5]}, Color{0, 0, 0, 220});
-    c.polygon({shape[0], shape[1], shape[2], shape[6]}, fill);
-    c.polygon({shape[3], shape[4], shape[5]}, fill);
-    c.text(legend, units, Color{8, 12, 16}, cx, cy, Anchor::Center);
+    c.polygon({rim[0], rim[1], rim[2], rim[6]}, f.k(Color{0, 0, 0, 220}));
+    c.polygon({rim[3], rim[4], rim[5]}, f.k(Color{0, 0, 0, 220}));
+    c.polygon({shape[0], shape[1], shape[2], shape[6]}, f.k(fill));
+    c.polygon({shape[3], shape[4], shape[5]}, f.k(fill));
+    c.text(legend, units, f.k(Color{8, 12, 16}), cx, cy, Anchor::Center);
     f.labels.push_back(box);
     return box;
 }
@@ -295,11 +316,11 @@ void pin_text(Frame& f, const Rect& box, const std::string& top, const std::stri
     for (const Rect& r : options)
         if (f.free(r)) {
             f.labels.push_back(r);
-            c.text(top, big, SHADOW, r.x + 1, r.y + 1);
-            c.text(top, big, ink, r.x, r.y);
+            c.text(top, big, f.k(SHADOW), r.x + 1, r.y + 1);
+            c.text(top, big, f.k(ink), r.x, r.y);
             if (!bottom.empty()) {
-                c.text(bottom, small, SHADOW, r.x + 1, r.y + 1.15 * big * u + 1);
-                c.text(bottom, small, LABEL_DIM, r.x, r.y + 1.15 * big * u);
+                c.text(bottom, small, f.k(SHADOW), r.x + 1, r.y + 1.15 * big * u + 1);
+                c.text(bottom, small, f.k(LABEL_DIM), r.x, r.y + 1.15 * big * u);
             }
             return;
         }
@@ -602,6 +623,13 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     const MapProjector P(pose, area.w, area.h, area.x, area.y);
     const double u = c.u;
     Frame f{c, r, P, t, u, area, {}, {}, info};
+    // The overlay (what this view follows) is drawn last, on a backing, and its box is reserved first so no
+    // vessel, body or marker label is placed under it.
+    std::string mode = info.following ? "FOLLOW GAME" : "FREE CAMERA";
+    if (info.following && !info.game_map) mode += "  (GAME IN FLIGHT VIEW: MAP FRAMING)";
+    const Rect mode_box = Rect::f(area.x + .7 * u, area.y + .5 * u, c.text_width(c.font(1.7f), mode) + 1.0 * u,
+                                  c.font(1.7f).height() + 1.0 * u);
+    f.labels.push_back(mode_box);
 
     // Stars: fixed directions far away, so they turn with the camera.
     if (stars_.empty()) {
@@ -844,15 +872,28 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (!cached_now.count("ray:" + it->first)) gpu::destroy(it->second.texture), it = rays_.erase(it);
         else ++it;
 
-    // Orbits of the bodies (around their parent now), faded behind each body like KSP's.
+    // KSP's OrbitRendererBase shows an orbit line only while the camera's distance from its pivot over the orbit's
+    // |sma| lies between lowerCamVsSmaRatio and upperCamVsSmaRatio (0.03 and 25 by default): zoomed out on the whole
+    // system the moons' orbits go, zoomed in near Kerbin the planets' orbits (which would cross the view as long
+    // nearly straight lines) go.
+    auto in_range = [&](const MapOrbit& o, double lower, double upper) {
+        const double sma = std::fabs(o.sma);
+        if (!(sma > 0)) return false;
+        const double ratio = info.distance / sma;
+        return ratio > lower && ratio < upper;
+    };
+    // Orbits of the bodies (around their parent now), faded behind each body like KSP's, in the body's colour
+    // (KSP's line is OrbitRendererBase.SetColor's nodeColor x 0.5).
     for (size_t i = 0; i < r.bodies.size(); ++i) {
         const MapBody& b = r.bodies[i];
         if (!b.orbit || !b.orbit_shown || b.parent_index < 0) continue;
+        if (!in_range(*b.orbit, b.fade_lower, b.fade_upper)) continue;
         const MapBody& parent = r.bodies[size_t(b.parent_index)];
         auto nu = b.orbit->anomaly_at(parent.mu, t);
         if (!nu || b.orbit->ecc >= 1) continue;
         const Vec3 anchor = r.body_position(b.parent_index, t);
-        line3d(f, conic_points(*b.orbit, Span{*nu, *nu + TWO_PI, true, std::nullopt}, anchor, 128), rgb(b.color, 200),
+        line3d(f, conic_points(*b.orbit, Span{*nu, *nu + TWO_PI, true, std::nullopt}, anchor, 128),
+               scaled(rgb(b.color), .75, 210),
                float(std::max(1.0, .11 * u)), false, .8);
     }
     // Other vessels' orbits KSP draws (the target's in the target colour).
@@ -860,6 +901,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     const Color target_color = r.target_colors.empty() ? APPROACH_TARGET : rgb(r.target_colors[0]);
     for (const MapVessel& v : r.vessels) {
         if (v.active || !v.orbit || v.fixed || !(v.orbit_shown || v.target) || !v.shown) continue;
+        if (!v.target && !in_range(*v.orbit, v.fade_lower, v.fade_upper)) continue;
         const MapBody* b = r.body(v.body);
         if (!b) continue;
         auto nu = v.orbit->anomaly_at(b->mu, t);
@@ -905,6 +947,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (!local && p.from == "encounter") {  // the encountered body's ghost at the encounter
             const double gr = std::max(3.0, P.sphere_radius(anchor, b->radius));
             if (auto q = f.visible(anchor)) {
+                f.dim = 1;
                 c.ring(q->x, q->y, float(gr), std::max(1.f, float(.1 * u)), Color{b->color.r, b->color.g, b->color.b, 150});
                 f.label(upper(b->name), 1.5f, scaled(rgb(b->color), 1.2), q->x, q->y + gr + .5 * u, Anchor::MidTop);
             }
@@ -942,8 +985,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (impact_ut) {
             if (auto rel = o.at(*pl.span.impact))
                 if (auto q = f.marker(pl.anchor + *rel)) {
-                    c.circle(q->x, q->y, float(.75 * u), Color{0, 0, 0, 200});
-                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), IMPACT);
+                    c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
+                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(IMPACT));
                     f.label("IMPACT", 1.5f, IMPACT, q->x + 1.2 * u, q->y, Anchor::MidLeft);
                     f.mark("impact", *q);
                     ++info.markers;
@@ -955,8 +998,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (rel)
                 if (auto q = f.marker(pl.anchor + *rel)) {
                     const Color ink = p.to == "impact" ? IMPACT : SOI;
-                    c.circle(q->x, q->y, float(.75 * u), Color{0, 0, 0, 200});
-                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), ink);
+                    c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
+                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(ink));
                     std::string what = p.to == "impact" ? "IMPACT" : p.to == "escape" ? "ESCAPE" : "ENCOUNTER";
                     if (p.to == "encounter")
                         for (const MapPatch& next : r.patches)
@@ -989,13 +1032,13 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     auto q = f.marker(at);
                     if (!q) return std::nullopt;
                     const float k = float(.9 * u);
-                    c.polygon({{q->x, q->y + k}, {q->x - k, q->y - k * .6f}, {q->x + k, q->y - k * .6f}}, ink);
+                    c.polygon({{q->x, q->y + k}, {q->x - k, q->y - k * .6f}, {q->x + k, q->y - k * .6f}}, f.k(ink));
                     f.mark(name, *q);
                     ++info.markers;
                     return q;
                 };
-                auto qa = chevron(a, APPROACH_VESSEL, "approach");
                 chevron(b, APPROACH_TARGET, "approach_target");
+                auto qa = chevron(a, APPROACH_VESSEL, "approach");  // last: its label takes its opacity
                 if (qa) f.label("CA " + fmt::distance(sep) + "  " + countdown(*p.approach - t), 1.5f, APPROACH_VESSEL,
                                 qa->x + 1.2 * u, qa->y + 1.4 * u, Anchor::MidLeft);
                 events.push_back({"CLOSEST " + fmt::distance(sep), *p.approach - t, p.plan});
@@ -1040,9 +1083,9 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (!rel) break;
             if (auto q = f.marker(pl.anchor + *rel)) {
                 const float k = float(1.0 * u);
-                c.circle(q->x, q->y, k * 1.15f, Color{0, 0, 0, 220});
-                c.ring(q->x, q->y, k, std::max(1.5f, float(.25 * u)), NODE_ICON);
-                c.circle(q->x, q->y, k * .35f, NODE_ICON);
+                c.circle(q->x, q->y, k * 1.15f, f.k(Color{0, 0, 0, 220}));
+                c.ring(q->x, q->y, k, std::max(1.5f, float(.25 * u)), f.k(NODE_ICON));
+                c.circle(q->x, q->y, k * .35f, f.k(NODE_ICON));
                 f.mark("node", *q);
                 ++info.markers;
                 f.label(fmt::str("%.1f m/s", n.magnitude()) + "  " + countdown(n.ut - t), 1.6f, NODE_ICON, q->x + 1.6 * u, q->y,
@@ -1057,12 +1100,12 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         const MapBody& b = r.bodies[size_t(v.index)];
         if (!v.at) continue;
         const Vec3 p = v.center;
-        if (f.hidden(p)) continue;  // behind a nearer body: neither its icon nor its name
         const Pt q{float(v.at->first), float(v.at->second)};
         if (q.x < area.x - 50 || q.x > area.right() + 50 || q.y < area.y - 50 || q.y > area.bottom() + 50) continue;
+        f.dim = f.hidden(p) ? Frame::BEHIND_BODY_OPACITY : 1;  // behind a nearer body: faded, as KSP's icons
         if (v.screen < 3) {
-            c.circle(q.x, q.y, float(.55 * u), Color{0, 0, 0, 200});
-            c.circle(q.x, q.y, float(.4 * u), v.index == sun ? Color{255, 240, 190} : rgb(b.color));
+            c.circle(q.x, q.y, float(.55 * u), f.k(Color{0, 0, 0, 200}));
+            c.circle(q.x, q.y, float(.4 * u), f.k(v.index == sun ? Color{255, 240, 190} : rgb(b.color)));
         }
         f.mark("body:" + b.name, q);
         f.label(b.name, 1.5f, LABEL_DIM, q.x, q.y + std::max(v.screen, .6 * u) + .4 * u, Anchor::MidTop);
@@ -1083,15 +1126,14 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         ++info.vessels;
         const double k = v->active ? 1.15 : .85;
         const Color ink = v->active ? Color{255, 255, 255} : v->target ? target_color : Color{200, 208, 220};
-        c.circle(q->x, q->y, float(1.35 * u * k), Color{0, 0, 0, 170});
-        vessel_glyph(c, *q, v->type, u * k, ink);
+        c.circle(q->x, q->y, float(1.35 * u * k), f.k(Color{0, 0, 0, 170}));
+        vessel_glyph(c, *q, v->type, u * k, f.k(ink));
         f.mark(v->active ? "vessel" : v->target ? "target" : "other:" + v->name, *q);
         if (v->active || v->target) f.label(v->name, 1.6f, ink, q->x, q->y + 1.8 * u, Anchor::MidTop, v->active);
     }
     // Overlay: what this view follows.
     {
-        std::string mode = info.following ? "FOLLOW GAME" : "FREE CAMERA";
-        if (info.following && !info.game_map) mode += "  (GAME IN FLIGHT VIEW: MAP FRAMING)";
+        c.fill_rect(float(mode_box.x), float(mode_box.y), float(mode_box.w), float(mode_box.h), Color{2, 3, 6, 215});
         c.text(mode, 1.7f, SHADOW, area.x + 1.2 * u + 1, area.y + 1.0 * u + 1);
         c.text(mode, 1.7f, info.following ? Color{120, 220, 255} : LABEL_INK, area.x + 1.2 * u, area.y + 1.0 * u);
         if (r.source != "plugin") {
