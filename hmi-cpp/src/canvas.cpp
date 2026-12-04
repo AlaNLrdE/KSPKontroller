@@ -149,11 +149,15 @@ void Canvas::flush() {
     if (!indices_.empty()) {
         // SDL's software rasteriser blends each triangle through a temporary surface: opaque untextured
         // batches (everything drawn without anti-aliasing) are written directly instead.
+        // Untextured geometry takes the renderer's draw blend mode, captured when SDL queues the call: set it for
+        // every batch. Assuming BLEND was still set let a NONE left behind by a render-target clear (VESSEL 3D,
+        // MAP VIEW sphere caches) turn every later translucent shape opaque on the GPU renderers (the Pi,
+        // 2026-12-04: a solid Tracking Station sweep); the software path happened to reset it on its next opaque batch.
         bool direct = !aa_ && !batch_texture_ && batch_opaque_;
-        if (direct) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawBlendMode(renderer_, direct ? SDL_BLENDMODE_NONE : blend_);
         SDL_RenderGeometry(renderer_, batch_texture_, vertices_.data(), static_cast<int>(vertices_.size()),
                            indices_.data(), static_cast<int>(indices_.size()));
-        if (direct) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        if (direct) SDL_SetRenderDrawBlendMode(renderer_, blend_);
     }
     vertices_.clear();
     indices_.clear();
@@ -205,6 +209,13 @@ void Canvas::set_clip(const Rect& r) {
     }
 }
 
+void Canvas::set_blend(SDL_BlendMode mode) {
+    if (mode == blend_) return;
+    flush();
+    blend_ = mode;
+    SDL_SetRenderDrawBlendMode(renderer_, blend_);
+}
+
 void Canvas::set_target(SDL_Texture* texture) {
     flush();
     SDL_SetRenderTarget(renderer_, texture);
@@ -230,10 +241,10 @@ void Canvas::fill_rect(float x, float y, float rw, float rh, Color c) {
     if (!aa_) {  // software renderer: SDL_FillRect / blended fill, far faster than rasterising two triangles
         flush();
         SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
-        if (c.a == 255) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawBlendMode(renderer_, c.a == 255 ? SDL_BLENDMODE_NONE : blend_);
         SDL_FRect r{x, y, rw, rh};
         SDL_RenderFillRectF(renderer_, &r);
-        if (c.a == 255) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawBlendMode(renderer_, blend_);
         return;
     }
     begin(nullptr, 4, 6);
