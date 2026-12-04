@@ -96,6 +96,7 @@
     <Compile Include="NumpadRemoteKeys.cs" />
     <Compile Include="BodyLookFormat.cs" />
     <Compile Include="BodyLooks.cs" />
+    <Compile Include="BodyReliefs.cs" />
     <Compile Include="HmiBodiesService.cs" />
     <Compile Include="VesselViewFormat.cs" />
     <Compile Include="VesselWireFormat.cs" />

@@ -44,6 +44,15 @@ namespace KSPSerialIO.Hmi
 
         /// <summary>Format v2: "v2 hash total offset base64", the detail PNG's bytes from `offset` (at most 196608);
         /// "" when `hash` is no longer the body's (list again) or `offset` is outside the file. 0.19.20.0.</summary>
+        /// <summary>Format v1: "v1 relief name W H sig ocean base64" (W x H int16 heights in metres, rows north first,
+        /// column 0 at longitude -180), "v1 pending" while it is sampled, "v1 none" without terrain. Flight only.
+        /// 0.19.21.0.</summary>
+        [KRPCProcedure]
+        public static string Relief(string name)
+        {
+            return BodyReliefs.Get(name);
+        }
+
         [KRPCProcedure]
         public static string DetailPart(string name, string hash, int offset)
         {

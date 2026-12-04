@@ -70,8 +70,26 @@ internal static partial class Program
         return rgba;
     }
 
+    /// <summary>An 8 x 4 relief of "The Mun": a ramp from -1000 m to +2500 m (synthetic).</summary>
+    public static string SampleRelief()
+    {
+        var heights = new short[32];
+        for (int i = 0; i < 32; ++i) heights[i] = (short)(i * 113 - 1000);
+        return BodyLookFormat.Relief("The Mun", 8, 4, "1a2b3c4d", false, heights);
+    }
+
     private static void BodyLooks(string root)
     {
+        string reliefFile = Path.Combine(root, "hmi-cpp", "tests", "data", "body_relief_v1.txt");
+        if (Environment.GetEnvironmentVariable("KSPHMI_WRITE_FIXTURES") == "1") File.WriteAllText(reliefFile, SampleRelief() + "\n");
+        Check(SampleRelief() == File.ReadAllText(reliefFile).Replace("\r\n", "\n").TrimEnd('\n'),
+              "relief differs from body_relief_v1.txt:\n" + SampleRelief());
+        double lat, lon;
+        BodyLookFormat.ReliefCell(512, 256, 0, 0, out lat, out lon);
+        Check(Math.Abs(lat - 89.6484375) < 1e-9 && Math.Abs(lon + 179.6484375) < 1e-9, "relief cell 0 is north-west");
+        BodyLookFormat.ReliefCell(512, 256, 511, 255, out lat, out lon);
+        Check(Math.Abs(lat + 89.6484375) < 1e-9 && Math.Abs(lon - 179.6484375) < 1e-9, "relief's last cell is south-east");
+
         string data = Path.Combine(root, "hmi-cpp", "tests", "data", "body_look_detail_v2.txt");
         if (Environment.GetEnvironmentVariable("KSPHMI_WRITE_FIXTURES") == "1") File.WriteAllText(data, SampleLookFixture() + "\n");
         string fixture = File.ReadAllText(data).Replace("\r\n", "\n").TrimEnd('\n');

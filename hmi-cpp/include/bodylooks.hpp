@@ -60,6 +60,28 @@ std::optional<BodyDetail> make_body_detail(const std::vector<uint8_t>& png, cons
 /// FNV-1a over the bytes, as 8 hex digits (the plugin's hashes).
 std::string fnv1a_hex(const std::vector<uint8_t>& bytes);
 
+/// A body's relief (KSPHMIBodies.Relief, format v1, KSPSerialIO.Hmi 0.19.21.0): a global height map from the game's
+/// own terrain (PQS), for MAP VIEW's spheres with real relief. Cell (x, y): latitude 90 - (y + .5) * 180 / height,
+/// longitude -180 + (x + .5) * 360 / width (KSP's, eastwards). Normals in the body's frame: x towards longitude 0,
+/// y towards longitude 90, z north (the map report's lon0 / lon90 / north).
+struct BodyRelief {
+    std::string name, sig;
+    int width = 0, height = 0;
+    bool ocean = false;             ///< heights below 0 are under a sea surface at 0
+    std::vector<int16_t> heights;   ///< metres above the radius, rows north first
+    std::vector<float> normals;     ///< 3 per cell, unit, true vertical scale (sea level flat over oceans)
+    double highest = 0;             ///< the largest height drawn (metres; 0 for a smooth body)
+    /// Height at a latitude / longitude (radians), bilinear; the sea surface over oceans.
+    double height_at(double lat, double lon) const;
+    /// Normal (body frame) at a latitude / longitude (radians), bilinear between the cells' (not renormalised: the
+    /// difference is far below a grey level).
+    void normal_at(double lat, double lon, float out[3]) const;
+};
+using BodyReliefs = std::map<std::string, std::shared_ptr<const BodyRelief>>;
+/// "v1 relief name W H sig ocean base64(int16 LE)"; empty for "v1 pending", "v1 none" or anything malformed.
+/// `radius` (metres) turns the heights into normals.
+std::optional<BodyRelief> parse_body_relief(const std::string& text, double radius);
+
 /// The renderer asks for detail looks of the bodies it draws large (display thread); the telemetry thread fetches
 /// the ones asked for within `within` seconds, most recent first.
 void want_body_detail(const std::string& name, double now);

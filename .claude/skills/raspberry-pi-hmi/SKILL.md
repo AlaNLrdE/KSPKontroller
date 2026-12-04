@@ -583,6 +583,17 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   cache `~/.cache/ksphmi/looks/<name>-<hash>.png`. Offscreen renders use SDL's software renderer, which samples
   geometry textures nearest (blocky); the Pi's GL renderer filters them linearly (blurry at 512 px). Before/after
   frames: `KSPHMI_SHOTS=DIR ksphmi_render_tests map_view_draws` (synthetic planet, never game textures).
+- **Off-axis spheres (2026-12-04, Minmus)**: in perspective a sphere off the view's axis projects to an ellipse
+  larger than `f * R / sqrt(D^2 - R^2)` (8 % at 60 degrees' field): anything drawn as a circle of that radius (rim,
+  halo, the cached square) sits inside the mesh or clips it. Use the projected limb circle (centre at
+  `C + axis * R^2 / D`, radius `R * sqrt(1 - R^2 / D^2)`). Reproduce a Pi screenshot offline with the live dump:
+  `ksphmi --demo --map-report DUMP --flight-scene map --size 1920x1080 --seconds 2 --screenshot X.png` (dump with
+  `c.ksphmi_flight.map_view()`; the Pi's size matters: smaller spheres are not cached).
+- **Orientation check against the game (0.19.21.0)**: dump `map_view()` twice some seconds apart with kRPC's
+  `vessel.flight(body.reference_frame).latitude / longitude` at each; the vessel's direction against the report's
+  `lon0 / lon90 / north` must give the game's latitude / longitude, and `MapBody::axes(dt)` must turn the first
+  dump's axes onto the second's (`map_view_turns_the_bodies_as_the_game_does`). Relief: `c.ksphmi_bodies.relief(name)`
+  (`v1 pending` while sampled), KSP.log `relief of X` and `map view texture mapping of X: ... v ... at the north pole`.
 
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 

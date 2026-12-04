@@ -258,6 +258,75 @@ std::optional<BodyDetail> make_body_detail(const std::vector<uint8_t>& png, cons
     return d;
 }
 
+std::optional<BodyRelief> parse_body_relief(const std::string& text, double radius) {
+    std::istringstream in(text);
+    std::string v, kind, name, data;
+    BodyRelief r;
+    int ocean = 0;
+    if (!(in >> v >> kind >> name >> r.width >> r.height >> r.sig >> ocean >> data) || v != "v1" || kind != "relief" ||
+        r.width < 4 || r.height < 2 || r.width > 4096 || r.height > 2048 || !(radius > 0))
+        return std::nullopt;
+    auto bytes = base64_decode(data);
+    const size_t n = size_t(r.width) * size_t(r.height);
+    if (!bytes || bytes->size() != n * 2) return std::nullopt;
+    r.name = unescape(name), r.ocean = ocean != 0;
+    r.heights.resize(n);
+    for (size_t i = 0; i < n; ++i) r.heights[i] = int16_t(uint16_t((*bytes)[2 * i]) | uint16_t((*bytes)[2 * i + 1]) << 8);
+    auto h = [&](int x, int y) {
+        x = ((x % r.width) + r.width) % r.width;
+        y = std::clamp(y, 0, r.height - 1);
+        const double v = r.heights[size_t(y) * size_t(r.width) + size_t(x)];
+        return r.ocean ? std::max(0.0, v) : v;
+    };
+    r.normals.resize(n * 3);
+    const double dlat = PI_ / r.height, dlon = 2 * PI_ / r.width;
+    for (int y = 0; y < r.height; ++y) {
+        const double lat = PI_ / 2 - (y + .5) * dlat, cl = std::max(std::cos(lat), 1e-3);
+        for (int x = 0; x < r.width; ++x) {
+            r.highest = std::max(r.highest, h(x, y));
+            // Slopes east and north (true scale), then the local up tilted against them.
+            const double se = (h(x + 1, y) - h(x - 1, y)) / (2 * dlon * radius * cl);
+            const double sn = (h(x, y - 1) - h(x, y + 1)) / (2 * dlat * radius);
+            const double lon = -PI_ + (x + .5) * dlon;
+            const double up[3] = {std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
+            const double east[3] = {-std::sin(lon), std::cos(lon), 0};
+            const double north[3] = {-std::sin(lat) * std::cos(lon), -std::sin(lat) * std::sin(lon), std::cos(lat)};
+            double nv[3], len = 0;
+            for (int k = 0; k < 3; ++k) nv[k] = up[k] - east[k] * se - north[k] * sn, len += nv[k] * nv[k];
+            len = std::sqrt(len);
+            for (int k = 0; k < 3; ++k) r.normals[(size_t(y) * size_t(r.width) + size_t(x)) * 3 + size_t(k)] = float(nv[k] / len);
+        }
+    }
+    return r;
+}
+
+double BodyRelief::height_at(double lat, double lon) const {
+    if (heights.empty()) return 0;
+    const double fx = (lon + PI_) / (2 * PI_) * width - .5, fy = (PI_ / 2 - lat) / PI_ * height - .5;
+    const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+    const double ax = fx - x0, ay = fy - y0;
+    auto at = [&](int x, int y) {
+        x = ((x % width) + width) % width;
+        y = std::clamp(y, 0, height - 1);
+        const double v = heights[size_t(y) * size_t(width) + size_t(x)];
+        return ocean ? std::max(0.0, v) : v;
+    };
+    return (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y0 + 1) * (1 - ax) + at(x0 + 1, y0 + 1) * ax) * ay;
+}
+
+void BodyRelief::normal_at(double lat, double lon, float out[3]) const {
+    const double fx = (lon + PI_) / (2 * PI_) * width - .5, fy = std::clamp((PI_ / 2 - lat) / PI_ * height - .5, 0.0, height - 1.0);
+    const int x0 = int(std::floor(fx)), y0 = std::min(int(fy), height - 1), y1 = std::min(y0 + 1, height - 1);
+    const float ax = float(fx - x0), ay = float(fy - y0);
+    const int xa = ((x0 % width) + width) % width, xb = (xa + 1) % width;
+    const float* n00 = &normals[(size_t(y0) * size_t(width) + size_t(xa)) * 3];
+    const float* n01 = &normals[(size_t(y0) * size_t(width) + size_t(xb)) * 3];
+    const float* n10 = &normals[(size_t(y1) * size_t(width) + size_t(xa)) * 3];
+    const float* n11 = &normals[(size_t(y1) * size_t(width) + size_t(xb)) * 3];
+    for (int k = 0; k < 3; ++k)
+        out[k] = (n00[k] * (1 - ax) + n01[k] * ax) * (1 - ay) + (n10[k] * (1 - ax) + n11[k] * ax) * ay;
+}
+
 void want_body_detail(const std::string& name, double now) {
     std::lock_guard<std::mutex> lock(wanted_mutex());
     wanted_map()[name] = now;

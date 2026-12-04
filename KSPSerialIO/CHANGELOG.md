@@ -1,5 +1,19 @@
 # Changelog
 
+* **0.19.21.0**: 20261204
+  MAP VIEW bodies with real relief and orientation checked against the game (user, 2026-12-04: "bodies must be real
+  3D bodies, Minmus' surface is not flat"; "if I look at Mexico I must see Mexico"; docs/hmi.rst "MAP VIEW scene",
+  docs/plugin.rst). New `BodyReliefs` (flight): `KSPHMIBodies.Relief(name)` answers a 512 x 256 global height map
+  (`v1 relief name W H sig ocean base64`, int16 metres) sampled from the live PQS (`GetSurfaceHeight`, Kopernicus
+  and Parallax terrain included) at most 3 ms a frame, after the DESCENT tiles, saved in PluginData/BodyReliefs;
+  `v1 pending` meanwhile, `v1 none` without terrain. Shared fixture `hmi-cpp/tests/data/body_relief_v1.txt`
+  (synthetic). `MapViewReport` logs each body's texture u at longitude 0 / 90 and v at the north pole once. HMI in the
+  same change: `BodyReliefPoller` (disk cache `~/.cache/ksphmi/looks/<name>-relief.txt`), meshes raised by the
+  heights at true scale, light per texel from the terrain's normals (a shade texture multiplied over the map, redrawn
+  when the Sun moves a quarter degree over the body; per pixel when ray-cast), no rim over a relief. The orientation
+  was checked live (two dumps 9.8 s apart orbiting Minmus against kRPC's latitude / longitude): axes, the body's
+  turning and the propagated orbit agree to 0.01 degrees; the test keeps those dumps. Not yet tried in the game.
+  `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.20.0**: 20261204
   Body looks like KSP's map view (user, 2026-12-04: "in MAP VIEW Kerbin looks horrible; in the game it looks
   perfect"; Pi screenshot: a blurry Kerbin smeared into horizontal bands; docs/hmi.rst "The game's own looks", "MAP

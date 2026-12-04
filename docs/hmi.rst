@@ -1269,7 +1269,20 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   large are dropped (at most two held, about 10 MB each). The halo, the rim and the cached square follow the
   sphere's projected limb (the circle where the eye's tangents touch it, projected): off the view's axis a sphere
   is an ellipse larger than its angular radius, and a circle of that radius left a dark ring inside Minmus and
-  cut the disc at the square's edges (the Pi, 2026-12-04; fixture ``tests/data/map_view_minmus_v1.txt``). Without the game's look Kerbin uses the stock
+  cut the disc at the square's edges (the Pi, 2026-12-04; fixture ``tests/data/map_view_minmus_v1.txt``).
+  **Relief** (plugin 0.19.21.0; user, 2026-12-04: "bodies must be real 3D bodies, Minmus' surface is not flat"):
+  for the same bodies ``BodyReliefPoller`` fetches ``KSPHMIBodies.Relief(name)``, a 512 x 256 global height map
+  sampled from the game's own terrain (``v1 relief name W H sig ocean base64``, int16 metres, rows north first,
+  column 0 at longitude -180; ``v1 pending`` while the plugin samples it, ``v1 none`` without terrain), cached in
+  ``~/.cache/ksphmi/looks/<name>-relief.txt`` and shown from the disk at once in later sessions (checked with the
+  game once per session). ``parse_body_relief`` turns it into normals at true vertical scale (no exaggeration: Minmus'
+  6 km on 60 km, Kerbin's under 1 %). The mesh's vertices are raised by the heights (the outline carries the
+  mountains; seas stay at 0), and the light comes from a 512 x 256 shade texture (the terrain's normals against the
+  Sun in the body's frame, redrawn when the Sun moves a quarter degree over the body: about every 15-30 s)
+  multiplied over the map (``SDL_BLENDMODE_MOD``); the ray-cast sphere lights each pixel with the same normals. No
+  rim is drawn over a relief. Orientation is checked against the live game (``map_view_turns_the_bodies_as_the_game_does``,
+  two dumps 9.8 s apart with kRPC's latitude / longitude of the vessel: the report's axes, the HMI's turning of the body
+  and the vessel's propagated orbit agree to 0.01 degrees). Without the game's look Kerbin uses the stock
   illustration wrapped as a map: its longitudes now come from the disc's inner 63 degrees (the foreshortened limb
   stretched into horizontal bands: the Pi's screenshot of 2026-12-04) and the default texture mapping is KSP's
   (``u`` 0.25 at longitude 0, 1.0 at 90 east, as the live game reports).

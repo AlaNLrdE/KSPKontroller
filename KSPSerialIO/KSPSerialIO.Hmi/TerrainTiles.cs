@@ -53,6 +53,12 @@ namespace KSPSerialIO.Hmi
             get { return Path.Combine(KSPUtil.ApplicationRootPath, "GameData/KSPSerialIO/PluginData/TerrainTiles"); }
         }
 
+        /// <summary>True while tiles wait to be sampled (BodyReliefs waits for them).</summary>
+        public static bool Busy
+        {
+            get { return queue.Count > 0; }
+        }
+
         /// <summary>KSPHMIFlight.TerrainTile: the tile's text, "v1 pending" while it is sampled, "v1 none" when the body
         /// has no terrain or the tile does not exist.</summary>
         public static string Get(string bodyName, int level, int x, int y)

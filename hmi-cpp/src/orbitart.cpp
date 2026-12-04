@@ -53,7 +53,18 @@ std::shared_ptr<const BodyDetails>& shared_details() {
     static std::shared_ptr<const BodyDetails> details;
     return details;
 }
+std::shared_ptr<const BodyReliefs>& shared_reliefs() {
+    static std::shared_ptr<const BodyReliefs> reliefs;
+    return reliefs;
+}
 }  // namespace
+void OrbitArt::set_reliefs(std::shared_ptr<const BodyReliefs> reliefs) { shared_reliefs() = std::move(reliefs); }
+std::shared_ptr<const BodyRelief> OrbitArt::relief(const std::string& name) {
+    const auto& all = shared_reliefs();
+    if (!all) return nullptr;
+    const auto it = all->find(name);
+    return it == all->end() ? nullptr : it->second;
+}
 void OrbitArt::set_details(std::shared_ptr<const BodyDetails> details) { shared_details() = std::move(details); }
 std::shared_ptr<const BodyDetail> OrbitArt::detail(const std::string& name) {
     const auto& all = shared_details();

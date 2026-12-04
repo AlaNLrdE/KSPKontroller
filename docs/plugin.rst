@@ -345,6 +345,13 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   (``<name>.rgb``, ``<name>-<hash>.png``). Every body is read again every 10 minutes (a theme may repaint a texture
   in place); unchanged hashes change nothing. ``KSPHMIBodies.Details`` / ``DetailPart`` serve the PNGs from disk a
   part at a time (:doc:`hmi`, *The game's own looks*).
+* ``BodyReliefs`` (0.19.21.0, flight) builds a body's global relief for MAP VIEW when the Pi asks
+  (``KSPHMIBodies.Relief(name)``): 512 x 256 heights from ``PQS.GetSurfaceHeight`` (``BodyLookFormat.ReliefCell``:
+  KSP latitude / longitude of each cell), sampled at most 3 ms per frame and only while ``TerrainTiles`` has nothing
+  queued, logged with its cost (``relief of X: ... us per cell``), kept in memory (6) and saved in
+  ``PluginData/BodyReliefs/NAME-SIG.txt`` (``SIG`` = the terrain signature, as for the tiles). ``MapViewReport``'s
+  texture mapping also logs, once per body, the texture ``u`` at longitude 0 / 90 and ``v`` at the north pole (the
+  HMI takes the map's top row as north).
 * ``MapViewReport`` (0.19.14.0) serves the HMI's MAP VIEW scene (:doc:`hmi`, *MAP VIEW scene*; user, 2026-12-04:
   "show exactly what the game's map view shows"): ``KSPHMIFlight.MapView`` builds, on Unity's thread inside the
   call and at most twice a second, every ``FlightGlobals.Bodies`` entry (radius, ``gravParameter``, sphere of
