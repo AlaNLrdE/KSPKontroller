@@ -3522,6 +3522,121 @@ TEST(map_view_lights_the_games_normal_map) {
     OrbitArt::set_looks(nullptr);
 }
 
+TEST(map_view_draws_the_games_cloud_layers_lit_by_the_sun) {
+    // KSP's map view shows EVE's layer2D clouds over Kerbin; the Pi showed none (user, 2026-12-04). A synthetic EVE
+    // layer (never game data: a white cloud disc 10 degrees across, alpha 255, clear elsewhere) turned 30 degrees and
+    // turning once per 120000 s, reported 5000 s before the frame's game time, must be drawn where the layer's
+    // propagated frame puts it: over the sub-camera point, white by day (the green map below), dark at night and never
+    // brighter there than by day; far (mesh) and close (ray-cast). No cloud report (older plugin): as before.
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    const MapBody& kerbin = *map->body("Kerbin");
+    BodyDetail flat;
+    flat.width = 1024, flat.height = 512, flat.hash = "f1a70002";
+    flat.argb.assign(size_t(flat.width) * flat.height, 0xff2a6a3au);
+    auto looks = std::make_shared<BodyDetails>();
+    (*looks)["Kerbin"] = std::make_shared<const BodyDetail>(flat);
+    const double now = 61, t = map->ut + 60 * map->warp;
+    const Vec3 centre = map->body_position("Kerbin", t);
+    const Vec3 sun = *unit(map->body_position(map->sun, t) - centre);
+    Vec3 a0, a90;
+    kerbin.axes(t - map->ut, &a0, &a90);
+    struct Case {
+        const char* name;
+        Vec3 w;  // the camera's direction from Kerbin's centre
+    };
+    // A side view's sun direction: between the day pole and the equator so both cases are well away from the limb.
+    for (const Case& k : {Case{"day", sun}, Case{"night", sun * -1}}) {
+        CloudLayer layer;
+        layer.name = "Kerbin-base-layer", layer.body = "Kerbin", layer.detail = std::string("Kerbin") + CLOUD_LOOK + layer.name;
+        layer.altitude = 2200;
+        layer.tint[0] = layer.tint[1] = layer.tint[2] = 2, layer.tint[3] = 1;
+        const double q = 30 * PI / 180;  // a frame turned 30 degrees about the north axis, plus a tilt of the texture
+        const double c[9] = {std::cos(q), -std::sin(q), 0, 0, 0, 1, -std::sin(q), -std::cos(q), 0};
+        std::copy(c, c + 9, layer.c);
+        layer.rate = 2 * PI / 120000;
+        auto report = std::make_shared<CloudReport>();
+        report->ut = t - 5000;
+        report->layers.push_back(layer);
+        // The cloud disc round the sub-camera point, in the texture as EVE samples it at time t.
+        double m[9];
+        cloud_frame(layer, report->ut, t, m);
+        const double p[3] = {dot(k.w, a0), dot(k.w, a90), dot(k.w, kerbin.north)};
+        const double target[3] = {m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2],
+                                  m[6] * p[0] + m[7] * p[1] + m[8] * p[2]};
+        BodyDetail tex;
+        tex.width = 512, tex.height = 256, tex.hash = "c10d0001";
+        for (int y = 0; y < tex.height; ++y)
+            for (int x = 0; x < tex.width; ++x) {
+                const double tv = (y + .5) / tex.height, phi = 2 * PI * ((x + .5) / tex.width - .5);
+                const double d[3] = {std::sin(PI * tv) * std::sin(phi), std::cos(PI * tv), std::sin(PI * tv) * std::cos(phi)};
+                const double cosine = d[0] * target[0] + d[1] * target[1] + d[2] * target[2];
+                tex.argb.push_back(cosine > std::cos(10 * PI / 180) ? 0xfff4f4f4u : 0x00f4f4f4u);
+            }
+        auto with = std::make_shared<BodyDetails>(*looks);
+        (*with)[layer.detail] = std::make_shared<const BodyDetail>(tex);
+        for (const char* skin : {"ksp1", "classic"}) {
+            Screen s(1920, 1080, skin);
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(FlightScene::Map);
+            Snapshot snap = demo(0);
+            snap.contract_events.reset();
+            snap.map = map;
+            snap.map_at = 1;
+            snap.map_camera.reset();
+            snap.body_looks = std::make_shared<BodyLooks>();
+            snap.body_reliefs = std::make_shared<BodyReliefs>();
+            const double yaw = std::atan2(k.w.y, k.w.x) * 180 / PI, pitch = std::asin(std::clamp(k.w.z, -1.0, 1.0)) * 180 / PI;
+            for (const double km : {3000.0, 1000.0}) {
+                CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",body"));
+                auto ring = [&] {  // mean RGB round the middle of the view (the sub-camera point)
+                    const MapSceneLayout l = map_scene_layout(*s.canvas);
+                    const int cx = l.viewport.centerx(), cy = l.viewport.centery();
+                    double rgb[3] = {0, 0, 0};
+                    for (int i = 0; i < 24; ++i) {
+                        const double an = 2 * PI * i / 24;
+                        const uint32_t px = s.pixel(int(cx + 18 * std::cos(an)), int(cy + 18 * std::sin(an)));
+                        rgb[0] += (px >> 16 & 255) / 24.0, rgb[1] += (px >> 8 & 255) / 24.0, rgb[2] += (px & 255) / 24.0;
+                    }
+                    return std::array<double, 3>{rgb[0], rgb[1], rgb[2]};
+                };
+                snap.body_details = with;
+                snap.body_clouds.reset();  // an older plugin: no clouds
+                s.display->draw(snap, now);
+                s.display->draw(snap, now);
+                const auto off = ring();
+                const std::string tag = std::string(skin) + "_" + k.name + "_" + std::to_string(int(km));
+                if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/map_clouds_off_" + tag + ".png"));
+                snap.body_clouds = report;
+                s.display->draw(snap, now);
+                s.display->draw(snap, now);
+                const auto on = ring();
+                const MapFrameInfo& f = s.display->last_map();
+                if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/map_clouds_on_" + tag + ".png"));
+                CHECK(f.cloud_shells == 1);
+                if (km < 2000) CHECK(f.ray_spheres == 1);
+                else CHECK(f.ray_spheres == 0);
+                const double grey_on = (on[0] + on[1] + on[2]) / 3, grey_off = (off[0] + off[1] + off[2]) / 3;
+                const std::string what = tag + ": off " + std::to_string(off[0]) + "," + std::to_string(off[1]) + "," + std::to_string(off[2]) +
+                                         " on " + std::to_string(on[0]) + "," + std::to_string(on[1]) + "," + std::to_string(on[2]);
+                if (std::string(k.name) == "day") {
+                    // White cloud over the green land: bright and grey (red as high as green).
+                    if (!(grey_on > grey_off + 60 && on[0] > 170 && std::fabs(on[0] - on[1]) < 25)) check::fail(__FILE__, __LINE__, "no day cloud: " + what);
+                } else if (!(grey_on < 40)) {
+                    check::fail(__FILE__, __LINE__, "night cloud lit: " + what);
+                }
+            }
+            s.display->set_map_control(nullptr);
+        }
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
 TEST(map_view_live_dump_shot) {
     // Offline reproduction of a Pi frame from live data kept OUT of the repository (game-derived): KSPHMI_LIVE_MAP =
     // a map_view() dump, KSPHMI_LIVE_RELIEF = a KSPHMIBodies.Relief text (~/.cache/ksphmi/looks/<body>-relief.txt),

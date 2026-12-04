@@ -621,8 +621,23 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   ksphmi_render_tests map_view_live_dump_shot` (needs `LD_LIBRARY_PATH` = build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu
   and its pulseaudio dir, `SDL_VIDEODRIVER=dummy`): same framing and icons as the Pi's 1260x840 screenshot.
   Normal looks travel as detail looks named `BODY#normal` (R east, G north, B up); the detail poller takes two bodies
-  plus their normals, the relief poller ignores `#` names. KSP's map view also shows EVE `layer2D` clouds
-  (GameData/StockVolumetricClouds/Clouds/clouds.cfg): not drawn by the HMI yet.
+  plus their normals, the relief poller ignores `#` names.
+- **EVE clouds in MAP VIEW (2026-12-04, plugin 0.19.24.0)**. The install runs EVE Redux 3.2.2 (LGhassen, assembly
+  `Atmosphere`) + StockVolumetricClouds (`GameData/StockVolumetricClouds/Clouds/clouds.cfg`: only OBJECTs with a
+  `layer2D` node show in map view; Kerbin base 2.2 km `_Color` 512 = 2.0, cumulonimbus 10 km; textures 16384 x 8192
+  DXT5). EVE source to read the maths: GitHub LGhassen/EnvironmentalVisualEnhancements branch
+  `raymarched-volumetrics` (`Atmosphere/CloudsPQS.cs` Update, `Clouds2D.cs` SetRotations, `Assets/Shaders/
+  SphereCloud.shader`, `cubeMap.cginc` GetEquirectangularUV: `u = .5 + atan2(x, z) / 2pi`, `v = acos(y) / pi`, so
+  texture v = 0 is the layer's north; map view uses `scaledCelestialTransform.worldToLocalMatrix` as World2Planet).
+  Rotation: `mainPeriod = -speed / (2 pi r)` (r = radius for LinearSurface, radius + altitude for Linear), angle
+  `frac(ut * period) * 360 + offset`, `killBodyRotation` adds the body's angle; public
+  `CloudsPQS.GetMainRotationAtUT(ut, bodyAngle, out QuaternionD, out Matrix4x4)` does it all. Members checked with
+  tools/managed-inspect on a scratch copy of `EnvironmentalVisualEnhancements/Plugins/Atmosphere.dll`. EVE loads a
+  body's layers only near the camera (CelestialBodyCloudsHandler): `c.ksphmi_bodies.clouds()` lists only loaded ones.
+  Check live: `clouds()` (v1 text), `details()` (`Kerbin%23clouds%3A...` entries), KSP.log `clouds: N EVE map-view
+  layers loaded`, `body look of Kerbin#clouds:... captured`; Pi journal `clouds: N EVE layers from the game`, `body
+  detail look of Kerbin#clouds:...`. Frames: `KSPHMI_SHOTS=D ksphmi_render_tests map_view_draws_the_games_cloud`
+  (synthetic layer; `map_clouds_off_*` / `map_clouds_on_*`). Never commit a captured cloud texture.
 
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 

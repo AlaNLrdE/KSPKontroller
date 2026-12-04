@@ -1563,13 +1563,44 @@ std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, con
     return set_;
 }
 
+std::shared_ptr<const CloudReport> CloudPoller::poll(Client& c, double now, bool wanted) {
+    if (!wanted || now < next_) return report_;
+    next_ = now + 10;
+    try {
+        ++calls;
+        auto r = parse_cloud_report(get_string(c, Call{"KSPHMIBodies", "Clouds", {}}));
+        if (!r) throw pb::DecodeError("KSPHMIBodies.Clouds is not format v1");
+        if (!report_ || report_->layers.size() != r->layers.size())
+            log::info(LOG, fmt::str("clouds: %zu EVE layers from the game", r->layers.size()));
+        report_ = std::make_shared<const CloudReport>(std::move(*r));
+        problem_.clear();
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi before 0.19.24.0: no clouds
+        if (short_error(e) != problem_) log::info(LOG, "clouds unavailable: " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 60;
+        report_.reset();
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("clouds: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 60;
+        report_.reset();
+    }
+    return report_;
+}
+
 std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now, const std::vector<std::string>& asked) {
-    // The two bodies asked for last, each with its normal look when asked for too (plugin 0.19.22.0's "BODY#normal").
+    // The two bodies asked for last, each with its normal look (plugin 0.19.22.0's "BODY#normal") and up to three cloud
+    // layers ("BODY#clouds:LAYER", 0.19.24.0) when asked for too.
     std::vector<std::string> wanted;
     for (const std::string& name : asked)
         if (name.find('#') == std::string::npos && wanted.size() < 2) wanted.push_back(name);
-    for (size_t i = 0, n = wanted.size(); i < n; ++i)
+    for (size_t i = 0, n = wanted.size(); i < n; ++i) {
         if (std::find(asked.begin(), asked.end(), wanted[i] + NORMAL_LOOK) != asked.end()) wanted.push_back(wanted[i] + NORMAL_LOOK);
+        const std::string clouds = wanted[i] + CLOUD_LOOK;
+        int layers = 0;
+        for (const std::string& name : asked)
+            if (name.compare(0, clouds.size(), clouds) == 0 && layers < 3) wanted.push_back(name), ++layers;
+    }
     if (details_) {  // drop the looks no longer drawn large
         bool stale = false;
         for (const auto& [name, d] : *details_) stale = stale || std::find(wanted.begin(), wanted.end(), name) == wanted.end();
@@ -1602,7 +1633,8 @@ std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now,
             if (bad_.count(name + "#" + hash)) continue;
             const std::string file = dir_.empty() ? "" : body_detail_file(dir_, name, hash);
             auto finish = [&](const std::vector<uint8_t>& png, const char* from) {
-                auto detail = fnv1a_hex(png) == hash ? make_body_detail(png, hash) : std::nullopt;
+                const bool cloud = name.find(CLOUD_LOOK) != std::string::npos;
+                auto detail = fnv1a_hex(png) != hash ? std::nullopt : cloud ? make_cloud_detail(png, hash) : make_body_detail(png, hash);
                 if (!detail) {
                     bad_.insert(name + "#" + hash);
                     log::warning(LOG, "body detail look of " + name + " (" + from + ") is not a valid PNG " + hash);
@@ -2523,6 +2555,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         if (map_.load()) map_poller_.poll(c, monotonic(), s);  // twice a second, the camera every sample; read only
         else map_poller_.reset();
         s.body_reliefs = reliefs_.poll(c, monotonic(), wanted_body_details(monotonic()), s.map);  // MAP VIEW's relief
+        s.body_clouds = clouds_.poll(c, monotonic(), !wanted_body_details(monotonic()).empty());  // MAP VIEW's clouds
         s.contracts = contracts_poller_.poll(c, monotonic(), contracts_.load());
         s.contracts_problem = contracts_poller_.problem();
         s.contract_events = contracts_poller_.events();

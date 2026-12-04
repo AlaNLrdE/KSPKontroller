@@ -158,6 +158,20 @@ private:
     std::string dir_, problem_;
 };
 
+/// The EVE cloud layers KSP's map view draws (KSPHMIBodies.Clouds, KSPSerialIO.Hmi 0.19.24.0): every 10 s while MAP VIEW
+/// draws any body large (`wanted`), the last answer kept (their turn is propagated from its UT). An older plugin
+/// (RpcError) or a malformed answer: no clouds, retried every 60 s, logged once. Link errors propagate.
+class CloudPoller {
+public:
+    std::shared_ptr<const CloudReport> poll(krpc::Client& c, double now, bool wanted);
+    int calls = 0;  ///< tests
+
+private:
+    std::shared_ptr<const CloudReport> report_;
+    double next_ = -1e9;
+    std::string problem_;
+};
+
 /// The reliefs (KSPHMIBodies.Relief, KSPSerialIO.Hmi 0.19.21.0) of the bodies MAP VIEW draws large (`wanted`, the
 /// first three kept): read from the disk cache (`cache_dir`/<name>.relief.txt) at once, then asked of the game once
 /// per session per body (every 2 s while it answers "v1 pending": the plugin samples 131,072 heights over many
@@ -472,6 +486,7 @@ private:
     BodyLookPoller looks_;
     BodyDetailPoller details_;
     BodyReliefPoller reliefs_;
+    CloudPoller clouds_;
     DescentPoller descent_;
     TerrainPoller terrain_;
     VesselViewPoller vessel_view_;

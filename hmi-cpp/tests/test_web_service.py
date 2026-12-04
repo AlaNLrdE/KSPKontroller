@@ -53,7 +53,7 @@ class PolicyTest(unittest.TestCase):
         for s, p in [("SpaceCenter", "get_ActiveVessel"), ("SpaceCenter", "Vessel_get_Orbit"),
                      ("SpaceCenter", "Orbit_PositionAt"), ("SpaceCenter", "Vessel_Flight"),
                      ("KRPC", "GetStatus"), ("KRPC", "SetStreamRate"), ("KSPHMIFlight", "MapView"),
-                     ("KSPHMIBodies", "Look"), ("KSPHMI", "ShipReport"), ("SpaceCenter", "TransformDirection"),
+                     ("KSPHMIBodies", "Look"), ("KSPHMIBodies", "Clouds"), ("KSPHMI", "ShipReport"), ("SpaceCenter", "TransformDirection"),
                      ("KSPHMIFlight", "RemoteKeys"), ("KSPHMIFlight", "Throttle")]:
             self.assertTrue(self.ro(s, p), (s, p))
 

@@ -1303,8 +1303,27 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   the vessel's icon after the body turned 600 s, mesh and ray-cast), ``map_view_without_a_colour_map_draws_the_reliefs_coastlines``,
   ``map_view_lights_the_games_normal_map``. ``map_view_live_dump_shot`` reproduces a Pi frame offline from live
   files kept out of the repository (``KSPHMI_LIVE_MAP``, ``KSPHMI_LIVE_RELIEF``, ``KSPHMI_LIVE_LOOK``,
-  ``KSPHMI_LIVE_NORMAL``, ``KSPHMI_SHOTS``). KSP's map view also draws the EVE ``layer2D`` cloud layers
-  (StockVolumetricClouds); the HMI does not yet.
+  ``KSPHMI_LIVE_NORMAL``, ``KSPHMI_SHOTS``).
+  **Clouds** (plugin 0.19.24.0; user, 2026-12-04: "the planet shows no clouds, while the game renders them"). KSP's
+  map view draws EnvironmentalVisualEnhancements' ``layer2D`` cloud shells (StockVolumetricClouds: Kerbin's base
+  layer at 2.2 km and the cumulonimbus at 10 km, Duna's dust, Eve, Jool, Laythe). ``CloudPoller`` reads
+  ``KSPHMIBodies.Clouds`` (format v1, fixture ``tests/data/body_clouds_v1.txt``: ``v1 clouds UT`` + per layer its
+  name, body, texture detail look, altitude, ``_Color`` tint, the geographic-to-texture frame ``C`` at ``UT`` and its
+  turn ``axis`` / ``rate``) every 10 s while a body is drawn large; MAP VIEW then asks for each layer's texture, the
+  detail look ``BODY#clouds:LAYER`` (RGBA, alpha the cover, rows from EVE's ``v`` = 0; ``make_cloud_detail`` keeps
+  the alpha, cached like the looks, at most three layers per body). The layer's frame now is
+  ``C x Rot(axis, rate x (t - UT))`` (``cloud_frame``: EVE turns its layers over the body by their own speed, so the
+  HMI propagates the game's own rotation instead of polling it), and a geographic direction samples the texture as
+  EVE's shader does (``cloud_uv``: ``u = 0.5 + atan2(c.x, c.z) / 2 pi``, ``v = acos(c.y) / pi``). Each layer is a
+  translucent shell ``altitude`` above the surface, lowest first: a mesh laid out in the layer's own texture frame
+  (no seam crosses a face; back faces culled; drawn with the sphere into its cache, the cloud frame part of the cache
+  key) or, ray-cast, the ray's intersection with the shell composited over the surface. Lit by the Sun per vertex /
+  pixel like EVE's shader (``_MinLight`` 0: dark at night, never brighter there than by day), times the tint
+  (saturating, as EVE's ``_Color`` above 1 does) and its alpha. An older plugin, or a game without EVE, answers
+  nothing or no layer: no clouds. The colour map never has clouds baked in. Test
+  ``map_view_draws_the_games_cloud_layers_lit_by_the_sun`` (a synthetic layer turned and propagated 5000 s: its cloud
+  disc over the sub-camera point, white by day, dark at night, mesh and ray-cast; ``KSPHMI_SHOTS`` writes
+  ``map_clouds_off_*`` / ``map_clouds_on_*`` before/after frames).
 * **Orbits**: every body's orbit in its colour (``color`` = the renderer's ``nodeColor``, plugin 0.19.18.0: Duna
   red, Eve purple...; the line at 75 % of it, KSP's at half) and the orbits KSP draws for other vessels (the
   target's in KSP's target colour), each fading away behind its object as KSP's do. An orbit line shows only while
@@ -2172,7 +2191,9 @@ written by the plugin tests). ``render_body_disc`` (``src/bodylooks.cpp``) turns
 lit sphere seen from the equator (light from the upper left, darkened limbs) that ``OrbitArt`` draws in place of
 the illustration, in every skin (Apollo still converts it to green phosphor); the atmosphere haze and the Tracking
 Station scope's planet dots take the look's average colour. Without the service (older DLL, KSP 2) the
-illustrations stay. EVE clouds are not in that map: a cloud-covered theme (EveVenus) shows its surface.
+illustrations stay. EVE clouds are not in that map: a cloud-covered theme (EveVenus) shows its surface. MAP VIEW
+draws EVE's cloud layers separately from 0.19.24.0 (``KSPHMIBodies.Clouds`` and the ``BODY#clouds:LAYER`` detail
+looks, *MAP VIEW scene*).
 
 Assets, source PNGs, opaque runtime BMPs, font license, generation prompts and capture
 commands are recorded in ``hmi-cpp/assets/apollo/README.md``. The approved source renders

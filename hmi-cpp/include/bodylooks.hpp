@@ -95,6 +95,36 @@ inline constexpr const char* NORMAL_LOOK = "#normal";
 /// The normal of a normal look texel (east, north, up), unit length.
 void geographic_normal(uint32_t argb, double out[3]);
 
+/// The suffix of a cloud layer's texture in KSPHMIBodies.Details (plugin 0.19.24.0): "Kerbin#clouds:Kerbin-base-layer"
+/// is that EVE layer's main texture, RGBA (alpha the cloud cover), rows from EVE's texture v = 0 (the layer's north).
+inline constexpr const char* CLOUD_LOOK = "#clouds:";
+
+/// One EVE cloud layer KSP's map view draws (KSPHMIBodies.Clouds, format v1, plugin 0.19.24.0).
+struct CloudLayer {
+    std::string name, body;
+    std::string detail;            ///< the detail look with its texture ("BODY#clouds:LAYER")
+    double altitude = 0;           ///< metres above the body's radius
+    double tint[4] = {1, 1, 1, 1}; ///< EVE's _Color (may exceed 1: the shader multiplies and saturates)
+    double c[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};  ///< geographic (lon0, lon90, north) to texture frame at `ut`, row-major
+    double axis[3] = {0, 0, 1};    ///< the layer's turn over the body, geographic, unit
+    double rate = 0;               ///< radians per second of game time
+};
+struct CloudReport {
+    double ut = 0;
+    std::vector<CloudLayer> layers;
+    /// The layers of one body, in the report's order.
+    std::vector<const CloudLayer*> of(const std::string& body) const;
+};
+/// "v1 clouds UT" + one line per layer; empty for anything malformed (a bad line drops only that layer).
+std::optional<CloudReport> parse_cloud_report(const std::string& text);
+/// The layer's frame at game time `t` (geographic to texture frame, row-major): C(ut) x Rot(axis, rate x (t - ut)).
+void cloud_frame(const CloudLayer& l, double ut, double t, double out[9]);
+/// EVE's texture coordinates (SphereCloud.shader through GetEquirectangularUV) of the geographic direction `p` in frame
+/// `m`: u = 0.5 + atan2(c.x, c.z) / 2 pi, v = acos(c.y) / pi (the texture's rows from v = 0).
+void cloud_uv(const double m[9], const double p[3], double* u, double* v);
+/// A cloud layer's texture from the plugin's PNG: ARGB with the cover as alpha (RGB PNG: opaque).
+std::optional<BodyDetail> make_cloud_detail(const std::vector<uint8_t>& png, const std::string& hash);
+
 /// The renderer asks for detail looks of the bodies it draws large (display thread); the telemetry thread fetches
 /// the ones asked for within `within` seconds, most recent first.
 void want_body_detail(const std::string& name, double now);

@@ -3222,6 +3222,102 @@ TEST(body_detail_poller_downloads_once_and_reads_the_disk_cache_after) {
     CHECK(!old.poll(c, 1, {"Kerbin"}) && old.lists == 1);  // retried after 30 s, not every poll
 }
 
+TEST(cloud_report_v1_fixture_places_and_turns_the_layers) {
+    // hmi-cpp/tests/data/body_clouds_v1.txt (written by the plugin tests, CloudFormat): two synthetic Kerbin layers.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_clouds_v1.txt");
+    std::stringstream text;
+    text << in.rdbuf();
+    const auto r = parse_cloud_report(text.str());
+    CHECK(r && r->ut == 1000 && r->layers.size() == 2);
+    if (!r || r->layers.size() != 2) return;
+    const CloudLayer& base = r->layers[0];
+    CHECK(base.name == "Kerbin-base-layer" && base.body == "Kerbin" && base.detail == std::string("Kerbin") + CLOUD_LOOK + "Kerbin-base-layer");
+    CHECK(base.altitude == 2200 && base.tint[0] == 2 && base.tint[3] == 1);
+    CHECK(r->layers[1].name == "Kerbin top" && r->layers[1].altitude == 10000 && r->layers[1].rate == 0);
+    CHECK(r->of("Kerbin").size() == 2 && r->of("Duna").empty());
+    // The base layer: EVE's mainRotationQ of 30 degrees about the axis at UT 1000, turning once per 120000 s.
+    CHECK(std::fabs(base.rate - 2 * PI / 120000) < 1e-15 && std::fabs(base.axis[2] - 1) < 1e-12);
+    double m[9];
+    cloud_frame(base, r->ut, r->ut, m);
+    for (int i = 0; i < 9; ++i) CHECK(m[i] == base.c[i]);
+    // Longitude 90 on the equator: EVE's u is 0.5 - 30/360 at UT, and a quarter turn (30000 s) later another
+    // 90 degrees on: the same cloud is then over longitude 0.
+    const double east[3] = {0, 1, 0}, zero[3] = {1, 0, 0}, pole[3] = {0, 0, 1};
+    double u = 0, v = 0;
+    cloud_uv(m, east, &u, &v);
+    CHECK(std::fabs(u - (.5 - 30.0 / 360)) < 1e-9 && std::fabs(v - .5) < 1e-9);
+    cloud_uv(m, pole, &u, &v);
+    CHECK(std::fabs(v) < 1e-9);  // the layer's north is the texture's first row
+    double later[9];
+    cloud_frame(base, r->ut, r->ut + 30000, later);
+    double u2 = 0;
+    cloud_uv(later, zero, &u2, &v);
+    cloud_uv(m, east, &u, &v);
+    CHECK(std::fabs(std::remainder(u2 - u, 1.0)) < 1e-9);
+    // Malformed: no header, a bad line dropped, the rest kept; no layers without EVE.
+    CHECK(!parse_cloud_report("") && !parse_cloud_report("v2 clouds 1") && !parse_cloud_report("v1 clouds nan"));
+    const auto partial = parse_cloud_report("v1 clouds 5\nbad line\n" + text.str().substr(text.str().find('\n') + 1));
+    CHECK(partial && partial->layers.size() == 2 && partial->ut == 5);
+    CHECK(parse_cloud_report("v1 clouds 7") && parse_cloud_report("v1 clouds 7")->layers.empty());
+}
+
+TEST(cloud_poller_reads_the_layers_and_their_textures_keep_the_cover) {
+    // KSPHMIBodies.Clouds every 10 s while MAP VIEW draws a body large; an older plugin means no clouds (retried every
+    // 60 s); the layer's texture comes through the detail poller with its alpha (the cover), not as an ocean mask.
+    std::ifstream fx(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_clouds_v1.txt");
+    std::stringstream clouds;
+    clouds << fx.rdbuf();
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_look_detail_v2.txt");
+    std::string fixture_list, fixture_part;
+    std::getline(in, fixture_list);
+    std::getline(in, fixture_part);
+    const auto part = parse_body_detail_part(fixture_part);
+    CHECK(part.has_value());
+    if (!part) return;
+    const std::vector<uint8_t> png = part->bytes;
+    const std::string hash = part->hash, layer = std::string("Kerbin") + CLOUD_LOOK + "Kerbin-base-layer";
+    std::atomic<bool> old{true};
+    std::atomic<int> cloud_calls{0};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (proc == "Clouds") {
+            ++cloud_calls;
+            if (old) return {"", false, "No such procedure KSPHMIBodies.Clouds"};
+            return {pb::enc_string(clouds.str())};
+        }
+        if (proc == "Details") return {pb::enc_string("v2 Kerbin%23clouds%3AKerbin-base-layer=8x4:" + hash + ":" + std::to_string(png.size()))};
+        if (proc == "DetailPart") {
+            if (pb::dec_string(args.at(0)) != layer) return {pb::enc_string("")};
+            return {pb::enc_string("v2 " + hash + " " + std::to_string(png.size()) + " 0 " + base64(png))};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    CloudPoller poller;
+    CHECK(!poller.poll(c, 0, false) && cloud_calls == 0);  // MAP VIEW draws nothing large: no calls
+    CHECK(!poller.poll(c, 1, true) && cloud_calls == 1);   // an older plugin: no clouds
+    CHECK(!poller.poll(c, 30, true) && cloud_calls == 1);  // not asked again before 60 s
+    old = false;
+    const auto got = poller.poll(c, 62, true);
+    CHECK(got && got->layers.size() == 2 && cloud_calls == 2);
+    CHECK(poller.poll(c, 65, true) == got && cloud_calls == 2);  // every 10 s
+    if (!png_supported()) return;
+    const std::string dir = check::make_temp_dir("ksphmi-clouds");
+    BodyDetailPoller details(dir);
+    // Only the cloud layers of a body asked for itself are fetched.
+    CHECK(!details.poll(c, 0, {layer}) && details.parts == 0);
+    std::shared_ptr<const BodyDetails> held;
+    for (int i = 0; i < 4 && !(held && held->count(layer)); ++i) held = details.poll(c, i + 1, {"Kerbin", layer});
+    CHECK(held && held->count(layer));
+    if (!held || !held->count(layer)) return;
+    const BodyDetail& t = *held->at(layer);
+    // The fixture's left half has alpha 255, the right half 0: kept as the texture's alpha, no gloss mask.
+    CHECK(t.width == 8 && t.gloss.empty() && (t.argb[0] >> 24) == 255 && (t.argb[7] >> 24) == 0);
+}
+
 TEST(body_relief_parses_heights_and_true_scale_normals) {
     // The shared fixture (plugin tests write it): 8 x 4 heights of "The Mun", a ramp from -1000 m by 113 m per cell.
     std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_relief_v1.txt");

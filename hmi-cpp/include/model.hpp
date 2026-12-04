@@ -400,6 +400,8 @@ struct Snapshot {
     std::shared_ptr<const BodyDetails> body_details;
     /// Flight only: reliefs (global height maps) of the bodies MAP VIEW draws large (KSPHMIBodies.Relief).
     std::shared_ptr<const BodyReliefs> body_reliefs;
+    /// Flight only: the EVE cloud layers KSP's map view draws (KSPHMIBodies.Clouds); null without EVE data.
+    std::shared_ptr<const CloudReport> body_clouds;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// Flight only: KSPHMIFlight.Descent, asked for while the path may meet the ground (descent.hpp). `descent_known`:
