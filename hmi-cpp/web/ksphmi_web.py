@@ -671,7 +671,7 @@ class Service:
             try:
                 game = await self.connect_game(port)
             except (OSError, asyncio.TimeoutError) as e:
-                LOG.info("game %s:%d unreachable for %s: %s", self.game()[0], port, peer, e or "timed out")
+                LOG.info("game %s:%d unreachable for %s: %s", self.game()[0], port, peer, str(e) or "timed out")
                 await self.respond(writer, 502, b"game unreachable\n")
                 return
         accept = ws_accept(key)
