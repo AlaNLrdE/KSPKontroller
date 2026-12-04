@@ -562,6 +562,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   (from `PSystemManager.OrbitRendererDataCache`), line = nodeColor x 0.5 (`SetColor`). Vessel renderers are grey 0.71.
 - Framing check (2026-12-04): a poll of `map_camera()` across the M press showed the framed pose and KSP's live pose
   agree (a few degrees: the live camera was still lerping in). Unity `Space.World` is 0, `Space.Self` 1 in IL.
+- Patch placement = KSP's PatchRendering, CONIC_PATCH_DRAW_MODE 3 (settings.cfg; IL of `PatchRendering.UpdatePR`,
+  `GetScaledSpacePointFromTA`, `Trajectory.ConvertPointToRelative`): LOCAL around the body now when the patch body is
+  the vessel's body, its ancestor, the camera focus's reference body (`MapObject.GetReferenceBody`: a body itself, a
+  vessel's main body) or holds it; FINAL patches at SOI entry; else RELATIVE per point
+  (`point + B(ut) - B.parent(ut) + B.parent(now)`). Test: `map_scene_draws_the_encounter_patch_where_ksp_does`.
 - MAP VIEW redraws every tick (main.cpp `map_due = map`): the old "full frame when 50 ms passed" skipped every other
   33 ms tick and held the Pi at 20 fps.
 - `build/managed-inspect/il` may predate `IL_ALL`: rebuild it into the scratchpad
