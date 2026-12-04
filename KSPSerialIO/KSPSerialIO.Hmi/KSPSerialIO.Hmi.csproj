@@ -97,6 +97,8 @@
     <Compile Include="BodyLookFormat.cs" />
     <Compile Include="BodyLooks.cs" />
     <Compile Include="BodyReliefs.cs" />
+    <Compile Include="CloudFormat.cs" />
+    <Compile Include="BodyClouds.cs" />
     <Compile Include="HmiBodiesService.cs" />
     <Compile Include="VesselViewFormat.cs" />
     <Compile Include="VesselWireFormat.cs" />

@@ -23,6 +23,8 @@ namespace KSPSerialIO.Hmi
     /// 0.19.22.0: the colour map is _ColorMap before _MainTex (Parallax keeps _MainTex a white placeholder), and the
     /// scaled normal map (_BumpMap) is captured the same way into a detail look named body + "#normal" (geographic
     /// normals, BodyLookFormat.GeographicNormals): what makes mountains and craters show from orbit in the game.
+    /// 0.19.24.0: each EVE cloud layer's texture (BodyClouds) the same way into the RGBA detail look
+    /// body + "#clouds:" + layer, rows in EVE's texture v order (no flip), alpha the cloud cover.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
     public class BodyLooks : MonoBehaviour
@@ -38,12 +40,17 @@ namespace KSPSerialIO.Hmi
         private float nextWatch, nextPass;
         private Capture active;
 
-        /// <summary>One capture to make: a body's colour map, or its normal map (0.19.22.0).</summary>
+        /// <summary>One capture to make: a body's colour map, its normal map (0.19.22.0) or an EVE cloud layer's
+        /// texture (0.19.24.0).</summary>
         private struct Job
         {
             public CelestialBody Body;
             public bool Normal;
-            public string Key { get { return Body.bodyName + (Normal ? BodyLookFormat.NormalSuffix : ""); } }
+            public BodyClouds.Layer Cloud;
+            public string Key
+            {
+                get { return Cloud != null ? Cloud.Detail : Body.bodyName + (Normal ? BodyLookFormat.NormalSuffix : ""); }
+            }
         }
         /// <summary>Finished pool jobs, drained on Unity's thread.</summary>
         private static readonly List<Result> done = new List<Result>();
@@ -51,7 +58,9 @@ namespace KSPSerialIO.Hmi
         private sealed class Capture
         {
             public string Name, Source;
-            public bool Normal;
+            public bool Normal, Cloud;
+            /// <summary>Cloud layers: EVE's alpha map mask (null: the texture's own alpha).</summary>
+            public float[] AlphaMask;
             /// <summary>Normal maps: the mesh's tangent / binormal in east / north parts and _PlanetBumpScale.</summary>
             public double Te = -1, Tn, Be, Bn = 1, BumpScale = 1;
             public int W, H, Row, Rows = 64, Frames;
@@ -144,6 +153,18 @@ namespace KSPSerialIO.Hmi
                     pending.Enqueue(job);
                     queued.Add(job.Key);
                 }
+            }
+            foreach (BodyClouds.Layer layer in BodyClouds.Layers())
+            {
+                var job = new Job { Body = layer.Cb, Cloud = layer };
+                if (queued.Contains(job.Key)) continue;
+                float[] mask;
+                Texture texture = BodyClouds.MainTexture(layer, out mask);
+                if (texture == null) continue;
+                string last;
+                if (read.TryGetValue(job.Key, out last) && last == Key(texture)) continue;
+                pending.Enqueue(job);
+                queued.Add(job.Key);
             }
         }
 
@@ -257,15 +278,17 @@ namespace KSPSerialIO.Hmi
         private void Begin(Job job)
         {
             CelestialBody body = job.Body;
-            string property, seen;
-            Texture texture = job.Normal ? NormalMap(body, out property) : ColourMap(body, out property, out seen);
+            string property = "_MainTex", seen;
+            float[] mask = null;
+            Texture texture = job.Cloud != null ? BodyClouds.MainTexture(job.Cloud, out mask)
+                            : job.Normal ? NormalMap(body, out property) : ColourMap(body, out property, out seen);
             if (texture == null) return;
             read[job.Key] = Key(texture);
             int w = job.Normal ? BodyLookFormat.NormalWidth(texture.width) : BodyLookFormat.DetailWidth(texture.width), h = w / 2;
             var c = new Capture
             {
-                Name = job.Key, Normal = job.Normal, W = w, H = h, Rgba = new byte[w * h * 4],
-                Source = texture.name + " (" + property + ", " + texture.width + "x" + texture.height + ")"
+                Name = job.Key, Normal = job.Normal, Cloud = job.Cloud != null, AlphaMask = mask, W = w, H = h, Rgba = new byte[w * h * 4],
+                Source = texture.name + " (" + property + (mask != null ? " alpha map" : "") + ", " + texture.width + "x" + texture.height + ")"
             };
             if (job.Normal)
             {
@@ -306,8 +329,10 @@ namespace KSPSerialIO.Hmi
                     }
                     c.Strip.ReadPixels(new UnityEngine.Rect(0, c.Row, c.W, n), 0, 0, false);
                     byte[] raw = c.Strip.GetRawTextureData();  // bottom row first, as the render texture's rows
+                    // Colour and normal maps top row north (texture v = 1); cloud layers in EVE's v order (v = 0, the
+                    // layer's north, first: its shader samples v = acos(y) / pi).
                     for (int j = 0; j < n; ++j)
-                        Buffer.BlockCopy(raw, j * c.W * 4, c.Rgba, (c.H - 1 - (c.Row + j)) * c.W * 4, c.W * 4);
+                        Buffer.BlockCopy(raw, j * c.W * 4, c.Rgba, (c.Cloud ? c.Row + j : c.H - 1 - (c.Row + j)) * c.W * 4, c.W * 4);
                     c.Row += n;
                     double took = watch.Elapsed.TotalMilliseconds - before;
                     if (took > 1.5 && c.Rows > 8) c.Rows /= 2;
@@ -366,6 +391,12 @@ namespace KSPSerialIO.Hmi
                 byte[] png;
                 if (c.Normal)  // geographic normals (R east, G north, B up), only as a detail look
                     png = BodyLookFormat.Png(c.W, c.H, BodyLookFormat.GeographicNormals(c.Rgba, c.Te, c.Tn, c.Be, c.Bn, c.BumpScale), false);
+                else if (c.Cloud)  // RGBA, alpha the cover, only as a detail look
+                {
+                    if (c.AlphaMask != null) CloudFormat.ApplyAlphaMask(c.Rgba, c.AlphaMask);
+                    alpha = true;
+                    png = BodyLookFormat.Png(c.W, c.H, c.Rgba, true);
+                }
                 else
                 {
                     r.W = Math.Min(BodyLookFormat.BaseWidth, c.W);
@@ -385,7 +416,7 @@ namespace KSPSerialIO.Hmi
                     File.Move(file + ".tmp", file);
                 }
                 r.Detail = new BodyLookFormat.Detail { Name = c.Name, Width = c.W, Height = c.H, Hash = hash, Bytes = png.Length, File = file };
-                r.Log = c.W + "x" + c.H + (c.Normal ? " normals" : alpha ? " RGBA" : " RGB") + " from " + c.Source + ": " + c.Frames + " frames, busiest " +
+                r.Log = c.W + "x" + c.H + (c.Normal ? " normals" : c.Cloud ? " clouds" : alpha ? " RGBA" : " RGB") + " from " + c.Source + ": " + c.Frames + " frames, busiest " +
                         c.Busiest.ToString("F1") + " ms, " + c.Total.ToString("F1") + " ms in all; pool thread " +
                         watch.ElapsedMilliseconds + " ms, PNG " + (png.Length / 1024) + " kB";
             }

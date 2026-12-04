@@ -1,0 +1,3 @@
+v1 clouds 1000
+Kerbin-base-layer Kerbin Kerbin%23clouds%3AKerbin-base-layer 2200 2 2 2 1 0.866025403784 -0.5 0 0 0 1 0.5 0.866025403784 0 0 0 1 5.235987756E-05
+Kerbin%20top Kerbin Kerbin%23clouds%3AKerbin%20top 10000 1.5625 1.5625 1.5625 1.171875 1 0 0 0 1 0 0 0 1 0 0 1 0

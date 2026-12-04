@@ -354,6 +354,20 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   vertex at longitude 0, measured once per capture, give their east / north parts) to an RGB PNG of geographic
   normals, served as the detail look ``BODY#normal`` (no v1 look). The log line says ``normals`` and the measured
   frame (``tangent -1E 0N, binormal 0E 1N`` on a KSP UV sphere).
+  0.19.24.0: EVE cloud layers. ``BodyClouds`` finds EnvironmentalVisualEnhancements by reflection (assembly
+  ``Atmosphere``, ``Atmosphere.CloudsObject`` via ``Resources.FindObjectsOfTypeAll`` at most every 5 s; members
+  ``Name``, ``Body``, ``Layer2D``, ``cloudsPQS``, ``Clouds2D.CloudRenderingMaterial`` / ``Altitude()``,
+  ``CloudsPQS.GetMainRotationAtUT``; another EVE without them logs ``clouds: EVE ... members differ`` once, no EVE
+  means no layers). Each loaded layer with a map-view shell has its ``_MainTex`` (2D only; an ``ALPHAMAP_1`` alpha
+  map becomes white with the masked channel as alpha) captured like the colour maps (blit, strips at most about 3 ms
+  per frame, PNG on a pool thread, ``PluginData/BodyLooks``) into the RGBA detail look ``BODY#clouds:LAYER`` (up to
+  2048 x 1024; rows in EVE's ``v`` order, ``v`` = 0 first, no flip: the cloud shader samples
+  ``v = acos(y) / pi``). ``KSPHMIBodies.Clouds`` (``CloudFormat``, fixture ``hmi-cpp/tests/data/body_clouds_v1.txt``)
+  lists the layers: altitude, ``_Color``, the frame ``C = M x G`` (``M`` the inverse of EVE's main rotation at
+  ``UT``, ``G`` the geographic directions in the scaled body's frame) and the turn over 60 s (``C0^T C1`` as axis and
+  rate), which the HMI propagates. EVE loads a body's layers only while the camera is near it: a body gets its
+  clouds the first time the game shows them; the texture stays in PluginData. KSP.log: ``clouds: N EVE map-view
+  layers loaded (...)`` and ``body look of BODY#clouds:LAYER captured, ... clouds from ...``.
 * ``BodyReliefs`` (0.19.21.0, flight) builds a body's global relief for MAP VIEW when the Pi asks
   (``KSPHMIBodies.Relief(name)``): 512 x 256 heights from ``PQS.GetSurfaceHeight`` (``BodyLookFormat.ReliefCell``:
   KSP latitude / longitude of each cell), sampled at most 3 ms per frame and only while ``TerrainTiles`` has nothing

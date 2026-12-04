@@ -297,6 +297,7 @@ internal static partial class Program
         Terrain(root);
         MapView(root);
         BodyLooks(root);
+        Clouds(root);
         // A comma decimal separator must not leak into the report.
         Thread.CurrentThread.CurrentCulture = new CultureInfo("es-MX");
         string golden = File.ReadAllText(Path.Combine(root, "hmi-cpp", "tests", "data", "ship_report_v1.txt")).Replace("\r\n", "\n");

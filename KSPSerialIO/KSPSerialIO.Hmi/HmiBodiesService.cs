@@ -60,5 +60,15 @@ namespace KSPSerialIO.Hmi
         {
             return BodyLookCache.DetailPart(name, hash, offset);
         }
+
+        /// <summary>Format v1 (CloudFormat): "v1 clouds UT" then a line per EVE map-view cloud layer loaded now: "layer
+        /// body detail altitude r g b a" + the geographic-to-texture frame at UT (9 numbers, row-major) + "ax ay az rate"
+        /// (its turn over the body, radians per second). The texture is the detail look `detail` (RGBA, alpha the cover).
+        /// Just "v1 clouds UT" without EVE. 0.19.24.0.</summary>
+        [KRPCProcedure]
+        public static string Clouds()
+        {
+            return BodyClouds.Report();
+        }
     }
 }

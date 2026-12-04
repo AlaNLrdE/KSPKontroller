@@ -1,5 +1,21 @@
 # Changelog
 
+* **0.19.24.0**: 20261204
+  MAP VIEW draws the game's EVE clouds (user, 2026-12-04: "the planet shows no clouds, while the game renders them";
+  docs/hmi.rst "MAP VIEW scene", docs/plugin.rst). New `BodyClouds` (flight and Tracking Station) finds
+  EnvironmentalVisualEnhancements' cloud layers by reflection (`Atmosphere.CloudsObject` with a `layer2D` shell, no
+  reference to EVE: without it there are none) and `BodyLooks` captures each layer's `_MainTex` like the colour maps
+  (GPU blit, strips at most about 3 ms a frame, PNG on a pool thread, PluginData/BodyLooks) as the RGBA detail look
+  `BODY#clouds:LAYER` (alpha the cover, rows in EVE's texture v order; EVE alpha maps become white with the masked
+  channel as alpha). New `KSPHMIBodies.Clouds` (format v1, `CloudFormat`, shared fixture
+  `hmi-cpp/tests/data/body_clouds_v1.txt`, synthetic): per layer its altitude, `_Color`, the geographic-to-texture
+  frame at UT from EVE's own `CloudsPQS.GetMainRotationAtUT` and its turn (axis, rate) over the body, so the HMI
+  propagates EVE's independent cloud rotation. Older HMIs never ask for either. HMI in the same change:
+  `CloudPoller`, cloud textures through `BodyDetailPoller` (alpha kept, disk cache), translucent shells drawn over
+  the surface (mesh in the layer's texture frame inside the sphere cache, or composited per ray), lit by the Sun
+  (dark at night); an older plugin or no EVE: no clouds. Clouds are never baked into the colour map. Test:
+  `map_view_draws_the_games_cloud_layers_lit_by_the_sun` (synthetic layer). `KSPSerialIO.dll` only changes version.
+  No serial packet or firmware change.
 * **0.19.22.0**: 20261204
   MAP VIEW Kerbin aligned with the game, and the game's normal map (user, 2026-12-04, plugin 0.19.21.0 + HMI d887948:
   "the planet is still a texture, not a 3D body"; "the ship on the KSC pad is over the sea"; docs/hmi.rst "MAP VIEW
