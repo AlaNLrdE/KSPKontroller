@@ -1937,6 +1937,11 @@ preferring the PC's Ethernet MAC`` confirms it. Reading the MAC: on the PC, Powe
 On macOS, the launcher opens full screen at the selected display native resolution, with Retina
 rendering enabled. The Windows desktop and WSLg behavior below remains platform-specific.
 
+**Logs of ./ci hmi.** On every platform (Mac, Windows, Linux/WSL) ``./ci hmi`` also writes the HMI's output to
+``build/hmi-logs/ksphmi-DATE.log`` and ``build/hmi-logs/latest.log`` (the 20 newest are kept), so a session can be
+read after the window closes (user, 2026-12-04: a STAGE press on the Mac could not be checked afterwards). The Pi
+logs to its journal instead.
+
 **Running the HMI on the game PC.** ``./ci hmi`` builds the HMI and starts it with ``--desktop``:
 ``[display] monitor`` (``auto`` by default, or a display index; ``--monitor``) picks the SDL display, and
 ``auto`` takes the last one when several are connected, so KSP1 or KSP2 keeps the primary monitor

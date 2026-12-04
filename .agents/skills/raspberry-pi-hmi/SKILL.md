@@ -363,6 +363,8 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   print, after the install and restart had worked. Check the Pi directly (`systemctl --user status ksphmi`, the
   binary's mtime, the perf line in the journal); if the new HMI is running, kill only that ssh process and send
   the INFO by hand (the script exits 143 and skips it). Run long deploys with `run_in_background`.
+- Desktop HMI logs (2026-12-04): `./ci hmi` tees to build/hmi-logs/ksphmi-DATE.log and latest.log (Mac, Windows,
+  WSL); ask the Mac agent for that file instead of the Terminal scrollback. The Pi: journalctl _SYSTEMD_USER_UNIT=ksphmi.service.
 - Which build runs where (2026-12-04): the waiting / LINK SEARCH screen of every skin shows "KSP KONTROLLER HMI build
   <hash>[+] <date>" and the start log line has it too (`build_id()`, generated at build time by
   hmi-cpp/cmake/buildinfo.cmake; "+" = built with uncommitted hmi-cpp changes; "unknown" without git, e.g. hmi-ios).

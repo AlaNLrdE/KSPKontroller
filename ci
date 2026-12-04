@@ -23,7 +23,8 @@
 #   ./ci build_hmi           Build the Raspberry Pi HMI (hmi-cpp/, C++, CMake) into build/hmi-cpp; on Windows natively
 #                            with MSYS2 UCRT64 into build/hmi-cpp-win (WSL only when MSYS2 is missing)
 #   ./ci hmi [ARGS]          Build it and run it on this PC, full screen on the secondary monitor (if any, else a
-#                            window); targets the game on this PC; --demo: no KSP needed
+#                            window); targets the game on this PC; --demo: no KSP needed; output also saved to
+#                            build/hmi-logs/latest.log (and ksphmi-DATE.log)
 #   ./ci test_hmi [--sim]    Build it and run its tests (ctest); --sim also runs it against ./ci sim --no-board (WSL/Linux)
 #   ./ci test_hmi_container Run HMI tests and kspsim in Debian Bookworm, without the Pi (needs Docker)
 #   ./ci hmi_desktop        Open both HMI and simulator windows in a browser desktop at localhost:6080
@@ -937,10 +938,27 @@ build_hmi() {
 # 127.0.0.1. Under WSLg (fallback) full screen draws nothing: a plain window sized to the secondary monitor's
 # work area (KSPHMI_WSLG=1), and since WSL's NAT makes 127.0.0.1 WSL itself, without --address/--demo it targets
 # the Windows host, where KSP1's kRPC (0.0.0.0:50000/50001, UDP 50002) and the KSP2 Redux endpoint (UDP 50003) listen.
+# Runs the HMI with its output also saved to build/hmi-logs/ksphmi-DATE.log (and latest.log), so a session on the
+# Mac or Windows can be read afterwards (user, 2026-12-04: a STAGE press on the Mac could not be checked because the
+# log only lived in the Terminal). Keeps the 20 newest logs; the HMI's exit status is returned.
+hmi_logged() {
+  local dir="$BUILD/hmi-logs" file rc
+  mkdir -p "$dir"
+  file="$dir/ksphmi-$(date +%Y%m%d-%H%M%S).log"
+  log "HMI log: $file"
+  set +e
+  "$@" 2>&1 | tee "$file"
+  rc=${PIPESTATUS[0]}
+  set -e
+  cp "$file" "$dir/latest.log" 2>/dev/null || true
+  ls -1t "$dir"/ksphmi-*.log 2>/dev/null | tail -n +21 | while read -r old; do rm -f "$old"; done
+  return "$rc"
+}
+
 hmi() {
   if hmi_native_windows; then
     build_hmi_windows
-    "$BUILD/hmi-cpp-win/ksphmi.exe" --desktop "$@"
+    hmi_logged "$BUILD/hmi-cpp-win/ksphmi.exe" --desktop "$@"
     return
   fi
   if is_windows; then
@@ -966,9 +984,9 @@ hmi() {
     export KSPHMI_REDUX_ADDRESS="${KSPHMI_REDUX_ADDRESS:-$host}"
   fi
   if [ "$(uname -s)" = Darwin ]; then
-    "$BUILD/hmi-cpp/ksphmi" "$@"
+    hmi_logged "$BUILD/hmi-cpp/ksphmi" "$@"
   else
-  "$BUILD/hmi-cpp/ksphmi" --desktop "${extra[@]}" "$@"
+    hmi_logged "$BUILD/hmi-cpp/ksphmi" --desktop ${extra[@]+"${extra[@]}"} "$@"
   fi
 }
 
