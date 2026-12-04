@@ -403,10 +403,13 @@ struct Snapshot {
     /// the scene just opened, a kRPC error); `mechjeb_problem` says why.
     std::shared_ptr<const MechJebReport> mechjeb;
     std::string mechjeb_problem;
-    /// Flight only, while the CONTRACTS scene is shown: KSPHMIFlight.Contracts (contracts.hpp; null = no data yet,
+    /// Flight only (every flight scene, user 2026-12-04): KSPHMIFlight.Contracts (contracts.hpp; null = no data yet,
     /// an older plugin or a kRPC error); `contracts_problem` says why.
     std::shared_ptr<const ContractsReport> contracts;
     std::string contracts_problem;
+    /// The newest contract events of this source (ContractWatcher::recent(), rising sequence numbers): the Display
+    /// queues the ones it has not seen as popups. Null before the first.
+    std::shared_ptr<const std::vector<ContractEvent>> contract_events;
     std::optional<MechJebReply> mechjeb_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
 };

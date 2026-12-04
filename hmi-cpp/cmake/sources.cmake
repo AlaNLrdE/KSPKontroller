@@ -42,6 +42,7 @@ set(KSPHMI_UI_SOURCES
   src/audioout.cpp
   src/canvas.cpp
   src/cockpit.cpp
+  src/contractpopup.cpp
   src/contractscene.cpp
   src/descentview.cpp
   src/display.cpp

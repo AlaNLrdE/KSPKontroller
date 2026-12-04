@@ -15,8 +15,9 @@ constexpr double PAD = 1.2, TITLE_ROW = 3.4, AGENT_ROW = 2.8, PARAM_ROW = 2.95, 
 
 double card_height(size_t rows, double u) { return (PAD * 2 + TITLE_ROW + AGENT_ROW + rows * PARAM_ROW) * u; }
 
-/// 152340.5 -> "152,341"; one decimal under 100 when it has one (reputation 7.5).
-std::string amount(double v) {
+}  // namespace
+
+std::string contract_amount(double v) {
     if (!std::isfinite(v)) return "--";
     const double a = std::fabs(v);
     if (a < 100 && std::fabs(a - std::round(a)) > 1e-6) return fmt::str("%s%.1f", v < 0 ? "-" : "", a);
@@ -27,6 +28,10 @@ std::string amount(double v) {
     }
     return (v < 0 ? "-" : "") + out;
 }
+
+namespace {
+
+std::string amount(double v) { return contract_amount(v); }
 
 /// Status colours, darkened on a light painted panel (dark lettering), as the ORBIT scene does.
 struct Inks {
@@ -73,33 +78,53 @@ void paint_card(Canvas& c, CockpitPainter& p, const ContractCard& card, const In
     for (int i = 0; i <= ct.prestige; ++i, x += 1.9 * u) star(c, x, y, .9 * u, k.warn);
     std::string right;
     Color right_ink = k.dim;
-    if (ct.deadline) {
+    const bool finished = !ct.active();
+    if (finished) {
+        right = contract_status_label(ct.status);
+    } else if (ct.deadline) {
         const double left = *ct.deadline - ut;
         right = countdown(left), right_ink = deadline_ink(left, k);
     } else {
         right = "NO DEADLINE";
     }
     const int need = ct.required(), done = ct.done();
-    const std::string progress = need ? fmt::str("%d/%d", done, need) : "";
-    const int right_w = p.measure(c, right, 2.2f);
+    const std::string progress = need && !finished ? fmt::str("%d/%d", done, need) : "";
+    int right_w = p.measure(c, right, 2.2f);
     const int progress_w = progress.empty() ? 0 : p.measure(c, progress, 2.1f);
-    p.text(c, right, 2.2f, right_ink, r.right() - .4 * u, y, Anchor::MidRight);
+    if (finished) {  // a lit badge: COMPLETED green, FAILED / CANCELLED / EXPIRED red, others amber
+        const Lamp lit = ct.status == Contract::Status::Completed ? Lamp::Green
+                         : ct.status == Contract::Status::Withdrawn || ct.status == Contract::Status::Other ? Lamp::Amber
+                                                                                                           : Lamp::Red;
+        // The skin's lit lamp colour and lettering (its lamps' own legends are too small in some skins).
+        const double bw = p.measure(c, right, 1.9f) + 2.4 * u, bh = 3.2 * u;
+        const Rect badge = Rect::f(r.right() - .2 * u - bw, y - bh / 2, bw, bh);
+        c.rounded_rect(badge, float(.5 * u), p.lamp_color(lit));
+        p.text(c, right, 1.9f, p.lit_ink(), badge.centerx(), badge.centery(), Anchor::Center, bw - u);
+        right_w = int(bw - .2 * u);
+    } else {
+        p.text(c, right, 2.2f, right_ink, r.right() - .4 * u, y, Anchor::MidRight);
+    }
     if (!progress.empty())
         p.text(c, progress, 2.1f, done == need ? k.good : k.dim, r.right() - .4 * u - right_w - 1.4 * u, y, Anchor::MidRight);
     const double title_room = r.right() - .4 * u - right_w - (progress_w ? progress_w + 2.6 * u : 1.4 * u) - (x + .2 * u);
-    p.text(c, ct.title, 2.35f, ct.failing() ? k.bad : k.text, x + .2 * u, y, Anchor::MidLeft, std::max(4.0 * u, title_room));
+    p.text(c, ct.title, 2.35f, finished ? k.dim : ct.failing() ? k.bad : k.text, x + .2 * u, y, Anchor::MidLeft,
+           std::max(4.0 * u, title_room));
     // Agency and rewards.
     y += (TITLE_ROW / 2 + AGENT_ROW / 2) * u;
+    // A failed, cancelled or expired contract shows what it cost instead.
+    const bool lost = finished && ct.status != Contract::Status::Completed && ct.status != Contract::Status::Withdrawn &&
+                      ct.status != Contract::Status::Other;
     std::string rewards;
     auto add = [&](const char* label, double v) {
         if (std::fabs(v) < 1e-9) return;
-        rewards += (rewards.empty() ? "" : "   ") + std::string(label) + " +" + amount(v);
+        rewards += (rewards.empty() ? "" : "   ") + std::string(label) + (lost ? " -" : " +") + amount(v);
     };
-    add("FUNDS", ct.completion);
-    add("SCI", ct.science);
-    add("REP", ct.reputation);
+    add("FUNDS", lost ? ct.failure : ct.completion);
+    if (!lost) add("SCI", ct.science);
+    add("REP", lost ? ct.reputation_failure : ct.reputation);
     const int rewards_w = rewards.empty() ? 0 : p.measure(c, rewards, 1.8f);
-    if (!rewards.empty()) p.text(c, rewards, 1.8f, k.good, r.right() - .4 * u, y, Anchor::MidRight, r.w * .55);
+    if (!rewards.empty())
+        p.text(c, rewards, 1.8f, lost ? k.bad : k.good, r.right() - .4 * u, y, Anchor::MidRight, r.w * .55);
     p.text(c, ct.agent, 1.8f, k.dim, r.x + .9 * u, y, Anchor::MidLeft,
            std::max(4.0 * u, r.w - 2.6 * u - std::min(double(rewards_w), r.w * .55)));
     // The parameter tree.
@@ -185,7 +210,7 @@ void paint_contracts_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainte
     paint_ribbon(c, art, FlightScene::Contracts, p);
     if (art) {
         p.frame(c, l.summary, "SPACE PROGRAM");
-        p.frame(c, l.list, "ACTIVE CONTRACTS");
+        p.frame(c, l.list, "CONTRACTS");
         for (size_t i = 0; i < l.cells.size(); ++i)
             p.text(c, labels[i], 1.5f, p.dim_ink(), l.cells[i].x, l.cells[i].y + 1.0 * u, Anchor::MidLeft, l.cells[i].w);
         p.lamp(c, l.next, "NEXT PAGE", Lamp::Off, true);
@@ -203,8 +228,10 @@ void paint_contracts_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainte
         value(0, r->funds ? amount(*r->funds) : "--", k.text);
         value(1, r->reputation ? amount(*r->reputation) : "--", k.text);
         value(2, r->science ? amount(*r->science) : "--", k.text);
-        value(3, std::to_string(r->contracts.size()), k.text);
-        if (!order.empty() && order.front()->deadline) {
+        value(3, std::to_string(std::count_if(r->contracts.begin(), r->contracts.end(),
+                                              [](const Contract& ct) { return ct.active(); })),
+              k.text);
+        if (!order.empty() && order.front()->active() && order.front()->deadline) {
             const double left = *order.front()->deadline - ut;
             value(4, countdown(left), deadline_ink(left, k));
         } else {

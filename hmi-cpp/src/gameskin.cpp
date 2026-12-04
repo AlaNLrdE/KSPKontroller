@@ -353,6 +353,8 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (!panel_ || key != key_) build(s, key);
     c.image(panel_, 0, 0, float(c.w), float(c.h));
     paint(c, false, s, now);
+    GameCockpitPainter painter(c, redux_);
+    d_.contract_popup(c, painter, s, now);  // over any flight scene
     c.flush();
 }
 void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {

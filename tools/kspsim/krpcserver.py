@@ -136,6 +136,23 @@ def contracts_fixture() -> str:
         return f.read().replace("\r\n", "\n")
 
 
+def contracts_report(finished: dict[str, tuple[str, float]], ut_shift: float = 0.0) -> str:
+    """The fixture with some of its active contracts finished: {id: (state word, UT)}, and its UT moved on by
+    ``ut_shift`` (the Pi's popups, hmi-cpp ContractWatcher: a contract active in one report and completed or failed in
+    the next). Without changes it is the fixture byte for byte."""
+    text = contracts_fixture()
+    if ut_shift:
+        lines = text.split("\n")
+        lines = ["ut=%s" % format(float(line[3:]) + ut_shift, ".2f").rstrip("0").rstrip(".")
+                 if line.startswith("ut=") else line for line in lines]
+        text = "\n".join(lines)
+    for cid, (state, ut) in finished.items():
+        active = " id=%s state=active" % cid
+        if active in text:
+            text = text.replace(active, " id=%s state=%s finished=%s" % (cid, state, format(ut, ".2f").rstrip("0").rstrip(".")))
+    return text
+
+
 # kRPC SpaceCenter.SASMode per kspsim sas_mode (autopilot mode + 1: hold, pro, ret, N+, N-, radial in, out, ...)
 SAS_MODE_KRPC = (0, 2, 3, 4, 5, 7, 6, 8, 9, 1)
 
@@ -292,6 +309,15 @@ class KrpcServer:
         self._context = None
         self._context_thread = None
         self.context_port = context_port
+        # KSPHMIFlight.Contracts: the fixture, with the contracts a test or the operator finished ({id: (state, UT)})
+        self.contracts_finished: dict[str, tuple[str, float]] = {}
+        self.contracts_ut_shift = 0.0
+
+    def finish_contract(self, contract_id: str, state: str = "completed", after: float = 1.0) -> None:
+        """Finish one of the fixture's active contracts (2101-2104) ``after`` seconds of game time later: the next
+        KSPHMIFlight.Contracts report lists it as ``state`` and the Pi shows its popup."""
+        self.contracts_ut_shift += after
+        self.contracts_finished[contract_id] = (state, 5012345.67 + self.contracts_ut_shift)
 
     # -- lifecycle ----------------------------------------------------------------------------------
     @property
@@ -495,8 +521,8 @@ class KrpcServer:
             raise RpcFailure("Procedure not available in game scene '%s'" % sim.scene, "KRPC", "InvalidOperationException")
         if proc in ("VesselShape", "VesselState"):
             return enc_string(vessel_view_fixture(proc == "VesselShape"))
-        if proc == "Contracts":  # the fixture's four contracts (read only)
-            return enc_string(contracts_fixture())
+        if proc == "Contracts":  # the fixture, with finish_contract()'s changes (read only)
+            return enc_string(contracts_report(self.contracts_finished, self.contracts_ut_shift))
         if proc == "Throttle":
             with sim.lock:
                 return enc_float(sim.vessel.controls.throttle)

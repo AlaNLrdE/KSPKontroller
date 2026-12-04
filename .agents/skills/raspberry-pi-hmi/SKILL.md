@@ -507,6 +507,16 @@ the cockpit layout render test): update them.
   output once the design is right, then all copies must match it byte for byte.
 - A poller that keeps the last report through errors must also clear `problem()` when the same text comes back
   (the first ContractsPoller kept the old error forever).
+- Overlays over every flight scene (contract popups, 2026-12-04): each skin's draw() ends with
+  `d_.contract_popup(c, painter, s, now)` using its own painter (GameSkin::draw, ApolloSkin::draw, the Classic
+  branch of Display::draw_screen); a new skin must too. Anything drawn after the art cache must keep
+  `Display::animate()` off (it redraws the NavBall globe over the layer) and force full frames in main.cpp
+  (`popup_busy()`), including the one frame after it vanishes. Popup events come from a watcher whose first report
+  is a baseline: reset it on reconnect and on leaving flight, never on a vessel/SOI change (follow() re-enters).
+- Transitions for a popup: `--demo` scripts them in time (contracts.hpp `DEMO_PARAM_AT` / `DEMO_DONE_AT`;
+  `--seconds 3` / `9` screenshots); kspsim `KrpcServer.finish_contract(id, state)` changes the served report.
+- A painter's lamp legend is tiny in apollo/steampunk (`r.h * .5`, steampunk letters beside a bulb): for a
+  badge, fill `p.lamp_color(lit)` yourself and letter it with `p.text(..., p.lit_ink())`.
 - Render captures: `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests <filter>` or
   `ksphmi --demo --skin S --flight-scene X --size 1260x840 --screenshot F` with
   `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu{,/pulseaudio}` in WSL.

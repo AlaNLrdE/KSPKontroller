@@ -3354,7 +3354,7 @@ TEST(contracts_report_v1_parses_the_shared_fixture) {
     CHECK_NEAR(r->ut, 5012345.67, 1e-6);
     CHECK(r->funds && std::fabs(*r->funds - 152340.5) < 1e-9);
     CHECK(r->reputation && r->science);
-    CHECK_EQ(r->contracts.size(), size_t(4));
+    CHECK_EQ(r->contracts.size(), size_t(6));
     const Contract& sat = r->contracts[1];
     CHECK_EQ(sat.title, "Position satellite in a specific orbit of the Mun.");
     CHECK_EQ(sat.agent, "Zaltonic Electronics");  // rich text removed by the plugin
@@ -3375,9 +3375,110 @@ TEST(contracts_report_v1_parses_the_shared_fixture) {
     CHECK(explore.params.back().optional);
     CHECK_EQ(explore.required(), 3);
     CHECK_EQ(explore.done(), 2);
-    // Soonest deadline first, none last.
+    CHECK(explore.active() && explore.id == "2104" && !explore.finished);
+    // Finished since the last Space Center visit (user, 2026-12-04).
+    const Contract& science = r->contracts[4];
+    const Contract& decoupler = r->contracts[5];
+    CHECK(science.status == Contract::Status::Completed && science.finished && *science.finished == 5011800);
+    CHECK(decoupler.status == Contract::Status::Failed && decoupler.finished && *decoupler.finished == 5012000.5);
+    CHECK_EQ(std::string(contract_status_label(decoupler.status)), "FAILED");
+    CHECK(!science.active() && science.id == "2105");
+    // Active first, soonest deadline first and none last; then the finished ones, the newest first.
     const auto order = contracts_by_deadline(*r);
-    CHECK(order.size() == 4 && order[0] == &test && order[1] == &r->contracts[0] && order[2] == &sat && order[3] == &explore);
+    CHECK(order.size() == 6 && order[0] == &test && order[1] == &r->contracts[0] && order[2] == &sat &&
+          order[3] == &explore && order[4] == &decoupler && order[5] == &science);
+}
+
+TEST(contracts_report_states_and_plugin_0_19_9_lines) {
+    // A contract line without state= (plugin 0.19.9.0) is active; unknown state words are kept as Other.
+    auto r = parse_contracts("v=1 mode=career count=3\nut=10\ncontract title=a agent=x\n"
+                             "contract title=b state=expired finished=9\ncontract title=c state=offered id=7\n");
+    CHECK(r && r->contracts.size() == 3);
+    if (!r || r->contracts.size() != 3) return;
+    CHECK(r->contracts[0].active() && r->contracts[0].id.empty());
+    CHECK(r->contracts[1].status == Contract::Status::Expired && *r->contracts[1].finished == 9);
+    CHECK(r->contracts[2].status == Contract::Status::Other && r->contracts[2].id == "7");
+    CHECK(!parse_contracts("v=1 mode=career count=1\ncontract title=a finished=later\n"));
+}
+
+TEST(contract_events_from_two_reports) {
+    // The popups' events (user, 2026-12-04): active -> completed / failed, a parameter met or failed; nothing for
+    // what did not change, a quickload (older UT) or another game mode.
+    const auto base = *parse_contracts(contracts_fixture());
+    ContractsReport after = base;
+    after.ut += 2;
+    CHECK(contract_events(base, after).empty());
+    after.contracts[0].params[1].state = ContractParam::State::Complete;  // Recover Jebdorf Kerman on Kerbin
+    after.contracts[1].params[2].state = ContractParam::State::Failed;    // Apoapsis
+    auto ev = contract_events(base, after);
+    CHECK_EQ(ev.size(), size_t(2));
+    if (ev.size() == 2) {
+        CHECK(ev[0].kind == ContractEvent::Kind::ParamComplete && ev[0].param == "Recover Jebdorf Kerman on Kerbin");
+        CHECK_EQ(ev[0].contract, "Rescue Jebdorf Kerman from orbit of Kerbin.");
+        CHECK(ev[1].kind == ContractEvent::Kind::ParamFailed && !ev[1].contract_event());
+    }
+    // The contract completes in the same report: one event, its rewards (no parameter notice).
+    after.contracts[0].status = Contract::Status::Completed, after.contracts[0].finished = after.ut;
+    after.contracts[2].status = Contract::Status::Failed, after.contracts[2].finished = after.ut;  // RT-10 test
+    ev = contract_events(base, after);
+    CHECK_EQ(ev.size(), size_t(3));
+    if (ev.size() == 3) {
+        CHECK(ev[0].kind == ContractEvent::Kind::Completed && ev[0].funds == 42300 && ev[0].reputation == 7.5);
+        CHECK(ev[1].kind == ContractEvent::Kind::ParamFailed);
+        CHECK(ev[2].kind == ContractEvent::Kind::Failed && ev[2].funds == 6600 && ev[2].reputation == 8 &&
+              ev[2].science == 0);
+    }
+    // Matched by id even when renamed; a new contract already finished after the last report counts too.
+    ContractsReport renamed = base;
+    renamed.ut += 1;
+    renamed.contracts[0].title = "Rescue (renamed)";
+    renamed.contracts[0].status = Contract::Status::Cancelled;
+    Contract fresh = base.contracts[4];
+    fresh.id = "9999", fresh.finished = base.ut + .5;
+    renamed.contracts.push_back(fresh);
+    Contract old = base.contracts[4];
+    old.id = "9998", old.finished = base.ut - 50;  // finished before: not news
+    renamed.contracts.push_back(old);
+    ev = contract_events(base, renamed);
+    CHECK(ev.size() == 2 && ev[0].kind == ContractEvent::Kind::Cancelled && ev[0].funds == 0 &&
+          ev[1].kind == ContractEvent::Kind::Completed && ev[1].science == 12);
+    // A quickload (UT back) or another mode: no popups.
+    ContractsReport back = after;
+    back.ut = base.ut - 100;
+    CHECK(contract_events(base, back).empty());
+    ContractsReport other = after;
+    other.mode = "science";
+    CHECK(contract_events(base, other).empty());
+    // The finished ones of the fixture stay finished: no event.
+    ContractsReport same = base;
+    same.ut += 5;
+    CHECK(contract_events(base, same).empty());
+}
+
+TEST(contract_watcher_never_announces_the_first_report) {
+    ContractWatcher w;
+    auto base = std::make_shared<const ContractsReport>(*parse_contracts(contracts_fixture()));
+    ContractsReport done = *base;
+    done.ut += 1;
+    done.contracts[3].status = Contract::Status::Completed;  // Explore Duna
+    auto finished = std::make_shared<const ContractsReport>(done);
+    CHECK(w.feed(finished).empty() && !w.recent());  // a reconnect while it is already completed: no popup
+    w.reset();
+    CHECK(w.feed(base).empty());
+    CHECK(w.feed(base).empty());  // the same report again
+    auto added = w.feed(finished);
+    CHECK(added.size() == 1 && added[0].seq == 1 && w.recent() && w.recent()->size() == 1);
+    w.reset();  // left flight
+    CHECK(w.feed(base).empty() && w.recent()->size() == 1);  // kept, no new event
+    added = w.feed(finished);
+    CHECK(added.size() == 1 && added[0].seq == 2 && w.recent()->back().seq == 2);
+    // The demo: a requirement met at DEMO_PARAM_AT, the contract completed at DEMO_DONE_AT.
+    ContractWatcher demo;
+    std::vector<ContractEvent> seen;
+    for (double t = 0; t < 8; t += .1)
+        for (const auto& e : demo.feed(demo_contracts_report(1000 + t * 20, t))) seen.push_back(e);
+    CHECK(seen.size() == 2 && seen[0].kind == ContractEvent::Kind::ParamComplete &&
+          seen[1].kind == ContractEvent::Kind::Completed && seen[1].funds == 42300);
 }
 
 TEST(contracts_report_rejects_other_versions_and_keeps_unknown_words) {
@@ -3409,7 +3510,7 @@ TEST(contracts_poller_keeps_the_last_report_through_errors) {
     krpc::Client c(o);
     ContractsPoller poller(1.0, 5.0);
     auto r = poller.poll(c, 0);
-    CHECK(r && r->contracts.size() == 4 && poller.problem().empty());
+    CHECK(r && r->contracts.size() == 6 && poller.problem().empty());
     CHECK(poller.poll(c, 0.5) == r);  // within the period: no call
     CHECK_EQ(calls.load(), 1);
     CHECK(poller.poll(c, 1.1) == r);  // same text: same report
@@ -3425,6 +3526,39 @@ TEST(contracts_poller_keeps_the_last_report_through_errors) {
     CHECK(poller.problem().empty());
     mode = 0;
     CHECK(poller.poll(c, 8.5) && poller.poll(c, 8.5) != r);  // a fresh report after a reset
+    CHECK(!poller.events());  // the same contracts throughout: no popup
+}
+
+TEST(contracts_poller_turns_a_completion_into_one_event) {
+    // Polled in every flight scene (every 2 s, every second while CONTRACTS shows); the first report is a baseline.
+    std::atomic<int> step{0};
+    std::string before = contracts_fixture(), after = before;
+    const std::string active = "id=2104 state=active";
+    after.replace(after.find(active), active.size(), "id=2104 state=completed finished=5012345");
+    after.replace(after.find("ut=5012345.67"), 13, "ut=5012346.67");
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>&) -> FakeResult {
+        if (proc != "Contracts") return {"", false, "No such procedure"};
+        return {pb::enc_string(step == 0 ? before : after)};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    ContractsPoller poller;
+    poller.poll(c, 0);
+    CHECK_EQ(poller.fetches, 1);
+    poller.poll(c, 1.2);  // slow outside CONTRACTS
+    CHECK_EQ(poller.fetches, 1);
+    poller.poll(c, 1.2, true);  // faster while it is shown
+    CHECK_EQ(poller.fetches, 2);
+    step = 1;
+    poller.poll(c, 3.3);
+    CHECK(poller.events() && poller.events()->size() == 1 && poller.events()->front().contract == "Explore Duna.");
+    poller.reset();  // a new connection: the completed contract is the baseline, no second popup
+    poller.poll(c, 3.4);
+    poller.poll(c, 6.0);
+    CHECK(poller.events()->size() == 1);
 }
 
 // ---------------------------------------------------------------------------------- PC endpoint (prefer_mac)

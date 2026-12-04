@@ -2,11 +2,14 @@
 // flight scene with Ctrl+"+" / Ctrl+"-", the ribbon tabs or the game PC's numpad * and / (the numpad scene
 // remote). A PROGRAM strip (funds, reputation, science, active contracts, the next deadline) above a card per
 // contract: stars, title, done / required parameters, deadline countdown, agency, rewards and the parameter tree
-// with a mark per state. Soonest deadline first; when the cards do not fit, pages turn every 12 s and a click on the
+// with a mark per state. Soonest deadline first; contracts finished since the last Space Center visit follow, as in
+// KSP's own list (user, 2026-12-04), with a lit COMPLETED (green) / FAILED, CANCELLED, EXPIRED (red) badge in place
+// of the countdown and, when lost, the penalties. When the cards do not fit, pages turn every 12 s and a click on the
 // list or NEXT PAGE turns one at once. Read only. One layout for every skin, drawn with its CockpitPainter.
 #pragma once
 
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "canvas.hpp"
@@ -22,6 +25,9 @@ struct ContractsSceneLayout {
     std::vector<Rect> cells;  ///< the PROGRAM strip's readouts: funds, reputation, science, active, next deadline
 };
 ContractsSceneLayout contracts_scene_layout(const Canvas& c);
+
+/// 152340.5 -> "152,341"; one decimal under 100 when it has one (reputation 7.5); "--" when not finite.
+std::string contract_amount(double v);
 
 /// One contract's card on a page: its rectangle and how many parameter rows fit (the rest is "+N MORE").
 struct ContractCard {

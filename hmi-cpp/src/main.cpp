@@ -710,6 +710,13 @@ int run(int argc, char** argv) {
                         out.cursor_moved(tick);
                         const bool right = ev.button.button == SDL_BUTTON_RIGHT;
                         const auto [x, y] = out.to_canvas(ev.button.x, ev.button.y);
+                        // A contract popup takes a click on itself only, to dismiss it (contractpopup.hpp).
+                        if (display->popup_hit(x, y)) {
+                            log::info(LOG, "click: contract popup dismissed");
+                            display->dismiss_popup(tick);
+                            last = nullptr;
+                            continue;
+                        }
                         std::optional<MjControl> mj = display->mechjeb_hit(x, y);
                         if (mj && right && mj->kind != MjControl::Minus && mj->kind != MjControl::Plus) mj.reset();
                         if (mj && shown) {
@@ -841,7 +848,8 @@ int run(int argc, char** argv) {
             // only the NavBall turns: a NavBall-only frame over the cached layer when there is one.
             const bool shot = shot_signal != 0;
             bool full = shot || snap != last || snap->state != State::Flight || stale(*snap, tick) ||
-                        (panel && cockpit_input.busy(tick)) || (mechjeb && mechjeb_input.busy(tick));
+                        (panel && cockpit_input.busy(tick)) || (mechjeb && mechjeb_input.busy(tick)) ||
+                        display->popup_busy();
             bool anim = !full && snap->state == State::Flight && display->navball().animating();
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
             if (full || anim) {

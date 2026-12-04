@@ -855,13 +855,19 @@ flight_scene`` start on it. It is read only.
 
 * **SPACE PROGRAM** strip: funds, reputation, science (``--`` where the game keeps none), the number of active
   contracts and the soonest deadline's countdown. A NEXT PAGE button and ``PAGE n/m`` when there are pages.
-* **ACTIVE CONTRACTS**: a card per contract, soonest deadline first and those without one last: one to three stars
+* **CONTRACTS**: a card per contract, soonest deadline first and those without one last: one to three stars
   (prestige), the title (red when a parameter has failed), required top-level parameters done / in all, the
   deadline countdown (``T-8d 4h``; amber under five KSP days, red under one, ``NO DEADLINE`` for world firsts),
   the agency, the completion rewards (``FUNDS +73,002   SCI +30   REP +18``) and the parameter tree, indented
   by depth: a green dot when complete, a red cross when failed (red text), a ring when still to do, ``(OPTIONAL)``
   after optional ones. Cards fill one column then the next (two columns when the list is 120u wide or more);
   a card taller than the list keeps the rows that fit and a ``+N MORE`` line.
+* **Finished contracts** (user, 2026-12-04: "like the stock game"): after the active ones, the most recently
+  finished first, come the contracts completed, failed, cancelled or expired since the player was last at the
+  Space Center. A lit badge replaces the countdown, in the skin's lamp colour and lettering: ``COMPLETED`` green,
+  ``FAILED`` / ``CANCELLED`` / ``EXPIRED`` red, others amber; the title is dimmed and a lost contract shows its
+  penalties in red (``FUNDS -4,400   REP -5``). The ACTIVE count and NEXT DEADLINE leave them out. They disappear
+  once the player is back at the KSC (a recovery, a "fast travel"): the plugin's rule, see below.
 * Pages turn every 12 s by themselves; a click or touch on the list or on NEXT PAGE turns one at once
   (``Display::next_contracts_page``), so a Pi without a keyboard needs nothing else.
 * Empty list: ``READING CONTRACTS...`` before the first answer; ``NO CONTRACT DATA`` with the reason and the
@@ -869,28 +875,67 @@ flight_scene`` start on it. It is read only.
   ``SCIENCE MODE: NO CONTRACTS``; ``NO ACTIVE CONTRACTS`` in a career without any; ``NO CONTRACTS IN KSP 2``
   when the game is KSP 2 (Redux has none; the Redux source passes the scene to its kRPC fallback).
 
-The telemetry thread asks ``KSPHMIFlight.Contracts`` once a second, only while the scene is shown
-(``Source::set_contracts``, ``ContractsPoller``), and parses the text only when it changed. A server error or a
-text that does not parse keeps the last report, says why (``contracts unavailable: ...``, logged once per reason)
-and is retried after 10 s; a reconnection or leaving the scene forgets it. Deadlines count down from the vessel's
-UT (``Snapshot::ut``), so they move between reports. Text format v1 (``ContractsFormat`` in the plugin,
-``contracts.hpp`` here), one record per line, text percent-encoded UTF-8, unknown words and lines ignored::
+The telemetry thread asks ``KSPHMIFlight.Contracts`` in every flight scene, for the popups: every 2 s, every
+second while CONTRACTS is shown (``Source::set_contracts``, ``ContractsPoller``; the plugin rebuilds it at most
+once a second), and parses the text only when it changed. A server error or a text that does not parse keeps the
+last report, says why (``contracts unavailable: ...``, logged once per reason) and is retried after 10 s; a
+reconnection or leaving flight forgets it (a vessel switch or an SOI change does not). Deadlines count down from
+the vessel's UT (``Snapshot::ut``), so they move between reports. Text format v1 (``ContractsFormat`` in the
+plugin, ``contracts.hpp`` here), one record per line, text percent-encoded UTF-8, unknown words and lines ignored::
 
-   v=1 mode=career count=4                  mode: career, science, sandbox, ... or none
+   v=1 mode=career count=6                  mode: career, science, sandbox, ... or none; count: contract lines
    ut=5012345.67                            the game's UT when it was built
    funds=152340.5                           funds / reputation / science: only when the game keeps them
    contract title=Explore%20Duna. agent=... prestige=2 accepted=4100000 advance=0 completion=180000 failure=0
-            science=30 reputation=45 reputation_failure=0         (deadline=UT when it has one)
+            science=30 reputation=45 reputation_failure=0 id=2104 state=active   (deadline=UT when it has one)
    param depth=0 state=complete optional=0 title=Fly%20by%20Duna  the last contract's tree, depth first
+   contract title=... id=2106 state=failed finished=5012000.5   a finished contract: when it left the active state
+
+``id`` is KSP's ``ContractID`` (contracts are matched across reports by it, else by title and agency); ``state``
+is ``active``, ``completed``, ``failed``, ``cancelled``, ``expired`` (deadline missed), ``withdrawn`` or another
+lower-case ``Contract.State`` name; a line without ``state`` (plugin 0.19.9.0) is active. **Which finished
+contracts are listed** (plugin 0.19.11.0): those whose ``DateFinished`` is at or after the UT of the player's last
+Space Center visit, taken when the Space Center scene has loaded and again when it is left, so a contract
+finished in flight stays until the player is back at the KSC, and one finished at the KSC itself (a recovery
+completes it there) is gone in the next flight. Before any Space Center visit in this game session, the UT of the
+first scene loaded with a game counts; nothing finished is listed at the main menu (``ContractsSpaceCenterClock``).
+
+.. _hmi-contract-popups:
+
+**Contract popups** (user, 2026-12-04: "a popup of about 10 s, in any flight scene, like KSP's messages"). Each
+new report goes through a ``ContractWatcher`` (``contracts.hpp``): a contract active in the previous report and
+finished in this one (or new and finished after the previous report was built) gives ``CONTRACT COMPLETED`` with
+its rewards (``FUNDS +42,300    REPUTATION +7.5``, science too), or ``CONTRACT FAILED`` / ``CANCELLED`` /
+``EXPIRED`` with its penalties in red (``NO PENALTY`` when there are none); a parameter of a contract still active
+that became complete gives ``REQUIREMENT MET`` (failed: ``REQUIREMENT FAILED``) with the parameter and the
+contract's title. The first report after a connection or after coming back to flight is only a baseline, so a
+reconnection never announces what was already finished; a report older than the previous one (a quickload, a
+revert) or of another game mode announces nothing either. Events carry rising sequence numbers in
+``Snapshot::contract_events``; the Display (``ContractPopups``, ``contractpopup.hpp``) queues those it has not
+seen and shows them one after another over whatever flight scene is up, in every skin, drawn last with the skin's
+``CockpitPainter`` (frame, lettering at ``readable_units``): a contract for 10 s, a requirement for 5 s, a bar
+along the bottom emptying meanwhile and ``+N MORE`` while others wait (at most 12; a burst drops the oldest
+waiting requirement notices first). The popup sits centred below the ribbon (``contract_popup_rect``). A click or
+touch on it dismisses it and goes no further; a click elsewhere reaches the scene as usual, and once the popup is
+gone it blocks nothing. While a popup is up (and for the frame after it) every frame is drawn in full, since a
+NavBall-only frame would paint the globe over it. ``--demo`` shows one: two seconds in the rescue contract's last
+requirement is met, at four seconds the contract completes (``DEMO_PARAM_AT`` / ``DEMO_DONE_AT``), so
+``--screenshot`` with ``--seconds 3`` shows ``REQUIREMENT MET`` and ``--seconds 9`` ``CONTRACT COMPLETED``.
 
 ``hmi-cpp/tests/data/contracts_report_v1.txt`` is the shared fixture: the plugin's formatter writes it exactly
 (``tools/plugin-shipreport-tests``), the HMI parses it (``contracts_report_v1_parses_the_shared_fixture``), the
-demo source shows it (moved to the demo's UT) and kspsim serves it (``KrpcTest.test_mechjeb_procedures``).
+demo source shows it (moved to the demo's UT) and kspsim serves it (``KrpcTest.test_mechjeb_procedures``, which
+also finishes a contract with ``KrpcServer.finish_contract(id, state)``, the transition the Pi announces). It holds
+four active contracts, one completed and one failed.
 Tests: ``contracts_report_rejects_other_versions_and_keeps_unknown_words``,
-``contracts_poller_keeps_the_last_report_through_errors`` (core) and
-``contracts_scene_fits_every_screen_and_pages_every_card_once`` (render: every skin and size, four and twenty
+``contracts_report_states_and_plugin_0_19_9_lines``, ``contract_events_from_two_reports``,
+``contract_watcher_never_announces_the_first_report``, ``contracts_poller_keeps_the_last_report_through_errors``,
+``contracts_poller_turns_a_completion_into_one_event`` (core),
+``contracts_scene_fits_every_screen_and_pages_every_card_once`` (render: every skin and size, six and thirty
 contracts, every empty-list reason; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_contracts.png`` and
-``SKIN_contracts_page2.png``).
+``SKIN_contracts_page2.png``), ``contract_popups_queue_one_after_another`` and
+``contract_popups_show_over_every_flight_scene_and_go`` (render: INSTRUMENTS, COCKPIT PANEL and CONTRACTS in every
+skin and size; ``SKIN_contract_popup.png``).
 
 .. _hmi-descent:
 

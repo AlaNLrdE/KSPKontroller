@@ -57,7 +57,7 @@ public:
     virtual void set_cockpit(bool) {}
     /// Whether the MechJeb scene is on screen (display thread): MechJeb is polled only then.
     virtual void set_mechjeb(bool) {}
-    /// Whether the CONTRACTS scene is on screen (display thread): the contracts are polled only then.
+    /// Whether the CONTRACTS scene is on screen (display thread): the contracts are polled faster then.
     virtual void set_contracts(bool) {}
 
 protected:
@@ -219,21 +219,27 @@ private:
     std::string problem_;
 };
 
-/// KSPHMIFlight.Contracts (KSPSerialIO.Hmi 0.19.9.0) once a second while the CONTRACTS scene is shown. A server
-/// error (an older plugin, a scene change) or a report that does not parse keeps the last report, says why in
-/// problem() and retries after `retry_seconds`, logged once per reason. Link errors propagate.
+/// KSPHMIFlight.Contracts (KSPSerialIO.Hmi 0.19.9.0) in every flight scene (user, 2026-12-04: the contract popups):
+/// every `period` seconds, every `fast_period` while the CONTRACTS scene is shown (the plugin rebuilds it at most
+/// once a second). Each new report goes through a ContractWatcher: events() holds the popups' events, and the first
+/// report after reset() (a new connection, back in flight) is only their baseline. A server error (an older plugin,
+/// a scene change) or a report that does not parse keeps the last report, says why in problem() and retries after
+/// `retry_seconds`, logged once per reason. Link errors propagate.
 class ContractsPoller {
 public:
-    explicit ContractsPoller(double period = 1.0, double retry_seconds = 10.0)
-        : period_(period), retry_seconds_(retry_seconds) {}
-    std::shared_ptr<const ContractsReport> poll(krpc::Client& c, double now);
-    /// Forget the report (scene hidden, new connection).
+    explicit ContractsPoller(double period = 2.0, double retry_seconds = 10.0, double fast_period = 1.0)
+        : period_(period), fast_period_(fast_period), retry_seconds_(retry_seconds) {}
+    std::shared_ptr<const ContractsReport> poll(krpc::Client& c, double now, bool fast = false);
+    /// Forget the report (left flight, new connection): the next one is a baseline. events() are kept.
     void reset();
     const std::string& problem() const { return problem_; }
+    std::shared_ptr<const std::vector<ContractEvent>> events() const { return watcher_.recent(); }
     int fetches = 0;  ///< Contracts calls made (tests)
 
 private:
-    double period_, retry_seconds_;
+    double period_, fast_period_, retry_seconds_;
+    ContractWatcher watcher_;
+    double last_call_ = -1e9;
     std::shared_ptr<const ContractsReport> report_;
     std::string text_;
     double next_ = -1e9;
@@ -320,7 +326,7 @@ private:
     std::atomic<bool> cockpit_{false};  ///< the cockpit panel scene is shown: follow() keeps CockpitStreams
     std::atomic<bool> mechjeb_{false};  ///< the MechJeb scene is shown: follow() polls MechJeb
     MechJebPoller mechjeb_poller_;
-    std::atomic<bool> contracts_{false};  ///< the CONTRACTS scene is shown: follow() polls the contracts
+    std::atomic<bool> contracts_{false};  ///< the CONTRACTS scene is shown: follow() polls the contracts faster
     ContractsPoller contracts_poller_;
     std::optional<MechJebReply> mechjeb_reply_;  ///< the plugin's last MechJeb reply (input_mutex_)
     Held sent_;                      ///< held keys last sent (telemetry thread)
