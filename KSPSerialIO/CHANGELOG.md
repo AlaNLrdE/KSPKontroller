@@ -1,5 +1,19 @@
 # Changelog
 
+* **0.19.16.0**: 20261204
+  MAP VIEW on the pad and in low flight (user, 2026-12-04, just launched: "looks weird", black space, a V of two
+  straight lines, no Kerbin; docs/hmi.rst "MAP VIEW scene"). `KSPHMIFlight.MapView` / `MapCamera` outside the map
+  (`map=0`) now send `framing=map` and the pose KSP's map view opens with instead of the flight camera's (79 m
+  behind the rocket): the heading, pitch, distance and focus `MapView` saved when the map was left (private
+  `camHdg` / `camPitch` / `camDistance` / `camFocusTarget`, restored by `enterMapView`; read by reflection) put
+  through `PlanetariumCamera.LateUpdate`'s rotation (`AngleAxis(camHdg + Planetarium.InverseRotAngle, up) *
+  AngleAxis(camPitch, right)`, eye at `back * distance`; read from the IL with `tools/managed-inspect` il
+  `IL_ALL=1`). Patch lines keep `MapView.PatchColors` (the renderer's `patchColor` read half as bright, 004346 for
+  00858b, in the flight view), and a landed, splashed or pre-launch vessel sends no patches (KSP's map draws no
+  orbit for it). The HMI (Pi-only parts need no plugin): Kerbin is always drawn (ray-cast per pixel when the eye is
+  within two radii), a sub-orbital arc ends at the surface with an IMPACT ring, points inside a body are hidden,
+  no orbit line on the ground, vessels counted by KSP's filter. Not yet tried in the game. `KSPSerialIO.dll` only
+  changes version. No serial packet or firmware change.
 * **0.19.14.0**: 20261204
   MAP VIEW on the Pi (docs/hmi.rst, "MAP VIEW scene"; user, 2026-12-04: "a scene that can rotate and shows exactly
   what the game's map view shows"): new procedures `KSPHMIFlight.MapView` and `MapCamera` (format v1,

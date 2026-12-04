@@ -8,7 +8,8 @@ loading it (no Unity/KSP references needed, no NuGet beyond the SDK).
   type names. Compiler-generated names (`<...>`, `$`) are skipped.
 - `il`: for `Type.Method` or `Type.*`, prints only the `call`/`callvirt`/`newobj`/`ldfld`/`stfld`/`ldsfld`/`stsfld`/
   `ldstr`/`ldc.i4` instructions, with operands resolved to `Type::Member`. Enough to see what a button or an
-  engage path really calls.
+  engage path really calls. `IL_ALL=1` prints every instruction (arithmetic, branches, float constants) to read
+  a formula, e.g. `PlanetariumCamera.LateUpdate`'s `camHdg * 57.29578 + Planetarium.InverseRotAngle`.
 
 ## Build (output under build/, ignored)
 

@@ -65,6 +65,9 @@ struct MapBody {
     int parent_index = -1;     ///< index in MapReport::bodies (parse fills it)
     /// The surface direction of (latitude, longitude) in radians, `dt` seconds after the report.
     Vec3 surface(double lat, double lon, double dt) const;
+    /// The directions of longitude 0 and 90 on the equator `dt` seconds after the report (turned with the body):
+    /// surface(lat, lon) = (a cos lon + b sin lon) cos lat + north sin lat.
+    void axes(double dt, Vec3* a, Vec3* b) const;
 };
 
 struct MapVessel {
@@ -97,6 +100,9 @@ struct MapNode {
 struct MapCamera {
     std::string focus, kind = "other";
     bool map = false;  ///< the game shows its map view now
+    /// Outside the map (map = 0): eye, forward and up are the framing KSP's map view would open with now
+    /// (framing=map, plugin 0.19.16.0); an older plugin sends the flight camera's there instead.
+    bool framing = false;
     double fov = 60, distance = 0, heading = 0, pitch = 0;
     Vec3 pivot;        ///< relative to the Sun
     Vec3 eye;          ///< relative to the pivot
@@ -149,6 +155,9 @@ MapReport map_from_snapshot(const Snapshot& s);
 /// The shared fixture (tests/data/map_view_v1.txt, embedded in mapview_fixture.cpp): the --demo map.
 std::string_view demo_map_text();
 std::shared_ptr<const MapReport> demo_map_report();
+/// Replace the --demo map with this report text (--map-report FILE: a saved KSPHMIFlight.MapView, screenshots);
+/// false (the fixture kept) when it does not parse, with `why`.
+bool set_demo_map_text(const std::string& text, std::string* why = nullptr);
 
 /// A camera pose: eye position (relative to the Sun), unit forward and up, vertical field of view.
 struct MapPose {
@@ -164,6 +173,8 @@ public:
     enum class Mode { Follow, Free };
     enum class Focus { Vessel, Body, Target };
     static constexpr double DEFAULT_PITCH = 0.61;  ///< 35 degrees above the equator, like KSP's map on entry
+    /// Metres per scaled-space unit in the stock game (ScaledSpace.ScaleFactor): MapCamera::distance's unit.
+    static constexpr double STOCK_SCALED_SPACE = 6000;
     Mode mode() const { return mode_; }
     Focus focus() const { return focus_; }
     void toggle_mode();

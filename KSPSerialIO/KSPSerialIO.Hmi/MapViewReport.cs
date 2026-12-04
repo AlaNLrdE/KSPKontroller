@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Reflection;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
 
@@ -291,7 +292,9 @@ namespace KSPSerialIO.Hmi
             PatchRendering rendering = pcr != null ? pcr.FindRenderingForPatch(o) : null;
             if (rendering != null)
             {
-                p.Color = Rgb(rendering.patchColor);
+                // The line colour stays MapView.PatchColors': the renderer's patchColor read half as bright
+                // (00858b as 004346 in the game's flight view, 2026-12-04), a dark line on the Pi.
+                if (colors == null || colors.Length == 0) p.Color = Rgb(rendering.patchColor);
                 p.Dashed = rendering.lineMaterial != null && rendering.lineMaterial == MapView.DottedLinesMaterial;
             }
             return p;
@@ -299,6 +302,8 @@ namespace KSPSerialIO.Hmi
 
         private static void Patches(MapViewFormat.MapData d, Vessel v, bool target, double ut)
         {
+            // Landed, splashed or on the pad KSP's map draws no orbit (the vessel sits on the surface).
+            if (v.LandedOrSplashed || v.situation == Vessel.Situations.PRELAUNCH) return;
             PatchedConicSolver solver = v.patchedConicSolver;
             PatchedConicRenderer pcr = v.patchedConicRenderer;
             int index = 0;
@@ -329,19 +334,57 @@ namespace KSPSerialIO.Hmi
             }
         }
 
+        // What MapView saved when the map was left and restores when it is entered again (MapView.enterMapView:
+        // PlanetariumCamera camHdg / camPitch = these, SetTarget(camFocusTarget), SetDistance(camDistance)).
+        private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+        private static readonly FieldInfo SavedHdg = typeof(MapView).GetField("camHdg", Private);
+        private static readonly FieldInfo SavedPitch = typeof(MapView).GetField("camPitch", Private);
+        private static readonly FieldInfo SavedDistance = typeof(MapView).GetField("camDistance", Private);
+        private static readonly FieldInfo SavedFocus = typeof(MapView).GetField("camFocusTarget", Private);
+
+        private static float Saved(FieldInfo f, float fallback)
+        {
+            try
+            {
+                object v = f != null && MapView.fetch != null ? f.GetValue(MapView.fetch) : null;
+                if (v is float && !float.IsNaN((float)v) && !float.IsInfinity((float)v)) return (float)v;
+            }
+            catch (Exception) { }
+            return fallback;
+        }
+
         private static MapViewFormat.CameraData MapCamera(CelestialBody sun)
         {
             PlanetariumCamera cam = PlanetariumCamera.fetch;
             Camera unity = PlanetariumCamera.Camera;
             if (cam == null || unity == null) return null;
             MapObject target = cam.target;
+            bool map = MapView.MapIsEnabled;
+            float hdg = cam.camHdg, pitch = cam.camPitch, distance = cam.Distance;
+            if (!map)
+            {
+                // Outside the map its camera follows the flight camera (tens of metres from the vessel): report the
+                // framing the map view opens with instead.
+                hdg = Saved(SavedHdg, hdg);
+                pitch = Saved(SavedPitch, pitch);
+                float saved = Saved(SavedDistance, 0);
+                if (saved > 0) distance = Mathf.Clamp(saved, cam.minDistance, cam.maxDistance);
+                try
+                {
+                    object i = SavedFocus != null && MapView.fetch != null ? SavedFocus.GetValue(MapView.fetch) : null;
+                    if (i is int && (int)i >= 0 && cam.targets != null && (int)i < cam.targets.Count && cam.targets[(int)i] != null)
+                        target = cam.targets[(int)i];
+                }
+                catch (Exception) { }
+            }
             var c = new MapViewFormat.CameraData
             {
-                Map = MapView.MapIsEnabled,
+                Map = map,
+                Framing = !map,
                 Fov = unity.fieldOfView,
-                Distance = cam.Distance,
-                Heading = cam.camHdg * Mathf.Rad2Deg,
-                Pitch = cam.camPitch * Mathf.Rad2Deg,
+                Distance = distance,
+                Heading = hdg * Mathf.Rad2Deg,
+                Pitch = pitch * Mathf.Rad2Deg,
             };
             Vector3d pivotScaled = target != null ? (Vector3d)target.transform.position : (Vector3d)cam.GetPivot().position;
             if (target != null)
@@ -354,9 +397,25 @@ namespace KSPSerialIO.Hmi
                 if (target.celestialBody != null) c.Focus = target.celestialBody.bodyName;
             }
             c.Pivot = V(E(ScaledSpace.ScaledToLocalSpace(pivotScaled) - sun.position));
-            c.Eye = V(E(((Vector3d)unity.transform.position - pivotScaled) * ScaledSpace.ScaleFactor));
-            c.Forward = Unit(E(unity.transform.forward));
-            c.Up = Unit(E(unity.transform.up));
+            if (map)
+            {
+                c.Eye = V(E(((Vector3d)unity.transform.position - pivotScaled) * ScaledSpace.ScaleFactor));
+                c.Forward = Unit(E(unity.transform.forward));
+                c.Up = Unit(E(unity.transform.up));
+                return c;
+            }
+            // PlanetariumCamera.LateUpdate's pose: the pivot turned by the heading (plus Planetarium's inverse
+            // rotation) about up, then by the pitch about its right; the camera at back * distance in the pivot's
+            // space (its scale), looking at the pivot.
+            Quaternion q = Quaternion.AngleAxis(hdg * Mathf.Rad2Deg + (float)Planetarium.InverseRotAngle, Vector3.up) *
+                           Quaternion.AngleAxis(pitch * Mathf.Rad2Deg, Vector3.right);
+            Transform pivot = cam.GetPivot();
+            double scale = pivot != null ? pivot.lossyScale.x : 1;
+            if (!(scale > 0) || double.IsInfinity(scale)) scale = 1;
+            Vector3d offset = (Vector3d)(q * Vector3.back) * (distance * scale);
+            c.Eye = V(E(offset * ScaledSpace.ScaleFactor));
+            c.Forward = Unit(E(q * Vector3.forward));
+            c.Up = Unit(E(q * Vector3.up));
             return c;
         }
     }

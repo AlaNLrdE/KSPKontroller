@@ -358,6 +358,14 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   ``tools/plugin-shipreport-tests`` against ``hmi-cpp/tests/data/map_view_v1.txt``, generated from the synthetic
   game in ``MapViewSample.cs`` (``map_scenario.py``: Kerbol, Kerbin, the Mun, Minmus, a Mun transfer node).
   ``NumpadRemoteKeys`` adds numpad 6 / 7 (``map=`` / ``focus=``: the scene's FOLLOW GAME / FREE and focus).
+  Since 0.19.16.0, outside the map (``map=0``) the camera line carries ``framing=map`` and the pose KSP's map view
+  opens with instead of the flight camera's: the heading, pitch, distance and focus ``MapView`` saved when the map
+  was left (its private ``camHdg`` / ``camPitch`` / ``camDistance`` / ``camFocusTarget``, which ``enterMapView``
+  restores; read by reflection, ``PlanetariumCamera``'s own values when missing), put through
+  ``PlanetariumCamera.LateUpdate``'s rotation (``AngleAxis(camHdg + Planetarium.InverseRotAngle, up) *
+  AngleAxis(camPitch, right)``, the eye at ``back * distance`` in the pivot's scale). Patch lines keep
+  ``MapView.PatchColors`` (the renderer's ``patchColor`` read half as bright in the flight view) and a landed,
+  splashed or pre-launch vessel has no patches (KSP's map draws no orbit for it).
 * ``ShipReportFormat`` writes the text (format version 1, documented in :doc:`hmi`) and has no game types, so
   ``tools/plugin-shipreport-tests`` tests it against ``hmi-cpp/tests/data/ship_report_v1.txt``.
 * ``MechJebFormat`` (plain C#) holds the MechJeb report format v1 (:doc:`hmi`, *MechJeb scene*): the keys, their

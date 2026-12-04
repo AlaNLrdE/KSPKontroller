@@ -20,7 +20,7 @@ namespace KSPSerialIO.Hmi
     /// Lines, words separated by one space; names percent-encoded UTF-8 (ShipReportFormat.Escape); "-" = none:
     ///   v=1 rev=N ut=UT warp=RATE paused=0|1 scene=flight sun=NAME filter=MASK build_ms=MS
     ///   colors patch=RRGGBB,... target=RRGGBB,...        MapView.PatchColors / TargetPatchColors
-    ///   camera focus=NAME kind=body|vessel|node|other map=0|1 fov=DEG distance=SCALED hdg=DEG pitch=DEG
+    ///   camera focus=NAME kind=body|vessel|node|other map=0|1 [framing=map] fov=DEG distance=SCALED hdg=DEG pitch=DEG
     ///          pivot=X,Y,Z eye=X,Y,Z fwd=X,Y,Z up=X,Y,Z           PlanetariumCamera; pivot relative to the Sun
     ///   body name= parent=NAME|- radius= mu= soi= atmo= color=RRGGBB spin=RAD/S north= lon0= lon90= u0= u90=
     ///        pos= orbit=0|1 [ORBIT]                                 lon0 / lon90: surface directions of longitude 0 /
@@ -149,6 +149,10 @@ namespace KSPSerialIO.Hmi
             public string Focus = "", Kind = "other";
             /// <summary>The game is in the map view now.</summary>
             public bool Map;
+            /// <summary>Outside the map: eye, forward and up are the framing KSP's map view opens with now (the
+            /// heading, pitch, distance and focus MapView saved when the map was left), not the flight camera.
+            /// Written as framing=map.</summary>
+            public bool Framing;
             /// <summary>Vertical field of view (degrees), distance (scaled-space units), heading and pitch (degrees).</summary>
             public double Fov = 60, Distance, Heading, Pitch;
             /// <summary>Pivot relative to the Sun, eye relative to the pivot, forward and up unit vectors.</summary>
@@ -267,6 +271,7 @@ namespace KSPSerialIO.Hmi
             sb.Append(" focus=").Append(ShipReportFormat.Escape(c.Focus))
               .Append(" kind=").Append(c.Kind)
               .Append(" map=").Append(Flag(c.Map))
+              .Append(!c.Map && c.Framing ? " framing=map" : "")
               .Append(" fov=").Append(Num(c.Fov, 3))
               .Append(" distance=").Append(Num(c.Distance, 3))
               .Append(" hdg=").Append(Num(c.Heading, 4))

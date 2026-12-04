@@ -2640,3 +2640,79 @@ TEST(map_scene_fits_every_screen_in_every_skin) {
             s.display->set_map_control(nullptr);
         }
 }
+
+TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
+    // The user, 2026-12-04, just launched from the pad (MAP VIEW "looks weird": black space, two straight lines in a
+    // V, no Kerbin). Fixtures from that game (tests/data/map_view_suborbital_v1.txt, map_view_pad_v1.txt): Kerbin
+    // is always drawn (ray-cast when the eye is close), the arc stops at the surface with an IMPACT ring (no
+    // periapsis inside the planet), and on the pad there is no orbit line at all.
+    auto load = [](const char* name) {
+        std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/" + name, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        auto r = parse_map_report(text.str());
+        return r ? std::make_shared<const MapReport>(std::move(*r)) : std::shared_ptr<const MapReport>();
+    };
+    const auto flight = load("map_view_suborbital_v1.txt"), pad = load("map_view_pad_v1.txt");
+    CHECK(flight && pad);
+    if (!flight || !pad) return;
+    for (const char* skin : {"classic", "ksp1", "apollo"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = flight;
+        snap.map_at = 1;
+        auto marked = [&](const MapFrameInfo& f, const std::string& name) {
+            for (const auto& [n, p] : f.marks)
+                if (n == name) return true;
+            return false;
+        };
+        auto shot = [&](const std::string& name) {
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_" + name + ".png"));
+        };
+        // FOLLOW GAME with the game in its flight view: KSP's map framing, 1200 km from the vessel.
+        s.display->draw(snap, 1);
+        MapFrameInfo f = s.display->last_map();
+        CHECK(f.drawn && f.following && f.framing && !f.game_map);
+        CHECK_NEAR(f.distance, 1.2e6, 1e3);
+        CHECK(f.spheres >= 1 && f.patches == 1);
+        CHECK(marked(f, "vessel") && marked(f, "body:Kerbin") && !marked(f, "Pe"));
+        CHECK(!f.events.empty() && f.events[0].label == "IMPACT");
+        CHECK(f.vessels_listed == 3 && f.vessels_total == 3);
+        shot("suborbital_follow");
+        // FREE, 60 km above the vessel: the eye is close to Kerbin, which is ray-cast and fills the view's bottom.
+        CHECK(control.configure("free,90,25,60,vessel"));
+        s.display->draw(snap, 1);
+        f = s.display->last_map();
+        CHECK(f.ray_spheres == 1 && f.spheres >= 1);
+        CHECK(marked(f, "vessel") && marked(f, "impact") && marked(f, "Ap") && !marked(f, "Pe"));
+        const Rect view = map_scene_layout(*s.canvas).viewport;
+        int lit = 0, total = 0;
+        auto* px = static_cast<const uint8_t*>(s.surface->pixels);
+        for (int y = view.y + view.h * 3 / 4; y < view.bottom() - 2; y += 7)
+            for (int x = view.x + 2; x < view.right() - 2; x += 7) {
+                SDL_Color c{};
+                SDL_GetRGB(*reinterpret_cast<const uint32_t*>(px + y * s.surface->pitch + x * 4), s.surface->format, &c.r, &c.g, &c.b);
+                ++total;
+                lit += c.r + c.g + c.b > 60;  // the sunlit planet, not the black sky
+            }
+        CHECK(total > 0 && lit > total * 9 / 10);
+        shot("suborbital_close");
+        // On the pad with an older plugin (flight camera, the landed vessel's patch still listed): no orbit line.
+        MapControl follow;  // a fresh FOLLOW GAME (going back from FREE glides to the game's view over a moment)
+        s.display->set_map_control(&follow);
+        Snapshot ground = snap;
+        ground.map = pad;
+        s.display->draw(ground, 1);
+        f = s.display->last_map();
+        CHECK(f.following && f.framing && f.patches == 0 && f.events.empty());
+        CHECK_NEAR(f.distance, 1.2e6, 1e3);
+        CHECK(marked(f, "vessel") && !marked(f, "impact") && f.spheres >= 1);
+        shot("pad_follow");
+        s.display->set_map_control(nullptr);
+    }
+}
