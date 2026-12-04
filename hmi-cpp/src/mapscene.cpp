@@ -427,6 +427,7 @@ struct RaySphere {
     const uint32_t* texture = nullptr;  ///< ARGB colour map, top row north (null: the body's colour)
     const uint8_t* gloss = nullptr;     ///< tw x th, 255 = water (null: no oceans)
     const BodyRelief* relief = nullptr; ///< the game's relief: lit per pixel with its normals (null: smooth)
+    const BodyDetail* normal = nullptr; ///< the game's normal look (east, north, up per texel; preferred over `relief`)
     int tw = 0, th = 0;
     Color base, air;          ///< the body's colour, the atmosphere's
 };
@@ -473,7 +474,16 @@ void ray_cast_sphere(std::vector<uint32_t>& out, int w, int h, double x0, double
                 const double lat = std::asin(std::clamp(dot(n, b.north), -1.0, 1.0));
                 const double lon = std::atan2(dot(n, s.b), dot(n, s.a));
                 double lit = lambert;
-                if (s.relief) {  // the terrain's own slope against the Sun (true vertical scale)
+                if (s.normal) {  // the game's normal map, as its scaled shader lights it
+                    const double tu = s.u0 + lon / (PI / 2) * s.du, tv = (PI / 2 - lat) / PI;
+                    const int nx = std::clamp(int((tu - std::floor(tu)) * s.normal->width), 0, s.normal->width - 1);
+                    const int ny = std::clamp(int(tv * s.normal->height), 0, s.normal->height - 1);
+                    double g[3];
+                    geographic_normal(s.normal->argb[size_t(ny) * size_t(s.normal->width) + size_t(nx)], g);
+                    const double cl = std::cos(lon), sl = std::sin(lon), ct = std::cos(lat), st = std::sin(lat);
+                    const Vec3 east = s.b * cl - s.a * sl, north = b.north * ct - (s.a * cl + s.b * sl) * st;
+                    lit = std::min(dot(east * g[0] + north * g[1] + n * g[2], s.light), lambert + .15);
+                } else if (s.relief) {  // the terrain's own slope against the Sun (true vertical scale)
                     float m[3];
                     s.relief->normal_at(lat, lon, m);
                     lit = dot(s.a * m[0] + s.b * m[1] + b.north * m[2], s.light);
@@ -571,7 +581,8 @@ MapRenderer::~MapRenderer() {
         if (t.texture) gpu::destroy(t.texture);
 }
 
-SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
+SDL_Texture* MapRenderer::body_texture(Canvas& c, const MapBody& b, double u0, double du) {
+    const std::string& name = b.name;
     if (renderer_ != c.renderer()) {  // a new canvas (resize, render reset): its textures are gone
         for (auto& [n, t] : textures_) gpu::destroy(t.texture), gpu::destroy(t.gloss), gpu::destroy(t.shade);
         textures_.clear();
@@ -584,11 +595,17 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
         renderer_ = c.renderer();
     }
     // The detail look when the game sent one (MAP VIEW asks for it while the body is drawn large), else the small
-    // look, else the stock illustration turned into a map.
+    // look, else a map coloured from the game's relief (true coastlines), else the stock illustration turned into a
+    // map (invented geography: only for bodies without either).
     const auto detail = OrbitArt::detail(name);
     const auto look = OrbitArt::look(name);
+    const auto relief = OrbitArt::relief(name);
     const std::string material = OrbitArt::material_key(name);
-    const std::string key = detail ? "detail:" + detail->hash : look ? "look:" + look->hash : "disc:" + material;
+    auto qz = [](double x) { return std::to_string(long(std::lround(x * 4096))); };
+    const std::string key = detail ? "detail:" + detail->hash
+                            : look ? "look:" + look->hash
+                            : relief ? "relief:" + relief->sig + ":" + qz(u0) + "," + qz(du)
+                                     : "disc:" + material;
     Texture& slot = textures_[name];
     if (slot.key == key) return slot.texture;
     c.flush();  // the old textures may still be referenced by queued draws
@@ -637,6 +654,18 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
                     row[x] = 0xff000000u | uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
                 }
             }
+    } else if (relief) {
+        const Color base = rgb(b.color);
+        const uint8_t tint[3] = {base.r, base.g, base.b};
+        slot.w = 1024, slot.h = 512;
+        slot.pixels = relief_colour_map(*relief, slot.w, slot.h, u0, du, tint);
+        if (SDL_Surface* view = SDL_CreateRGBSurfaceWithFormatFrom(slot.pixels.data(), slot.w, slot.h, 32, slot.w * 4,
+                                                                   SDL_PIXELFORMAT_ARGB8888)) {
+            slot.texture = gpu::from_surface(c.renderer(), view);
+            SDL_FreeSurface(view);
+        }
+        if (slot.texture) SDL_SetTextureBlendMode(slot.texture, SDL_BLENDMODE_NONE);
+        return slot.texture;
     } else if (!material.empty() && material != "sun") {
         const std::string path = find_app_dir() + "/assets/bodies/" + material + ".bmp";
         if (SDL_Surface* disc = SDL_LoadBMP(path.c_str())) {
@@ -659,19 +688,27 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
     return slot.texture;
 }
 
-SDL_Texture* MapRenderer::relief_shade(Canvas& c, Texture& slot, const BodyRelief& relief, const MapBody& b, double dt,
-                                       const Vec3& light, double u0, double du) {
+SDL_Texture* MapRenderer::surface_shade(Canvas& c, Texture& slot, const BodyRelief* relief, const BodyDetail* normal,
+                                        const MapBody& b, double dt, const Vec3& light, double u0, double du) {
     // The Sun in the body's frame (x towards longitude 0, y towards 90, z north): the shade only changes when the
     // body turns or the Sun moves about a quarter of a degree.
     Vec3 a, e;
     b.axes(dt, &a, &e);
     const Vec3 sun{dot(light, a), dot(light, e), dot(light, b.north)};
     auto qz = [](double x) { return std::to_string(long(std::lround(x * 240))); };
-    const std::string key = relief.sig + ":" + qz(sun.x) + "," + qz(sun.y) + "," + qz(sun.z) + ":" + qz(u0) + "," + qz(du);
-    constexpr int W = 512, H = 256;
+    const std::string key = (normal ? "n" + normal->hash : relief ? relief->sig : "") + ":" + qz(sun.x) + "," + qz(sun.y) + "," +
+                            qz(sun.z) + ":" + qz(u0) + "," + qz(du);
+    // The game's normal map at its size (at most 1024 x 512, the plugin's), else the relief's 512 x 256.
+    const int W = normal ? std::min(normal->width, 1024) : 512, H = normal ? std::min(normal->height, 512) : 256;
+    if (slot.shade && (slot.shade_w != W || slot.shade_h != H)) {  // the normal map arrived: once per body
+        c.flush();
+        gpu::destroy(slot.shade);
+        slot.shade = nullptr;
+    }
     if (!slot.shade) {
         slot.shade = gpu::create(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H);
         if (!slot.shade) return nullptr;
+        slot.shade_w = W, slot.shade_h = H;
         SDL_SetTextureBlendMode(slot.shade, SDL_BLENDMODE_MOD);
         SDL_SetTextureScaleMode(slot.shade, SDL_ScaleModeLinear);
         slot.shade_key.clear();
@@ -688,11 +725,29 @@ SDL_Texture* MapRenderer::relief_shade(Canvas& c, Texture& slot, const BodyRelie
     slot.shade_px.resize(size_t(W) * H);
     for (int y = 0; y < H; ++y) {
         const double lat = PI / 2 - (y + .5) / H * PI;
+        const double ct = std::cos(lat), st = std::sin(lat);
+        const int ny = normal ? std::min(normal->height - 1, int((y + .5) / H * normal->height)) : 0;
         for (int x = 0; x < W; ++x) {  // the colour map's u (the mesh's texture coordinates) to KSP's longitude
             const double lon = std::remainder(((x + .5) / W - u0) / du * (PI / 2), TWO_PI);
-            float n[3];
-            relief.normal_at(lat, lon, n);
-            const double l = std::clamp(n[0] * sun.x + n[1] * sun.y + n[2] * sun.z, -1.0, 1.0);
+            double l;
+            if (normal) {  // east, north, up of the game's normal map in the body's frame, against the Sun
+                const int nx = std::min(normal->width - 1, int((x + .5) / W * normal->width));
+                double g[3];
+                geographic_normal(normal->argb[size_t(ny) * size_t(normal->width) + size_t(nx)], g);
+                const double cl = std::cos(lon), sl = std::sin(lon);
+                const double up[3] = {ct * cl, ct * sl, st}, east[3] = {-sl, cl, 0}, north[3] = {-st * cl, -st * sl, ct};
+                double d = 0, flat = 0;
+                for (int k = 0; k < 3; ++k) {
+                    const double sk = k == 0 ? sun.x : k == 1 ? sun.y : sun.z;
+                    d += (east[k] * g[0] + north[k] * g[1] + up[k] * g[2]) * sk;
+                    flat += up[k] * sk;
+                }
+                l = std::clamp(std::min(d, flat + .15), -1.0, 1.0);  // no lit peaks deep in the night
+            } else {
+                float n[3];
+                relief->normal_at(lat, lon, n);
+                l = std::clamp(n[0] * sun.x + n[1] * sun.y + n[2] * sun.z, -1.0, 1.0);
+            }
             const uint32_t v = lut[size_t(std::lround((l + 1) * 1024))];
             slot.shade_px[size_t(y) * W + size_t(x)] = 0xff000000u | v << 16 | v << 8 | v;
         }
@@ -812,17 +867,18 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (sun >= 0 && sun != v.index)
             if (auto l = unit(sun_pos - v.center)) light = *l;
         // Drawn large: ask the game for its detail look (the telemetry thread fetches it, the Pi caches it on disk).
-        if (rs >= 40) want_body_detail(b.name, monotonic());
-        SDL_Texture* texture = body_texture(c, b.name);
-        Texture& map = textures_[b.name];
+        if (rs >= 40) want_body_detail(b.name, monotonic()), want_body_detail(b.name + NORMAL_LOOK, monotonic());
         const auto relief = OrbitArt::relief(b.name);
+        const auto normal = OrbitArt::detail(b.name + NORMAL_LOOK);
         // Texture u at longitude 0 and the step to longitude 90 (the plugin reads them off the scaled mesh); without
         // them KSP's layout: column 1 - (lon - 90) / 360, so u 0.25 at longitude 0 and 1.0 at 90 east (the live
         // game's Kerbin says the same: u0=0.25 u90=1).
         double u0 = b.u0.value_or(.25), du = b.u90 && b.u0 ? std::remainder(*b.u90 - *b.u0, 1.0) : -.25;
         if (std::fabs(du) < 1e-3) u0 = .25, du = -.25;
+        SDL_Texture* texture = body_texture(c, b, u0, du);
+        Texture& map = textures_[b.name];
         const double dt = t - r.ut;
-        SDL_Texture* shade_map = relief ? relief_shade(c, map, *relief, b, dt, light, u0, du) : nullptr;
+        SDL_Texture* shade_map = relief || normal ? surface_shade(c, map, relief.get(), normal.get(), b, dt, light, u0, du) : nullptr;
         const Color base = rgb(b.color);
         // Close to it (or its centre behind the eye) a mesh folds behind the eye, its flat faces stand kilometres
         // above the true surface (a vessel near the ground would sink in) and its outline leaves the halo's
@@ -904,10 +960,12 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (texture && tex.argb()) s.texture = tex.argb(), s.tw = tex.w, s.th = tex.h;
             if (s.texture && tex.detail && !tex.detail->gloss.empty()) s.gloss = tex.detail->gloss.data();
             s.relief = relief.get();
+            if (normal && normal->width > 0 && normal->argb.size() == size_t(normal->width) * size_t(normal->height))
+                s.normal = normal.get();
             s.base = base;
             s.air = b.atmosphere > 0 ? scaled(OrbitArt::atmosphere_color(b.name), 2.6) : base;
             auto qz = [](double x, double steps) { return std::to_string(long(std::lround(x * steps))); };
-            std::string key = (s.texture ? "t" + textures_[b.name].key : "c") + (relief ? "r" + relief->sig : "") + std::to_string(w) + "x" + std::to_string(h) + ":" + std::to_string(step);
+            std::string key = (s.texture ? "t" + textures_[b.name].key : "c") + (relief ? "r" + relief->sig : "") + (s.normal ? "n" + s.normal->hash : "") + std::to_string(w) + "x" + std::to_string(h) + ":" + std::to_string(step);
             const double grain = std::max(1.0, (D - b.radius) / P.f * .7), turn_steps = std::max(300.0, P.f * 1.5);
             const Vec3 e = s.eye * (1 / grain);
             key += ":" + qz(e.x, 1) + "," + qz(e.y, 1) + "," + qz(e.z, 1);
@@ -1031,7 +1089,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         const double turn = std::remainder(b.spin * dt, TWO_PI);
         const Rect local(region.x - area.x, region.y - area.y, region.w, region.h);  // in the texture
         const Pt inside{float(centre.x - area.x), float(centre.y - area.y)};
-        std::string key = (texture ? "t" + map.key : "c") + (relief ? "r" + map.shade_key : "") + std::to_string(local.x) + "," + std::to_string(local.y) + ":" +
+        std::string key = (texture ? "t" + map.key : "c") + (shade_map ? "r" + map.shade_key : "") + std::to_string(local.x) + "," + std::to_string(local.y) + ":" +
                           std::to_string(region.w) + "x" + std::to_string(region.h) + ":" + qz(inside.x, 1) + "," +
                           qz(inside.y, 1) + ":" + qz(rs / outer, 400) + ":" + qz(turn, 300);
         for (const Vec3& w : {to_eye, pose.up, pose.forward, light}) key += ":" + qz(w.x, 300) + "," + qz(w.y, 300) + "," + qz(w.z, 300);

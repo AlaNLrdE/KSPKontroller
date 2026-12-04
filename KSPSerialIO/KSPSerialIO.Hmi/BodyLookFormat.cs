@@ -81,6 +81,104 @@ namespace KSPSerialIO.Hmi
             return w;
         }
 
+        /// <summary>Colour map properties, most specific first: Parallax Continued's scaled shader samples _ColorMap and
+        /// leaves _MainTex a 4 x 4 white placeholder for ever (2026-12-04: Kerbin never had a look and the Pi wrapped the
+        /// stock illustration round it, the pad over open sea).</summary>
+        public static readonly string[] ColourProperties = { "_ColorMap", "_MainTex", "_Diffuse", "_BaseMap", "_MainTexture", "_ColorTex" };
+        /// <summary>Normal map properties of the scaled shaders (Parallax: _BumpMap, Unity's UnpackScaleNormal).</summary>
+        public static readonly string[] NormalProperties = { "_BumpMap", "_NormalMap", "_Normal" };
+        /// <summary>Words of texture properties that are no colour map (the wide-texture fallback skips them). Jool's
+        /// gas giant shader has a _SwirlRotationControlTexture: read as a colour map it was rainbow stripes.</summary>
+        public static readonly string[] NotColour =
+        {
+            "normal", "bump", "height", "detail", "movement", "rim", "atmo", "noise", "flow", "spec", "emiss", "night",
+            "city", "light", "shadow", "cloud", "mask", "ramp", "steep", "ocean", "occlusion", "_ao", "cube", "lut",
+            "swirl", "control"
+        };
+        /// <summary>A texture smaller than this is a placeholder (Parallax / Kopernicus load the real one on demand).</summary>
+        public const int PlaceholderBelow = 64;
+
+        /// <summary>The colour map among a material's 2D texture properties (`names`, sizes; width 0 = none): the first
+        /// of ColourProperties holding a real texture (placeholders skipped, the next name tried), else the widest
+        /// equirectangular texture whose name is no NotColour word. `placeholder` names a property that only had a
+        /// placeholder (for the log). Null when there is none.</summary>
+        public static string ChooseColour(IList<string> names, IList<int> widths, IList<int> heights, out string placeholder)
+        {
+            placeholder = null;
+            foreach (string wanted in ColourProperties)
+                for (int i = 0; i < names.Count; ++i)
+                {
+                    if (names[i] != wanted || widths[i] <= 0) continue;
+                    if (widths[i] >= PlaceholderBelow && heights[i] >= PlaceholderBelow / 2) return wanted;
+                    if (placeholder == null) placeholder = wanted;
+                }
+            string best = null;
+            int bestWidth = 0;
+            for (int i = 0; i < names.Count; ++i)
+            {
+                if (widths[i] < PlaceholderBelow || heights[i] < PlaceholderBelow / 2 || widths[i] < heights[i] * 3 / 2) continue;
+                string lower = names[i].ToLowerInvariant();
+                bool skip = false;
+                foreach (string word in NotColour) skip |= lower.Contains(word);
+                if (skip || widths[i] <= bestWidth) continue;
+                best = names[i];
+                bestWidth = widths[i];
+            }
+            return best;
+        }
+
+        /// <summary>The normal map among the same properties: the first of NormalProperties with a real texture.</summary>
+        public static string ChooseNormal(IList<string> names, IList<int> widths, IList<int> heights)
+        {
+            foreach (string wanted in NormalProperties)
+                for (int i = 0; i < names.Count; ++i)
+                    if (names[i] == wanted && widths[i] >= PlaceholderBelow && heights[i] >= PlaceholderBelow / 2) return wanted;
+            return null;
+        }
+
+        /// <summary>A body's normal look travels as a detail look named body + NormalSuffix (older HMIs never ask for it).</summary>
+        public const string NormalSuffix = "#normal";
+        /// <summary>Widest normal look: 1024 x 512 (about 3.7 km per texel on Kerbin; the Pi lights it per texel).</summary>
+        public const int NormalMax = 1024;
+
+        /// <summary>The normal look's size for a normal map `width` texels wide (DetailWidth, at most NormalMax).</summary>
+        public static int NormalWidth(int width)
+        {
+            return Math.Min(DetailWidth(width), NormalMax);
+        }
+
+        /// <summary>
+        /// Tangent-space normal map texels (RGBA, as the GPU samples them) to geographic normals, RGBA with alpha 255:
+        /// R east, G north, B up, each 127.5 + 127.5 x component. Decoding is Unity's UnpackScaleNormalRGorAG, what
+        /// Parallax's scaled shader calls: x = R x A (DXT5nm keeps x in alpha, plain maps have alpha 1), y = G, both
+        /// times 2 - 1 and times `scale` (_PlanetBumpScale), z = sqrt(1 - x^2 - y^2). The mesh's tangent T and binormal
+        /// B (cross(normal, tangent) x tangent.w) measured on the equator give their east / north parts (te, tn) and
+        /// (be, bn): east = x te + y be, north = x tn + y bn (a UV sphere's frame is the same all round).
+        /// </summary>
+        public static byte[] GeographicNormals(byte[] rgba, double te, double tn, double be, double bn, double scale)
+        {
+            var o = new byte[rgba.Length];
+            for (int i = 0; i + 3 < rgba.Length; i += 4)
+            {
+                double x = (rgba[i] / 255.0 * (rgba[i + 3] / 255.0) * 2 - 1) * scale;
+                double y = (rgba[i + 1] / 255.0 * 2 - 1) * scale;
+                double z = Math.Sqrt(Math.Max(0, 1 - Math.Min(1, x * x + y * y)));
+                double e = x * te + y * be, n = x * tn + y * bn;
+                double len = Math.Sqrt(e * e + n * n + z * z);
+                if (len < 1e-9) { e = n = 0; z = len = 1; }
+                o[i] = Encode(e / len);
+                o[i + 1] = Encode(n / len);
+                o[i + 2] = Encode(z / len);
+                o[i + 3] = 255;
+            }
+            return o;
+        }
+
+        private static byte Encode(double c)
+        {
+            return (byte)Math.Max(0, Math.Min(255, Math.Round(127.5 + 127.5 * c)));
+        }
+
         /// <summary>RGBA (w x h, top row first) averaged down to ow x oh RGB (each output pixel the mean of its box).</summary>
         public static byte[] Downsample(byte[] rgba, int w, int h, int ow, int oh)
         {

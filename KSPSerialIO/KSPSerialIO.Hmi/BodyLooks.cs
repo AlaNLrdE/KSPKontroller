@@ -20,6 +20,9 @@ namespace KSPSerialIO.Hmi
     /// PluginData/BodyLooks for later sessions. Parallax Continued and Kopernicus load a body's scaled colour map only
     /// while the body is in view (a 4 x 4 placeholder otherwise): a once-a-second watch captures each body as soon as
     /// its real texture appears, and the last capture is kept. Runs in flight and the Tracking Station.
+    /// 0.19.22.0: the colour map is _ColorMap before _MainTex (Parallax keeps _MainTex a white placeholder), and the
+    /// scaled normal map (_BumpMap) is captured the same way into a detail look named body + "#normal" (geographic
+    /// normals, BodyLookFormat.GeographicNormals): what makes mountains and craters show from orbit in the game.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
     public class BodyLooks : MonoBehaviour
@@ -27,7 +30,7 @@ namespace KSPSerialIO.Hmi
         private const string Tag = "KSPSerialIO[HMI] ";
         private const float WatchSeconds = 1f, PassSeconds = 600f;
         private const double FrameBudgetMs = 3.0;
-        private readonly Queue<CelestialBody> pending = new Queue<CelestialBody>();
+        private readonly Queue<Job> pending = new Queue<Job>();
         private readonly HashSet<string> queued = new HashSet<string>();
         /// <summary>Body -> the texture (instance, size) read this session: the watch captures again when it changes.</summary>
         private readonly Dictionary<string, string> read = new Dictionary<string, string>();
@@ -35,18 +38,22 @@ namespace KSPSerialIO.Hmi
         private float nextWatch, nextPass;
         private Capture active;
 
-        private static readonly string[] ColorProperties = { "_MainTex", "_ColorMap", "_Diffuse", "_BaseMap", "_MainTexture", "_ColorTex" };
-        private static readonly string[] NotColour =
+        /// <summary>One capture to make: a body's colour map, or its normal map (0.19.22.0).</summary>
+        private struct Job
         {
-            "normal", "bump", "height", "detail", "movement", "rim", "atmo", "noise", "flow", "spec", "emiss", "night",
-            "city", "light", "shadow", "cloud", "mask", "ramp", "steep", "ocean", "occlusion", "_ao", "cube", "lut"
-        };
+            public CelestialBody Body;
+            public bool Normal;
+            public string Key { get { return Body.bodyName + (Normal ? BodyLookFormat.NormalSuffix : ""); } }
+        }
         /// <summary>Finished pool jobs, drained on Unity's thread.</summary>
         private static readonly List<Result> done = new List<Result>();
 
         private sealed class Capture
         {
             public string Name, Source;
+            public bool Normal;
+            /// <summary>Normal maps: the mesh's tangent / binormal in east / north parts and _PlanetBumpScale.</summary>
+            public double Te = -1, Tn, Be, Bn = 1, BumpScale = 1;
             public int W, H, Row, Rows = 64, Frames;
             public byte[] Rgba;
             public RenderTexture Target;
@@ -98,17 +105,17 @@ namespace KSPSerialIO.Hmi
             }
             if (pending.Count > 0)
             {
-                CelestialBody body = pending.Dequeue();
-                queued.Remove(body.bodyName);
+                Job job = pending.Dequeue();
+                queued.Remove(job.Key);
                 try
                 {
-                    Begin(body);
+                    Begin(job);
                 }
                 catch (Exception e)
                 {
                     Abort();
-                    if (logged.Add(body.bodyName + e.Message))
-                        Debug.LogWarning(Tag + "body look of " + body.bodyName + " failed: " + e.Message);
+                    if (logged.Add(job.Key + e.Message))
+                        Debug.LogWarning(Tag + "body look of " + job.Key + " failed: " + e.Message);
                 }
             }
         }
@@ -119,19 +126,24 @@ namespace KSPSerialIO.Hmi
             Abort();
         }
 
-        /// <summary>Queue every body whose real colour map is not the one read this session.</summary>
+        /// <summary>Queue every body whose real colour map (or normal map) is not the one read this session.</summary>
         private void Watch()
         {
             foreach (CelestialBody b in FlightGlobals.Bodies)
             {
-                if (b == null || (Planetarium.fetch != null && b == Planetarium.fetch.Sun) || queued.Contains(b.bodyName)) continue;
-                string property, seen;
-                Texture texture = ColourMap(b, out property, out seen);
-                if (texture == null) continue;
-                string last;
-                if (read.TryGetValue(b.bodyName, out last) && last == Key(texture)) continue;
-                pending.Enqueue(b);
-                queued.Add(b.bodyName);
+                if (b == null || (Planetarium.fetch != null && b == Planetarium.fetch.Sun)) continue;
+                foreach (bool normal in new[] { false, true })
+                {
+                    var job = new Job { Body = b, Normal = normal };
+                    if (queued.Contains(job.Key)) continue;
+                    string property, seen;
+                    Texture texture = normal ? NormalMap(b, out property) : ColourMap(b, out property, out seen);
+                    if (texture == null) continue;
+                    string last;
+                    if (read.TryGetValue(job.Key, out last) && last == Key(texture)) continue;
+                    pending.Enqueue(job);
+                    queued.Add(job.Key);
+                }
             }
         }
 
@@ -140,72 +152,131 @@ namespace KSPSerialIO.Hmi
             return t.GetInstanceID() + ":" + t.width + "x" + t.height;
         }
 
-        /// <summary>The body's colour map: a named colour property, else the largest wide texture whose name is not a
-        /// normal/height/detail map. Null (logged once) when there is none or only a placeholder.</summary>
+        /// <summary>A material's 2D texture properties and sizes (width 0: none).</summary>
+        private static void Textures(Material material, List<string> names, List<int> widths, List<int> heights, StringBuilder all)
+        {
+            foreach (string name in material.GetTexturePropertyNames())
+            {
+                Texture t = material.GetTexture(name);
+                all.Append(' ').Append(name).Append('=').Append(t != null ? t.width + "x" + t.height : "none");
+                bool flat = t != null && t.dimension == UnityEngine.Rendering.TextureDimension.Tex2D;
+                names.Add(name);
+                widths.Add(flat ? t.width : 0);
+                heights.Add(flat ? t.height : 0);
+            }
+        }
+
+        private static Material ScaledMaterial(CelestialBody body)
+        {
+            Renderer renderer = body.scaledBody != null ? body.scaledBody.GetComponent<Renderer>() : null;
+            return renderer != null ? renderer.sharedMaterial : null;
+        }
+
+        /// <summary>The body's colour map (BodyLookFormat.ChooseColour: _ColorMap first, placeholders skipped). Null
+        /// (logged once) when there is none or only a placeholder.</summary>
         private Texture ColourMap(CelestialBody body, out string property, out string seen)
         {
             property = seen = null;
-            Renderer renderer = body.scaledBody != null ? body.scaledBody.GetComponent<Renderer>() : null;
-            Material material = renderer != null ? renderer.sharedMaterial : null;
+            Material material = ScaledMaterial(body);
             if (material == null) return null;
-            Texture best = null;
-            foreach (string name in ColorProperties)
-                if (material.HasProperty(name) && material.GetTexture(name) != null)
-                {
-                    best = material.GetTexture(name);
-                    property = name;
-                    break;
-                }
-            if (best == null)
-            {
-                var all = new StringBuilder();
-                foreach (string name in material.GetTexturePropertyNames())
-                {
-                    Texture t = material.GetTexture(name);
-                    all.Append(' ').Append(name).Append('=').Append(t != null ? t.width + "x" + t.height : "none");
-                    if (t == null || t.dimension != UnityEngine.Rendering.TextureDimension.Tex2D || t.width < t.height * 3 / 2) continue;
-                    string lower = name.ToLowerInvariant();
-                    bool skip = false;
-                    foreach (string word in NotColour) skip |= lower.Contains(word);
-                    if (skip || (best != null && t.width <= best.width)) continue;
-                    best = t;
-                    property = name;
-                }
-                seen = all.ToString();
-            }
+            var names = new List<string>();
+            var widths = new List<int>();
+            var heights = new List<int>();
+            var all = new StringBuilder();
+            Textures(material, names, widths, heights, all);
+            seen = all.ToString();
+            string placeholder;
+            property = BodyLookFormat.ChooseColour(names, widths, heights, out placeholder);
             string shader = material.shader != null ? material.shader.name : "?";
-            if (best == null)
+            if (property == null)
             {
-                if (logged.Add(body.bodyName + "#none"))
-                    Debug.Log(Tag + "body look of " + body.bodyName + ": no colour map on shader " + shader + " (textures:" +
-                              (seen ?? "") + ")");
+                if (placeholder != null)
+                {
+                    if (logged.Add(body.bodyName + "#placeholder"))
+                        Debug.Log(Tag + "body look of " + body.bodyName + ": " + placeholder + " on " + shader + " is a placeholder (Parallax " +
+                                  "/ Kopernicus load the colour map while the body is in view; textures:" + seen + ")");
+                }
+                else if (logged.Add(body.bodyName + "#none"))
+                    Debug.Log(Tag + "body look of " + body.bodyName + ": no colour map on shader " + shader + " (textures:" + seen + ")");
                 return null;
             }
-            if (best.width < 64 || best.height < 32)
+            return material.GetTexture(property);
+        }
+
+        /// <summary>The body's normal map (BodyLookFormat.ChooseNormal), null without one or while it is a placeholder.</summary>
+        private static Texture NormalMap(CelestialBody body, out string property)
+        {
+            property = null;
+            Material material = ScaledMaterial(body);
+            if (material == null) return null;
+            var names = new List<string>();
+            var widths = new List<int>();
+            var heights = new List<int>();
+            Textures(material, names, widths, heights, new StringBuilder());
+            property = BodyLookFormat.ChooseNormal(names, widths, heights);
+            return property != null ? material.GetTexture(property) : null;
+        }
+
+        /// <summary>The scaled mesh's tangent frame on the equator at longitude 0 (east / north parts of the tangent and
+        /// of the binormal Parallax's shader builds, cross(normal, tangent) x w), and the material's bump scale. Without
+        /// tangents: KSP's layout (u grows westwards, v northwards).</summary>
+        private static void TangentFrame(CelestialBody b, Capture c)
+        {
+            Material material = ScaledMaterial(b);
+            if (material != null && material.HasProperty("_PlanetBumpScale")) c.BumpScale = material.GetFloat("_PlanetBumpScale");
+            else if (material != null && material.HasProperty("_BumpScale")) c.BumpScale = material.GetFloat("_BumpScale");
+            MeshFilter filter = b.scaledBody != null ? b.scaledBody.GetComponent<MeshFilter>() : null;
+            Mesh mesh = filter != null ? filter.sharedMesh : null;
+            if (mesh == null || !mesh.isReadable) return;
+            Vector3[] vertices = mesh.vertices;
+            Vector4[] tangents = mesh.tangents;
+            Vector3[] normals = mesh.normals;
+            if (vertices.Length == 0 || tangents.Length != vertices.Length) return;
+            Vector3d at = b.position;
+            Transform t = b.scaledBody.transform;
+            Vector3 lon0 = t.InverseTransformDirection((Vector3)(b.GetWorldSurfacePosition(0, 0, 0) - at).normalized);
+            Vector3 east = t.InverseTransformDirection((Vector3)(b.GetWorldSurfacePosition(0, 90, 0) - at).normalized);
+            Vector3 north = t.InverseTransformDirection((Vector3)(b.GetWorldSurfacePosition(90, 0, 0) - at).normalized);
+            int best = 0;
+            float dot = -2;
+            for (int i = 0; i < vertices.Length; ++i)
             {
-                if (logged.Add(body.bodyName + "#placeholder"))
-                    Debug.Log(Tag + "body look of " + body.bodyName + ": " + property + " on " + shader + " is a " + best.width + "x" +
-                              best.height + " placeholder (Parallax / Kopernicus load the colour map while the body is in view)");
-                return null;
+                float d = Vector3.Dot(vertices[i].normalized, lon0);
+                if (d > dot) { dot = d; best = i; }
             }
-            return best;
+            Vector3 n = normals.Length == vertices.Length ? normals[best].normalized : vertices[best].normalized;
+            Vector3 tangent = new Vector3(tangents[best].x, tangents[best].y, tangents[best].z).normalized;
+            Vector3 binormal = Vector3.Cross(n, tangent) * tangents[best].w;
+            c.Te = Vector3.Dot(tangent, east);
+            c.Tn = Vector3.Dot(tangent, north);
+            c.Be = Vector3.Dot(binormal, east);
+            c.Bn = Vector3.Dot(binormal, north);
         }
 
         /// <summary>One GPU blit of the colour map into a RenderTexture of the detail size; Step reads it back.</summary>
-        private void Begin(CelestialBody body)
+        private void Begin(Job job)
         {
+            CelestialBody body = job.Body;
             string property, seen;
-            Texture texture = ColourMap(body, out property, out seen);
+            Texture texture = job.Normal ? NormalMap(body, out property) : ColourMap(body, out property, out seen);
             if (texture == null) return;
-            read[body.bodyName] = Key(texture);
-            int w = BodyLookFormat.DetailWidth(texture.width), h = w / 2;
+            read[job.Key] = Key(texture);
+            int w = job.Normal ? BodyLookFormat.NormalWidth(texture.width) : BodyLookFormat.DetailWidth(texture.width), h = w / 2;
             var c = new Capture
             {
-                Name = body.bodyName, W = w, H = h, Rgba = new byte[w * h * 4],
+                Name = job.Key, Normal = job.Normal, W = w, H = h, Rgba = new byte[w * h * 4],
                 Source = texture.name + " (" + property + ", " + texture.width + "x" + texture.height + ")"
             };
+            if (job.Normal)
+            {
+                TangentFrame(body, c);
+                c.Source += ", tangent " + c.Te.ToString("0.##") + "E " + c.Tn.ToString("0.##") + "N, binormal " + c.Be.ToString("0.##") +
+                            "E " + c.Bn.ToString("0.##") + "N, bump scale " + c.BumpScale.ToString("0.##");
+            }
             var watch = Stopwatch.StartNew();
-            c.Target = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
+            // A normal map is data, not colour: no sRGB conversion on the way.
+            c.Target = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32,
+                                         job.Normal ? RenderTextureReadWrite.Linear : RenderTextureReadWrite.sRGB);
             c.Target.Create();
             Graphics.Blit(texture, c.Target);
             c.Total = c.Busiest = watch.Elapsed.TotalMilliseconds;
@@ -291,14 +362,21 @@ namespace KSPSerialIO.Hmi
             try
             {
                 var watch = Stopwatch.StartNew();
-                r.W = Math.Min(BodyLookFormat.BaseWidth, c.W);
-                r.H = Math.Min(BodyLookFormat.BaseHeight, c.H);
-                r.Rgb = BodyLookFormat.Downsample(c.Rgba, c.W, c.H, r.W, r.H);
-                bool alpha = BodyLookFormat.AlphaIsMask(c.Rgba);
-                byte[] png = BodyLookFormat.Png(c.W, c.H, c.Rgba, alpha);
+                bool alpha = false;
+                byte[] png;
+                if (c.Normal)  // geographic normals (R east, G north, B up), only as a detail look
+                    png = BodyLookFormat.Png(c.W, c.H, BodyLookFormat.GeographicNormals(c.Rgba, c.Te, c.Tn, c.Be, c.Bn, c.BumpScale), false);
+                else
+                {
+                    r.W = Math.Min(BodyLookFormat.BaseWidth, c.W);
+                    r.H = Math.Min(BodyLookFormat.BaseHeight, c.H);
+                    r.Rgb = BodyLookFormat.Downsample(c.Rgba, c.W, c.H, r.W, r.H);
+                    alpha = BodyLookFormat.AlphaIsMask(c.Rgba);
+                    png = BodyLookFormat.Png(c.W, c.H, c.Rgba, alpha);
+                }
                 string hash = BodyLookFormat.Hash(png).ToString("x8");
                 Directory.CreateDirectory(folder);
-                File.WriteAllBytes(Path.Combine(folder, Uri.EscapeDataString(c.Name) + ".rgb"), r.Rgb);
+                if (r.Rgb != null) File.WriteAllBytes(Path.Combine(folder, Uri.EscapeDataString(c.Name) + ".rgb"), r.Rgb);
                 string file = BodyLookFormat.DetailFile(folder, c.Name, hash);
                 if (!File.Exists(file) || new FileInfo(file).Length != png.Length)
                 {
@@ -307,7 +385,7 @@ namespace KSPSerialIO.Hmi
                     File.Move(file + ".tmp", file);
                 }
                 r.Detail = new BodyLookFormat.Detail { Name = c.Name, Width = c.W, Height = c.H, Hash = hash, Bytes = png.Length, File = file };
-                r.Log = c.W + "x" + c.H + (alpha ? " RGBA" : " RGB") + " from " + c.Source + ": " + c.Frames + " frames, busiest " +
+                r.Log = c.W + "x" + c.H + (c.Normal ? " normals" : alpha ? " RGBA" : " RGB") + " from " + c.Source + ": " + c.Frames + " frames, busiest " +
                         c.Busiest.ToString("F1") + " ms, " + c.Total.ToString("F1") + " ms in all; pool thread " +
                         watch.ElapsedMilliseconds + " ms, PNG " + (png.Length / 1024) + " kB";
             }
@@ -334,7 +412,7 @@ namespace KSPSerialIO.Hmi
                     if (logged.Add(r.Name + r.Error)) Debug.LogWarning(Tag + "body look of " + r.Name + " not saved: " + r.Error);
                     continue;
                 }
-                bool changed = BodyLookCache.Put(r.Name, r.Rgb, r.W, r.H);
+                bool changed = r.Rgb != null && BodyLookCache.Put(r.Name, r.Rgb, r.W, r.H);
                 changed |= BodyLookCache.PutDetail(r.Detail);
                 if (changed) Debug.Log(Tag + "body look of " + r.Name + " captured, " + r.Log + ", revision " + BodyLookCache.Revision);
             }

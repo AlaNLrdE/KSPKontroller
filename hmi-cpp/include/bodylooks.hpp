@@ -82,6 +82,19 @@ using BodyReliefs = std::map<std::string, std::shared_ptr<const BodyRelief>>;
 /// `radius` (metres) turns the heights into normals.
 std::optional<BodyRelief> parse_body_relief(const std::string& text, double radius);
 
+/// A body's map drawn from its relief when the game sent no colour map (Parallax kept Kerbin's for ever, 2026-12-04):
+/// the real coastlines and heights instead of the stock illustration, whose invented continents put the KSC pad over
+/// open sea. `w` x `h` opaque ARGB, top row north, laid out in texture u as the colour map would be (u at longitude
+/// 0 `u0`, `du` per 90 degrees east; KSP's 0.25 / -0.25). Seas (`ocean`, below 0) blue by depth, land by height
+/// from green lowlands to grey peaks and snow, polar ice; bodies without a sea tint `base` by height.
+std::vector<uint32_t> relief_colour_map(const BodyRelief& relief, int w, int h, double u0, double du, const uint8_t base[3]);
+
+/// The suffix of a body's normal look in KSPHMIBodies.Details (plugin 0.19.22.0): "Kerbin#normal" is Kerbin's scaled
+/// normal map as geographic normals, R east, G north, B up (127.5 + 127.5 x component), same u / v as its colour map.
+inline constexpr const char* NORMAL_LOOK = "#normal";
+/// The normal of a normal look texel (east, north, up), unit length.
+void geographic_normal(uint32_t argb, double out[3]);
+
 /// The renderer asks for detail looks of the bodies it draws large (display thread); the telemetry thread fetches
 /// the ones asked for within `within` seconds, most recent first.
 void want_body_detail(const std::string& name, double now);

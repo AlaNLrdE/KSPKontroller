@@ -327,6 +327,71 @@ void BodyRelief::normal_at(double lat, double lon, float out[3]) const {
         out[k] = (n00[k] * (1 - ax) + n01[k] * ax) * (1 - ay) + (n10[k] * (1 - ax) + n11[k] * ax) * ay;
 }
 
+std::vector<uint32_t> relief_colour_map(const BodyRelief& r, int w, int h, double u0, double du, const uint8_t base[3]) {
+    std::vector<uint32_t> out(size_t(std::max(w, 0)) * size_t(std::max(h, 0)), 0xff000000u);
+    if (w <= 0 || h <= 0 || r.heights.empty() || std::fabs(du) < 1e-6) return out;
+    struct Stop {
+        double at;
+        double rgb[3];
+    };
+    // Kerbin-like land: green lowlands, olive hills, brown and grey mountains, snow on the highest.
+    static const Stop land[] = {{0, {72, 104, 48}},    {.18, {96, 118, 60}},  {.4, {120, 112, 78}},
+                                {.65, {128, 120, 108}}, {.82, {170, 166, 160}}, {.95, {232, 234, 236}}};
+    auto ramp = [](const Stop* s, size_t n, double t, double* rgb) {
+        size_t i = 0;
+        while (i + 1 < n && t > s[i + 1].at) ++i;
+        const double f = i + 1 < n ? std::clamp((t - s[i].at) / (s[i + 1].at - s[i].at), 0.0, 1.0) : 0;
+        const Stop& b = i + 1 < n ? s[i + 1] : s[i];
+        for (int k = 0; k < 3; ++k) rgb[k] = s[i].rgb[k] * (1 - f) + b.rgb[k] * f;
+    };
+    const double top = std::max(r.highest, 1.0);
+    double lowest = 0;
+    for (int16_t v : r.heights) lowest = std::min(lowest, double(v));
+    for (int y = 0; y < h; ++y) {
+        const double lat = PI_ / 2 - (y + .5) / h * PI_;
+        const double polar = std::clamp((std::fabs(lat) * 180 / PI_ - 74) / 6, 0.0, 1.0);  // ice caps past ~75 degrees
+        for (int x = 0; x < w; ++x) {
+            const double lon = std::remainder(((x + .5) / w - u0) / du * (PI_ / 2), 2 * PI_);
+            // The cell's own height (not the sea surface height_at gives).
+            const double fx = (lon + PI_) / (2 * PI_) * r.width - .5, fy = std::clamp((PI_ / 2 - lat) / PI_ * r.height - .5, 0.0, r.height - 1.0);
+            const int x0 = int(std::floor(fx)), y0 = int(fy), y1 = std::min(y0 + 1, r.height - 1);
+            const double ax = fx - x0, ay = fy - y0;
+            auto at = [&](int cx, int cy) { return double(r.heights[size_t(cy) * size_t(r.width) + size_t(((cx % r.width) + r.width) % r.width)]); };
+            const double v = (at(x0, y0) * (1 - ax) + at(x0 + 1, y0) * ax) * (1 - ay) + (at(x0, y1) * (1 - ax) + at(x0 + 1, y1) * ax) * ay;
+            double rgb[3];
+            if (r.ocean && v < 0) {
+                const double d = std::clamp(-v / 2500.0, 0.0, 1.0), k = std::sqrt(d);
+                rgb[0] = 38 - 24 * k, rgb[1] = 92 - 52 * k, rgb[2] = 138 - 50 * k;
+            } else if (r.ocean) {
+                ramp(land, sizeof land / sizeof land[0], std::clamp(v / top, 0.0, 1.0), rgb);
+            } else {
+                const double t = std::clamp((v - lowest) / std::max(top - lowest, 1.0), 0.0, 1.0);
+                for (int k = 0; k < 3; ++k) rgb[k] = base[k] * (.62 + .55 * t);
+            }
+            if (polar > 0 && r.ocean)
+                for (int k = 0; k < 3; ++k) rgb[k] = rgb[k] * (1 - polar) + 236 * polar;
+            uint32_t p = 0xff000000u;
+            for (int k = 0; k < 3; ++k) p |= uint32_t(std::clamp(rgb[k], 0.0, 255.0)) << (16 - 8 * k);
+            out[size_t(y) * size_t(w) + size_t(x)] = p;
+        }
+    }
+    return out;
+}
+
+void geographic_normal(uint32_t argb, double out[3]) {
+    double len = 0;
+    for (int k = 0; k < 3; ++k) {
+        out[k] = (double((argb >> (16 - 8 * k)) & 255u) - 127.5) / 127.5;
+        len += out[k] * out[k];
+    }
+    len = std::sqrt(len);
+    if (len < 1e-6) {
+        out[0] = out[1] = 0, out[2] = 1;
+        return;
+    }
+    for (int k = 0; k < 3; ++k) out[k] /= len;
+}
+
 void want_body_detail(const std::string& name, double now) {
     std::lock_guard<std::mutex> lock(wanted_mutex());
     wanted_map()[name] = now;

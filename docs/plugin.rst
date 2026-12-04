@@ -345,6 +345,15 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   (``<name>.rgb``, ``<name>-<hash>.png``). Every body is read again every 10 minutes (a theme may repaint a texture
   in place); unchanged hashes change nothing. ``KSPHMIBodies.Details`` / ``DetailPart`` serve the PNGs from disk a
   part at a time (:doc:`hmi`, *The game's own looks*).
+  0.19.22.0: ``BodyLookFormat.ChooseColour`` tries ``_ColorMap`` before ``_MainTex`` and skips a placeholder to the
+  next property (Parallax keeps ``_MainTex`` a 4 x 4 white texture for ever, so 0.19.21.0 never captured Kerbin);
+  ``swirl`` / ``control`` textures are never a colour map (Jool's ``_SwirlRotationControlTexture``). The scaled
+  normal map (``ChooseNormal``: ``_BumpMap``, ``_NormalMap``, ``_Normal``) is captured the same way into a linear
+  RenderTexture at up to 1024 x 512 and converted on the pool thread (``GeographicNormals``: Unity's
+  ``UnpackScaleNormalRGorAG``, x = R x A, y = G, times ``_PlanetBumpScale``; the tangent / binormal of the scaled mesh's
+  vertex at longitude 0, measured once per capture, give their east / north parts) to an RGB PNG of geographic
+  normals, served as the detail look ``BODY#normal`` (no v1 look). The log line says ``normals`` and the measured
+  frame (``tangent -1E 0N, binormal 0E 1N`` on a KSP UV sphere).
 * ``BodyReliefs`` (0.19.21.0, flight) builds a body's global relief for MAP VIEW when the Pi asks
   (``KSPHMIBodies.Relief(name)``): 512 x 256 heights from ``PQS.GetSurfaceHeight`` (``BodyLookFormat.ReliefCell``:
   KSP latitude / longitude of each cell), sampled at most 3 ms per frame and only while ``TerrainTiles`` has nothing

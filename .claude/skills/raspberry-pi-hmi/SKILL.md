@@ -608,6 +608,22 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   dump's axes onto the second's (`map_view_turns_the_bodies_as_the_game_does`). Relief: `c.ksphmi_bodies.relief(name)`
   (`v1 pending` while sampled), KSP.log `relief of X` and `map view texture mapping of X: ... v ... at the north pole`.
 
+- **"Ship over the sea" (2026-12-04, plugin 0.19.22.0)**: check what texture the Pi really drew before suspecting
+  UVs. KSP.log `body look of Kerbin: _MainTex on Custom/ParallaxScaled is a ... placeholder` and no `Kerbin
+  captured` + `ksphmi_bodies.list()` without Kerbin = the Pi drew the stock illustration (invented continents).
+  Parallax's scaled shader samples `_ColorMap`/`_BumpMap` (source: GitHub Gameslinx/Parallax-Continued
+  `Assets/Shaders/Scaled/ParallaxScaled.shader`: mesh `uv`, `UnpackScaleNormal(_BumpMap)` with a TBN from mesh
+  tangents) and keeps `_MainTex` white. Geometry check from a dump: vessel `pos` against `lon0/lon90/north` must give
+  kRPC's lat/lon; `u = u0 + lon/90deg * remainder(u90 - u0, 1)` (Kerbin 0.25 - lon/360 = KSP's `1 - (lon-90)/360`).
+  The Pi's cached relief (`~/.cache/ksphmi/looks/Kerbin-relief.txt`, game-derived: scratchpad only) shows the true
+  coast: KSC (-0.097, -74.56) is land at 156 m, sea from about -73.5. Offline Pi frame from live files:
+  `KSPHMI_SHOTS=D KSPHMI_LIVE_MAP=dump KSPHMI_LIVE_RELIEF=relief.txt [KSPHMI_LIVE_LOOK=png KSPHMI_LIVE_NORMAL=png]
+  ksphmi_render_tests map_view_live_dump_shot` (needs `LD_LIBRARY_PATH` = build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu
+  and its pulseaudio dir, `SDL_VIDEODRIVER=dummy`): same framing and icons as the Pi's 1260x840 screenshot.
+  Normal looks travel as detail looks named `BODY#normal` (R east, G north, B up); the detail poller takes two bodies
+  plus their normals, the relief poller ignores `#` names. KSP's map view also shows EVE `layer2D` clouds
+  (GameData/StockVolumetricClouds/Clouds/clouds.cfg): not drawn by the HMI yet.
+
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 
 - Logic in `src/audio.cpp` (core, no SDL: AudioDirector, synthesis, Mixer, WAV, SampleRing); the device in
@@ -747,7 +763,8 @@ the cockpit layout render test): update them.
   `OnVertexBuild` on the static `PQS.vbData` the height pass leaves, read by reflection). Read the game's managed
   members with tools/managed-inspect (`members Assembly-CSharp.dll PQS`, `il ... PQS.Mod_OnVertexBuild`).
 - Parallax Continued replaces every stock body's scaled material with one whose colour map is `_ColorMap`, not
-  `_MainTex`: that is why Kerbin had no body look (only OPM bodies on Kopernicus had one) until 0.19.12.0.
+  `_MainTex`: that is why Kerbin had no body look (only OPM bodies on Kopernicus had one) until 0.19.12.0, and again
+  until 0.19.22.0 (`_MainTex` was tried first, found a 4x4 placeholder and the search stopped).
 - Check what the live game says at a point without touching it (read-only kRPC from WSL, address = default gateway):
   `body.biome_at(lat, lon)`, `body.surface_height` (clamped to sea level) vs `body.bedrock_height` (below 0 = water).
   Kerbin 1.33N 60.57E: bedrock -79 m, biome Grasslands: KSP's biome map is coarse; the plugin's water flag was right.

@@ -120,5 +120,57 @@ internal static partial class Program
         Check(BodyLookFormat.ParseDetailFile(file, out hash) == "The Mun" && hash == "0a1b2c3d", "detail file name");
         Check(BodyLookFormat.ParseDetailFile("looks/Kerbin.rgb", out hash) == null, "a v1 file is no detail file");
         Check(BodyLookFormat.DetailList(new List<BodyLookFormat.Detail>()) == "v2", "empty detail list");
+        Check(BodyLookFormat.ParseDetailFile(BodyLookFormat.DetailFile("looks", "Kerbin" + BodyLookFormat.NormalSuffix, "0a1b2c3d"), out hash) ==
+              "Kerbin#normal", "normal look file name");
+        BodyLookProperties();
+        GeographicNormals();
+    }
+
+    /// <summary>Which texture is the colour map (0.19.22.0): the live game's materials of 2026-12-04, as KSP.log lists them.</summary>
+    private static void BodyLookProperties()
+    {
+        string placeholder;
+        // Parallax Continued's Custom/ParallaxScaled: _MainTex a 4 x 4 white placeholder, the map in _ColorMap.
+        var names = new[] { "_MainTex", "_ColorMap", "_BumpMap", "_HeightMap", "_AtmosphereRimMap" };
+        Check(BodyLookFormat.ChooseColour(names, new[] { 4, 4096, 4096, 4096, 256 }, new[] { 4, 2048, 2048, 2048, 1 }, out placeholder) ==
+              "_ColorMap", "Parallax: _ColorMap, not the _MainTex placeholder");
+        Check(BodyLookFormat.ChooseNormal(names, new[] { 4, 4096, 4096, 4096, 256 }, new[] { 4, 2048, 2048, 2048, 1 }) == "_BumpMap",
+              "Parallax: _BumpMap is the normal map");
+        // Not yet loaded (ScaledSpaceOnDemand): both placeholders, nothing to read yet, the placeholder named.
+        Check(BodyLookFormat.ChooseColour(names, new[] { 4, 4, 4, 4, 4 }, new[] { 4, 4, 4, 4, 4 }, out placeholder) == null &&
+              placeholder == "_ColorMap", "placeholders only: no colour map yet");
+        Check(BodyLookFormat.ChooseNormal(names, new[] { 4, 4, 4, 4, 4 }, new[] { 4, 4, 4, 4, 4 }) == null, "placeholder normal map");
+        // Kopernicus / OPM: a plain _MainTex.
+        Check(BodyLookFormat.ChooseColour(new[] { "_MainTex", "_BumpMap" }, new[] { 1024, 1024 }, new[] { 512, 512 }, out placeholder) ==
+              "_MainTex", "OPM: _MainTex");
+        // Jool's gas giant shader: a swirl control texture is no colour map (it was read as rainbow stripes).
+        Check(BodyLookFormat.ChooseColour(new[] { "_SwirlRotationControlTexture", "_NoiseTex" }, new[] { 8192, 512 }, new[] { 4096, 512 },
+                                          out placeholder) == null, "Jool: no colour map in the swirl control texture");
+        Check(BodyLookFormat.ChooseColour(new[] { "_PlanetTexture", "_RimTex" }, new[] { 2048, 2048 }, new[] { 1024, 1024 }, out placeholder) ==
+              "_PlanetTexture", "an unnamed wide texture");
+        Check(BodyLookFormat.NormalWidth(4096) == 1024 && BodyLookFormat.NormalWidth(512) == 512, "normal look width");
+    }
+
+    /// <summary>Tangent-space texels to geographic normals: Unity's UnpackScaleNormalRGorAG and the mesh's frame.</summary>
+    private static void GeographicNormals()
+    {
+        Func<byte[], int, double> c = (o, k) => (o[k] - 127.5) / 127.5;
+        // A slope facing +u (x = +0.6) on a mesh whose tangent points west (KSP's layout: u grows westwards) and binormal
+        // north: the normal leans west. Plain RGB map (alpha 255).
+        byte[] rgb = { (byte)Math.Round((0.6 + 1) / 2 * 255), 128, 204, 255 };
+        byte[] o1 = BodyLookFormat.GeographicNormals(rgb, -1, 0, 0, 1, 1);
+        Check(c(o1, 0) < -0.55 && Math.Abs(c(o1, 1)) < 0.02 && c(o1, 2) > 0.75 && o1[3] == 255, "+u leans west: " + c(o1, 0) + "," + c(o1, 2));
+        // The same texel packed DXT5nm (x in alpha, red 255) decodes the same.
+        byte[] nm = { 255, 128, 0, rgb[0] };
+        byte[] o2 = BodyLookFormat.GeographicNormals(nm, -1, 0, 0, 1, 1);
+        Check(Math.Abs(o2[0] - o1[0]) <= 1 && Math.Abs(o2[2] - o1[2]) <= 1, "DXT5nm = RGB");
+        // +v (y = +0.5) is north; scale 0 flattens everything.
+        byte[] o3 = BodyLookFormat.GeographicNormals(new byte[] { 128, (byte)Math.Round(0.75 * 255), 220, 255 }, -1, 0, 0, 1, 1);
+        Check(c(o3, 1) > 0.45 && Math.Abs(c(o3, 0)) < 0.02, "+v leans north");
+        byte[] o4 = BodyLookFormat.GeographicNormals(rgb, -1, 0, 0, 1, 0);
+        Check(o4[0] == 128 && o4[1] == 128 && o4[2] == 255, "bump scale 0 is flat");
+        // A mirrored binormal (tangent.w = -1) turns north into south.
+        byte[] o5 = BodyLookFormat.GeographicNormals(new byte[] { 128, (byte)Math.Round(0.75 * 255), 220, 255 }, -1, 0, 0, -1, 1);
+        Check(c(o5, 1) < -0.45, "binormal sign");
     }
 }
