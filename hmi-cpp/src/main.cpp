@@ -20,6 +20,7 @@
 #include <thread>
 #include <time.h>
 
+#include "buildinfo.hpp"
 #include "audio.hpp"
 #include "gputextures.hpp"
 #include "audioout.hpp"
@@ -591,7 +592,7 @@ int run(int argc, char** argv) {
     if (announce && !args.desktop) finish_boot_intro();
     std::unique_ptr<Source> source;
     if (!args.bench) source = make_source(cfg, args);
-    log::info(LOG, fmt::str("ksphmi %s (C++), source %s, settings %s", KSPHMI_VERSION,
+    log::info(LOG, fmt::str("ksphmi %s build %s (C++), source %s, settings %s", KSPHMI_VERSION, build_id(),
                             source ? source->name() : "bench",
                             cfg.loaded.empty() ? "defaults" : cfg.loaded.front().c_str()));
     if (source) source->start();

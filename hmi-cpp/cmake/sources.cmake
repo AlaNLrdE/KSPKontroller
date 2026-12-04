@@ -28,6 +28,7 @@ set(KSPHMI_CORE_SOURCES
   src/mechjebinput.cpp
   src/navmath.cpp
   src/net.cpp
+  src/buildinfo.cpp
   src/netinfo.cpp
   src/orbitview.cpp
   src/pb.cpp

@@ -363,6 +363,9 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   print, after the install and restart had worked. Check the Pi directly (`systemctl --user status ksphmi`, the
   binary's mtime, the perf line in the journal); if the new HMI is running, kill only that ssh process and send
   the INFO by hand (the script exits 143 and skips it). Run long deploys with `run_in_background`.
+- Which build runs where (2026-12-04): the waiting / LINK SEARCH screen of every skin shows "KSP KONTROLLER HMI build
+  <hash>[+] <date>" and the start log line has it too (`build_id()`, generated at build time by
+  hmi-cpp/cmake/buildinfo.cmake; "+" = built with uncommitted hmi-cpp changes; "unknown" without git, e.g. hmi-ios).
 - Resources on kRPC (2026-12-04): `SystemsStreams` streams the six fixed slots (RESOURCE_NAMES) plus every other
   name from `Resources_get_Names` read at each topology change (LqdMethane and mod propellants were invisible
   before); `hmi_resource_names` appends them after the six, `hmi_resource_label` splits CamelCase

@@ -1,3 +1,4 @@
+#include "buildinfo.hpp"
 #include "apollo.hpp"
 #include "gputextures.hpp"
 #include "audio.hpp"
@@ -1882,6 +1883,7 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
         std::string detail = s.detail.substr(0, 110);
         c.text(detail, 2.4f, palette.DIM_INK, cx, 72 * u, Anchor::MidTop);
     }
+    c.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 2.2f, palette.DIM_INK, cx, c.h - 13 * u, Anchor::MidTop);
     c.text(net_.line(), 2.8f, palette.INK, cx, c.h - 9.5 * u, Anchor::MidTop);
     c.text(s.server.empty() ? server_text_ : s.server, 2.4f, palette.DIM_INK, cx, c.h - 5 * u, Anchor::MidTop);
 }

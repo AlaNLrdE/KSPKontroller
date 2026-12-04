@@ -1,3 +1,4 @@
+#include "buildinfo.hpp"
 #include "display.hpp"
 #include "gputextures.hpp"
 
@@ -943,6 +944,7 @@ void Display::waiting(const Snapshot& snap, double now) {
             3.4, LABEL, cx, cy + 13 * u, Anchor::MidTop);
     if (!snap.detail.empty()) c_.text(clip_utf8(snap.detail, 110), 2.8, MUTED, cx, cy + 19 * u, Anchor::MidTop);
     // Where to find this display (SSH, deploys) and where it looks for the game.
+    c_.text(std::string("KSP KONTROLLER HMI build ") + build_id(), 2.6, MUTED, cx, c_.h - 13.5 * u, Anchor::MidTop);
     c_.text(net_.line(), 3.4, VALUE, cx, c_.h - 9.5 * u, Anchor::MidTop);
     c_.text(snap.server.empty() ? server_text_ : snap.server, 3.0, LABEL, cx, c_.h - 5 * u, Anchor::MidTop);
 }

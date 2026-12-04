@@ -47,6 +47,13 @@ include(cmake/sources.cmake)  # KSPHMI_CORE_SOURCES, KSPHMI_UI_SOURCES (also use
 add_library(ksphmi_core STATIC ${KSPHMI_CORE_SOURCES})
 target_include_directories(ksphmi_core PUBLIC include)
 target_compile_definitions(ksphmi_core PUBLIC KSPHMI_VERSION="${PROJECT_VERSION}")
+# The git build shown on the waiting / LINK SEARCH screens and logged at start (generated/buildinfo_generated.hpp).
+add_custom_target(ksphmi_buildinfo
+  COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/generated/buildinfo_generated.hpp
+          -P ${CMAKE_CURRENT_SOURCE_DIR}/cmake/buildinfo.cmake
+  BYPRODUCTS ${CMAKE_CURRENT_BINARY_DIR}/generated/buildinfo_generated.hpp)
+add_dependencies(ksphmi_core ksphmi_buildinfo)
+target_include_directories(ksphmi_core PUBLIC ${CMAKE_CURRENT_BINARY_DIR}/generated)
 target_link_libraries(ksphmi_core PUBLIC Threads::Threads)
 if(WIN32)
   target_link_libraries(ksphmi_core PUBLIC ws2_32 iphlpapi)
