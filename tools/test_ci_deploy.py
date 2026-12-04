@@ -371,7 +371,7 @@ hmi_kiosk() { record kiosk; }
         for name in ('CMakeLists.txt', 'config.toml'):
             (hmi / name).parent.mkdir(parents=True, exist_ok=True)
             (hmi / name).write_text('new ' + name, newline='\n')
-        for folder in ('cmake', 'include', 'src', 'tests', 'systemd', 'assets'):
+        for folder in ('cmake', 'include', 'src', 'tests', 'systemd', 'assets', 'web'):
             (hmi / folder).mkdir(parents=True, exist_ok=True)
             (hmi / folder / 'file.txt').write_text('new', newline='\n')
         build.mkdir()
