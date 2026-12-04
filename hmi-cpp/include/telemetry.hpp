@@ -220,6 +220,38 @@ private:
     std::string problem_;
 };
 
+/// The VESSEL 3D model over kRPC (KSPSerialIO.Hmi.dll 0.19.13.0): KSPHMIFlight.VesselModel() (the manifest) when the
+/// wireframe's revision is not the model held, at most once a second while the plugin is still exporting (its manifest
+/// lags the wireframe until every mesh and texture is read), then every mesh and texture the manifest names that is
+/// not yet in memory: from the disk cache (ModelDiskCache) or VesselModelMesh / VesselModelTexture by key, for at most
+/// `budget_s` per poll so the telemetry loop keeps its pace. A complete model is published only for the wireframe's
+/// revision (same part order). A missing procedure (older plugin) is logged once and retried after 30 s; the VESSEL
+/// view keeps the wireframe meanwhile. Link errors (krpc::ConnectionError) propagate.
+class VesselModelPoller {
+public:
+    explicit VesselModelPoller(std::string cache_dir = ModelDiskCache::default_dir(), double budget_s = 0.04)
+        : disk_(std::move(cache_dir)), budget_(budget_s) {}
+    std::shared_ptr<const VesselModel> poll(krpc::Client& c, double now, uint32_t wire_revision);
+    /// Forget the model held (new vessel session, new connection); fetched meshes and textures stay in memory.
+    void reset();
+    const std::string& problem() const { return problem_; }
+    int manifest_fetches = 0, key_fetches = 0, disk_hits = 0;  ///< tests
+    /// Fetched bytes since the last complete model (logged with it).
+    size_t fetched_bytes = 0;
+
+private:
+    void fail(const std::string& why, double now, double retry);
+    ModelDiskCache disk_;
+    double budget_;
+    std::optional<ModelManifest> manifest_;
+    std::map<std::string, std::shared_ptr<const ModelMesh>> meshes_;
+    std::map<std::string, std::shared_ptr<const ModelTexture>> textures_;
+    size_t stored_bytes_ = 0;
+    std::shared_ptr<const VesselModel> model_;
+    double next_ = -1e9, started_ = 0;
+    std::string problem_;
+};
+
 /// The MechJeb scene over kRPC: KSPHMIFlight.MechJebRevision() every `period` seconds, MechJebReport() only when
 /// the revision changes. A server error (no such procedure: KSPSerialIO.Hmi.dll without MechJeb support, scene
 /// changing) or a report that does not parse clears the report (the scene says "no data") and is retried after
@@ -344,6 +376,7 @@ private:
     DescentPoller descent_;
     VesselViewPoller vessel_view_;
     VesselWirePoller vessel_wire_;
+    VesselModelPoller vessel_model_;
     std::mutex input_mutex_;
     std::vector<Command> commands_;  ///< keyboard commands waiting for the telemetry thread (input_mutex_)
     std::condition_variable input_cv_;  ///< a command was queued, or the command thread must stop

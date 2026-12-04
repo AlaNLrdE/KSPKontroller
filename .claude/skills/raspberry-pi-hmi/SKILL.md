@@ -514,6 +514,27 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Signalling a local test instance: `pkill -USR2 -f build/hmi-cpp/ksphmi` also matches the Bash tool's own
   shell (its command line contains the pattern) and kills it; use `pkill -USR2 -x ksphmi`.
 
+## VESSEL 3D model (2026-12-04, plugin 0.19.13.0, docs/hmi.rst "VESSEL 3D model")
+
+- Real meshes exported by the plugin (`VesselModelExport`, 4 ms per frame), drawn by `Display::draw_model` with ONE
+  textured `SDL_RenderGeometry` call: CPU projection/light/cull/painter sort in `src/vesselmodel.cpp` (core, no SDL,
+  `ModelVertex` has SDL_Vertex's layout, static_assert in display.cpp), all textures in one atlas so the sort is
+  never broken by texture switches. SDL >= 2.0.18 suffices (PC deps 2.30, Pi sysroot 2.32): no raw GL path needed.
+- Gate: `[display] vessel_3d = auto` (GPU renderer only), `on` (software too: render tests and `--screenshot` need
+  `--vessel-3d on`, offscreen frames are software), `off`. Ctrl+7 / the scene's 3D button / `--vessel-view` switch
+  3D and WIRE. The model is drawn only when its revision equals the wireframe's (part order for the tints).
+- Unity front faces are clockwise on screen: with y-down pixels keep `cross > 0`; a negative-determinant instance
+  turns its winding. Fixtures: `vessel_model_v1.txt` (plugin tests write it, `KSPHMI_WRITE_FIXTURES=1`) and
+  `vessel_model_kerbal_x_v1.txt` (`python3 tools/vessel_model_fixture.py`, synthetic solids from the Kerbal X wire).
+- Disk cache `$KSPHMI_MODEL_CACHE` / `$XDG_CACHE_HOME/ksphmi/models` / `~/.cache/ksphmi/models`, files checked
+  against their FNV key on read. Measured (WSL x86): projection 0.7 ms (Kerbal X, 20k tris), 1.5-1.8 ms (60k budget);
+  VESSEL scene 0.6 ms draw on WSLg OpenGL, 4.8 ms in software. Pi numbers still to measure with `--bench`.
+- C++17 gotcha met here: `map[m->key] = make_shared<T>(std::move(*m));` evaluates (and moves) the right side first,
+  so the key was empty and the bundle "did not parse". Copy the key into a local first.
+- Render tests: `ksphmi_render_tests` needs `LD_LIBRARY_PATH=<deps lib>:<deps lib>/pulseaudio` and `KSPHMI_FONT`
+  when run by hand under WSL (or use `./ci test_hmi`); a worktree can symlink `build/hmi-cpp-deps` (and
+  `build/venv`) to the main checkout's (ignored paths).
+
 ## Adding a flight scene (CONTRACTS and VESSEL, 2026-12-03)
 
 A new scene in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and

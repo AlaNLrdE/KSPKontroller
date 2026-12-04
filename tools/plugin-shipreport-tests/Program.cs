@@ -288,6 +288,7 @@ internal static partial class Program
         EditorContract(root);
         VesselView(root);
         VesselWire(root);
+        VesselModel(root);
         MechJebBridge(root);
         Contracts(root);
         // A comma decimal separator must not leak into the report.
@@ -327,7 +328,7 @@ internal static partial class Program
         MechJeb(root);
 
         Console.WriteLine(failures == 0
-            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, vessel wire, MechJeb, MechJeb bridge, contracts"
+            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, vessel wire, vessel model, MechJeb, MechJeb bridge, contracts"
             : failures + " failures");
         return failures == 0 ? 0 : 1;
     }

@@ -131,6 +131,20 @@ private:
 
 inline uint32_t argb(Rgb c) { return 0xFF000000u | uint32_t(c.r) << 16 | uint32_t(c.g) << 8 | c.b; }
 
+/// A line of Vessel Viewer's overlay in pixels; `black_box`: the filled black square from `a` to `b` under the centre of
+/// mass marker instead of a line.
+struct WireSegment {
+    Point2 a, b;
+    uint32_t argb = 0;
+    bool black_box = false;
+};
+struct VesselOverlay {
+    std::vector<WireSegment> lines;
+};
+/// The engine cones (pulsing, `pulse` 0..1 through one period) and the magenta centre-of-mass marker (`marker` pixels
+/// half size) drawn over the vessel: the wireframe rasters them, the 3D view draws them over the model.
+VesselOverlay vessel_overlay(const VesselWire& wire, const WireProjection& proj, double pulse, double marker);
+
 /// The whole drawing on black: every part's edges in its mode colour, Vessel Viewer's engine cones (pulsing,
 /// `pulse` 0..1 through one period) and the magenta centre-of-mass marker (`marker` pixels half size). Returns the
 /// number of lines drawn.

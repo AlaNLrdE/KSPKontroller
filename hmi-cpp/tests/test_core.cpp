@@ -13,6 +13,7 @@
 #include <mutex>
 #include <cstring>
 #include <sstream>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <thread>
@@ -1398,6 +1399,258 @@ TEST(vessel_wire_poller_fetches_the_geometry_only_on_a_new_revision) {
         missing = false;
     }
     CHECK(poller.poll(c, 9.1) != nullptr && poller.problem().empty());
+}
+
+TEST(vessel_model_fixture_parses_with_checked_keys) {
+    CHECK_EQ(fnv64_hex(""), std::string("cbf29ce484222325"));
+    CHECK_EQ(fnv64_hex("a"), std::string("af63dc4c8601ec8c"));
+    const std::string text = read_data("vessel_model_v1.txt");  // written by the plugin's VesselModelFormat
+    auto model = parse_model_bundle(text);
+    CHECK(model.has_value());
+    if (!model) return;
+    CHECK_EQ(model->revision(), 12u);
+    CHECK_EQ(model->manifest.parts, 18);
+    CHECK_EQ(model->manifest.instances.size(), size_t(18));
+    CHECK_EQ(model->textures.size(), size_t(2));
+    CHECK(model->meshes.size() < 18);  // the boosters share their meshes
+    CHECK_EQ(model->manifest.instances[12].mesh, model->manifest.instances[15].mesh);
+    CHECK(std::fabs(model->manifest.instances[0].m[10] + 9.4f) < 1e-4f);  // translation in metres
+    CHECK_EQ(model->manifest.instances[3].materials[0].texture, std::string("-"));
+    CHECK(model->manifest.instances[3].materials[0].color == (Rgb{0xC0, 0x40, 0x20}));
+    for (const auto& [key, tex] : model->textures) CHECK(tex->w == 16 && tex->h == 16 && tex->argb.size() == 256);
+    for (const auto& [key, mesh] : model->meshes) {
+        CHECK(mesh->nrm.size() == mesh->pos.size() && mesh->uv.size() == mesh->pos.size() && mesh->triangles() > 0);
+        for (const auto& n : mesh->nrm) CHECK(std::fabs(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1) < 1e-3f);
+    }
+    // A changed byte breaks the key: the text is refused (a corrupt disk cache entry is fetched again).
+    const size_t at = text.find("v=1 mesh=");
+    std::string mesh_text = text.substr(at, text.find("\nv=1 ", at) + 1 - at), bad = mesh_text;
+    CHECK(parse_model_mesh(mesh_text).has_value());
+    bad[bad.find("p=") + 3] = bad[bad.find("p=") + 3] == '1' ? '2' : '1';
+    CHECK(!parse_model_mesh(bad).has_value());
+    CHECK(!parse_model_manifest("v=1 rev=1 parts=1 instances=1\ni=1,0123456789abcdef,1:0:0:0:1:0:0:0:1,0:0:0,-/ffffff\n"));  // part
+    CHECK(!parse_model_manifest("v=1 rev=1 parts=1 instances=2\ni=0,0123456789abcdef,1:0:0:0:1:0:0:0:1,0:0:0,-/ffffff\n"));  // count
+    auto empty = parse_model_manifest("v=1 rev=5 parts=0 instances=0 meshes=0 textures=0 tris=0\n");
+    CHECK(empty && empty->revision == 5 && empty->instances.empty());
+    // The --demo model: the synthetic Kerbal X (tools/vessel_model_fixture.py), the demo wireframe's revision and parts.
+    auto demo = demo_vessel_model();
+    auto wire = demo_vessel_wire();
+    CHECK(demo && wire && demo == demo_vessel_model());
+    if (demo && wire) CHECK(demo->revision() == wire->revision && size_t(demo->manifest.parts) == wire->parts.size());
+}
+
+TEST(vessel_model_bmp_decoding) {
+    // 2 x 2, bottom-up: bottom row red, green; top row blue, white (rows padded to 8 bytes).
+    std::string bmp(54 + 16, '\0');
+    auto le = [&](size_t at, uint32_t v) { for (int i = 0; i < 4; ++i) bmp[at + size_t(i)] = char(v >> (8 * i)); };
+    bmp[0] = 'B', bmp[1] = 'M';
+    le(2, 70), le(10, 54), le(14, 40), le(18, 2), le(22, 2);
+    bmp[26] = 1, bmp[28] = 24;
+    const unsigned char px[16] = {0, 0, 255, 0, 255, 0, 0, 0, 255, 0, 0, 255, 255, 255, 0, 0};
+    for (int i = 0; i < 16; ++i) bmp[54 + size_t(i)] = char(px[i]);
+    auto t = decode_bmp(bmp);
+    CHECK(t && t->w == 2 && t->h == 2);
+    if (t) CHECK(t->argb[0] == 0xFF0000FFu && t->argb[1] == 0xFFFFFFFFu && t->argb[2] == 0xFFFF0000u && t->argb[3] == 0xFF00FF00u);
+    CHECK(!decode_bmp(bmp.substr(0, 60)));  // truncated
+}
+
+TEST(vessel_model_geometry_culls_back_faces_and_sorts_far_first) {
+    // A unit cube wound as Unity's front faces (Cross(b - a, c - a) outward) seen from the side: three faces visible.
+    std::string body = "b=-500000:-500000:-500000:500000:500000:500000\np=";
+    const int c[8][3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}, {1, 1, 0}, {0, 0, 1}, {1, 0, 1}, {0, 1, 1}, {1, 1, 1}};
+    for (int i = 0; i < 8; ++i) body += fmt::str("%s%d:%d:%d", i ? "," : "", c[i][0] * 65535, c[i][1] * 65535, c[i][2] * 65535);
+    body += "\nn=\nu=\nt=";
+    // Faces (outward normal = Cross(b - a, c - a)): -z, +z, -y, +y, -x, +x.
+    const int f[12][3] = {{0, 2, 1}, {1, 2, 3}, {4, 5, 6}, {5, 7, 6}, {0, 1, 4}, {1, 5, 4},
+                          {2, 6, 3}, {3, 6, 7}, {0, 4, 2}, {2, 4, 6}, {1, 3, 5}, {3, 7, 5}};
+    for (int i = 0; i < 12; ++i) body += fmt::str("%s%d:%d:%d", i ? "," : "", f[i][0], f[i][1], f[i][2]);
+    body += "\n";
+    const std::string key = fnv64_hex(body);
+    auto mesh = parse_model_mesh("v=1 mesh=" + key + " verts=8 tris=12 subs=1\n" + body);
+    CHECK(mesh.has_value());
+    if (!mesh) return;
+    VesselModel model;
+    model.manifest.revision = 1, model.manifest.parts = 1;
+    ModelInstance inst;
+    inst.mesh = key;
+    inst.materials.push_back(ModelMaterial{"-", Rgb{200, 200, 200}});
+    model.manifest.instances.push_back(inst);
+    model.meshes[key] = std::make_shared<const ModelMesh>(*mesh);
+    const ModelGeometry g = build_model_geometry(model);
+    CHECK_EQ(g.tris.size(), size_t(36));
+    CHECK_EQ(g.atlas_size, 128);  // one white cell
+    VesselWire wire;
+    wire.parts.push_back(WirePart{});
+    wire.radius = 1, wire.half_height = 1;
+    ModelFrame frame;
+    for (double spin : {0.0, 30.0, 135.0}) {
+        project_model(g, wire, VesselMode::Fuel, fit_vessel_wire(wire, 0, 0, 200, 200, spin), frame);
+        // Seen from above at an angle: the top and one or two sides; never more than three faces.
+        CHECK(frame.indices.size() >= 6 * 2 && frame.indices.size() <= 6 * 3);
+        CHECK_EQ(frame.culled + frame.indices.size() / 3, size_t(12));
+    }
+    // The top face (+y) is lit and visible from above.
+    project_model(g, wire, VesselMode::Fuel, fit_vessel_wire(wire, 0, 0, 200, 200, 0), frame);
+    bool top = false;
+    for (size_t i = 0; i + 2 < frame.indices.size(); i += 3)
+        top |= frame.indices[i] >= 0 && g.pos[size_t(frame.indices[i])][1] > .4f && g.pos[size_t(frame.indices[i + 1])][1] > .4f &&
+               g.pos[size_t(frame.indices[i + 2])][1] > .4f;
+    CHECK(top);
+    // A mirrored placement (negative determinant) keeps the outside facing out.
+    model.manifest.instances[0].m = {-1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
+    const ModelGeometry mirrored = build_model_geometry(model);
+    project_model(mirrored, wire, VesselMode::Fuel, fit_vessel_wire(wire, 0, 0, 200, 200, 30), frame);
+    CHECK(frame.indices.size() >= 6 * 2 && frame.indices.size() <= 6 * 3);
+}
+
+TEST(vessel_model_tints_and_atlas) {
+    auto model = parse_model_bundle(read_data("vessel_model_v1.txt"));
+    auto wire = parse_vessel_wire(read_data("vessel_wire_v1.txt"));
+    CHECK(model && wire && apply_vessel_wire_state(*wire, read_data("vessel_wire_state_v1.txt")));
+    if (!model || !wire) return;
+    const ModelGeometry g = build_model_geometry(*model);
+    CHECK_EQ(g.textures, size_t(2));
+    CHECK(g.atlas_size >= 2 * g.atlas_cell && g.atlas.size() == size_t(g.atlas_size) * size_t(g.atlas_size));
+    for (const auto& uv : g.uv) CHECK(uv[0] > 0 && uv[0] < 1 && uv[1] > 0 && uv[1] < 1);
+    CHECK(model_tint(Rgb{255, 0, 0}) == (Rgb{255, 77, 77}));
+    ModelFrame fuel, heat;
+    const auto proj = fit_vessel_wire(*wire, 0, 0, 400, 600, 20);
+    project_model(g, *wire, VesselMode::Fuel, proj, fuel);
+    project_model(g, *wire, VesselMode::Heat, proj, heat);
+    CHECK(!fuel.indices.empty() && fuel.indices == heat.indices);  // same view, other colours
+    bool differs = false;
+    for (size_t i = 0; i < fuel.verts.size(); ++i) differs |= fuel.verts[i].g != heat.verts[i].g;
+    CHECK(differs);
+    for (const auto& v : fuel.verts) CHECK(v.x > -1 && v.x < 401 && v.y > -1 && v.y < 601);
+}
+
+TEST(vessel_model_projection_cost_for_the_triangle_budget) {
+    // The plugin's vessel budget (VesselModelFormat.VesselTriangleBudget = 60000) and the Kerbal X demo: the time per
+    // projection (transform, light, cull, sort) goes into the bench log for docs/hmi.rst.
+    VesselModel big;
+    big.manifest.revision = 1, big.manifest.parts = 1;
+    std::string body = "b=-2000000:0:-2000000:2000000:15000000:2000000\np=";
+    const int ring = 200, rings = 151;  // 200 x 150 quads = 60000 triangles
+    for (int r = 0; r < rings; ++r)
+        for (int k = 0; k < ring; ++k) {
+            const double a = 2 * PI * k / ring;
+            body += fmt::str("%s%d:%d:%d", r || k ? "," : "", int(32767.5 + 32767 * std::cos(a)), r * 65535 / (rings - 1),
+                             int(32767.5 + 32767 * std::sin(a)));
+        }
+    body += "\nn=\nu=\nt=";
+    bool first = true;
+    for (int r = 0; r + 1 < rings; ++r)
+        for (int k = 0; k < ring; ++k) {
+            const int a = r * ring + k, b = r * ring + (k + 1) % ring, c2 = a + ring, d = b + ring;
+            body += fmt::str("%s%d:%d:%d,%d:%d:%d", first ? "" : ",", a, c2, d, a, d, b);
+            first = false;
+        }
+    body += "\n";
+    const std::string key = fnv64_hex(body);
+    auto mesh = parse_model_mesh(fmt::str("v=1 mesh=%s verts=%d tris=%d subs=1\n", key.c_str(), ring * rings, 2 * ring * (rings - 1)) + body);
+    CHECK(mesh.has_value());
+    if (!mesh) return;
+    ModelInstance inst;
+    inst.mesh = key;
+    inst.materials.push_back(ModelMaterial{});
+    big.manifest.instances.push_back(inst);
+    big.meshes[key] = std::make_shared<const ModelMesh>(std::move(*mesh));
+    VesselWire w;
+    w.parts.push_back(WirePart{});
+    w.radius = 2, w.half_height = 7.5, w.cy = 7.5;
+    const ModelGeometry g = build_model_geometry(big);
+    ModelFrame frame;
+    const int runs = 10;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int i = 0; i < runs; ++i) project_model(g, w, VesselMode::Fuel, fit_vessel_wire(w, 0, 0, 700, 900, i * 10.0), frame);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / runs;
+    std::printf("VESSEL_MODEL_PROJECT_MS %.2f (%zu triangles, %zu drawn)\n", ms, g.tris.size() / 3, frame.indices.size() / 3);
+    CHECK(ms < 400);
+    if (auto kx = demo_vessel_model(); kx && demo_vessel_wire()) {
+        const auto t1 = std::chrono::steady_clock::now();
+        const ModelGeometry kg = build_model_geometry(*kx);
+        const double build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+        const auto t2 = std::chrono::steady_clock::now();
+        for (int i = 0; i < runs; ++i)
+            project_model(kg, *demo_vessel_wire(), VesselMode::Stage, fit_vessel_wire(*demo_vessel_wire(), 0, 0, 1100, 830, i * 10.0), frame);
+        const double kms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count() / runs;
+        std::printf("VESSEL_MODEL_PROJECT_MS %.2f (Kerbal X, %zu triangles, %zu drawn; built in %.1f ms)\n", kms,
+                    kg.tris.size() / 3, frame.indices.size() / 3, build_ms);
+    }
+}
+
+TEST(vessel_model_poller_fetches_missing_keys_once_and_caches_them_on_disk) {
+    const std::string bundle = read_data("vessel_model_v1.txt");
+    std::map<std::string, std::string> texts;
+    std::string manifest;
+    for (size_t start = 0; start < bundle.size();) {
+        const size_t next = bundle.find("\nv=1 ", start), end = next == std::string::npos ? bundle.size() : next + 1;
+        const std::string block = bundle.substr(start, end - start);
+        if (manifest.empty()) manifest = block;
+        else texts[block.substr(block.find('=', 4) + 1, 16)] = block;
+        start = end;
+    }
+    std::mutex m;
+    int calls = 0;
+    std::string revision = "12";
+    bool missing = false;
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        std::lock_guard<std::mutex> lock(m);
+        if (missing) return {"", false, "Procedure \"VesselModel\" not found, in service \"KSPHMIFlight\""};
+        if (proc == "VesselModel") {
+            std::string t = manifest;
+            return FakeResult{pb::enc_string(t.replace(t.find("rev=12"), 6, "rev=" + revision))};
+        }
+        if (proc == "VesselModelMesh" || proc == "VesselModelTexture") {
+            ++calls;
+            const std::string key = args.empty() || args[0].size() < 2 ? "" : args[0].substr(1);  // one length byte
+            const auto it = texts.find(key);
+            return FakeResult{pb::enc_string(it == texts.end() ? "" : it->second)};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    const std::string dir = std::string(KSPHMI_SOURCE_DIR) + "/../build/test-model-cache-" +
+                            std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    std::filesystem::remove_all(dir);
+    {
+        VesselModelPoller poller(dir, 10.0);
+        auto model = poller.poll(c, 0, 12);
+        CHECK(model && model->revision() == 12 && model->meshes.size() + model->textures.size() == texts.size());
+        CHECK_EQ(calls, int(texts.size()));
+        CHECK(poller.poll(c, 1, 12) == model);  // complete for this revision: no call at all
+        CHECK_EQ(poller.manifest_fetches, 1);
+        CHECK(!poller.poll(c, 2, 13));  // the wireframe moved on, the plugin has not finished: wireframe meanwhile
+        CHECK(!poller.poll(c, 2.5, 13));  // asked again only after a second
+        CHECK_EQ(poller.manifest_fetches, 2);
+        {
+            std::lock_guard<std::mutex> lock(m);
+            revision = "13";
+        }
+        auto again = poller.poll(c, 3.1, 13);
+        CHECK(again && again->revision() == 13);
+        CHECK_EQ(calls, int(texts.size()));  // the same keys: nothing fetched again
+    }
+    {
+        VesselModelPoller fresh(dir, 10.0);  // a restart: everything from the disk cache
+        auto model = fresh.poll(c, 0, 13);
+        CHECK(model != nullptr);
+        CHECK_EQ(calls, int(texts.size()));
+        CHECK_EQ(fresh.disk_hits, int(texts.size()));
+        std::lock_guard<std::mutex> lock(m);
+        missing = true;
+    }
+    {
+        VesselModelPoller old(dir, 10.0);  // an older plugin: no model, retried after 30 s
+        CHECK(!old.poll(c, 0, 13) && !old.problem().empty());
+        CHECK(!old.poll(c, 10, 13));
+        CHECK_EQ(old.manifest_fetches, 1);
+    }
+    std::filesystem::remove_all(dir);
 }
 
 TEST(keyboard_maps_ksp_default_flight_keys) {

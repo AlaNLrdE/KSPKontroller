@@ -64,7 +64,7 @@ struct Args {
     std::string config, address, size, screenshot, skin, layer_cache, splash_state, monitor, flight_scene, mechjeb_page;
     bool demo = false, demo_eva = false, demo_tracking = false, demo_descent = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
     bool no_audio = false;
-    std::string vessel_mode;
+    std::string vessel_mode, vessel_3d, vessel_view;
     bool orbit_side = false, orbit_system = false;
     double seconds = 1.5;
     int fps = 0, bench = 0;
@@ -100,6 +100,8 @@ void usage(FILE* out) {
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
                  "  --vessel-heat      start the VESSEL drawing on HEAT (= --vessel-mode heat)\n"
                  "  --vessel-mode M    first VESSEL mode: fuel, heat, stage or state (Ctrl+0 steps through them)\n"
+                 "  --vessel-3d M      the VESSEL 3D view: auto (GPU renderer only), on or off (overrides [display] vessel_3d)\n"
+                 "  --vessel-view V    first VESSEL view: 3d or wire (Ctrl+7 switches; overrides [display] vessel_view)\n"
                  "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel or contracts (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
@@ -144,6 +146,8 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--offscreen") a.offscreen = true;
         else if (k == "--vessel-heat") a.vessel_mode = "heat";
         else if (k == "--vessel-mode") value(a.vessel_mode);
+        else if (k == "--vessel-3d") value(a.vessel_3d);
+        else if (k == "--vessel-view") value(a.vessel_view);
         else if (k == "--orbit-side") a.orbit_side = true;
         else if (k == "--orbit-system") a.orbit_system = true;
         else if (k == "--no-audio") a.no_audio = true;
@@ -592,6 +596,8 @@ int run(int argc, char** argv) {
         }
         if (!vessel_mode_known) log::warning(LOG, "unknown VESSEL mode '" + args.vessel_mode + "', using fuel");
         bool orbit_side = args.orbit_side, orbit_system = args.orbit_system;  // Ctrl+8 / Ctrl+9: ORBIT views
+        // Ctrl+7: the VESSEL drawing's 3D view or the wireframe (kept across rebuilds).
+        bool vessel_view_3d = (args.vessel_view.empty() ? cfg.display.vessel_view : args.vessel_view) != "wire";
         // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin.
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
         FlightScene scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
@@ -610,6 +616,14 @@ int run(int argc, char** argv) {
             display = std::make_unique<Display>(cfg, *canvas);
             display->choose_skin(key_skin);
             display->set_vessel_mode(vessel_mode);
+            {
+                const std::string mode3d = args.vessel_3d.empty() ? cfg.display.vessel_3d : args.vessel_3d;
+                const bool allowed = mode3d == "on" || (mode3d != "off" && out.accelerated());
+                display->set_vessel_3d_allowed(allowed);
+                display->set_vessel_view_3d(vessel_view_3d);
+                log::info(LOG, fmt::str("VESSEL 3D view: %s (%s), shown first: %s", allowed ? "available" : "off",
+                                        mode3d.c_str(), vessel_view_3d ? "3D" : "wireframe"));
+            }
             display->orbit_side = orbit_side, display->orbit_system = orbit_system;
             display->set_flight_scene(scene);
             display->set_cockpit_input(&cockpit_input);
@@ -674,6 +688,12 @@ int run(int argc, char** argv) {
                                             : step_vessel_mode(vessel_mode, r.vessel_mode);
                 display->set_vessel_mode(vessel_mode);
                 log::info(LOG, std::string("VESSEL mode: ") + vessel_mode_name(vessel_mode));
+                last = nullptr;  // redraw now
+            }
+            if (r.vessel_view) {
+                vessel_view_3d = !vessel_view_3d;
+                display->set_vessel_view_3d(vessel_view_3d);
+                log::info(LOG, std::string("VESSEL view: ") + (vessel_view_3d ? "3D" : "wireframe"));
                 last = nullptr;  // redraw now
             }
             if (!r.skin.empty()) {
@@ -755,6 +775,10 @@ int run(int argc, char** argv) {
                             if (vh->kind == VesselHit::Tab) {
                                 log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh->index)));
                                 set_scene(static_cast<FlightScene>(vh->index));
+                            } else if (vh->kind == VesselHit::View) {
+                                KeyResult r;
+                                r.vessel_view = true;  // the 3D switch (Ctrl+7)
+                                apply_keys(r);
                             } else if (vh->index != static_cast<int>(display->vessel_mode())) {
                                 KeyResult r;
                                 r.vessel_pick = vh->index;  // a mode button: that mode (Ctrl+0 steps)

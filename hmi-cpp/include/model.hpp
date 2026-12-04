@@ -18,6 +18,7 @@
 #include "mechjeb.hpp"
 #include "shipreport.hpp"
 #include "vec.hpp"
+#include "vesselmodel.hpp"
 #include "vesselview.hpp"
 #include "vesselwire.hpp"
 
@@ -401,6 +402,9 @@ struct Snapshot {
     /// Flight only: the VESSEL wireframe with its live state (KSPHMIFlight.VesselWire, plugin 0.19.10.0 or newer);
     /// null = unavailable, then vessel_view (the older side view) is drawn instead.
     std::shared_ptr<const VesselWire> vessel_wire;
+    /// Flight only: the real vessel in 3D (KSPHMIFlight.VesselModel, plugin 0.19.13.0 or newer), complete and for the
+    /// same revision as vessel_wire when set; null = the wireframe is drawn.
+    std::shared_ptr<const VesselModel> vessel_model;
     /// Flight only, while the cockpit panel scene is shown: switch states, parachutes, next stage (kRPC).
     std::optional<Cockpit> cockpit;
     /// Flight only, while the MechJeb scene is shown: KSPHMIFlight.MechJebReport (null = no data: an older plugin,

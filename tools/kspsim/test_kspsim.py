@@ -14,8 +14,53 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path[:0] = [os.path.dirname(HERE)]
 
-from kspsim import arduino, physics  # noqa: E402
+from kspsim import arduino, physics, vesselmodel  # noqa: E402
 from kspsim.sim import Simulator  # noqa: E402
+
+
+class VesselModelTest(unittest.TestCase):
+    """The 3D model format v1: kspsim's writer agrees with the plugin's contract fixture, and the Kerbal X demo
+    model (tools/vessel_model_fixture.py) is current, complete and keyed by content."""
+
+    def test_fnv64(self):
+        self.assertEqual(vesselmodel.fnv64(b""), "cbf29ce484222325")
+        self.assertEqual(vesselmodel.fnv64(b"a"), "af63dc4c8601ec8c")
+
+    def test_contract_fixture_round_trip(self):
+        b = vesselmodel.fixture("vessel_model_v1.txt")  # written by the plugin's VesselModelFormat
+        self.assertEqual(b.missing(), [])
+        self.assertEqual(len(b.instances()), 18)
+        for text in b.meshes.values():
+            self.assertEqual(vesselmodel.mesh_text_quantized(*vesselmodel.parse_mesh_quantized(text))[1], text)
+        # The manifest from its own parsed values, through kspsim's writer.
+        tris = {k: int(vesselmodel.header(t)["tris"]) for k, t in b.meshes.items()}
+        rebuilt = vesselmodel.manifest(12, 18, [(p, k, [v / 10000.0 for v in m[:9]] + [v / 1000.0 for v in m[9:]],
+                                                 [(t, 0xC04020 if t == "-" else 0xFFFFFF) for t in mats])
+                                                for p, k, m, mats in b.instances()], tris)
+        self.assertEqual(rebuilt, b.manifest)
+
+    def test_contract_textures(self):
+        # VesselModelTests.cs TestTexture(16, 16, stripes)
+        b = vesselmodel.fixture("vessel_model_v1.txt")
+        for stripes in (True, False):
+            rgb = bytearray()
+            for y in range(16):
+                for x in range(16):
+                    dark = (y // 4) % 2 == 1 and x < 8 if stripes else ((x // 4) + (y // 4)) % 2 == 0
+                    rgb += bytes((30, 30, 30) if stripes and dark else (235, 235, 235) if stripes else
+                                 (220, 110, 30) if dark else (245, 240, 230))
+            key, text = vesselmodel.texture_text(16, 16, bytes(rgb))
+            self.assertEqual(b.textures.get(key), text)
+
+    def test_kerbal_x_demo_model(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        import vessel_model_fixture
+        with open(os.path.join(vesselmodel.FIXTURES, "vessel_model_kerbal_x_v1.txt"), encoding="ascii") as f:
+            self.assertEqual(f.read(), vessel_model_fixture.build(), "rerun tools/vessel_model_fixture.py")
+        b = vesselmodel.fixture()
+        self.assertEqual(b.missing(), [])
+        self.assertTrue(b.manifest.startswith("v=1 rev=1 parts=64 "))
+        self.assertLess(len(b.meshes), len(b.instances()))  # symmetric parts share meshes
 
 
 class KeplerTest(unittest.TestCase):
@@ -940,6 +985,16 @@ class ShipReportTest(unittest.TestCase):
                     self.assertEqual(flight.vessel_wire(), f.read().replace("\r\n", "\n"))
                 wire_state = flight.vessel_wire_state()
                 self.assertTrue(wire_state.startswith("v=1 rev=1 parts=64 engines=8\ns="), wire_state[:40])
+                # The 3D model (plugin 0.19.13.0): the manifest, then every key it names; "" for an unknown key.
+                manifest = flight.vessel_model()
+                self.assertTrue(manifest.startswith("v=1 rev=1 parts=64 instances="), manifest[:60])
+                bundle = vesselmodel.fixture()
+                for _, key, _, textures in bundle.instances()[:3]:
+                    self.assertEqual(flight.vessel_model_mesh(key), bundle.meshes[key])
+                    for t in textures:
+                        if t != "-":
+                            self.assertEqual(flight.vessel_model_texture(t), bundle.textures[t])
+                self.assertEqual(flight.vessel_model_mesh("0123456789abcdef"), "")
                 sim.set_scene("sph")
                 self.assertEqual(conn.ksphmi.revision(), rev + 4)
                 conn.ksphmi.press("SAS")  # the SPH ignores presses, like KSPSerialIO.Hmi

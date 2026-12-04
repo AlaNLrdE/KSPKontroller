@@ -20,19 +20,22 @@ struct VesselSceneLayout {
     RibbonLayout ribbon;
     Rect view, data, key, drawing;
     std::array<Rect, VESSEL_MODES> modes;  ///< FUEL, HEAT, STAGE, STATE buttons (VesselMode order)
+    Rect view3d;  ///< the 3D / wireframe switch (lit: 3D)
 };
 VesselSceneLayout vessel_scene_layout(const Canvas& c);
 
-/// What a click on the VESSEL scene hits: a ribbon tab (its FlightScene index) or a mode button (its VesselMode).
+/// What a click on the VESSEL scene hits: a ribbon tab (its FlightScene index), a mode button (its VesselMode) or the
+/// 3D switch (View).
 struct VesselHit {
-    enum Kind { Tab, Mode } kind = Tab;
+    enum Kind { Tab, Mode, View } kind = Tab;
     int index = 0;
 };
 std::optional<VesselHit> vessel_scene_hit(const VesselSceneLayout& l, int x, int y);
 
 /// Draw the scene below the skin's header: the art pass (ribbon, frames, unlit buttons, key cap) or the live pass
-/// (lit tab and button, the drawing through `draw_vessel`, the data column). `mode`: the lit button.
+/// (lit tab and button, the drawing through `draw_vessel`, the data column). `mode`: the lit button. `view_3d`: the 3D
+/// switch's lamp (nullopt: no 3D view to offer, the switch stays dark).
 void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, VesselMode mode,
-                        const std::function<void(const Rect&)>& draw_vessel);
+                        const std::function<void(const Rect&)>& draw_vessel, std::optional<bool> view_3d = std::nullopt);
 
 }  // namespace ksphmi

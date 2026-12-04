@@ -373,7 +373,7 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
         GameCockpitPainter painter(c, redux_);
         Paint p(c, redux_);
         const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
-        paint_vessel_scene(c, art, s, painter, d_.vessel_mode(), [&](const Rect& r) { d_.vessel_contents(r, s, style); });
+        paint_vessel_scene(c, art, s, painter, d_.vessel_mode(), [&](const Rect& r) { d_.vessel_contents(r, s, style); }, d_.vessel_view_lamp(s));
     } else if (d_.contracts_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());

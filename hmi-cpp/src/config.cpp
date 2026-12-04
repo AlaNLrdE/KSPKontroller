@@ -238,6 +238,8 @@ void apply_toml(Config& c, const TomlValues& m) {
     c.display.skin = to_string(m, "display.skin", c.display.skin);
     c.display.fps = to_int(m, "display.fps", c.display.fps);
     c.display.layer_cache = to_string(m, "display.layer_cache", c.display.layer_cache);
+    c.display.vessel_3d = to_string(m, "display.vessel_3d", c.display.vessel_3d);
+    c.display.vessel_view = to_string(m, "display.vessel_view", c.display.vessel_view);
     c.display.flight_scene = to_string(m, "display.flight_scene", c.display.flight_scene);
     c.display.fullscreen = to_bool(m, "display.fullscreen", c.display.fullscreen);
     c.display.width = to_int(m, "display.width", c.display.width);

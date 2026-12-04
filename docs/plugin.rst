@@ -273,7 +273,12 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   centimetre grid, deduplicated and decimated to 900 edges per part and 16 000 per vessel, plus inverse stages, the
   root flag and engines) and refresh its state (Vessel Viewer's fuel and heat inputs, ``PartState``, engine thrust,
   centre of mass) twice a second: ``KSPHMIFlight.VesselWire`` / ``VesselWireState``, ``VesselWireFormat`` (plain C#,
-  :doc:`hmi`, *VESSEL wireframe*). No service ``Id`` is set,
+  :doc:`hmi`, *VESSEL wireframe*). Since 0.19.13.0 every published revision also starts ``VesselModelExport``: the
+  renderers the wireframe kept, as they are in flight, exported over several frames (4 ms per frame on Unity's
+  thread) as distinct meshes (vertices, normals, UVs, submesh triangles, decimated to 6 000 triangles per mesh and
+  60 000 per vessel) and main textures (a GPU blit to at most 128 px read back with ``ReadPixels``), each keyed by
+  its content hash and kept in ``VesselModelCache``: ``KSPHMIFlight.VesselModel`` / ``VesselModelMesh(key)`` /
+  ``VesselModelTexture(key)``, ``VesselModelFormat`` (plain C#, :doc:`hmi`, *VESSEL 3D model*). No service ``Id`` is set,
   so kRPC assigns one and cannot clash with another mod's.
 * ``MechJebBridge`` (``KSPAddon`` for flight, 0.19.8.0) serves the HMI's MechJeb scene (:doc:`hmi`, *MechJeb
   scene*) without referencing MechJeb: it finds ``MuMech.MechJebCore`` in ``AssemblyLoader.loadedAssemblies``,

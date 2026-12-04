@@ -762,7 +762,7 @@ void ApolloSkin::vessel_scene(Canvas& c, bool art, const Snapshot& s) {
     paint_vessel_scene(c, art, s, painter, d_.vessel_mode(), [&](const Rect& r) {
         d_.vessel_contents(r, s, VesselStyle{palette.WELL, Color{120, 126, 122}, Color{34, 38, 36}, palette.L_GREEN,
                                              Color{20, 20, 20}, Color{176, 182, 176}});  // light lettering on the well
-    });
+    }, d_.vessel_view_lamp(s));
 }
 
 void ApolloSkin::draw(const Snapshot& s, double now) {

@@ -71,6 +71,31 @@ namespace KSPSerialIO.Hmi
             return VesselViewCache.WireState;
         }
 
+        /// <summary>The VESSEL 3D model's manifest (format v1, docs/hmi.rst "VESSEL 3D model"): every placed mesh of the
+        /// wireframe's revision with its transform and materials, by content key. It names the wireframe's revision once the
+        /// export (spread over frames) has every mesh and texture; until then it is the previous one. Reads
+        /// VesselModelCache only.</summary>
+        [KRPCProcedure]
+        public static string VesselModel()
+        {
+            return VesselModelCache.Manifest;
+        }
+
+        /// <summary>One mesh of the 3D model by key (format v1); "" for a key the cache does not hold.</summary>
+        [KRPCProcedure]
+        public static string VesselModelMesh(string key)
+        {
+            return VesselModelCache.Mesh(key);
+        }
+
+        /// <summary>One texture of the 3D model by key (format v1, a base64 BMP of at most 128 px a side); "" for a key the
+        /// cache does not hold.</summary>
+        [KRPCProcedure]
+        public static string VesselModelTexture(string key)
+        {
+            return VesselModelCache.Texture(key);
+        }
+
         /// <summary>The MechJeb report's revision: it moves when the report text changes (refreshed twice a second).
         /// Reads MechJebCache only.</summary>
         [KRPCProcedure]

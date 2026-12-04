@@ -41,6 +41,11 @@ struct Config {
         int fps = 10;
         /// auto | on | off: compose NavBall-only animation frames over a cached render target (auto = GPU only)
         std::string layer_cache = "off";
+        /// auto | on | off: the VESSEL drawing's 3D view of the real vessel (auto = with a GPU renderer only; on = also
+        /// SDL's software renderer, slow; off = the wireframe only)
+        std::string vessel_3d = "auto";
+        /// 3d | wire: the VESSEL view shown first when the 3D view is available (Ctrl+7 switches)
+        std::string vessel_view = "3d";
         bool fullscreen = true;
         int width = 0, height = 0;
         /// auto (the last display when there are several, so the game keeps the primary one) | display index

@@ -96,6 +96,9 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
    * - Ctrl+0
      - VESSEL drawing: next colour mode, FUEL, HEAT, STAGE, STATE (``--vessel-mode M`` picks the first one;
        ``--vessel-heat`` = ``--vessel-mode heat``)
+   * - Ctrl+7
+     - VESSEL drawing: the :ref:`3D model <hmi-vessel-model>` or the wireframe (``--vessel-view 3d|wire`` picks the
+       first one; only when the 3D view is available)
    * - Ctrl+"+" / Ctrl+"-"
      - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
        :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>` or
@@ -902,6 +905,97 @@ mesh dump under ``build/``, and the plugin test program formats it with the plug
 Only derived line data of a stock craft enters the repository, never meshes or mod assets. Not yet seen with live
 game meshes: check the plugin's ``vessel view rev`` lines (chars, ms) and the HMI's ``vessel wireframe`` line.
 
+.. _hmi-vessel-model:
+
+VESSEL 3D model
+~~~~~~~~~~~~~~~
+
+The real vessel, in 3D, rendered by the HMI (user, 2026-12-04: "show the real 3D vessel", hybrid design): the plugin
+exports the meshes as they are in flight once per structure change, the HMI draws them on its GPU in real time with
+the wireframe's spin, tilt and fit, lit, textured and tinted by the chosen mode (Vessel Viewer's FUEL / HEAT / STAGE /
+STATE colours over the real look: 30 % white plus 70 % of the mode colour, multiplied into texture and material
+colour). The engine cones and the centre-of-mass marker are drawn over it. The wireframe stays the alternative
+(``Ctrl+7``, the VESSEL scene's **3D** button, ``[display] vessel_view = "3d" | "wire"``, ``--vessel-view``) and the
+fallback: a plugin before 0.19.13.0, a model not yet exported for the wireframe's revision, SDL's software renderer
+(``[display] vessel_3d = "auto"`` draws 3D only with a GPU renderer; ``"on"`` also in software, as the render tests
+and screenshots do; ``"off"`` never; ``--vessel-3d``) or an atlas the renderer refused. A small ``3D`` / ``WIRE`` tag
+in the drawing's corner says which view is shown whenever there is a choice.
+
+**Plugin** (``KSPSerialIO.Hmi.dll`` 0.19.13.0, ``VesselModelExport``): every revision the wireframe publishes starts an
+export of the renderers the wireframe kept (same filters: effect shaders, TransparentFX, launch clamps, meshes outside
+the colliders), so variants, B9 switches, TweakScale, animation poses (the 1 s / 4 s settle re-measures) and
+procedural meshes (fairings) appear as the game shows them; skinned meshes are baked. Per distinct mesh: vertices,
+normals, UVs and one triangle list per submesh, decimated by vertex clustering (cells over the mesh's bounds, split by
+the normal's octant so hard edges survive) to ``MeshTriangleBudget`` = 6 000 triangles, and every mesh scaled down
+together when the placed total would pass ``VesselTriangleBudget`` = 60 000 (never below 64). Per material: ``_Color``
+and the ``_MainTex`` texture scaled by the GPU (``Graphics.Blit`` into a temporary ``RenderTexture``, KSP's textures
+are not CPU-readable) to at most 128 px a side and read back with ``ReadPixels``. The work runs on Unity's thread in
+steps of at most ``FrameBudgetMs`` = 4 ms per frame (one mesh or one texture per step) and logs ``vessel model rev N:
+I instances, M meshes (n new), T textures (t new), K kB new, ... F frames, busiest X ms, Y ms in all``. Meshes are
+reused by Unity object, vertex count, bounds and budget, textures by object: after the first export, staging or a
+settle re-measure only rebuilds the manifest. ``VesselModelCache`` keeps every text by key (emptied at the start of
+an export once it passes 48 MB) and the last finished manifest, which names the wireframe's revision only once every
+key it lists is in the cache.
+
+**HMI** (``src/vesselmodel.cpp``, no SDL; ``Display::draw_model``): the telemetry thread's ``VesselModelPoller``
+fetches the manifest when the wireframe's revision is not the model held (once a second while the plugin is still
+exporting: meanwhile the wireframe is drawn), then every key it does not hold, from the disk cache or the game, at
+most 40 ms per sample so the loop keeps its pace, and publishes the model (``Snapshot::vessel_model``) only when
+complete. The disk cache is ``$KSPHMI_MODEL_CACHE``, else ``$XDG_CACHE_HOME/ksphmi/models``, else
+``~/.cache/ksphmi/models`` (``%LOCALAPPDATA%`` on Windows): ``KEY.mesh`` / ``KEY.tex``, the texts as received,
+checked against their key on every read (a bad file is deleted and fetched again); game-derived data never enters the
+repository. On the first draw ``build_model_geometry`` flattens the model into the root part's frame (normals through
+the cofactor matrix, winding turned for mirroring transforms) and packs every texture into one atlas (cell 0 white
+for untextured submeshes; 128 px cells, smaller when the renderer's largest texture would be exceeded; UVs outside
+0..1 wrapped per triangle into their cell, half-texel inset against bleeding), uploaded once as a static texture.
+``project_model`` then, at most 15 times a second (``VESSEL_WIRE_HZ``) or when the data, mode or size change,
+transforms, lights (ambient plus a light from the upper left front) and tints every vertex, drops back faces
+(Unity's front faces are clockwise on screen) and sorts the rest farthest first; every frame submits that one
+textured ``SDL_RenderGeometry`` call. ``SDL_RenderGeometry`` (SDL 2.0.18 or newer; the PC's deps carry 2.30, the
+Pi's sysroot 2.32) keeps everything on SDL_Renderer, so the 3D view works on every target (Pi KMSDRM/GLES, Linux,
+macOS, iOS, Windows) without a GL path of its own.
+
+**Cost**, measured on the PC (WSL, x86): projecting the Kerbal X demo (19 964 triangles, 9 982 drawn) takes 0.7 ms and
+a full 60 000-triangle budget 1.5-1.8 ms (``ksphmi_tests`` prints ``VESSEL_MODEL_PROJECT_MS``); building the geometry
+and atlas 1.5 ms once. The 1920 x 1080 VESSEL scene renders in 0.6 ms with 6.1 ms present on WSLg's OpenGL renderer
+(wireframe: 0.5 + 5.2 ms) and 4.8 ms in SDL's software renderer (wireframe 1.8 ms; ``--bench 150``). Estimate for the
+Pi 4 (Cortex-A72, about 5-6 times slower than this PC on this kind of code): 4 ms per projection for the demo vessel
+and about 10 ms for a full budget, at 15 Hz 6-15 % of one core, plus one ~13 000-vertex geometry upload per frame;
+to be measured with ``--bench`` on the Pi. Bytes: the demo model is 442 kB of text (35 meshes, 5 textures of 64 px)
+and arrives in 38 ms over loopback; a second start reads it from the disk cache (0 bytes, 7 ms). A live vessel with
+128 px textures should be 1-3 MB on its first flight and only its manifest afterwards.
+
+Format v1, integers only. The manifest (``KSPHMIFlight.VesselModel()``)::
+
+   v=1 rev=12 parts=18 instances=18 meshes=15 textures=2 tris=1532
+   i=PART,MESH,r00:r01:r02:r10:r11:r12:r20:r21:r22,tx:ty:tz,TEX/RRGGBB;TEX/RRGGBB
+                       wireframe part (same revision's order), mesh key, 3x3 rotation and scale in 1/10000, translation
+                       in mm into the root part's frame, one material per submesh (texture key or "-", base colour)
+
+A mesh (``VesselModelMesh(key)``; ``""`` for a key the plugin does not hold)::
+
+   v=1 mesh=KEY verts=N tris=T subs=S
+   b=x0:y0:z0:x1:y1:z1          bounds in micrometres (mesh space)
+   p=x:y:z,...                  positions, 0..65535 across the bounds
+   n=x:y:z,...                  normals in 1/127 (empty: smoothed from the triangles)
+   u=u:v,...                    UVs in 1/4096 (empty: none)
+   t=a:b:c,...                  one line per submesh, Unity's winding
+
+A texture (``VesselModelTexture(key)``)::
+
+   v=1 texture=KEY w=W h=H
+   d=BASE64                     a 24-bit BMP (rows bottom-up), at most 128 px a side
+
+A mesh's KEY is FNV-1a 64 of everything after its header line, a texture's of its BMP bytes (16 hex digits). The
+shared fixtures are *bundles* (the manifest, then every mesh and texture it names): ``vessel_model_v1.txt`` is the
+format's contract (the wireframe fixture's synthetic rocket as placed meshes with two generated 16 px textures, written
+byte for byte by ``tools/plugin-shipreport-tests``, ``KSPHMI_WRITE_FIXTURES=1`` rewrites it; parsed by the HMI tests,
+round-tripped through kspsim's writer ``tools/kspsim/vesselmodel.py``). ``vessel_model_kerbal_x_v1.txt`` is the
+``--demo`` model and what kspsim serves: synthetic solids (a lathe per part, an oriented box for flat parts, generated
+textures) fitted to the Kerbal X wireframe fixture by ``python3 tools/vessel_model_fixture.py`` (stdlib;
+``--check`` compares), so no game mesh or texture enters the repository. Not yet seen with live game meshes: check
+the plugin's ``vessel model rev`` lines and the HMI's ``vessel 3D model`` and ``vessel 3D`` lines.
+
 **Scene lettering** (user, 2026-12-03: "the font in COCKPIT PANEL, MECHJEB, ORBIT and CONTRACTS is very small;
 only INSTRUMENTS reads well"). Every scene drawn through a ``CockpitPainter`` (cockpit panel, MechJeb, ORBIT,
 VESSEL, CONTRACTS, the Tracking Station) letters text at ``readable_units(units)``: under 2.8u it is 40 % larger,
@@ -925,6 +1019,10 @@ carries with amount / capacity, percentage and a bar, the stage KSP fires next (
 total delta-v of every stage. A kerbal on EVA shows its card and name, trait and level instead. Layout
 ``vessel_scene_layout``, hits ``vessel_scene_hit``; test ``vessel_scene_fits_every_screen_in_every_skin``
 (``KSPHMI_SHOTS=DIR`` writes ``SKIN_vessel_scene.png``, ``SKIN_vessel_scene_heat.png``, ``_stage`` and ``_state``).
+With plugin 0.19.13.0 the drawing is the real vessel in 3D (:ref:`hmi-vessel-model`); the **3D** button left of the
+``Ctrl+0`` key cap (lit while the 3D view is shown, dark when there is none to offer) and Ctrl+7 switch to the
+wireframe and back. Test ``vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe`` (``KSPHMI_SHOTS``:
+``SKIN_vessel_scene_3d_MODE.png`` and ``SKIN_vessel_panel_3d.png``).
 
 .. _hmi-contracts:
 

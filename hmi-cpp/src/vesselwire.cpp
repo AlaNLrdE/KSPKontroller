@@ -403,24 +403,9 @@ void WireRaster::line(double x0, double y0, double x1, double y1, uint32_t c) {
     }
 }
 
-size_t draw_vessel_wire(WireRaster& raster, const VesselWire& wire, VesselMode mode, double spin_deg, double pulse,
-                        double marker) {
-    raster.clear(0xFF000000u);
-    const WireProjection proj = fit_vessel_wire(wire, 0, 0, raster.width(), raster.height(), spin_deg);
-    std::vector<Point2> screen(wire.points.size());
-    for (size_t i = 0; i < wire.points.size(); ++i)
-        screen[i] = proj(wire.points[i][0], wire.points[i][1], wire.points[i][2]);
-    const std::vector<Rgb> gradient = vv_stage_gradient(wire.stages);
-    size_t drawn = 0;
-    for (const WirePart& part : wire.parts) {
-        const uint32_t c = argb(vv_part_color(part, mode, gradient));
-        for (uint32_t e = part.first_edge; e < part.first_edge + part.edges && e < wire.edges.size(); ++e) {
-            const Point2& a = screen[wire.edges[e][0]];
-            const Point2& b = screen[wire.edges[e][1]];
-            raster.line(a.first, a.second, b.first, b.second, c);
-            ++drawn;
-        }
-    }
+VesselOverlay vessel_overlay(const VesselWire& wire, const WireProjection& proj, double pulse, double marker) {
+    VesselOverlay out;
+    auto seg = [&](const Point2& a, const Point2& b, uint32_t c) { out.lines.push_back({a, b, c, false}); };
     // Engine cones (renderCone): on engines above 1 % thrust, length thrust x sqrt(mass), pulsing +0..20 %.
     const double k = 20 * (1 - std::fabs(1 - 2 * (pulse - std::floor(pulse))));  // 0 -> 20 -> 0 over a period
     for (const WireEngine& g : wire.engines) {
@@ -439,25 +424,51 @@ size_t draw_vessel_wire(WireRaster& raster, const VesselWire& wire, VesselMode m
                                 pt(at + d * (offset + side) + u * side), pt(at + d * (offset + side) + v * side)};
         const uint32_t c = argb(vv_engine_color(g.kind));
         for (int i = 0; i < 4; ++i) {
-            const Point2& a = ring[i];
-            const Point2& b = ring[(i + 1) % 4];
-            raster.line(a.first, a.second, b.first, b.second, c);
-            raster.line(a.first, a.second, end.first, end.second, c);
-            raster.line(a.first, a.second, start.first, start.second, c);
-            drawn += 3;
+            seg(ring[i], ring[(i + 1) % 4], c);
+            seg(ring[i], end, c);
+            seg(ring[i], start, c);
         }
     }
     // Centre of mass (renderCOM): a magenta square with a diamond inside, on a black square.
     if (wire.com_known && marker >= 1) {
         const Point2 m = proj(wire.com[0], wire.com[1], wire.com[2]);
         const double r = marker, x0 = m.first - r, x1 = m.first + r, y0 = m.second - r, y1 = m.second + r;
-        raster.fill_rect(int(std::lround(x0)), int(std::lround(y0)), int(std::lround(2 * r)) + 1, int(std::lround(2 * r)) + 1,
-                         0xFF000000u);
+        out.lines.push_back({{x0, y0}, {x0 + 2 * r, y0 + 2 * r}, 0xFF000000u, true});
         const uint32_t c = argb(Rgb{255, 0, 255});
-        raster.line(x0, y0, x1, y0, c), raster.line(x1, y0, x1, y1, c), raster.line(x1, y1, x0, y1, c), raster.line(x0, y1, x0, y0, c);
-        raster.line(m.first, y0, x1, m.second, c), raster.line(x1, m.second, m.first, y1, c);
-        raster.line(m.first, y1, x0, m.second, c), raster.line(x0, m.second, m.first, y0, c);
-        drawn += 8;
+        seg({x0, y0}, {x1, y0}, c), seg({x1, y0}, {x1, y1}, c), seg({x1, y1}, {x0, y1}, c), seg({x0, y1}, {x0, y0}, c);
+        seg({m.first, y0}, {x1, m.second}, c), seg({x1, m.second}, {m.first, y1}, c);
+        seg({m.first, y1}, {x0, m.second}, c), seg({x0, m.second}, {m.first, y0}, c);
+    }
+    return out;
+}
+
+size_t draw_vessel_wire(WireRaster& raster, const VesselWire& wire, VesselMode mode, double spin_deg, double pulse,
+                        double marker) {
+    raster.clear(0xFF000000u);
+    const WireProjection proj = fit_vessel_wire(wire, 0, 0, raster.width(), raster.height(), spin_deg);
+    std::vector<Point2> screen(wire.points.size());
+    for (size_t i = 0; i < wire.points.size(); ++i)
+        screen[i] = proj(wire.points[i][0], wire.points[i][1], wire.points[i][2]);
+    const std::vector<Rgb> gradient = vv_stage_gradient(wire.stages);
+    size_t drawn = 0;
+    for (const WirePart& part : wire.parts) {
+        const uint32_t c = argb(vv_part_color(part, mode, gradient));
+        for (uint32_t e = part.first_edge; e < part.first_edge + part.edges && e < wire.edges.size(); ++e) {
+            const Point2& a = screen[wire.edges[e][0]];
+            const Point2& b = screen[wire.edges[e][1]];
+            raster.line(a.first, a.second, b.first, b.second, c);
+            ++drawn;
+        }
+    }
+    const VesselOverlay overlay = vessel_overlay(wire, proj, pulse, marker);
+    for (const WireSegment& l : overlay.lines) {
+        if (l.black_box) {
+            raster.fill_rect(int(std::lround(l.a.first)), int(std::lround(l.a.second)), int(std::lround(l.b.first - l.a.first)) + 1,
+                             int(std::lround(l.b.second - l.a.second)) + 1, 0xFF000000u);
+            continue;
+        }
+        raster.line(l.a.first, l.a.second, l.b.first, l.b.second, l.argb);
+        ++drawn;
     }
     return drawn;
 }

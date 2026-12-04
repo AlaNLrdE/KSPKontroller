@@ -1,5 +1,21 @@
 # Changelog
 
+* **0.19.13.0**: 20261204
+  VESSEL 3D model (docs/hmi.rst, "VESSEL 3D model"; user, 2026-12-04: show the real vessel in 3D, rendered by the
+  HMI): new procedures `KSPHMIFlight.VesselModel` (manifest), `VesselModelMesh(key)` and `VesselModelTexture(key)`
+  (format v1, `VesselModelFormat`, plain C#). On every revision the wireframe publishes, `VesselModelExport` exports
+  the renderers the wireframe kept, as they are in flight (placed in the root part's frame, current variant and
+  switches, scale, animation pose, skinned meshes baked, procedural meshes by content): per distinct mesh its
+  vertices, normals, UVs and submesh triangles, decimated by vertex clustering to 6 000 triangles per mesh and 60 000
+  per vessel, keyed by FNV-1a 64 of its text; per material its main texture, scaled to at most 128 px by a GPU blit
+  and read back (`ReadPixels`), sent as a base64 24-bit BMP keyed by its hash, plus `_Color`. The work is spread over
+  frames (4 ms per frame on Unity's thread, logged as `vessel model rev N: ... frames, busiest X ms`); meshes and
+  textures already exported are reused, so staging costs only the manifest. The manifest names the wireframe's
+  revision once every key is in `VesselModelCache` (48 MB store, emptied when full). Fixtures
+  `hmi-cpp/tests/data/vessel_model_v1.txt` (the synthetic wireframe rocket, written by the plugin tests) and
+  `vessel_model_kerbal_x_v1.txt` (synthetic solids fitted to the Kerbal X wireframe by `tools/vessel_model_fixture.py`;
+  the Pi's `--demo` model and kspsim's). Not yet tried in the game. `KSPSerialIO.dll` only changes version. No serial
+  packet or firmware change.
 * **0.19.11.0**: 20261204
   Contract popups and finished contracts (docs/hmi.rst, "CONTRACTS scene"; user, 2026-12-04): `KSPHMIFlight.Contracts`
   now also lists the contracts finished since the player was last at the Space Center, as KSP's own list does
