@@ -67,6 +67,14 @@
       <HintPath>$(KSPManaged)\UnityEngine.CoreModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(KSPManaged)\UnityEngine.UI.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(KSPManaged)\UnityEngine.UIModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="UnityEngine.InputLegacyModule">
       <HintPath>$(KSPManaged)\UnityEngine.InputLegacyModule.dll</HintPath>
       <Private>False</Private>
@@ -100,6 +108,8 @@
     <Compile Include="CloudFormat.cs" />
     <Compile Include="BodyClouds.cs" />
     <Compile Include="HmiBodiesService.cs" />
+    <Compile Include="GameArtFormat.cs" />
+    <Compile Include="GameArt.cs" />
     <Compile Include="VesselViewFormat.cs" />
     <Compile Include="VesselWireFormat.cs" />
     <Compile Include="VesselModelFormat.cs" />

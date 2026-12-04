@@ -1706,6 +1706,114 @@ std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now,
     return details_;
 }
 
+bool GameArtPoller::load(const std::string& description, std::map<std::string, std::vector<uint8_t>>* pngs) {
+    // Every atlas of `description` from the downloads or the disk cache; false when one is missing.
+    const auto list = parse_game_art(description);
+    if (!list) return false;
+    bool all = true;
+    for (const auto& [name, info] : list->atlases) {
+        const auto got = downloaded_.find(name);
+        if (got != downloaded_.end() && fnv1a_hex(got->second) == info.hash) {
+            (*pngs)[name] = got->second;
+            continue;
+        }
+        std::ifstream in(dir_.empty() ? "" : game_art_file(dir_, name, info.hash), std::ios::binary);
+        std::vector<uint8_t> bytes;
+        if (in) bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        ++disk_reads;
+        if (!bytes.empty() && fnv1a_hex(bytes) == info.hash) (*pngs)[name] = std::move(bytes);
+        else all = false;
+    }
+    return all;
+}
+
+std::shared_ptr<const GameArt> GameArtPoller::poll(Client& c, double now) {
+    if (!cache_read_) {  // the art of the last session first: no game call needed to draw the game's icons
+        cache_read_ = true;
+        std::ifstream in(dir_.empty() ? "" : dir_ + "/gameart.txt", std::ios::binary);
+        if (in) {
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::map<std::string, std::vector<uint8_t>> pngs;
+            load(text, &pngs);
+            std::string why;
+            if (auto art = make_game_art(text, pngs, &why)) {
+                art_ = art, description_ = text;
+                log::info(LOG, fmt::str("game art: %zu icons in %zu atlases from the disk cache", art->sprites.size(), art->atlases.size()));
+            }
+        }
+    }
+    if (now < next_ || !png_supported()) return art_;
+    try {
+        ++lists;
+        const std::string text = get_string(c, Call{"KSPHMIBodies", "GameArt", {}});
+        const auto list = parse_game_art(text);
+        if (!list) throw pb::DecodeError("KSPHMIBodies.GameArt is not format v1");
+        if (!problem_.empty()) log::info(LOG, "game art: KSPHMIBodies answers again");
+        problem_.clear();
+        if (text == description_ || list->atlases.empty()) {  // nothing new (or nothing captured yet: keep the cache)
+            next_ = now + 30;
+            downloaded_.clear();
+            return art_;
+        }
+        std::map<std::string, std::vector<uint8_t>> pngs;
+        if (!load(text, &pngs)) {  // one part of the first missing atlas per poll
+            for (const auto& [name, info] : list->atlases) {
+                if (pngs.count(name)) continue;
+                auto& bytes = downloaded_[name];
+                if (bytes.size() >= info.bytes) bytes.clear();
+                ++parts;
+                const auto part = parse_game_art_part(get_string(
+                    c, Call{"KSPHMIBodies", "GameArtPart",
+                            {pb::enc_string(name), pb::enc_string(info.hash), pb::enc_sint32(int32_t(bytes.size()))}}));
+                if (!part || part->hash != info.hash || part->offset != bytes.size() || part->total != info.bytes) {
+                    downloaded_.erase(name);  // recaptured meanwhile: ask GameArt again
+                    next_ = now + 1;
+                    return art_;
+                }
+                bytes.insert(bytes.end(), part->bytes.begin(), part->bytes.end());
+                if (bytes.size() == info.bytes && fnv1a_hex(bytes) == info.hash && !dir_.empty()) {
+                    std::error_code ec;
+                    std::filesystem::create_directories(dir_, ec);
+                    const std::string file = game_art_file(dir_, name, info.hash);
+                    {
+                        std::ofstream out(file + ".part", std::ios::binary | std::ios::trunc);
+                        out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+                    }
+                    std::filesystem::rename(file + ".part", file, ec);
+                    if (ec && problem_ != "cache") log::warning(LOG, "game art: cannot write " + file), problem_ = "cache";
+                }
+                next_ = now;  // the next part (or atlas) at the next poll
+                return art_;
+            }
+        }
+        std::string why;
+        auto art = make_game_art(text, pngs, &why);
+        if (!art) throw pb::DecodeError("game art: " + why);
+        art_ = art, description_ = text;
+        downloaded_.clear();
+        if (!dir_.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(dir_, ec);
+            std::ofstream out(dir_ + "/gameart.txt", std::ios::binary | std::ios::trunc);
+            out << text;
+        }
+        size_t coloured = 0;
+        for (const auto& [key, s] : art->sprites) coloured += s.coloured;
+        log::info(LOG, fmt::str("game art: %zu icons (%zu coloured) in %zu atlases from the game", art->sprites.size(), coloured,
+                                art->atlases.size()));
+        next_ = now + 30;
+    } catch (const RpcError& e) {  // no GameArt (KSPSerialIO.Hmi before 0.19.23.0): the drawn icons stay
+        if (short_error(e) != problem_) log::info(LOG, "game art unavailable (drawn icons): " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 60;
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("game art: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 60;
+    }
+    return art_;
+}
+
 std::shared_ptr<const BodyReliefs> BodyReliefPoller::poll(Client& c, double now, const std::vector<std::string>& asked,
                                                          const std::shared_ptr<const MapReport>& map) {
     std::vector<std::string> wanted;  // bodies only (no "#normal" looks), the last three asked for
@@ -2556,6 +2664,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         else map_poller_.reset();
         s.body_reliefs = reliefs_.poll(c, monotonic(), wanted_body_details(monotonic()), s.map);  // MAP VIEW's relief
         s.body_clouds = clouds_.poll(c, monotonic(), !wanted_body_details(monotonic()).empty());  // MAP VIEW's clouds
+        s.game_art = game_art_.poll(c, monotonic());  // the KSP1 skin's icons: cached on disk, one call every 30 s
         s.contracts = contracts_poller_.poll(c, monotonic(), contracts_.load());
         s.contracts_problem = contracts_poller_.problem();
         s.contract_events = contracts_poller_.events();

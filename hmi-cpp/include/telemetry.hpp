@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "endpoint.hpp"
+#include "gameart.hpp"
 #include "keyboard.hpp"
 #include "krpc.hpp"
 #include "model.hpp"
@@ -170,6 +171,27 @@ private:
     std::shared_ptr<const CloudReport> report_;
     double next_ = -1e9;
     std::string problem_;
+};
+
+/// The game's own icons (KSPHMIBodies.GameArt / GameArtPart, KSPSerialIO.Hmi 0.19.23.0): the art cached on disk
+/// (`cache_dir`/gameart.txt and <atlas>-<hash>.png, keyed by content hash: fetched once per game install) is
+/// published at the first poll, then GameArt() is asked every 30 s; an atlas whose hash is neither held nor cached is
+/// downloaded one part (192 KiB) per poll and checked against its hash. An older plugin (RpcError) is retried every
+/// 60 s and the cached art stays. Link errors (krpc::ConnectionError) propagate.
+class GameArtPoller {
+public:
+    explicit GameArtPoller(std::string cache_dir = game_art_cache_dir()) : dir_(std::move(cache_dir)) {}
+    std::shared_ptr<const GameArt> poll(krpc::Client& c, double now);
+    int lists = 0, parts = 0, disk_reads = 0;  ///< tests
+
+private:
+    bool load(const std::string& description, std::map<std::string, std::vector<uint8_t>>* pngs);
+    std::shared_ptr<const GameArt> art_;
+    std::string description_;  ///< the description art_ was made from
+    bool cache_read_ = false;
+    std::map<std::string, std::vector<uint8_t>> downloaded_;  ///< atlases fetched for the pending description
+    double next_ = -1e9;
+    std::string dir_, problem_;
 };
 
 /// The reliefs (KSPHMIBodies.Relief, KSPSerialIO.Hmi 0.19.21.0) of the bodies MAP VIEW draws large (`wanted`, the
@@ -487,6 +509,7 @@ private:
     BodyDetailPoller details_;
     BodyReliefPoller reliefs_;
     CloudPoller clouds_;
+    GameArtPoller game_art_;
     DescentPoller descent_;
     TerrainPoller terrain_;
     VesselViewPoller vessel_view_;

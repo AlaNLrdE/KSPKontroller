@@ -14,6 +14,7 @@
 
 #include "bodylooks.hpp"
 #include "descent.hpp"
+#include "gameart.hpp"
 #include "contracts.hpp"
 #include "mechjeb.hpp"
 #include "mapview.hpp"
@@ -402,6 +403,8 @@ struct Snapshot {
     std::shared_ptr<const BodyReliefs> body_reliefs;
     /// Flight only: the EVE cloud layers KSP's map view draws (KSPHMIBodies.Clouds); null without EVE data.
     std::shared_ptr<const CloudReport> body_clouds;
+    /// Flight: the game's own icons (KSPHMIBodies.GameArt, plugin 0.19.23.0) for the KSP1 Stock skin; null without them.
+    std::shared_ptr<const GameArt> game_art;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// Flight only: KSPHMIFlight.Descent, asked for while the path may meet the ground (descent.hpp). `descent_known`:

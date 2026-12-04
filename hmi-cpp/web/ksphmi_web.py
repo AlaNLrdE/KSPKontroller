@@ -237,7 +237,7 @@ READ_ONLY_METHODS = {
         r"Parts_(WithName|WithTitle|WithTag|WithModule|InStage|InDecoupleStage|ModulesWithName)|"
         r"Part_(Position|CenterOfMass|BoundingBox|Direction|Velocity|Rotation)|Flight_SimulateAerodynamicForceAt)"),
     "KSPHMI": re.compile(r"(Revision|ShipReport)"),
-    "KSPHMIBodies": re.compile(r"(List|Look|Details|DetailPart|Relief|Revision|Clouds)"),
+    "KSPHMIBodies": re.compile(r"(List|Look|Details|DetailPart|Relief|Revision|Clouds|GameArt|GameArtPart)"),
     "KSPHMIFlight": re.compile(
         r"(Contracts|Descent|MapCamera|MapView|MechJebReport|MechJebRevision|RemoteKeys|SceneSteps|TerrainTile|Throttle|"
         r"VesselModel\w*|VesselShape|VesselState|VesselWire|VesselWireState)"),

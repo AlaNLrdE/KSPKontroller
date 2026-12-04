@@ -33,6 +33,13 @@ namespace KSPSerialIO.Hmi
     ///          pos= [ORBIT]
     ///                                                               shown: KSP's map filter; fixed: on the ground,
     ///                                                               turning with the body
+    ///   site kind=launch_site|runway|ksc|waypoint icon=ID name=NAME body=NAME lat=DEG lon=DEG alt=M color=RRGGBB
+    ///        shown=0|1 surface=0|1                                 KSP's map markers on a body (0.19.23.0): launch
+    ///                                                               sites, the runway, KSC, contract and custom
+    ///                                                               waypoints (FinePrint.WaypointManager, where KSP
+    ///                                                               keeps them all); icon: the waypoint's id
+    ///                                                               (ContractDefs.sprites key); shown: KSP shows it
+    ///                                                               now (its visible flag and the map's site filter)
     ///   patch plan=0|1 i=N start=UT end=UT|- from=WORD to=WORD color= dashed=0|1 approach=UT|- ORBIT
     ///                                                               plan=0: the vessel's own patches; plan=1: after
     ///                                                               the maneuver nodes. WORD: initial, final,
@@ -140,6 +147,19 @@ namespace KSPSerialIO.Hmi
             public OrbitData Orbit;
         }
 
+        /// <summary>A map marker fixed to a body: a launch site, the runway, KSC or a waypoint (0.19.23.0).</summary>
+        public sealed class SiteData
+        {
+            /// <summary>launch_site, runway, ksc or waypoint; the waypoint's icon id; its name; its body.</summary>
+            public string Kind = "waypoint", Icon = "", Name = "", Body = "";
+            /// <summary>Latitude, longitude (degrees) and altitude above the body's radius (m).</summary>
+            public double Lat, Lon, Alt;
+            /// <summary>Its icon's colour, RRGGBB (white for sites).</summary>
+            public string Color = "ffffff";
+            /// <summary>KSP shows it now; it sits on the surface (else at its altitude).</summary>
+            public bool Shown = true, Surface = true;
+        }
+
         /// <summary>A maneuver node.</summary>
         public sealed class NodeData
         {
@@ -191,6 +211,8 @@ namespace KSPSerialIO.Hmi
             public readonly List<BodyData> Bodies = new List<BodyData>();
             /// <summary>Vessels, the active one first.</summary>
             public readonly List<VesselData> Vessels = new List<VesselData>();
+            /// <summary>Launch sites, KSC and waypoints (0.19.23.0).</summary>
+            public readonly List<SiteData> Sites = new List<SiteData>();
             /// <summary>Patches: the vessel's own, then the flight plan's.</summary>
             public readonly List<PatchData> Patches = new List<PatchData>();
             /// <summary>Maneuver nodes in order.</summary>
@@ -355,6 +377,8 @@ namespace KSPSerialIO.Hmi
                 if (v.Orbit != null) Orbit(sb, v.Orbit);
                 sb.Append('\n');
             }
+            foreach (SiteData x in d.Sites)
+                sb.Append(SiteLine(x)).Append('\n');
             foreach (PatchData p in d.Patches)
             {
                 sb.Append("patch plan=").Append(Flag(p.Plan))
@@ -376,6 +400,27 @@ namespace KSPSerialIO.Hmi
             if (!string.IsNullOrEmpty(d.TargetKind))
                 sb.Append("target kind=").Append(d.TargetKind).Append(" name=").Append(ShipReportFormat.Escape(d.TargetName)).Append('\n');
             return sb.ToString();
+        }
+
+        /// <summary>A site line (no newline).</summary>
+        public static string SiteLine(SiteData x)
+        {
+            return "site kind=" + x.Kind + " icon=" + (string.IsNullOrEmpty(x.Icon) ? "-" : ShipReportFormat.Escape(x.Icon)) +
+                   " name=" + ShipReportFormat.Escape(x.Name) + " body=" + ShipReportFormat.Escape(x.Body) + " lat=" + Num(x.Lat, 6) +
+                   " lon=" + Num(x.Lon, 6) + " alt=" + Num(x.Alt, 1) + " color=" + Hex(x.Color) + " shown=" + Flag(x.Shown) +
+                   " surface=" + Flag(x.Surface);
+        }
+
+        /// <summary>The site kind of a FinePrint waypoint id ("launchsite", "runway", "ksc" are KSP's own sites).</summary>
+        public static string SiteKind(string id)
+        {
+            switch (id)
+            {
+                case "launchsite": return "launch_site";
+                case "runway": return "runway";
+                case "ksc": return "ksc";
+                default: return "waypoint";
+            }
         }
 
         /// <summary>The report: the first line, then Body(d).</summary>

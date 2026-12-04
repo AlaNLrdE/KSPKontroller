@@ -15,6 +15,7 @@ set(KSPHMI_CORE_SOURCES
   src/endpoint.cpp
   src/events.cpp
   src/fleet.cpp
+  src/gameart.cpp
   src/fmt.cpp
   src/intro.cpp
   src/editorpage.cpp
@@ -57,6 +58,7 @@ set(KSPHMI_UI_SOURCES
   src/display.cpp
   src/fbdev.cpp
   src/flightdeck.cpp
+  src/gameicons.cpp
   src/gameskin.cpp
   src/mapscene.cpp
   src/mechjebpage.cpp

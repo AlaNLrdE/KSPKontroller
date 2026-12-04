@@ -217,6 +217,11 @@ public:
 
     Canvas& canvas() { return c_; }
     Navball& navball() { return navball_; }
+    /// The game's own icons when the skin draws with them (ksp1 with game art), else null: every other skin, and
+    /// ksp1 without the art (older plugin), keeps its drawn icons.
+    const GameIcons* game_icons() const { return skin_ == "ksp1" && icons_.ready() ? &icons_ : nullptr; }
+    /// Use this art until a snapshot brings the game's (tests, --demo).
+    void set_game_art(std::shared_ptr<const GameArt> art) { game_art_ = std::move(art); }
     int w() const { return c_.w; }
     int h() const { return c_.h; }
     double u() const { return c_.u; }
@@ -381,6 +386,10 @@ private:
     std::string server_text_;
     NetInfo net_;
     Navball navball_;
+    /// The game's own icons (plugin 0.19.23.0, KSPHMIBodies.GameArt), used by the ksp1 skin only; the last art a
+    /// snapshot brought is kept (or KSPHMI_GAME_ART=FILE's, for --demo and screenshots).
+    GameIcons icons_;
+    std::shared_ptr<const GameArt> game_art_;
     Config cfg_;
     std::string config_skin_, skin_, chosen_skin_;
     VesselMode vessel_mode_ = VesselMode::Real;

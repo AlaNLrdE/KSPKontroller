@@ -82,6 +82,15 @@ struct MapVessel {
     std::optional<MapOrbit> orbit;
 };
 
+/// A map marker fixed to a body (plugin 0.19.23.0, `site` lines): a launch site, the runway, KSC or a contract /
+/// custom waypoint, at latitude / longitude (degrees) and altitude above the radius (m).
+struct MapSite {
+    std::string kind = "waypoint", icon, name, body;  ///< kind: launch_site, runway, ksc, waypoint; icon: the waypoint id
+    double lat = 0, lon = 0, alt = 0;
+    MapRgb color{255, 255, 255};
+    bool shown = true, surface = true;
+};
+
 struct MapPatch {
     bool plan = false;  ///< after a maneuver node
     int index = 0;
@@ -124,6 +133,7 @@ struct MapReport {
     std::optional<MapCamera> camera;
     std::vector<MapBody> bodies;
     std::vector<MapVessel> vessels;
+    std::vector<MapSite> sites;  ///< launch sites, KSC, waypoints (empty with a plugin before 0.19.23.0)
     std::vector<MapPatch> patches;
     std::vector<MapNode> nodes;
     std::string target_kind, target_name;
@@ -142,6 +152,8 @@ struct MapReport {
     Vec3 body_position(const std::string& name, double ut) const;
     /// A vessel's position relative to the Sun at `ut` (orbit propagated, or turning with its body when fixed).
     Vec3 vessel_position(const MapVessel& v, double ut) const;
+    /// A site's position relative to the Sun at `ut` (turning with its body); nothing when its body is unknown.
+    std::optional<Vec3> site_position(const MapSite& x, double ut) const;
 };
 
 /// KSPHMIFlight.MapView text, format v1; nothing (with `why`) when it is not v1 or a line is malformed.
