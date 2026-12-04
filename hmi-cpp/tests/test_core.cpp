@@ -39,6 +39,7 @@
 #include "net.hpp"
 #include "netinfo.hpp"
 #include "pb.hpp"
+#include "resource_ui.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
 #include "telemetry.hpp"
@@ -4083,4 +4084,20 @@ TEST(descent_poller_reads_the_plugin_and_falls_back_on_an_older_one) {
     auto m = poller.poll(c, 2.2, true);
     CHECK(!m.known && !m.report);
     CHECK(!poller.poll(c, 10, true).known && calls == 2);  // retried only after 30 s
+}
+
+TEST(krpc_resources_list_the_six_slots_then_every_other_propellant) {
+    // User, 2026-12-04: LqdMethane (and other mod propellants) never showed on the kRPC source.
+    Snapshot s;
+    s.systems = Systems{};
+    for (const char* name : RESOURCE_NAMES) s.systems->resources.push_back({name, 0.0, 0.0});
+    s.systems->resources.push_back({"LqdMethane", 40.0, 100.0});
+    s.systems->resources.push_back({"Ore", 0.0, 0.0});  // no capacity: not listed
+    const auto names = hmi_resource_names(s);
+    CHECK_EQ(names.size(), size_t(7));
+    CHECK(names.back() == "LqdMethane");
+    const auto labels = hmi_resource_labels(s, RESOURCE_LABELS.data());
+    CHECK(labels[1] == "LIQUID FUEL");
+    CHECK(labels.back() == "LQD METHANE");
+    CHECK(hmi_resource_label("LqdHydrogen") == "LQD HYDROGEN");
 }

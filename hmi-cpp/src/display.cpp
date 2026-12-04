@@ -404,6 +404,14 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
         c_.set_clip(previous_clip);
         return;
     }
+    if (vessel_mode_ == VesselMode::Stage || vessel_mode_ == VesselMode::State) {
+        // The older side view has fuel and heat only: say so instead of repeating FUEL (user, 2026-12-04).
+        c_.text(vessel_mode_ == VesselMode::Stage ? "STAGE VIEW NEEDS KSPSERIALIO 0.19.11" : "STATE VIEW NEEDS KSPSERIALIO 0.19.11",
+                1.6, style.text, area.centerx(), area.centery() - 1.2 * u, Anchor::Center);
+        c_.text("INSTALL THE NEW PLUGIN IN GAMEDATA", 1.2, style.text, area.centerx(), area.centery() + 1.4 * u, Anchor::Center);
+        c_.set_clip(previous_clip);
+        return;
+    }
     const bool heat = vessel_mode_ == VesselMode::Heat;  // the side view has fuel and heat only
     const double legend_h = 3.4 * u;
     const Rect plot = Rect::f(area.x + .6 * u, area.y + .6 * u, area.w - 1.2 * u, area.h - legend_h - 1.2 * u);

@@ -826,9 +826,22 @@ public:
                 // Resource collections can retain a parts set: re-resolve them after staging, docking or
                 // any other vessel topology change.
                 uint64_t res = object(c_, sc("Vessel_get_Resources", {obj(vessel_)}));
-                for (const char* name : RESOURCE_NAMES) {
-                    resources_.add(std::string(name) + ".amount", sc("Resources_Amount", {obj(res), pb::enc_string(name)}), 2);
-                    resources_.add(std::string(name) + ".capacity", sc("Resources_Max", {obj(res), pb::enc_string(name)}), 2);
+                // The six fixed slots, then every other resource the vessel holds (LqdMethane, mod propellants).
+                extra_names_.clear();
+                optional_step([&] {
+                    for (const auto& item : pb::dec_items(c_.invoke(sc("Resources_get_Names", {obj(res)})).data)) {
+                        const std::string name = pb::dec_string(item);
+                        bool fixed = false;
+                        for (const char* f : RESOURCE_NAMES) fixed = fixed || name == f;
+                        if (!fixed) extra_names_.push_back(name);
+                    }
+                    std::sort(extra_names_.begin(), extra_names_.end());
+                }, [&] { extra_names_.clear(); });
+                std::vector<std::string> all(RESOURCE_NAMES.begin(), RESOURCE_NAMES.end());
+                all.insert(all.end(), extra_names_.begin(), extra_names_.end());
+                for (const std::string& name : all) {
+                    resources_.add(name + ".amount", sc("Resources_Amount", {obj(res), pb::enc_string(name)}), 2);
+                    resources_.add(name + ".capacity", sc("Resources_Max", {obj(res), pb::enc_string(name)}), 2);
                 }
                 std::vector<std::pair<int, uint64_t>> selected;
                 for (uint64_t stage : objects.value_or(std::vector<uint64_t>{}))
@@ -873,6 +886,9 @@ public:
         for (const char* name : RESOURCE_NAMES)
             s.resources.push_back({name, read<double>(resources_, std::string(name) + ".amount", fl),
                                    read<double>(resources_, std::string(name) + ".capacity", fl)});
+        for (const std::string& name : extra_names_)
+            s.resources.push_back({name, read<double>(resources_, name + ".amount", fl),
+                                   read<double>(resources_, name + ".capacity", fl)});
         for (int number : stage_numbers_) {
             auto p = read<std::vector<uint64_t>>(stages_, std::to_string(number) + ".parts", ids);
             auto dv = read<double>(stages_, std::to_string(number) + ".delta_v", fl);
@@ -945,6 +961,7 @@ private:
     uint64_t vessel_;
     bool eva_;
     std::vector<std::string> names_;  ///< EVA: the resources streamed, by name
+    std::vector<std::string> extra_names_;  ///< vessel: resources beyond RESOURCE_NAMES, sorted
     double names_at_ = 0;             ///< EVA: when to read the names again
     Group common_, resources_, stages_;
     std::vector<int> stage_numbers_;

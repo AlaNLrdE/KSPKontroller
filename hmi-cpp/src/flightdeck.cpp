@@ -257,6 +257,9 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
             auto r = resource(s, names[i]);
             if (i < 4 || (r && r->capacity.value_or(0) > 0)) rows.emplace_back(names[i], labels[i]);
         }
+        const auto all = hmi_resource_names(s);  // then LqdMethane and other propellants the vessel holds
+        for (size_t i = RESOURCE_NAMES.size(); i < all.size() && rows.size() < 6; ++i)
+            rows.emplace_back(all[i], hmi_resource_label(all[i]));
     }
     const double row = (res.h - 5 * u) / std::max<size_t>(4, rows.size());
     for (size_t index = 0; index < rows.size(); ++index) {
