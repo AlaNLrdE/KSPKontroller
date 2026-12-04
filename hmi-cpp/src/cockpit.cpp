@@ -167,7 +167,7 @@ CockpitLayout cockpit_layout(const Canvas& c) {
     {
         const double ix = x1 + pad, y = T + IN;
         l.stage_readout = R(ix, y, 9 * u, 8 * u);
-        caption("CURRENT", 1.3f, ix + 4.5 * u, y + 8.5 * u, Anchor::MidTop);
+        caption("NEXT", 1.3f, ix + 4.5 * u, y + 8.5 * u, Anchor::MidTop);
         caption("NEXT STAGE", 1.4f, ix + 11 * u, y, Anchor::TopLeft);
         l.next_list = R(ix + 11 * u, y + 2.4 * u, iw - 11 * u, 8.4 * u);
         const double y2 = y + 13.6 * u, aw = iw * .27, sw = iw * .36;
@@ -432,9 +432,12 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
               nav && nav->speed && std::isfinite(*nav->speed) ? fmt::str("%.1f", std::min(99999.9, std::fabs(*nav->speed))) : "",
               art);
 
-    // Staging: current stage, what the next one fires, ARM -> STAGE, guarded ABORT.
-    p.readout(c, l.stage_readout, "88",
-              s.systems && s.systems->current_stage ? std::to_string(std::clamp(*s.systems->current_stage, 0, 99)) : "", art);
+    // Staging: the stage STAGE fires next, what it holds, ARM -> STAGE, guarded ABORT. KSP's current stage is the
+    // last one activated (6 on the pad with stages 5..0), so the next is current - 1 and none at 0 (user, 2026-12-04:
+    // the readout said 6 for a vessel whose next stage was 5).
+    const std::optional<int> current = s.systems ? s.systems->current_stage : std::nullopt;
+    p.readout(c, l.stage_readout, "88", current ? (*current > 0 ? std::to_string(std::min(*current - 1, 99)) : "--") : "",
+              art);
     if (!art) {
         const Rect& n = l.next_list;
         const double row = n.h / 3;

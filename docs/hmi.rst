@@ -468,7 +468,8 @@ positions, values and click feedback are drawn live.
        ``SpeedMode``; TGT / ANTI / NODE and TARGET are veiled without a target or node
    * - Staging & abort
      - ARM, then STAGE (``Space``); guarded ABORT (``Backspace``)
-     - current stage, the part titles the next stage activates (``Part.Stage == current - 1``), ``StageLock``,
+     - the NEXT stage number (KSP's current stage - 1: the current stage is the last one activated, 6 on the pad
+       with stages 5..0; ``--`` at 0), the part titles it activates (``Part.Stage == current - 1``), ``StageLock``,
        ``Abort``
    * - Recovery
      - DEPLOY (``Control.Parachutes = true``), guarded CUT (``Parachute.Cut`` on open chutes)
