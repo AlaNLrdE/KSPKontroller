@@ -461,6 +461,30 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - SSH from WSL (2026-11-22, #1062): the `ksphmi` alias exists only in Windows OpenSSH's config; WSL's `ssh` says "Could not resolve hostname ksphmi". Use `/mnt/c/Windows/System32/OpenSSH/ssh.exe ksphmi ...`, and for git `GIT_SSH_COMMAND=/mnt/c/Windows/System32/OpenSSH/ssh.exe git push ksphmi:dev/run/xfer/KSPKontroller.git ...` (the Mac<->PC transfer repo on the Pi). Verify with `git ls-remote` afterwards.
 - Kerbal on EVA (2026-12-01, docs/hmi.rst "Kerbal on EVA"): kRPC's vessel axes on a kerbal put the nose at its head and the belly at its face, so Flight.Pitch reads +90 while it stands; re-base with `kerbal_attitude` (quarter turn about the right axis) and `euler`. Draw only what a kerbal has: no stages, side view, SAS/RCS/throttle/node; resources by native name (EVA Propellant). Every skin's static art cache must key on `s.eva()`. `--demo-eva` / `demo_eva()` is the fixture. The live game is read-only for agents: a background `krpc` poll that waits for `VesselType.eva` can capture real data without touching the game.
 
+## VESSEL wireframe (2026-12-04, plugin 0.19.10.0, docs/hmi.rst "VESSEL wireframe")
+
+- Vessel Viewer's look: `src/vesselwire.cpp` (core: parser, VV colour rules, spin/tilt projection, `WireRaster` 1 px
+  Bresenham into an ARGB buffer) and `Display::vessel_wire` (streaming texture, redrawn at most 15 Hz or on a data /
+  mode / size change). Spin and cone pulse come from `Display::draw`'s `now`: frames drawn at different times differ,
+  so test `Screen` calls `hold_vessel_spin(30)` (the layer-cache pixel tests failed by thousands of pixels without
+  it). `c_.flush()` before `SDL_UpdateTexture`: the batch may still hold the previous copy of the texture.
+- Modes: `VesselMode` (FUEL, HEAT, STAGE, STATE); `KeyResult::vessel_mode` is a step count (Ctrl+0 = 1, numpad 0 =
+  presses since the last sample), `vessel_pick` a clicked button. `--vessel-mode M`; `--vessel-heat` still works.
+- Fixtures: `vessel_wire_v1.txt` + state = the contract (synthetic rocket generated in
+  tools/plugin-shipreport-tests/VesselWireTests.cs; `KSPHMI_WRITE_FIXTURES=1` rewrites; also embedded in
+  src/vesselwire_fixture.cpp, test_core compares). `vessel_wire_kerbal_x_*v1.txt` = the `--demo` vessel and kspsim's,
+  read from `find_app_dir()/tests/data` (embedded fixture as fallback): regenerate with `tools/craft_wire.py` +
+  `PluginShipReport.Tests.dll --wire-dump` (commands in docs/hmi.rst).
+- `.mu` gotchas met writing tools/craft_wire.py: KSP replaces a model's root transform (Size1Tank_03.mu's root sits at
+  (24, 7.5, 13): tanks scattered until it was ignored); old models carry stray 4-byte values after the root transform
+  (skip unknown entry ints, as the reference importer does); the Mainsail v1 (`liquidEngine1-2`, used by the stock
+  Kerbal X) exists only under Squad/zDeprecated, whose other parts reuse current names (prefer current ones); a legacy
+  `mesh = model.mu` may name no file (KSP takes the folder's .mu); variants hide `GAMEOBJECTS`, ModuleJettison hides
+  the shroud with nothing on its bottom node. In Python `self.pos += 4 * self.int()` loses the advance made inside
+  `int()` (the target is read first): read into a variable first.
+- Cost (PC, WSL): 0.6-0.8 ms per raster for 16 000 edges; the 1920x1080 VESSEL scene 2.7 ms per frame (old shaded
+  side view 4.9 ms). Pi frame rate with a full-budget live vessel not yet measured.
+
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 
 - Logic in `src/audio.cpp` (core, no SDL: AudioDirector, synthesis, Mixer, WAV, SampleRing); the device in

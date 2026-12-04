@@ -54,6 +54,23 @@ namespace KSPSerialIO.Hmi
             return VesselViewCache.State;
         }
 
+        /// <summary>The VESSEL wireframe (format v1, docs/hmi.rst "VESSEL wireframe"): per part its triangle edges in the
+        /// root part's frame (cm), inverse stage, root flag and engine. Rebuilt with the shape (same revision); fetch it
+        /// when VesselWireState's revision differs from the one held. Reads VesselViewCache only.</summary>
+        [KRPCProcedure]
+        public static string VesselWire()
+        {
+            return VesselViewCache.Wire;
+        }
+
+        /// <summary>The wireframe's live state (format v1): per part fuel, heat and PartState, per engine thrust, and the
+        /// centre of mass; refreshed twice a second.</summary>
+        [KRPCProcedure]
+        public static string VesselWireState()
+        {
+            return VesselViewCache.WireState;
+        }
+
         /// <summary>The MechJeb report's revision: it moves when the report text changes (refreshed twice a second).
         /// Reads MechJebCache only.</summary>
         [KRPCProcedure]

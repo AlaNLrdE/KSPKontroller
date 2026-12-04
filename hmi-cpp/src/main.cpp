@@ -1,5 +1,7 @@
 // Entry point: ksphmi [--demo] [--windowed] [--address HOST] [--screenshot FILE] [--bench N] ...
 // Settings: config.toml + config.local.toml + KSPHMI_* environment (config.hpp); see --help.
+#include <algorithm>
+#include <cctype>
 #include <SDL.h>
 #if defined(_WIN32)
 #include <windows.h>
@@ -61,7 +63,8 @@ std::string live_audio_path() {
 struct Args {
     std::string config, address, size, screenshot, skin, layer_cache, splash_state, monitor, flight_scene, mechjeb_page;
     bool demo = false, demo_eva = false, demo_tracking = false, demo_descent = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
-    bool vessel_heat = false, no_audio = false;
+    bool no_audio = false;
+    std::string vessel_mode;
     bool orbit_side = false, orbit_system = false;
     double seconds = 1.5;
     int fps = 0, bench = 0;
@@ -95,7 +98,8 @@ void usage(FILE* out) {
                  "  --bench-anim       with --bench: one sample, only the NavBall attitude changes (NavBall-only\n"
                  "                     frames over the cached layer; full frames when the layer cache is off)\n"
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
-                 "  --vessel-heat      start the VESSEL panel on heat instead of fuel (Ctrl+0 switches)\n"
+                 "  --vessel-heat      start the VESSEL drawing on HEAT (= --vessel-mode heat)\n"
+                 "  --vessel-mode M    first VESSEL mode: fuel, heat, stage or state (Ctrl+0 steps through them)\n"
                  "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel or contracts (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
@@ -138,7 +142,8 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--desktop") a.desktop = a.windowed = true;  // never the kiosk outputs or the boot hand-over
         else if (k == "--monitor") value(a.monitor);
         else if (k == "--offscreen") a.offscreen = true;
-        else if (k == "--vessel-heat") a.vessel_heat = true;
+        else if (k == "--vessel-heat") a.vessel_mode = "heat";
+        else if (k == "--vessel-mode") value(a.vessel_mode);
         else if (k == "--orbit-side") a.orbit_side = true;
         else if (k == "--orbit-system") a.orbit_system = true;
         else if (k == "--no-audio") a.no_audio = true;
@@ -577,7 +582,15 @@ int run(int argc, char** argv) {
         AudioOut audio(audio_cfg);
         AudioDirector director;
         Keyboard keyboard;     // the HMI keyboard as a remote KSP keyboard (keyboard.hpp)
-        bool vessel_heat = args.vessel_heat;  // Ctrl+0: the VESSEL panel shows heat instead of fuel
+        // Ctrl+0 / numpad 0 step the VESSEL drawing's colours: FUEL, HEAT, STAGE, STATE (kept across rebuilds).
+        VesselMode vessel_mode = VesselMode::Fuel;
+        bool vessel_mode_known = args.vessel_mode.empty();
+        for (int i = 0; i < VESSEL_MODES; ++i) {
+            std::string name = vessel_mode_name(static_cast<VesselMode>(i));
+            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
+            if (args.vessel_mode == name) vessel_mode = static_cast<VesselMode>(i), vessel_mode_known = true;
+        }
+        if (!vessel_mode_known) log::warning(LOG, "unknown VESSEL mode '" + args.vessel_mode + "', using fuel");
         bool orbit_side = args.orbit_side, orbit_system = args.orbit_system;  // Ctrl+8 / Ctrl+9: ORBIT views
         // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin.
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
@@ -596,7 +609,7 @@ int run(int argc, char** argv) {
             canvas = std::make_unique<Canvas>(out.renderer(), out.w(), out.h(), out.accelerated());
             display = std::make_unique<Display>(cfg, *canvas);
             display->choose_skin(key_skin);
-            display->set_vessel_heat(vessel_heat);
+            display->set_vessel_mode(vessel_mode);
             display->orbit_side = orbit_side, display->orbit_system = orbit_system;
             display->set_flight_scene(scene);
             display->set_cockpit_input(&cockpit_input);
@@ -656,10 +669,11 @@ int run(int argc, char** argv) {
             };
             if (r.orbit_side) toggle_orbit(orbit_side, true);
             if (r.orbit_system) toggle_orbit(orbit_system, false);
-            if (r.vessel_mode) {
-                vessel_heat = !vessel_heat;
-                display->set_vessel_heat(vessel_heat);
-                log::info(LOG, std::string("VESSEL panel: ") + (vessel_heat ? "heat" : "fuel"));
+            if (r.vessel_mode || r.vessel_pick) {
+                vessel_mode = r.vessel_pick ? static_cast<VesselMode>(std::clamp(*r.vessel_pick, 0, VESSEL_MODES - 1))
+                                            : step_vessel_mode(vessel_mode, r.vessel_mode);
+                display->set_vessel_mode(vessel_mode);
+                log::info(LOG, std::string("VESSEL mode: ") + vessel_mode_name(vessel_mode));
                 last = nullptr;  // redraw now
             }
             if (!r.skin.empty()) {
@@ -741,9 +755,9 @@ int run(int argc, char** argv) {
                             if (vh->kind == VesselHit::Tab) {
                                 log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh->index)));
                                 set_scene(static_cast<FlightScene>(vh->index));
-                            } else if ((vh->kind == VesselHit::Heat) != display->vessel_heat()) {
+                            } else if (vh->index != static_cast<int>(display->vessel_mode())) {
                                 KeyResult r;
-                                r.vessel_mode = true;  // the same toggle as Ctrl+0 / numpad 0
+                                r.vessel_pick = vh->index;  // a mode button: that mode (Ctrl+0 steps)
                                 apply_keys(r);
                             }
                             last = nullptr;
@@ -806,7 +820,8 @@ int run(int argc, char** argv) {
             else snap = std::make_shared<const Snapshot>(bench_source.sample(i + 1));
             // KSP's numpad * and / step the flight scene (SceneRemote), as Ctrl+"+" / Ctrl+"-" do here.
             // KSP's numpad remote (NumpadRemoteKeys): * and / step the flight scene as Ctrl+"+" / Ctrl+"-" do here,
-            // numpad 8 / 9 / 0 toggle like Ctrl+8 / Ctrl+9 / Ctrl+0 (an even number of presses cancels out).
+            // numpad 8 / 9 toggle like Ctrl+8 / Ctrl+9 (an even number of presses cancels out), numpad 0 steps the
+            // VESSEL mode once per press like Ctrl+0.
             if (snap->remote_keys) {
                 const RemoteKeys& k = *snap->remote_keys;
                 if (const int steps = scene_remote.step(k.steps, tick)) {
@@ -822,7 +837,10 @@ int run(int argc, char** argv) {
                 };
                 toggle(side_remote, k.side, toggles.orbit_side, "ORBIT side view");
                 toggle(system_remote, k.system, toggles.orbit_system, "ORBIT system zoom");
-                toggle(vessel_remote, k.vessel, toggles.vessel_mode, "VESSEL fuel/heat");
+                if (const int n = vessel_remote.step(k.vessel, tick)) {  // numpad 0: one mode per press, like Ctrl+0
+                    log::info(LOG, fmt::str("numpad remote: VESSEL mode x%d", n));
+                    toggles.vessel_mode = n;
+                }
                 // Numpad 1-5: the skin, like Ctrl+1..5 here (the last one pressed wins).
                 if (skin_remote.step(k.skins, tick) && k.skin && *k.skin >= 1 && *k.skin <= 5) {
                     static const char* const skins[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2"};

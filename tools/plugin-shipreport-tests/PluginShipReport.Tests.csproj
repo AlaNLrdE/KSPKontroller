@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-  <!-- The editor ship report text (KSPSerialIO.Hmi) without KSP or kRPC: ShipReportFormat.cs has no game types; nor do VesselViewFormat.cs,
+  <!-- The editor ship report text (KSPSerialIO.Hmi) without KSP or kRPC: ShipReportFormat.cs has no game types; nor do VesselViewFormat.cs, VesselWireFormat.cs,
        MechJebFormat.cs and MechJebMembers.cs (MechJeb bridge map, reflection accessors and cache). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -8,6 +8,7 @@
   <ItemGroup>
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\ShipReportFormat.cs" Link="ShipReportFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\VesselViewFormat.cs" Link="VesselViewFormat.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\VesselWireFormat.cs" Link="VesselWireFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MechJebFormat.cs" Link="MechJebFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MechJebMembers.cs" Link="MechJebMembers.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\ContractsFormat.cs" Link="ContractsFormat.cs" />

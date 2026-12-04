@@ -253,16 +253,109 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
                         VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
         return;
     }
-    const double bw = 5.6 * u, bh = 2.3 * u, gap = .5 * u;
-    const double bx = rect.right() - 1.8 * u - 2 * bw - gap, by = rect.y + 1.7 * u;
-    for (int i = 0; i < 2; ++i) {
-        const bool on = (i == 1) == vessel_heat_;
-        const Rect r = Rect::f(bx + i * (bw + gap), by, bw, bh);
+    // FUEL / HEAT / STAGE / STATE: a row of buttons under the title, the chosen one lit.
+    const auto cells = vessel_mode_cells(Rect::f(rect.x + 1.2 * u, rect.y + 4.6 * u, rect.w - 2.4 * u, 2.3 * u), .5 * u);
+    for (int i = 0; i < VESSEL_MODES; ++i) {
+        const bool on = static_cast<int>(vessel_mode_) == i;
+        const Rect& r = cells[size_t(i)];
         c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : Color{36, 44, 58});
-        c_.text(i ? "HEAT" : "FUEL", 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
+        c_.text(vessel_mode_name(static_cast<VesselMode>(i)), 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
     }
-    vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u), s,
+    vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 7.5 * u, rect.w - 2.4 * u, rect.h - 8.7 * u), s,
                     VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
+}
+
+std::array<Rect, VESSEL_MODES> Display::vessel_mode_cells(const Rect& r, double gap) {
+    std::array<Rect, VESSEL_MODES> cells;
+    const double w = (r.w - gap * (VESSEL_MODES - 1)) / VESSEL_MODES;
+    for (int i = 0; i < VESSEL_MODES; ++i) cells[size_t(i)] = Rect::f(r.x + i * (w + gap), r.y, w, r.h);
+    return cells;
+}
+
+void Display::vessel_wire(const Rect& area, const VesselWire& wire) {
+    const double u = c_.u;
+    c_.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), Color{0, 0, 0});  // Vessel Viewer's black
+    const double legend_h = 4.0 * u;
+    const Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
+    if (plot.w > 4 && plot.h > 4) {
+        const double spin = spin_hold_ ? *spin_hold_ : std::fmod(now_ * VESSEL_SPIN_DEG_PER_S, 360.0);
+        const bool changed = wire_drawn_ != &wire || wire_mode_ != vessel_mode_ || plot.w != wire_raster_.width() ||
+                             plot.h != wire_raster_.height() || (spin_hold_ && spin != wire_spin_);
+        if (changed || now_ - wire_at_ >= 1.0 / VESSEL_WIRE_HZ || now_ < wire_at_) {
+            if (plot.w != wire_raster_.width() || plot.h != wire_raster_.height()) wire_raster_.resize(plot.w, plot.h);
+            const double pulse = spin_hold_ ? .25 : now_ / VESSEL_PULSE_SECONDS;  // a held frame holds the pulse
+            const double marker = std::clamp(std::min(plot.w, plot.h) * .022, 2.0, std::max(2.0, .75 * u));
+            wire_lines_ = draw_vessel_wire(wire_raster_, wire, vessel_mode_, spin, pulse, marker);
+            ++wire_rasters_;
+            wire_drawn_ = &wire, wire_mode_ = vessel_mode_, wire_at_ = now_, wire_spin_ = spin;
+            c_.flush();  // the batch may still hold last frame's copy of the texture
+            if (!wire_texture_ || wire_tw_ != plot.w || wire_th_ != plot.h) {
+                if (wire_texture_) SDL_DestroyTexture(wire_texture_);
+                wire_texture_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                                  plot.w, plot.h);
+                if (wire_texture_) SDL_SetTextureBlendMode(wire_texture_, SDL_BLENDMODE_NONE);
+                wire_tw_ = plot.w, wire_th_ = plot.h;
+            }
+            if (wire_texture_) SDL_UpdateTexture(wire_texture_, nullptr, wire_raster_.pixels(), plot.w * 4);
+        }
+        if (wire_texture_) c_.image(wire_texture_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+    }
+    // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
+    const Color ink{196, 200, 204}, dim{120, 126, 132};
+    const double ly = area.bottom() - legend_h + .2 * u, lx = area.x + 1.2 * u, lr = area.right() - 1.2 * u;
+    const double bar_h = 1.0 * u, label_y = ly + bar_h + .35 * u;
+    auto swatch = [&](double x, Rgb rgb, const std::string& name, double cell) {
+        const double sw = std::min(1.6 * u, cell * .25);
+        c_.fill_rect(float(x), float(ly), float(sw), float(bar_h), Color{rgb.r, rgb.g, rgb.b});
+        c_.text(name, fit_units(c_, name, 1.5f, cell - sw - .8 * u, .9f), ink, x + sw + .4 * u, ly + bar_h / 2, Anchor::MidLeft);
+    };
+    auto gradient_bar = [&](double x0, double x1, const std::function<Rgb(double)>& color) {
+        const int steps = 32;
+        const double step = (x1 - x0) / steps;
+        for (int i = 0; i < steps; ++i) {
+            const Rgb c = color(i / double(steps - 1));
+            c_.fill_rect(float(x0 + i * step), float(ly), float(step + 1), float(bar_h), Color{c.r, c.g, c.b});
+        }
+    };
+    switch (vessel_mode_) {
+        case VesselMode::Fuel: {
+            const double split = lx + (lr - lx) * .26;
+            swatch(lx, vv_fuel_color(-1), "NONE", split - lx);
+            gradient_bar(split, lr, [](double f) { return vv_fraction_color(f); });
+            const float units = fit_units(c_, "EMPTY  RESOURCES  FULL", 1.5f, lr - split);
+            c_.text("EMPTY", units, dim, split, label_y);
+            c_.text("RESOURCES", units, ink, (split + lr) / 2, label_y, Anchor::MidTop);
+            c_.text("FULL", units, dim, lr, label_y, Anchor::TopRight);
+            break;
+        }
+        case VesselMode::Heat: {
+            gradient_bar(lx, lr, [](double f) { return vv_heat_color(int(std::lround(f * 1000))); });
+            const float units = fit_units(c_, "100  % OF MAX TEMP  100", 1.5f, lr - lx);
+            c_.text("0", units, dim, lx, label_y);
+            c_.text("% OF MAX TEMP", units, ink, (lx + lr) / 2, label_y, Anchor::MidTop);
+            c_.text("100", units, dim, lr, label_y, Anchor::TopRight);
+            break;
+        }
+        case VesselMode::Stage: {
+            const auto gradient = vv_stage_gradient(wire.stages);
+            const int n = static_cast<int>(gradient.size());
+            const double cell = (lr - lx) / std::max(1, n);
+            for (int i = 0; i < n; ++i) {
+                const Rgb c = gradient[size_t(i)];
+                c_.fill_rect(float(lx + i * cell + .1 * u), float(ly), float(cell - .2 * u), float(bar_h), Color{c.r, c.g, c.b});
+                if (cell > 1.4 * u) c_.text(std::to_string(i), fit_units(c_, "00", 1.5f, cell), dim, lx + (i + .5) * cell, label_y, Anchor::MidTop);
+            }
+            break;
+        }
+        case VesselMode::State: {
+            static const char* const names[] = {"ROOT", "ACTIVE", "IDLE", "OFF", "DEAD"};
+            const Rgb colors[] = {vv_state_color(true, 'i'), vv_state_color(false, 'a'), vv_state_color(false, 'i'),
+                                  vv_state_color(false, 'd'), vv_state_color(false, 'x')};
+            const double cell = (lr - lx) / 5;
+            for (int i = 0; i < 5; ++i) swatch(lx + i * cell, colors[i], names[i], cell);
+            break;
+        }
+    }
 }
 
 void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle& style) {
@@ -306,6 +399,12 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
         c_.set_clip(previous_clip);
         return;
     }
+    if (s.vessel_wire) {
+        vessel_wire(area, *s.vessel_wire);
+        c_.set_clip(previous_clip);
+        return;
+    }
+    const bool heat = vessel_mode_ == VesselMode::Heat;  // the side view has fuel and heat only
     const double legend_h = 3.4 * u;
     const Rect plot = Rect::f(area.x + .6 * u, area.y + .6 * u, area.w - 1.2 * u, area.h - legend_h - 1.2 * u);
     const VesselView* view = s.vessel_view.get();
@@ -356,7 +455,7 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
             // Farther parts (radial ones behind the stack) a little darker: depth without a 3D model.
             const double far = d1 - d0 > 1e-3 ? (part.depth - d0) / (d1 - d0) : 0;
             const double dim = 1 - .28 * far;
-            if (vessel_heat_) {
+            if (heat) {
                 shaded(screen, heat_color(part.heat), dim);
                 if (part.heat >= 85) c_.polyline(pts, true, float(.35 * u), Color{255, 80, 40, 150});  // glowing hot
                 c_.polyline(pts, true, lw, style.heat_outline);
@@ -384,7 +483,7 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
     // legend: swatches drawn like the parts
     const double ly = area.bottom() - legend_h + .4 * u, lx = area.x + 1.5 * u, lr = area.right() - 1.5 * u;
     const double bar_h = 1.0 * u;
-    if (vessel_heat_) {
+    if (heat) {
         const int steps = 40;
         const double step = (lr - lx) / steps;
         for (int i = 0; i < steps; ++i)
@@ -418,6 +517,7 @@ Rect Display::orbit_text(const std::string& s, float units, Color color, double 
 Display::~Display() {
     for (auto& [key, texture] : gauge_faces_) SDL_DestroyTexture(texture);
     if (descent_map_) SDL_DestroyTexture(descent_map_);
+    if (wire_texture_) SDL_DestroyTexture(wire_texture_);
     free_layer();
 }
 
@@ -435,6 +535,7 @@ bool Display::set_layer_cache(bool on) {
 }
 
 void Display::draw(const Snapshot& snap, double now) {
+    now_ = now;
     if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);  // kept while a sample lacks them
     layer_valid_ = false;
     if (layer_cache_ && !layer_) {
@@ -602,8 +703,8 @@ std::optional<VesselHit> Display::vessel_hit(int x, int y) const {
 void Display::vessel_scene_classic(const Snapshot& s) {
     ClassicCockpitPainter painter;
     auto draw = [&](const Rect& r) { vessel_contents(r, s, VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL}); };
-    paint_vessel_scene(c_, true, s, painter, vessel_heat_, draw);
-    paint_vessel_scene(c_, false, s, painter, vessel_heat_, draw);
+    paint_vessel_scene(c_, true, s, painter, vessel_mode_, draw);
+    paint_vessel_scene(c_, false, s, painter, vessel_mode_, draw);
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {

@@ -195,6 +195,31 @@ private:
     std::string problem_;
 };
 
+/// The VESSEL wireframe over kRPC: KSPHMIFlight.VesselWireState() every `period` seconds, VesselWire() only when
+/// the state's revision is not the geometry held (new vessel, staging, docking, the plugin's settle re-measures).
+/// A server error (no such procedure: KSPSerialIO.Hmi.dll older than 0.19.10.0) or text that does not parse clears
+/// the wireframe and is retried after `retry_seconds`, logged once per reason; the caller then polls the older
+/// VesselViewPoller. Link errors (krpc::ConnectionError) propagate.
+class VesselWirePoller {
+public:
+    explicit VesselWirePoller(double period = 0.5, double retry_seconds = 5.0)
+        : period_(period), retry_seconds_(retry_seconds) {}
+    std::shared_ptr<const VesselWire> poll(krpc::Client& c, double now);
+    /// Forget the wireframe (new vessel session, new connection).
+    void reset();
+    /// Why there is no wireframe ("" while there is one or before the first poll).
+    const std::string& problem() const { return problem_; }
+    int geometry_fetches = 0;  ///< VesselWire calls made (tests)
+
+private:
+    void fail(const std::string& why, double now);
+    double period_, retry_seconds_;
+    std::optional<VesselWire> geometry_;
+    std::shared_ptr<const VesselWire> wire_;
+    double next_ = -1e9;
+    std::string problem_;
+};
+
 /// The MechJeb scene over kRPC: KSPHMIFlight.MechJebRevision() every `period` seconds, MechJebReport() only when
 /// the revision changes. A server error (no such procedure: KSPSerialIO.Hmi.dll without MechJeb support, scene
 /// changing) or a report that does not parse clears the report (the scene says "no data") and is retried after
@@ -318,6 +343,7 @@ private:
     BodyLookPoller looks_;
     DescentPoller descent_;
     VesselViewPoller vessel_view_;
+    VesselWirePoller vessel_wire_;
     std::mutex input_mutex_;
     std::vector<Command> commands_;  ///< keyboard commands waiting for the telemetry thread (input_mutex_)
     std::condition_variable input_cv_;  ///< a command was queued, or the command thread must stop

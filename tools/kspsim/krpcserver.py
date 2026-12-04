@@ -130,6 +130,14 @@ def vessel_view_fixture(shape: bool) -> str:
         return f.read().replace("\r\n", "\n")
 
 
+def vessel_wire_fixture(geometry: bool) -> str:
+    """The VESSEL wireframe text KSPSerialIO.Hmi writes, for the stock Kerbal X at launch
+    (hmi-cpp/tests/data/vessel_wire_kerbal_x_*v1.txt, the HMI's --demo vessel; tools/craft_wire.py)."""
+    name = "vessel_wire_kerbal_x_v1.txt" if geometry else "vessel_wire_kerbal_x_state_v1.txt"
+    with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
 def contracts_fixture() -> str:
     """The CONTRACTS scene's text KSPSerialIO.Hmi writes (hmi-cpp/tests/data/contracts_report_v1.txt, shared)."""
     with open(os.path.join(FIXTURES, "contracts_report_v1.txt"), encoding="utf-8") as f:
@@ -249,7 +257,7 @@ def services_message(ksphmi: bool = True) -> K.Services:
         throttle = flight.procedures.add(name="Throttle")  # float Throttle(): the throttle KSP applies
         throttle.return_type.code = K.Type.FLOAT
         throttle.game_scenes.append(K.Procedure.FLIGHT)
-        for name in ("VesselShape", "VesselState", "Contracts"):  # VESSEL panel, CONTRACTS scene (shared fixtures)
+        for name in ("VesselShape", "VesselState", "VesselWire", "VesselWireState", "Contracts"):  # VESSEL, CONTRACTS
             proc = flight.procedures.add(name=name)
             proc.return_type.code = K.Type.STRING
             proc.game_scenes.append(K.Procedure.FLIGHT)
@@ -521,6 +529,8 @@ class KrpcServer:
             raise RpcFailure("Procedure not available in game scene '%s'" % sim.scene, "KRPC", "InvalidOperationException")
         if proc in ("VesselShape", "VesselState"):
             return enc_string(vessel_view_fixture(proc == "VesselShape"))
+        if proc in ("VesselWire", "VesselWireState"):  # the wireframe (plugin 0.19.10.0): the Kerbal X fixture
+            return enc_string(vessel_wire_fixture(proc == "VesselWire"))
         if proc == "Contracts":  # the fixture, with finish_contract()'s changes (read only)
             return enc_string(contracts_report(self.contracts_finished, self.contracts_ut_shift))
         if proc == "Throttle":

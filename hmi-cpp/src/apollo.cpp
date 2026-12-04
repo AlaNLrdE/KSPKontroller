@@ -759,7 +759,7 @@ void ApolloSkin::contracts(Canvas& c, bool art, const Snapshot& s, double now) {
 
 void ApolloSkin::vessel_scene(Canvas& c, bool art, const Snapshot& s) {
     InstrumentCockpitPainter painter;
-    paint_vessel_scene(c, art, s, painter, d_.vessel_heat(), [&](const Rect& r) {
+    paint_vessel_scene(c, art, s, painter, d_.vessel_mode(), [&](const Rect& r) {
         d_.vessel_contents(r, s, VesselStyle{palette.WELL, Color{120, 126, 122}, Color{34, 38, 36}, palette.L_GREEN,
                                              Color{20, 20, 20}, Color{176, 182, 176}});  // light lettering on the well
     });
@@ -1104,19 +1104,19 @@ void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s
 void ApolloSkin::vessel(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
     const double u = c.u;
     const Rect well = bezel(c, rect, s.eva() ? "KERBAL" : "VESSEL", art);
-    if (s.eva()) {  // the kerbal card: no side view, so no FUEL / HEAT switch
+    if (s.eva()) {  // the kerbal card: no vessel drawing, so no mode switch
         if (!art)
             d_.vessel_contents(well, s, VesselStyle{palette.WELL, Color{120, 126, 122}, Color{34, 38, 36}, palette.L_GREEN,
                                                     Color{20, 20, 20}, palette.DIM_INK});
         return;
     }
-    const double bw = 5.6 * u, bh = 2.3 * u, gap = .5 * u;
-    const double bx = well.x + 1.0 * u, by = well.y + 1.0 * u;
-    const float units = fit(c, {"FUEL", "HEAT"}, 1.2f, bw - 1.2 * u);
-    for (int i = 0; i < 2; ++i) {
-        const Rect r = Rect::f(bx + i * (bw + gap), by, bw, bh);
-        const bool on = (i == 1) == d_.vessel_heat();
-        lamp(c, r, i ? "HEAT" : "FUEL", units, art, art || !on ? nullptr : &palette.L_WHITE);
+    const double bh = 2.3 * u, by = well.y + 1.0 * u;
+    const auto cells = Display::vessel_mode_cells(Rect::f(well.x + 1.0 * u, by, well.w - 2.0 * u, bh), .5 * u);
+    const float units = fit(c, {"FUEL", "HEAT", "STAGE", "STATE"}, 1.2f, cells[0].w - 1.0 * u);
+    for (int i = 0; i < VESSEL_MODES; ++i) {
+        const bool on = static_cast<int>(d_.vessel_mode()) == i;
+        lamp(c, cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), units, art,
+             art || !on ? nullptr : &palette.L_WHITE);
     }
     if (art) return;
     const double top = by + bh + .8 * u;

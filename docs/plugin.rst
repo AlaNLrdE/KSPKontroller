@@ -268,7 +268,12 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   first frames still show the meshes' rest pose), and fuel / heat percentages twice a second, into
   ``VesselViewCache``.
   ``KSPHMIFlight.VesselShape`` / ``VesselState`` only read it. ``VesselViewFormat`` (plain C#) holds the hull,
-  the fuel and heat rules and text format v1 (:doc:`hmi`, *VESSEL panel*). No service ``Id`` is set,
+  the fuel and heat rules and text format v1 (:doc:`hmi`, *VESSEL panel*). Since 0.19.10.0 the same rebuilds also
+  measure the Vessel Viewer wireframe (every enabled mesh's triangle edges in the root part's frame, welded on a
+  centimetre grid, deduplicated and decimated to 900 edges per part and 16 000 per vessel, plus inverse stages, the
+  root flag and engines) and refresh its state (Vessel Viewer's fuel and heat inputs, ``PartState``, engine thrust,
+  centre of mass) twice a second: ``KSPHMIFlight.VesselWire`` / ``VesselWireState``, ``VesselWireFormat`` (plain C#,
+  :doc:`hmi`, *VESSEL wireframe*). No service ``Id`` is set,
   so kRPC assigns one and cannot clash with another mod's.
 * ``MechJebBridge`` (``KSPAddon`` for flight, 0.19.8.0) serves the HMI's MechJeb scene (:doc:`hmi`, *MechJeb
   scene*) without referencing MechJeb: it finds ``MuMech.MechJebCore`` in ``AssemblyLoader.loadedAssemblies``,

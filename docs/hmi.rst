@@ -94,7 +94,8 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
      - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
        KSP's map view) and never ramps the throttle
    * - Ctrl+0
-     - VESSEL panel: fuel or heat (``--vessel-heat`` starts on heat)
+     - VESSEL drawing: next colour mode, FUEL, HEAT, STAGE, STATE (``--vessel-mode M`` picks the first one;
+       ``--vessel-heat`` = ``--vessel-mode heat``)
    * - Ctrl+"+" / Ctrl+"-"
      - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
        :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>` or
@@ -118,8 +119,9 @@ connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``
 
 **Numpad scene remote.** On the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
 (all unbound in KSP 1; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to
-1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` / ``0``
-toggle ORBIT's side view, its system zoom and the VESSEL panel's fuel / heat like Ctrl+8 / Ctrl+9 / Ctrl+0, and
+1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
+ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
+Ctrl+0, and
 numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
 flight; user, 2026-12-03: "Ctrl+1 / Ctrl+2 do not change the skin as with a keyboard on the Pi"). Not
 Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.GetKeyDown`` checks the key code
@@ -776,37 +778,61 @@ The flight screen's right column comes from ``flight_layout`` in ``display.cpp``
 The Classic/Steampunk profile uses a 34u ORBIT / VESSEL row, a 30u-wide VESSEL panel and the NavBall below.
 The approved Apollo Flight Deck profile uses a 33u top row in the screen's right half, with 43 percent of
 that row's width assigned to VESSEL and the remaining height assigned to the NavBall.
-VESSEL shows a side view of the active vessel, one convex outline per part, in one of two views that
-Ctrl+0 switches. **FUEL** fills each tank from the bottom to its propellant level (every resource except
-ElectricCharge, Ablator, IntakeAir and Ore); parts without tanks are outlines only. **HEAT** colours each
-part blue, green, yellow, orange and red by the hotter of its internal and skin temperature, as a percentage
-of its maximum. Parts are drawn farthest first; the panel clips to its well and restores the caller's clip.
-Each part is shaded like a vertical cylinder lit from the upper left (vertical strips with a colour per point,
-``Canvas::gradient_polygon``, ``clip_between_x``; user, 2026-12-03: "the render looks very basic"): bare metal
-for parts without tanks, darker walls for tanks, the propellant in the skin's fuel colour with a bright line at its
-level, the heat colours in HEAT (a red glow from 85 %). Farther parts (radial ones behind the stack) are up to
-28 % darker. Every colour is derived from the skin's ``VesselStyle``, so the green CRT stays green. A faint grid
-every 1-2-5 metres (about 4.5u apart) and a scale bar of one step sit behind the vessel; the FUEL legend shows
-shaded swatches for FUEL, EMPTY and NO TANK.
-Without data it says ``NO VESSEL DATA``. On the shorter NavBall panel the apollo readout rows close up
-above the SAS MODE lamps, and the classic globe moves and then shrinks so the speed box and the HDG caption
-fit (``Navball::globe_geometry``).
+VESSEL draws the active vessel the way the KSP mod Vessel Viewer does (github.com/linuxgurugamer/VesselViewer,
+MIT, Copyright (c) 2014 PeteTimesSix; user, 2026-12-04: "it must look like Vessel Viewer"): every mesh's triangle
+edges as one-pixel coloured lines on black, no fill, turning slowly about the vessel's long axis (12 degrees a
+second, Vessel Viewer's "Medium" spin, with its fixed -15 degree isometric tilt), orthographic. The scale fits the
+bounding cylinder about the spin axis (engine cones at full thrust included), so the size never pumps while it
+turns. Four colour modes, Vessel Viewer's rules (ported in ``src/vesselwire.cpp`` and ``VesselWireFormat.cs``),
+chosen with the panel's FUEL / HEAT / STAGE / STATE buttons (a row under the title) or stepped with Ctrl+0 /
+numpad 0; each has its own legend under the drawing:
 
-``KSPSerialIO.Hmi.dll`` (0.19.7.0) measures parts the way Vessel Viewer does (MIT): each part's enabled model
-meshes (at most 256 vertices per mesh, the bounding box of an unreadable mesh; since 0.19.7.1 not the renderers
-whose materials all use effect shaders, ``Waterfall/``, particle or additive: engine plumes reached tens of metres
-below the engines) projected on the root part's
-right/up plane (forward/up when the vessel is wider that way, 0.19.7.2), then a convex hull of at most 32 points.
-Launch clamps and towers are skipped, and so is a mesh reaching well outside its part's colliders (logged once as
-``vessel view: skipped mesh``). ``VesselViewReport`` rebuilds that shape only when
-the active vessel, its part count or ``onVesselWasModified`` change, measures it again 1 s and 4 s later
-(published only if it changed: right after a scene load the meshes still stand in the model's rest pose, before KSP
-applies the parts' animation states, so a Tundra Rodan pod showed its closed nose shroud open), and refreshes fuel
-and heat twice a second; ``KSPHMIFlight.VesselShape`` / ``VesselState`` only read its cache. The telemetry thread
-(``VesselViewPoller``) calls ``VesselState`` every 0.5 s and ``VesselShape`` only when the state's revision
-differs from the shape it holds. A missing service (older DLL) or text that does not parse empties the panel,
-is logged once per reason and retried after 5 s; the session continues. Text format version 1, two decimals,
-invariant culture::
+* **FUEL** (Vessel Viewer's *Resources*): over all the part's resources, the sum of amount/max of those holding
+  more than 2 units divided by the number of resources; red (empty) to yellow (half) to green (full), grey 0.2
+  for a part without resources or with all of them at 2 units or less.
+* **HEAT**: internal temperature over its maximum when it is hotter than the skin, else skin over skin maximum,
+  cubed; ``(0.2 + 0.8 t, 0.2, 0.2 (1 - t))``.
+* **STAGE**: a rainbow over the inverse stages (red, yellow, green, cyan, blue; as many colours as the larger of
+  KSP's stage count and the highest inverse stage, plus one); a part beyond it magenta.
+* **STATE**: the root part magenta; ``PartStates`` ACTIVE blue, DEACTIVATED red, DEAD grey, IDLE green, any other
+  red.
+
+Every mode also draws Vessel Viewer's engine cones on engines above 1 % thrust (from the thrust transform along
+the exhaust, offset and length ``sqrt(part mass)``, the length times the thrust fraction, pulsing +0..20 % every
+1.3 s; liquid fuel and oxidizer orange, solid red, air-breathing pink, xenon blue, monopropellant white, any other
+magenta) and the centre of mass as a magenta square with a diamond inside on a black square. The drawing is a CPU
+raster (``WireRaster``: clipped Bresenham lines, ARGB) uploaded as a streaming texture and redrawn at most 15
+times a second (``VESSEL_WIRE_HZ``) or when the data, the mode or the size changes; render tests hold the spin
+and the pulse (``Display::hold_vessel_spin``). Measured on the PC: 0.6-0.8 ms per raster for 16 000 edges (the
+Kerbal X demo on a 1100 x 830 drawing), and the 1920 x 1080 VESSEL scene renders in 2.7 ms against 4.9 ms for the
+old shaded side view (``--bench 300 --offscreen``). Not yet measured on the Pi 4 (several times slower than the PC
+in software): about 5-10 % of a core is expected for a full-budget vessel at 15 Hz.
+
+Without the wireframe (``KSPSerialIO.Hmi.dll`` older than 0.19.10.0, or KSP 2 Redux) the panel falls back to the
+older shaded side view, one convex outline per part: **FUEL** fills each tank from the bottom to its propellant
+level (every resource except ElectricCharge, Ablator, IntakeAir and Ore); parts without tanks are outlines only;
+**HEAT** colours each part blue, green, yellow, orange and red by the hotter of its internal and skin
+temperature, as a percentage of its maximum (STAGE and STATE show the fuel view there). Parts are drawn farthest
+first, shaded like vertical cylinders (``Canvas::gradient_polygon``, ``clip_between_x``), with colours derived from
+the skin's ``VesselStyle``, a faint 1-2-5 metre grid and a scale bar. The panel clips to its well and restores the
+caller's clip in both drawings. Without data it says ``NO VESSEL DATA``. On the shorter NavBall panel the apollo
+readout rows close up above the SAS MODE lamps, and the classic globe moves and then shrinks so the speed box and
+the HDG caption fit (``Navball::globe_geometry``).
+
+``KSPSerialIO.Hmi.dll`` (0.19.7.0) measures the side view the way Vessel Viewer measures parts: each part's enabled
+model meshes (at most 256 vertices per mesh, the bounding box of an unreadable mesh; since 0.19.7.1 not the
+renderers whose materials all use effect shaders, ``Waterfall/``, particle or additive: engine plumes reached tens
+of metres below the engines) projected on the root part's right/up plane (forward/up when the vessel is wider
+that way, 0.19.7.2), then a convex hull of at most 32 points. Launch clamps and towers are skipped, and so is a
+mesh reaching well outside its part's colliders (logged once as ``vessel view: skipped mesh``). ``VesselViewReport``
+rebuilds that shape only when the active vessel, its part count or ``onVesselWasModified`` change, measures it
+again 1 s and 4 s later (published only if it changed: right after a scene load the meshes still stand in the
+model's rest pose, before KSP applies the parts' animation states, so a Tundra Rodan pod showed its closed nose
+shroud open), and refreshes fuel and heat twice a second; ``KSPHMIFlight.VesselShape`` / ``VesselState`` only read
+its cache. The telemetry thread (``VesselViewPoller``) calls ``VesselState`` every 0.5 s and ``VesselShape`` only
+when the state's revision differs from the shape it holds. A missing service (older DLL) or text that does not
+parse empties the panel, is logged once per reason and retried after 5 s; the session continues. Text format
+version 1, two decimals, invariant culture::
 
    v=1 rev=12 parts=3
    p=0.00,-1.30:18.60,1.30:18.60,0.00:20.00          depth, then x:y points (metres)
@@ -817,8 +843,64 @@ invariant culture::
 
 ``hmi-cpp/tests/data/vessel_shape_v1.txt`` and ``vessel_state_v1.txt`` are the shared fixture: the plugin's
 formatter must write them exactly (``tools/plugin-shipreport-tests``), the HMI parses them and kspsim serves
-them. ``./ci verify`` (*vessel view: contract*) checks that the three agree. ``--demo`` flies a three-stage
-rocket with two boosters.
+them. ``./ci verify`` (*vessel view: contract*) checks that the three agree.
+
+.. _hmi-vessel-wire:
+
+VESSEL wireframe
+~~~~~~~~~~~~~~~~
+
+``KSPSerialIO.Hmi.dll`` 0.19.10.0 measures the wireframe in ``VesselViewReport`` with the side view (same
+triggers, same revision, the 1 s / 4 s settle re-measures included): for every part except launch clamps, every
+enabled ``MeshFilter`` + ``MeshRenderer`` and every ``SkinnedMeshRenderer`` (``BakeMesh``; in Unity 2019.4 the baked
+vertices already carry the transform's scale, so they are placed with an unscaled TRS of the renderer's transform),
+skipping effect renderers, the TransparentFX layer (as Vessel Viewer) and meshes far outside the part's colliders
+as the side view does; an unreadable mesh gives its bounding box's twelve edges. ``VesselWireFormat`` (plain C#)
+then works per part in the root part's frame: vertices rounded to centimetres and welded on that grid (split
+normals and UV seams disappear), each unique triangle edge once, and decimation to an edge budget that keeps the
+sharp edges first (borders and explicit lines, then by the angle between the edge's two triangles; the last rank
+evenly spaced), so a thinned cylinder keeps its rims and ribs. Budgets: at most ``PartEdgeBudget`` = 900 edges per
+part and ``VesselEdgeBudget`` = 16 000 per vessel (every part scaled down together when a vessel exceeds it, never
+below 24 edges): the Kerbal X demo (64 parts, about 110 000 triangle edges before welding) keeps 15 963 edges in
+319 kB of text; a 200-part vessel stays near the same budget, well under 1 MB. Per part also its inverse stage,
+the root flag and its engine (Vessel Viewer's: the first ``ModuleEngines`` and its first thrust transform, with
+the propellant class). ``KSPHMIFlight.VesselWire`` / ``VesselWireState`` only read ``VesselViewCache``; the plugin
+logs ``vessel view rev N: ... wireframe K parts, E engines, C chars, T ms`` on every rebuild.
+
+The telemetry thread's ``VesselWirePoller`` calls ``VesselWireState`` every 0.5 s and ``VesselWire`` only when the
+state's revision is not the geometry it holds (log ``vessel wireframe: K parts, E edges, G engines, C chars
+(revision N)``). A missing procedure (an older plugin) or text that does not parse is logged once
+(``vessel wireframe unavailable (side view instead): ...``), retried after 5 s, and the older ``VesselViewPoller``
+fills the panel meanwhile. Format version 1, integers only::
+
+   v=1 rev=12 parts=18 stages=6             header: revision, parts, stage-gradient colours
+   p=5,0                                    a part: inverse stage, root (1) or not (0)
+   x=45:-940:0,36:-905:0,...                its points, x:y:z in cm (root frame: x right, y along the stack)
+   e=0:1,1:2,...                            its edges, index pairs into its own points
+   g=0:-935:0:0:-1000:0:L                   its engine: thrust transform in cm, exhaust direction in 1/1000,
+   ...                                      class L / S / A / X / M / O (zero or more g= lines per part)
+
+   v=1 rev=12 parts=18 engines=4            state, same revision, part and engine counts
+   s=-1:380:a,640:110:i,...                 per part fuel (permille, -1 grey), heat t (permille), PartState
+   g=850:122,0:71,...                       per engine (the g= lines in order): thrust permille, sqrt(mass) cm
+   c=0:-550:0                               centre of mass, cm, root frame
+
+Readers ignore line kinds they do not know. ``hmi-cpp/tests/data/vessel_wire_v1.txt`` and
+``vessel_wire_state_v1.txt`` are the format's contract fixture (a synthetic 18-part rocket built from lathed
+primitives in ``tools/plugin-shipreport-tests/VesselWireTests.cs``): the plugin's formatter writes them byte for
+byte (``KSPHMI_WRITE_FIXTURES=1`` rewrites them after a deliberate change), the HMI parses them and embeds them
+(``src/vesselwire_fixture.cpp``, checked against the files). ``vessel_wire_kerbal_x_v1.txt`` and its state are the
+stock Kerbal X at launch, the ``--demo`` vessel and what kspsim serves: ``tools/craft_wire.py`` (stdlib) reads the
+stock craft and the Squad part configs and ``.mu`` models from the game install (read only; variants'
+``GAMEOBJECTS``, engine shrouds without a part below and the model root's own transform as KSP handles them) into a
+mesh dump under ``build/``, and the plugin test program formats it with the plugin's own formatter::
+
+   python3 tools/craft_wire.py "$KSPDIR" "Ships/VAB/Kerbal X.craft" build/vessel-wire/kerbal_x.json
+   dotnet build/plugin-shipreport-tests/bin/PluginShipReport.Tests/release/PluginShipReport.Tests.dll \
+       --wire-dump build/vessel-wire/kerbal_x.json hmi-cpp/tests/data/vessel_wire_kerbal_x
+
+Only derived line data of a stock craft enters the repository, never meshes or mod assets. Not yet seen with live
+game meshes: check the plugin's ``vessel view rev`` lines (chars, ms) and the HMI's ``vessel wireframe`` line.
 
 **Scene lettering** (user, 2026-12-03: "the font in COCKPIT PANEL, MECHJEB, ORBIT and CONTRACTS is very small;
 only INSTRUMENTS reads well"). Every scene drawn through a ``CockpitPainter`` (cockpit panel, MechJeb, ORBIT,
@@ -834,14 +916,15 @@ VESSEL scene
 
 A flight scene of its own for the VESSEL panel (user, 2026-12-03: "does VESSEL have a dedicated screen with *
 and /? if not, add it"), between ORBIT and CONTRACTS: two numpad ``/`` from INSTRUMENTS, one ``*`` from ORBIT,
-Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The shaded side view (``Display::vessel_contents``, each
-skin's ``VesselStyle``) fills a SIDE VIEW frame over a dark well, with FUEL / HEAT buttons (clicks, Ctrl+0 or
-numpad 0 toggle the same setting as the panel's). The VESSEL DATA column lists the part and tank counts, the
-hottest part (% of its maximum: amber from 65 %, red from 85 %), mass and thrust, every resource the vessel
+Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The spinning wireframe (``Display::vessel_contents``;
+the shaded side view with an older plugin) fills a VESSEL VIEW frame, with FUEL / HEAT / STAGE / STATE buttons
+(a click picks a mode, Ctrl+0 or numpad 0 step through them; the same setting as the panel's). The VESSEL DATA
+column lists the part and tank counts, the hottest part (% of its maximum: amber from 65 %, red from 85 %), the
+engines firing, mass and thrust, every resource the vessel
 carries with amount / capacity, percentage and a bar, the stage KSP fires next (delta-v, TWR, burn time) and the
 total delta-v of every stage. A kerbal on EVA shows its card and name, trait and level instead. Layout
 ``vessel_scene_layout``, hits ``vessel_scene_hit``; test ``vessel_scene_fits_every_screen_in_every_skin``
-(``KSPHMI_SHOTS=DIR`` writes ``SKIN_vessel_scene.png`` and ``SKIN_vessel_scene_heat.png``).
+(``KSPHMI_SHOTS=DIR`` writes ``SKIN_vessel_scene.png``, ``SKIN_vessel_scene_heat.png``, ``_stage`` and ``_state``).
 
 .. _hmi-contracts:
 

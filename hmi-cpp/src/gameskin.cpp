@@ -373,7 +373,7 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
         GameCockpitPainter painter(c, redux_);
         Paint p(c, redux_);
         const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
-        paint_vessel_scene(c, art, s, painter, d_.vessel_heat(), [&](const Rect& r) { d_.vessel_contents(r, s, style); });
+        paint_vessel_scene(c, art, s, painter, d_.vessel_mode(), [&](const Rect& r) { d_.vessel_contents(r, s, style); });
     } else if (d_.contracts_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());
@@ -537,9 +537,11 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             Rect::f(layout.vessel.x + u, layout.vessel.y + 8 * u, layout.vessel.w - 2 * u, layout.vessel.h - 9 * u);
         const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
         d_.vessel_contents(inside, s, style);
-        for (int i = 0; i < 2 && !s.eva(); ++i)  // a kerbal has no side view to switch
-            p.button(Rect::f(layout.vessel.x + (1 + i * 5.8) * u, layout.vessel.y + 4.5 * u, 5.1 * u, 2.7 * u),
-                     i ? "HEAT" : "FUEL", d_.vessel_heat() == bool(i), p.green);
+        const auto cells = Display::vessel_mode_cells(
+            Rect::f(layout.vessel.x + u, layout.vessel.y + 4.5 * u, layout.vessel.w - 2 * u, 2.7 * u), .6 * u);
+        for (int i = 0; i < VESSEL_MODES && !s.eva(); ++i)  // a kerbal has no drawing to switch
+            p.button(cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)),
+                     static_cast<int>(d_.vessel_mode()) == i, p.green);
     }
     const Rect ball = ball_rect(c, layout.navball);
     const auto globe = Navball::globe_geometry(c, ball, false, redux_);

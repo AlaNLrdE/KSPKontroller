@@ -19,6 +19,7 @@
 #include "shipreport.hpp"
 #include "vec.hpp"
 #include "vesselview.hpp"
+#include "vesselwire.hpp"
 
 namespace ksphmi {
 
@@ -397,6 +398,9 @@ struct Snapshot {
     std::shared_ptr<const ShipReport> ship;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.
     std::shared_ptr<const VesselView> vessel_view;
+    /// Flight only: the VESSEL wireframe with its live state (KSPHMIFlight.VesselWire, plugin 0.19.10.0 or newer);
+    /// null = unavailable, then vessel_view (the older side view) is drawn instead.
+    std::shared_ptr<const VesselWire> vessel_wire;
     /// Flight only, while the cockpit panel scene is shown: switch states, parachutes, next stage (kRPC).
     std::optional<Cockpit> cockpit;
     /// Flight only, while the MechJeb scene is shown: KSPHMIFlight.MechJebReport (null = no data: an older plugin,

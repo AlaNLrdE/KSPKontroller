@@ -934,6 +934,12 @@ class ShipReportTest(unittest.TestCase):
                 self.assertAlmostEqual(sim.manual.throttle, 0.75, places=5)
                 self.assertTrue(flight.vessel_shape().startswith("v=1 rev=12 parts=3\n"))  # the shared fixture
                 self.assertEqual(flight.vessel_state(), "v=1 rev=12\ns=-1:30,48:20,-1:93\n")
+                # The wireframe (plugin 0.19.10.0): the Kerbal X fixture, the HMI's --demo vessel, byte for byte.
+                data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hmi-cpp", "tests", "data")
+                with open(os.path.join(data, "vessel_wire_kerbal_x_v1.txt"), encoding="utf-8") as f:
+                    self.assertEqual(flight.vessel_wire(), f.read().replace("\r\n", "\n"))
+                wire_state = flight.vessel_wire_state()
+                self.assertTrue(wire_state.startswith("v=1 rev=1 parts=64 engines=8\ns="), wire_state[:40])
                 sim.set_scene("sph")
                 self.assertEqual(conn.ksphmi.revision(), rev + 4)
                 conn.ksphmi.press("SAS")  # the SPH ignores presses, like KSPSerialIO.Hmi

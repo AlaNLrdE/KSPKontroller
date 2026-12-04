@@ -5,6 +5,9 @@
 #endif
 
 #include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <mutex>
@@ -1160,6 +1163,240 @@ TEST(vessel_view_poller_fetches_the_shape_only_on_a_new_revision) {
         missing = false;
     }
     CHECK(poller.poll(c, 9.1) != nullptr);
+}
+
+namespace {
+std::string read_data(const char* name) {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/" + name, std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    return text.str();
+}
+}  // namespace
+
+TEST(vessel_wire_fixture_parses_and_is_the_demo_vessel) {
+    const std::string geometry = read_data("vessel_wire_v1.txt"), state = read_data("vessel_wire_state_v1.txt");
+    CHECK(!geometry.empty() && geometry == std::string(demo_vessel_wire_text()));  // copy both files into
+    CHECK(!state.empty() && state == std::string(demo_vessel_wire_state_text()));  // src/vesselwire_fixture.cpp
+    auto w = parse_vessel_wire(geometry);
+    CHECK(w.has_value());
+    if (!w) return;
+    CHECK_EQ(w->revision, 12u);
+    CHECK_EQ(w->stages, 6);
+    CHECK_EQ(w->parts.size(), size_t(18));
+    CHECK_EQ(w->engines.size(), size_t(4));
+    CHECK(w->parts[10].root && !w->parts[0].root);
+    CHECK_EQ(w->parts[11].stage, 0);
+    CHECK_EQ(w->engines[2].kind, 'S');
+    CHECK(std::fabs(w->engines[0].dir[1] + 1) < 1e-6);
+    size_t edges = 0;
+    for (const WirePart& p : w->parts) {
+        CHECK_EQ(p.first_edge, uint32_t(edges));
+        edges += p.edges;
+    }
+    CHECK_EQ(edges, w->edges.size());
+    for (const auto& e : w->edges) CHECK(e[0] < w->points.size() && e[1] < w->points.size());
+    CHECK(w->radius > 1.5f && w->radius < 1.8f);       // the boosters 1.25 m out, 0.4 m wide
+    CHECK(std::fabs(w->half_height - 5.25f) < .01f);    // 0 .. 10.5 m
+    CHECK(w->parts[0].fuel == -1 && !w->com_known);     // geometry only: no state yet
+    CHECK(apply_vessel_wire_state(*w, state));
+    CHECK_EQ(w->parts[1].fuel, 640);
+    CHECK_EQ(w->parts[12].heat, 850);
+    CHECK_EQ(w->parts[14].state, 'd');
+    CHECK_EQ(w->engines[0].thrust, 850);
+    CHECK_EQ(w->engines[1].offset, 71);
+    CHECK(w->com_known && std::fabs(w->com[1] + 5.5f) < 1e-4f);
+    auto embedded = embedded_vessel_wire();
+    CHECK(embedded && embedded == embedded_vessel_wire() && embedded->engines[2].thrust == 1000);  // parsed once
+    // The --demo vessel: the stock Kerbal X (tools/craft_wire.py), launching on its first stage.
+    auto demo = demo_vessel_wire();
+    CHECK(demo && demo == demo_vessel_wire() && demo != embedded);
+    if (demo) {
+        CHECK_EQ(demo->parts.size(), size_t(64));
+        CHECK_EQ(demo->engines.size(), size_t(8));
+        CHECK(demo->edges.size() > 10000 && demo->edges.size() <= 16000 + 64 * 24);
+        CHECK(demo->com_known && demo->parts[0].root);
+        int firing = 0;
+        for (const WireEngine& g : demo->engines) firing += g.thrust > 10;
+        CHECK_EQ(firing, 7);
+    }
+    // A state for another revision, part or engine count is refused and changes nothing.
+    VesselWire copy = *w;
+    CHECK(!apply_vessel_wire_state(copy, "v=1 rev=13 parts=18 engines=4\ns=\ng=\n"));
+    CHECK(!apply_vessel_wire_state(copy, "v=1 rev=12 parts=17 engines=4\ns=\ng=\n"));
+    CHECK(!apply_vessel_wire_state(copy, "v=1 rev=12 parts=18 engines=4\ns=1:1:i\ng=0:0,0:0,0:0,0:0\n"));
+    CHECK_EQ(copy.parts[1].fuel, 640);
+    // Clamping, an empty vessel, and text that must not parse.
+    auto one = parse_vessel_wire("v=1 rev=3 parts=1 stages=1\np=-2,0\nx=0:0:0,100:0:0\ne=0:1\nq=ignored\n");
+    CHECK(one && one->edges.size() == 1 && one->parts[0].stage == -2);
+    CHECK(one && apply_vessel_wire_state(*one, "v=1 rev=3 parts=1 engines=0\ns=5000:-3:x\ng=\nc=0:0:0\n"));
+    CHECK(one && one->parts[0].fuel == 1000 && one->parts[0].heat == 0);
+    auto none = parse_vessel_wire("v=1 rev=0 parts=0 stages=1\n");
+    CHECK(none && none->parts.empty());
+    CHECK(none && apply_vessel_wire_state(*none, "v=1 rev=0 parts=0 engines=0\ns=\ng=\nc=0:0:0\n") && !none->com_known);
+    for (const char* bad : {"", "v=2 rev=1 parts=0 stages=1", "v=1 rev=1 parts=1 stages=1",
+                            "v=1 rev=1 parts=1 stages=1\np=0,0\nx=0:0:0\ne=0:1\n", "v=1 rev=1 parts=1 stages=1\np=0,2\n",
+                            "v=1 rev=1 parts=1 stages=1\np=0,0\nx=0:0\n", "v=1 rev=1 parts=1 stages=1\np=0,0\nx=0.5:0:0\n",
+                            "v=1 rev=1 parts=1 stages=1\np=0,0\ng=0:0:0:0:-1000:0\n", "v=1 rev=1 parts=0\n"})
+        CHECK(!parse_vessel_wire(bad).has_value());
+    // Edges index only their own part's points.
+    CHECK(!parse_vessel_wire("v=1 rev=1 parts=2 stages=1\np=0,0\nx=0:0:0,1:1:1\ne=0:1\np=0,0\nx=2:2:2\ne=0:1\n"));
+}
+
+TEST(vessel_wire_colours_follow_vessel_viewer) {
+    CHECK(vv_fuel_color(-1) == (Rgb{51, 51, 51}));
+    CHECK(vv_fuel_color(0) == (Rgb{255, 0, 0}));
+    CHECK(vv_fuel_color(500) == (Rgb{255, 255, 0}));
+    CHECK(vv_fuel_color(1000) == (Rgb{0, 255, 0}));
+    CHECK(vv_fuel_color(750) == (Rgb{128, 255, 0}));
+    CHECK(vv_heat_color(0) == (Rgb{51, 51, 51}));
+    CHECK(vv_heat_color(1000) == (Rgb{255, 51, 0}));
+    CHECK(vv_heat_color(500) == (Rgb{77, 51, 45}));  // t^3 = 0.125
+    const auto g = vv_stage_gradient(5);
+    CHECK(g.size() == 5 && g[0] == (Rgb{255, 0, 0}) && g[1] == (Rgb{255, 255, 0}) && g[2] == (Rgb{0, 255, 0}) &&
+          g[3] == (Rgb{0, 255, 255}) && g[4] == (Rgb{0, 0, 255}));
+    CHECK(vv_stage_gradient(1).size() == 1 && vv_stage_gradient(0).empty());
+    CHECK(vv_state_color(true, 'a') == (Rgb{255, 0, 255}));
+    CHECK(vv_state_color(false, 'a') == (Rgb{0, 0, 255}) && vv_state_color(false, 'd') == (Rgb{255, 0, 0}));
+    CHECK(vv_state_color(false, 'x') == (Rgb{128, 128, 128}) && vv_state_color(false, 'i') == (Rgb{0, 255, 0}));
+    CHECK(vv_state_color(false, 'o') == (Rgb{255, 0, 0}));
+    CHECK(vv_engine_color('L') == (Rgb{255, 128, 0}) && vv_engine_color('S') == (Rgb{255, 26, 26}));
+    CHECK(vv_engine_color('A') == (Rgb{230, 179, 204}) && vv_engine_color('X') == (Rgb{0, 128, 255}));
+    CHECK(vv_engine_color('M') == (Rgb{230, 230, 230}) && vv_engine_color('?') == (Rgb{255, 0, 255}));
+    WirePart p;
+    p.stage = 7;  // beyond the gradient: magenta, as Vessel Viewer
+    CHECK(vv_part_color(p, VesselMode::Stage, g) == (Rgb{255, 0, 255}));
+    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::State, 1))), "FUEL");
+    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Fuel, -1))), "STATE");
+    CHECK(step_vessel_mode(VesselMode::Heat, 7) == VesselMode::Fuel);
+}
+
+TEST(vessel_wire_projection_spins_without_changing_size) {
+    auto w = demo_vessel_wire();
+    CHECK(w != nullptr);
+    if (!w) return;
+    double scale = 0;
+    for (double spin : {0.0, 37.0, 90.0, 211.0}) {
+        const WireProjection p = fit_vessel_wire(*w, 10, 20, 300, 500, spin);
+        if (scale == 0) scale = p.scale;
+        CHECK(std::fabs(p.scale - scale) < 1e-9);  // never pumps while it turns
+        for (const Vec3f& q : w->points) {         // and everything stays inside
+            const Point2 s = p(q[0], q[1], q[2]);
+            CHECK(s.first >= 10 && s.first <= 310 && s.second >= 20 && s.second <= 520);
+        }
+    }
+    // Spin 0, tilt -15 degrees: the nose (top) projects above the engines, x stays x.
+    const WireProjection p = fit_vessel_wire(*w, 0, 0, 300, 500, 0);
+    CHECK(p(0, 1, 0).second < p(0, -9, 0).second);
+    CHECK(p(1, 0, 0).first > p(0, 0, 0).first);
+    // A quarter turn about y moves +x towards +z (Unity's Euler(0, 90, 0) maps x to -z): x on screen comes from z.
+    const WireProjection q = fit_vessel_wire(*w, 0, 0, 300, 500, 90);
+    CHECK(std::fabs(q(0, 0, 1).first - q(0, 0, 0).first - q.scale) < 1e-6);
+}
+
+TEST(vessel_wire_raster_draws_clipped_one_pixel_lines) {
+    WireRaster r;
+    r.resize(20, 10);
+    CHECK_EQ(r.at(5, 5), 0xFF000000u);
+    r.line(-10, 5, 30, 5, 0xFFFF0000u);  // clipped both ends
+    for (int x = 0; x < 20; ++x) CHECK_EQ(r.at(x, 5), 0xFFFF0000u);
+    CHECK_EQ(r.at(5, 4), 0xFF000000u);   // one pixel thick
+    r.line(0, 0, 19, 9, 0xFF00FF00u);    // a diagonal touches both corners
+    CHECK(r.at(0, 0) == 0xFF00FF00u && r.at(19, 9) == 0xFF00FF00u);
+    r.line(-5, -5, -1, -1, 0xFFFFFFFFu);  // entirely outside
+    r.line(std::nan(""), 0, 5, 5, 0xFFFFFFFFu);
+    r.fill_rect(18, 8, 10, 10, 0xFF0000FFu);
+    CHECK(r.at(19, 9) == 0xFF0000FFu);
+    // The demo vessel in every mode draws every edge plus cones and the marker; the colours follow the mode.
+    auto w = embedded_vessel_wire();
+    if (!w) return;
+    WireRaster big;
+    big.resize(400, 600);
+    for (int m = 0; m < VESSEL_MODES; ++m) {
+        const size_t lines = draw_vessel_wire(big, *w, static_cast<VesselMode>(m), 30, .25, 6);
+        CHECK_EQ(lines, w->edges.size() + 3 * 12 + 8);  // three firing engines (12 lines each), the CoM marker
+    }
+    size_t magenta = 0;
+    for (int y = 0; y < 600; ++y)
+        for (int x = 0; x < 400; ++x) magenta += big.at(x, y) == 0xFFFF00FFu;
+    CHECK(magenta > 20);  // STATE: the root pod (and the CoM marker) in magenta
+}
+
+TEST(vessel_wire_raster_cost_for_the_edge_budget) {
+    // The plugin's vessel budget (VesselWireFormat.VesselEdgeBudget = 16000 edges) on a 700 x 900 raster: the time
+    // goes into the bench log for docs/hmi.rst; the Pi is several times slower than the PC.
+    // A mesh-like vessel: 30 rings of 300 points up a 15 m, 4 m wide stack, edges to the ring and row neighbours.
+    VesselWire w;
+    w.parts.push_back(WirePart{});
+    for (int i = 0; i < 9000; ++i) {
+        const double a = (i % 300) * 2 * PI / 300, h = (i / 300) * .5;
+        w.points.push_back({float(std::cos(a) * 2), float(h), float(std::sin(a) * 2)});
+    }
+    for (uint32_t i = 0; i < 8000; ++i) w.edges.push_back({i, i % 300 == 299 ? i - 299 : i + 1}), w.edges.push_back({i, i + 300});
+    w.parts[0].edges = 16000;
+    w.radius = 2, w.half_height = 7.5, w.cy = 7.5;
+    WireRaster r;
+    r.resize(700, 900);
+    const auto t0 = std::chrono::steady_clock::now();
+    const int runs = 10;
+    for (int i = 0; i < runs; ++i) draw_vessel_wire(r, w, VesselMode::Fuel, i * 10.0, 0, 6);
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / runs;
+    std::printf("VESSEL_WIRE_RASTER_MS %.2f (16000 edges, 700x900)\n", ms);
+    CHECK(ms < 200);
+    if (auto kx = demo_vessel_wire()) {  // the Kerbal X demo on a 1920x1080 VESSEL scene's drawing
+        WireRaster big;
+        big.resize(1100, 830);
+        const auto t1 = std::chrono::steady_clock::now();
+        for (int i = 0; i < runs; ++i) draw_vessel_wire(big, *kx, VesselMode::Stage, i * 10.0, 0, 6);
+        const double kms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count() / runs;
+        std::printf("VESSEL_WIRE_RASTER_MS %.2f (Kerbal X, %zu edges, 1100x830)\n", kms, kx->edges.size());
+        CHECK(kms < 200);
+    }
+}
+
+TEST(vessel_wire_poller_fetches_the_geometry_only_on_a_new_revision) {
+    std::mutex m;
+    int geometry_calls = 0;
+    std::string revision = "12";
+    bool missing = false;
+    const std::string geometry(demo_vessel_wire_text()), state(demo_vessel_wire_state_text());
+    auto with_rev = [&](std::string text) { return text.replace(text.find("rev=12"), 6, "rev=" + revision); };
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>&) -> FakeResult {
+        std::lock_guard<std::mutex> lock(m);
+        if (missing) return {"", false, "Procedure \"VesselWireState\" not found, in service \"KSPHMIFlight\""};
+        if (proc == "VesselWireState") return FakeResult{pb::enc_string(with_rev(state))};
+        if (proc == "VesselWire") return ++geometry_calls, FakeResult{pb::enc_string(with_rev(geometry))};
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    VesselWirePoller poller(0.5, 5.0);
+    auto wire = poller.poll(c, 0);
+    CHECK(wire && wire->parts.size() == 18 && wire->engines[0].thrust == 850 && wire->com_known);
+    CHECK(poller.poll(c, 0.2) == wire);  // within the period: no call
+    poller.poll(c, 1.0);
+    poller.poll(c, 2.0);
+    CHECK_EQ(poller.geometry_fetches, 1);  // same revision: state only
+    {
+        std::lock_guard<std::mutex> lock(m);
+        revision = "13";  // staging, or the plugin's settle re-measure: new geometry
+    }
+    CHECK(poller.poll(c, 3.0) && poller.poll(c, 3.0)->revision == 13);
+    CHECK_EQ(poller.geometry_fetches, 2);
+    {
+        std::lock_guard<std::mutex> lock(m);
+        missing = true;  // KSPSerialIO.Hmi.dll older than 0.19.10.0: the caller falls back to the side view
+    }
+    CHECK(!poller.poll(c, 4.0) && !poller.problem().empty());
+    CHECK(!poller.poll(c, 5.0));  // retried only after 5 s
+    {
+        std::lock_guard<std::mutex> lock(m);
+        missing = false;
+    }
+    CHECK(poller.poll(c, 9.1) != nullptr && poller.problem().empty());
 }
 
 TEST(keyboard_maps_ksp_default_flight_keys) {

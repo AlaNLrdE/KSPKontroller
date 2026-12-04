@@ -13,6 +13,10 @@ namespace KSPSerialIO.Hmi
     /// KSP applies the parts' animation states (a live Tundra Rodan pod showed its nose shroud open, its rest pose,
     /// while the game showed it closed). Fuel and heat are refreshed twice a second. Results go to VesselViewCache,
     /// which the KSPHMIFlight service only reads.
+    /// The wireframe (VesselWireFormat, the way Vessel Viewer draws a vessel) is measured with the shape, with the same
+    /// triggers and revision: every enabled model mesh's triangle edges in the root part's frame, and per part its
+    /// inverse stage, root flag and engine; its state (Vessel Viewer's fuel and heat inputs, PartState, engine thrust,
+    /// centre of mass) is refreshed with the side view's.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     public class VesselViewReport : MonoBehaviour
@@ -23,6 +27,10 @@ namespace KSPSerialIO.Hmi
 
         private Vessel vessel;
         private readonly List<Part> parts = new List<Part>();
+        /// <summary>The wireframe's parts and engines, in its text order.</summary>
+        private readonly List<Part> wireParts = new List<Part>();
+        private readonly List<KeyValuePair<Part, ModuleEngines>> wireEngines = new List<KeyValuePair<Part, ModuleEngines>>();
+        private static readonly int TransparentFxLayer = LayerMask.NameToLayer("TransparentFX");
         private bool dirty = true;
         private float nextPoll;
         /// <summary>Shape checks left after the last rebuild, and when the next one runs (unscaled time).</summary>
@@ -41,8 +49,10 @@ namespace KSPSerialIO.Hmi
         {
             GameEvents.onVesselWasModified.Remove(OnModified);
             GameEvents.onVesselChange.Remove(OnModified);
-            Publish(new List<VesselPartShape>(), new List<int[]>(), true);
+            Publish(new List<VesselPartShape>(), null, new List<int[]>(), true);
             parts.Clear();
+            wireParts.Clear();
+            wireEngines.Clear();
         }
 
         private void OnModified(Vessel v) { dirty = true; }
@@ -83,6 +93,7 @@ namespace KSPSerialIO.Hmi
                         VesselViewFormat.HeatPercent(p.temperature, p.maxTemp, p.skinTemperature, p.skinMaxTemp) });
                 }
                 VesselViewCache.State = VesselViewFormat.State(VesselViewCache.Revision, state);
+                VesselViewCache.WireState = WireState();
                 lastError = "";
             }
             catch (Exception e)
@@ -99,7 +110,11 @@ namespace KSPSerialIO.Hmi
             dirty = false;
             vessel = active;
             parts.Clear();
+            wireParts.Clear();
+            wireEngines.Clear();
             var shapes = new List<VesselPartShape>();
+            var wire = new List<WirePart>();
+            int maxStage = 0;
             if (active != null && active.rootPart != null)
             {
                 Transform root = active.rootPart.transform;
@@ -109,6 +124,13 @@ namespace KSPSerialIO.Hmi
                 foreach (Part p in active.parts)
                 {
                     if (p.FindModuleImplementing<LaunchClamp>() != null) continue;  // ground equipment (clamps, towers)
+                    WirePart w = Wire(p, root);
+                    if (w.Meshes.Count > 0 || w.Engines.Count > 0)
+                    {
+                        wire.Add(w);
+                        wireParts.Add(p);
+                        maxStage = Math.Max(maxStage, p.inverseStage);
+                    }
                     List<Vector3> cloud = Points(p, root);
                     if (cloud.Count < 3) continue;
                     foreach (Vector3 v in cloud)
@@ -137,16 +159,140 @@ namespace KSPSerialIO.Hmi
                     shapes.Add(shape);
                 }
             }
-            if (onlyIfChanged && VesselViewFormat.Shape(VesselViewCache.Revision, shapes) == VesselViewCache.Shape) return;
-            Publish(shapes, null, false);
-            Debug.Log(Tag + "vessel view rev " + VesselViewCache.Revision + ": " + shapes.Count + " parts");
+            int stages = VesselWireFormat.Stages(KSP.UI.Screens.StageManager.StageCount, maxStage);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            string wireText = VesselWireFormat.Wire(VesselViewCache.Revision, stages, wire, VesselWireFormat.PartEdgeBudget,
+                                                    VesselWireFormat.VesselEdgeBudget);
+            if (onlyIfChanged && VesselViewFormat.Shape(VesselViewCache.Revision, shapes) == VesselViewCache.Shape &&
+                wireText == VesselViewCache.Wire) return;
+            Publish(shapes, wireText, null, false);
+            Debug.Log(Tag + "vessel view rev " + VesselViewCache.Revision + ": " + shapes.Count + " parts; wireframe " +
+                      wire.Count + " parts, " + wireEngines.Count + " engines, " + VesselViewCache.Wire.Length + " chars, " +
+                      clock.ElapsedMilliseconds + " ms");
         }
 
-        private static void Publish(List<VesselPartShape> shapes, List<int[]> state, bool cleared)
+        /// <summary>Publishes a new revision; `wire` is the wireframe text formatted under any revision (null: none).</summary>
+        private static void Publish(List<VesselPartShape> shapes, string wire, List<int[]> state, bool cleared)
         {
             unchecked { VesselViewCache.Revision++; }
             VesselViewCache.Shape = VesselViewFormat.Shape(VesselViewCache.Revision, shapes);
-            if (cleared || state != null) VesselViewCache.State = VesselViewFormat.State(VesselViewCache.Revision, state ?? new List<int[]>());
+            VesselViewCache.Wire = wire != null ? VesselWireFormat.WithRevision(wire, VesselViewCache.Revision)
+                : VesselWireFormat.Wire(VesselViewCache.Revision, 1, new List<WirePart>(), 0, 0);
+            if (cleared || state != null)
+            {
+                VesselViewCache.State = VesselViewFormat.State(VesselViewCache.Revision, state ?? new List<int[]>());
+                VesselViewCache.WireState = VesselWireFormat.State(VesselViewCache.Revision, new List<WirePartState>(),
+                                                                   new List<WireEngineState>(), new double[3]);
+            }
+        }
+
+        /// <summary>The wireframe's live state: Vessel Viewer's fuel and heat inputs, the part state, each engine's
+        /// thrust fraction and cone offset (sqrt of the part's mass), and the centre of mass in the root part's frame.</summary>
+        private string WireState()
+        {
+            var states = new List<WirePartState>(wireParts.Count);
+            foreach (Part p in wireParts)
+            {
+                var resources = new List<double[]>();
+                foreach (PartResource r in p.Resources) resources.Add(new[] { r.amount, r.maxAmount });
+                states.Add(new WirePartState {
+                    Fuel = VesselWireFormat.FuelPermille(resources),
+                    Heat = VesselWireFormat.HeatPermille(p.temperature, p.maxTemp, p.skinTemperature, p.skinMaxTemp),
+                    State = VesselWireFormat.StateCode(p.State.ToString()) });
+            }
+            var engines = new List<WireEngineState>(wireEngines.Count);
+            foreach (KeyValuePair<Part, ModuleEngines> e in wireEngines)
+            {
+                double fraction = e.Value.maxThrust > 0 ? e.Value.finalThrust / e.Value.maxThrust : 0;
+                engines.Add(new WireEngineState {
+                    Thrust = Math.Max(0, Math.Min(1000, (int)Math.Round(1000 * fraction))),
+                    Offset = VesselWireFormat.Cm(Math.Sqrt(Math.Max(0, e.Key.mass))) });
+            }
+            var com = new double[3];
+            if (vessel != null && vessel.rootPart != null)
+            {
+                Vector3 c = vessel.rootPart.transform.InverseTransformPoint(vessel.CoM);
+                com = new double[] { c.x, c.y, c.z };
+            }
+            return VesselWireFormat.State(VesselViewCache.Revision, states, engines, com);
+        }
+
+        /// <summary>
+        /// A part's wireframe: every enabled model mesh (MeshFilter and SkinnedMeshRenderer, baked) in the root part's
+        /// frame, skipping what Points skips (effect renderers, the TransparentFX layer as Vessel Viewer does, meshes
+        /// far outside the part's colliders); an unreadable mesh gives its bounding box's twelve edges. Its engine is
+        /// Vessel Viewer's: the first ModuleEngines and its first thrust transform.
+        /// </summary>
+        private WirePart Wire(Part p, Transform root)
+        {
+            var w = new WirePart { Stage = p.inverseStage, Root = p.parent == null };
+            Bounds? body = ColliderBox(p, root);
+            Matrix4x4 toRoot = root.worldToLocalMatrix;
+            foreach (MeshFilter mf in p.FindModelComponents<MeshFilter>())
+            {
+                MeshRenderer r = mf.GetComponent<MeshRenderer>();
+                if (r == null || !r.enabled || !mf.gameObject.activeInHierarchy || IsEffect(r) ||
+                    mf.gameObject.layer == TransparentFxLayer || mf.sharedMesh == null) continue;
+                AddMesh(w, mf.sharedMesh, toRoot * mf.transform.localToWorldMatrix, body);
+            }
+            foreach (SkinnedMeshRenderer smr in p.FindModelComponents<SkinnedMeshRenderer>())
+            {
+                if (!smr.enabled || !smr.gameObject.activeInHierarchy || IsEffect(smr) ||
+                    smr.gameObject.layer == TransparentFxLayer || smr.sharedMesh == null) continue;
+                Mesh mesh = smr.sharedMesh;
+                Matrix4x4 toWorld = smr.transform.localToWorldMatrix;
+                try
+                {
+                    if (baked == null) baked = new Mesh();
+                    baked.Clear();
+                    smr.BakeMesh(baked);  // Unity 2019.4: the baked vertices already include the transform's scale
+                    mesh = baked;
+                    toWorld = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
+                }
+                catch (Exception) { }  // the shared mesh's bounds instead
+                AddMesh(w, mesh, toRoot * toWorld, body);
+            }
+            ModuleEngines engine = p.FindModuleImplementing<ModuleEngines>();
+            if (engine != null)
+            {
+                Transform t = engine.thrustTransforms != null && engine.thrustTransforms.Count > 0 ? engine.thrustTransforms[0]
+                    : string.IsNullOrEmpty(engine.thrustVectorTransformName) ? null : p.FindModelTransform(engine.thrustVectorTransformName);
+                if (t != null)
+                {
+                    var names = new List<string>();
+                    foreach (Propellant prop in engine.propellants) names.Add(prop.name);
+                    Vector3 at = root.InverseTransformPoint(t.position), dir = root.InverseTransformDirection(t.forward);
+                    w.Engines.Add(new WireEngine { Position = new double[] { at.x, at.y, at.z },
+                                                   Direction = new double[] { dir.x, dir.y, dir.z },
+                                                   Kind = VesselWireFormat.EngineKind(names) });
+                    wireEngines.Add(new KeyValuePair<Part, ModuleEngines>(p, engine));
+                }
+            }
+            return w;
+        }
+
+        private Mesh baked;
+
+        private static void AddMesh(WirePart w, Mesh mesh, Matrix4x4 toRoot, Bounds? body)
+        {
+            var m = new WireMesh();
+            var cloud = new List<Vector3>();
+            if (mesh.isReadable)
+            {
+                foreach (Vector3 v in mesh.vertices) cloud.Add(toRoot.MultiplyPoint3x4(v));
+                m.Triangles.AddRange(mesh.triangles);
+            }
+            else
+            {
+                Bounds b = mesh.bounds;  // unreadable mesh: its bounding box's edges
+                for (int i = 0; i < 8; ++i)
+                    cloud.Add(toRoot.MultiplyPoint3x4(new Vector3((i & 1) != 0 ? b.max.x : b.min.x,
+                        (i & 2) != 0 ? b.max.y : b.min.y, (i & 4) != 0 ? b.max.z : b.min.z)));
+                m.Lines.AddRange(new[] { 0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7 });
+            }
+            if (cloud.Count == 0 || (body.HasValue && !Within(cloud, body.Value))) return;  // logged by Points
+            foreach (Vector3 v in cloud) m.Vertices.Add(new double[] { v.x, v.y, v.z });
+            w.Meshes.Add(m);
         }
 
         /// <summary>

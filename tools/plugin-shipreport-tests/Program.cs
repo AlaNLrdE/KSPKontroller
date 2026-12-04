@@ -283,9 +283,11 @@ internal static partial class Program
 
     private static int Main(string[] args)
     {
+        if (args.Length == 3 && args[0] == "--wire-dump") return WireDump(args[1], args[2]);
         string root = args.Length > 0 ? args[0] : Path.Combine("..", "..");
         EditorContract(root);
         VesselView(root);
+        VesselWire(root);
         MechJebBridge(root);
         Contracts(root);
         // A comma decimal separator must not leak into the report.
@@ -325,7 +327,7 @@ internal static partial class Program
         MechJeb(root);
 
         Console.WriteLine(failures == 0
-            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, MechJeb, MechJeb bridge, contracts"
+            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, vessel wire, MechJeb, MechJeb bridge, contracts"
             : failures + " failures");
         return failures == 0 ? 0 : 1;
     }
