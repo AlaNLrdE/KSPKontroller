@@ -98,6 +98,8 @@ private:
         std::string key;
     };
     std::map<std::string, SphereCache> spheres_;
+    /// View-sized sphere caches at most (about 10 MB each at 2520x1680): further large spheres are drawn directly.
+    static constexpr size_t MAX_SPHERE_CACHES = 3;
     /// Spheres the eye is close to, ray-cast per pixel at a reduced resolution into a streaming texture (a mesh
     /// would fold behind the eye and its flat faces would rise above a vessel near the surface).
     struct RayCache {

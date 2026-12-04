@@ -170,6 +170,37 @@ wall time (a long present with little CPU is the wait for the page flip, not wor
 The shipped ``config.toml`` sets ``layer_cache = "off"``: on the Pi GPU, copying the cached layer
 cost more than a full redraw. ``auto`` describes an available selection mode, not the shipped setting.
 
+**GPU texture memory.** Every texture goes through ``gpu::create`` / ``gpu::from_surface`` / ``gpu::destroy``
+(``src/gputextures.cpp``), which count them: the ``perf:`` line ends with ``textures N, MB M (peak P, target
+sizes T, failed F)`` and ``--bench`` prints ``textures= texture_mb= texture_peak_mb=``. On the Pi watch the
+driver's own figure too: ``for f in /proc/$(pgrep -x ksphmi)/fdinfo/*; do grep -h drm-total-memory $f; done``.
+What the HMI keeps at 2520x1680 (4 bytes per pixel):
+
+* the active skin's full-screen panel art, 16.9 MB (KSP1, KSP2, Apollo and Steampunk each keep their own once
+  shown, so switching back costs nothing); the layer cache target, 16.9 MB, when it is on;
+* MAP VIEW: one view-sized render target per cached sphere (about 8.5 MB), at most three, plus a ray-cast
+  streaming texture per close body (under 1 MB) and the bodies' colour maps; all freed when another scene is shown;
+* VESSEL 3D: the model atlas (square, 1024 px = 4 MB typical, at most 4096 px) and the plot-sized render target (freed
+  when the model is not drawn); the wireframe's streaming texture, plot sized;
+* small ones: glyph atlases (one per font size), gauge faces (at most 41), NavBall labels and lighting, ORBIT art,
+  the descent map. Measured totals (``--bench`` off-screen, without the layer): 6 to 12 MB classic, 22 to 32 MB
+  Apollo / KSP1 on any scene.
+
+Two failure modes seen on the Pi (2026-12-04, SDL 2.32 ``opengl`` renderer on Mesa v3d): (1) SDL's GL renderers
+keep one framebuffer object per render-target *size* and never detach a texture from it, and ``glDeleteTextures``
+only detaches from the bound framebuffer, so a destroyed target stays allocated until another target of the same
+size is drawn into. MAP VIEW's sphere caches were sized to the sphere's square, so every zoom or camera step
+pinned one more dead texture: the HMI held 4 GB of GPU buffers after 50 minutes (``drm-total-memory``; v3d buffers
+are shmem, counted as "shared" RAM), then Mesa logged ``Failed to allocate device memory for BO``.
+``gpu::destroy`` now detaches a GL target from its framebuffer before deleting it (on llvmpipe 200 sizes went from
++970 MB to +36 MB), and the sphere caches use one view-sized texture each. (2) When Mesa cannot allocate a
+texture, SDL still returns one (its GL error checks run only with a debug context): the KSP1 art drawn from it did
+nothing and the previous screen's art (MAP VIEW) stayed under the "waiting for game" screen. ``gpu::create``
+reads ``glGetError`` after the upload and returns null; GameSkin and the Apollo/Steampunk skins then draw a plain
+background (never the previous art) and retry the build every second; a failed gauge face is not cached.
+The Pi test binaries draw with SDL's software renderer (``ksphmi_render_tests``, ``--screenshot`` off-screen) and
+use no GPU memory while the live HMI runs.
+
 The ten flight metrics occupy a compact two-column block in the upper left (less than 40% of screen height),
 leaving resource gauges and a read-only staging queue below them. Each resource is a classic car fuel gauge:
 a chrome bezel around a white face, a 110-degree arc across the upper half from E (left) to F (right) with
@@ -1277,8 +1308,9 @@ the venv's krpc client: ``conn.ksphmi_flight.map_view()``).
 the transfer seen from 30,000 km 4.4 ms per frame, Kerbin filling the view from 1,400 km 6.6 ms (20 ms when its
 sphere is rasterised every frame), 1920x1080 2.3 to 5 ms; INSTRUMENTS at 2520x1680 7.7 ms for comparison. A
 sphere larger than 240 px is drawn once into a texture at screen size (the part inside the view) and copied 1:1
-until the view, its turn or the light moved a visible step (``MapRenderer::SphereCache``); textures for the
-colour maps are made once per look. The scene redraws 20 times a second, every frame while the camera is being
+until the view, its turn or the light moved a visible step (``MapRenderer::SphereCache``: a view-sized target,
+at most three, freed when the body is not drawn from it or the scene changes); textures for the colour maps are
+made once per look. The scene redraws 20 times a second, every frame while the camera is being
 dragged or zoomed. Pi frame rate: not yet measured on the Pi (expected about four times the PC's cost).
 
 Needs the game (not yet tried): the frame check line in KSP.log, KSP's real patch colours and dotted plan,

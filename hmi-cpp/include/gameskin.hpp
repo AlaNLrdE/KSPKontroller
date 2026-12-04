@@ -37,6 +37,8 @@ class GameSkin {
     bool redux_;
     SDL_Texture* panel_ = nullptr;
     std::string key_;
+    double failed_at_ = -1e9;  ///< last failed art build: retried a second later, plain background meanwhile
+    std::string failed_key_;
     OrbitArt orbit_art_;
     NetInfo net_;
 };

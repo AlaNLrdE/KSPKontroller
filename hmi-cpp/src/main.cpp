@@ -20,6 +20,7 @@
 #include <time.h>
 
 #include "audio.hpp"
+#include "gputextures.hpp"
 #include "audioout.hpp"
 #include "bootstate.hpp"
 #include "canvas.hpp"
@@ -422,7 +423,7 @@ private:
     }
 
     void close_sdl() {
-        if (renderer_) SDL_DestroyRenderer(renderer_), renderer_ = nullptr;
+        if (renderer_) gpu::forget(renderer_), SDL_DestroyRenderer(renderer_), renderer_ = nullptr;
         if (window_) SDL_DestroyWindow(window_), window_ = nullptr;
         if (video_) SDL_QuitSubSystem(SDL_INIT_VIDEO), video_ = false;
         accelerated_ = false;
@@ -1042,11 +1043,12 @@ int run(int argc, char** argv) {
                 const auto model = display->take_vessel_model_stats();
                 std::printf("HMI_RENDER_MS=%.1f HMI_PRESENT_MS=%.1f HMI_PRESENT_CPU_MS=%.1f frames=%d full=%d "
                             "navball_only=%d layer_cache=%s size=%dx%d output=%s model_renders=%d model_project_ms=%.2f "
-                            "model_render_ms=%.2f\n",
+                            "model_render_ms=%.2f textures=%d texture_mb=%.1f texture_peak_mb=%.1f\n",
                             draw_ms / frames, present_ms / frames, present_cpu_ms / frames, frames, full_frames,
                             anim_frames, display->layer_cache() ? "on" : "off", out.w(), out.h(), out.kind().c_str(),
                             model.renders, model.renders ? model.project_ms / model.renders : 0.0,
-                            model.renders ? model.render_ms / model.renders : 0.0);
+                            model.renders ? model.render_ms / model.renders : 0.0, gpu::stats().textures,
+                            gpu::stats().bytes / 1048576.0, gpu::stats().peak_bytes / 1048576.0);
                 break;
             }
             if (!args.screenshot.empty() && tick >= deadline) {
@@ -1056,14 +1058,18 @@ int run(int argc, char** argv) {
             }
             if (!args.bench && tick - perf_since >= 60 && frames) {
                 const auto model = display->take_vessel_model_stats();
+                const gpu::Stats texture = gpu::stats();
                 log::info(LOG, fmt::str("perf: %d frames in %.0f s, draw %.1f ms, present %.1f ms (cpu %.1f ms) per "
-                                        "frame; full %d at %.1f ms, navball-only %d at %.1f ms%s",
+                                        "frame; full %d at %.1f ms, navball-only %d at %.1f ms%s; textures %d, "
+                                        "MB %.1f (peak %.1f, target sizes %d, failed %ld)",
                                         frames, tick - perf_since, draw_ms / frames, present_ms / frames,
                                         present_cpu_ms / frames, full_frames, full_frames ? full_ms / full_frames : 0.0,
                                         anim_frames, anim_frames ? anim_ms / anim_frames : 0.0,
                                         model.renders ? fmt::str("; vessel 3D %d renders, project %.1f ms, submit %.1f ms",
                                                                  model.renders, model.project_ms / model.renders,
-                                                                 model.render_ms / model.renders).c_str() : ""));
+                                                                 model.render_ms / model.renders).c_str() : "",
+                                        texture.textures, texture.bytes / 1048576.0, texture.peak_bytes / 1048576.0,
+                                        texture.target_sizes, texture.failed));
                 draw_ms = present_ms = present_cpu_ms = full_ms = anim_ms = 0;
                 frames = full_frames = anim_frames = 0, perf_since = tick;
             }

@@ -40,6 +40,7 @@
 #include "steamdials.hpp"
 #include "shipreport.hpp"
 #include "splash.hpp"
+#include "gputextures.hpp"
 #include "telemetry.hpp"
 #include "theme.hpp"
 
@@ -2731,5 +2732,96 @@ TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
         CHECK(marked(f, "vessel") && !marked(f, "impact") && f.spheres >= 1);
         shot("pad_follow");
         s.display->set_map_control(nullptr);
+    }
+}
+
+TEST(texture_memory_stays_flat_across_scenes_and_map_cameras) {
+    // The Pi, 2026-12-04: 4 GB of GPU buffers after 50 minutes of MAP VIEW and VESSEL 3D, then failed allocations.
+    // MAP VIEW's sphere caches were render targets sized to the sphere's square, so every zoom or camera step made a
+    // new target size (SDL's GL renderers keep one framebuffer per size, holding the last texture drawn into it).
+    // Now: one view-sized target per cached body, at most three, freed with the scene; the totals repeat each cycle.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_suborbital_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    for (const char* skin : {"classic", "ksp1", "apollo"}) {
+        Screen s(1260, 840, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        const gpu::Stats start = gpu::stats();
+        gpu::Stats after_first{};
+        double now = 1;
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            for (int scene = 0; scene < FLIGHT_SCENES; ++scene) {
+                s.display->set_flight_scene(FlightScene(scene));
+                s.display->draw(snap, now += .05);
+            }
+            // MAP VIEW: FREE camera zooming from 4000 km down to 60 km while turning, then FOLLOW GAME again.
+            s.display->set_flight_scene(FlightScene::Map);
+            for (int step = 0; step < 24; ++step) {
+                const double km = 4000 * std::pow(60.0 / 4000, step / 23.0);
+                CHECK(control.configure("free," + std::to_string(-40 + 7 * step) + ",25," + std::to_string(km) + ",body"));
+                s.display->draw(snap, now += .05);
+            }
+            const gpu::Stats in_map = gpu::stats();
+            CHECK(in_map.target_sizes - start.target_sizes <= 1);  // the view-sized sphere cache only
+            CHECK(in_map.textures - start.textures <= 3 + 2 + 17 + 40);  // spheres, rays, body maps, the rest
+            control.configure("follow");
+            s.display->set_flight_scene(FlightScene::Instruments);
+            s.display->draw(snap, now += .05);
+            const gpu::Stats left = gpu::stats();
+            CHECK(left.bytes < in_map.bytes);  // MAP VIEW's caches went with the scene
+            if (cycle == 0) after_first = left;
+            if (cycle > 0) {
+                CHECK_EQ(left.textures, after_first.textures);
+                CHECK_EQ(left.bytes, after_first.bytes);
+            }
+        }
+        s.display->set_map_control(nullptr);
+    }
+}
+
+TEST(a_failed_art_upload_draws_no_stale_art_and_is_retried) {
+    // The Pi, 2026-12-04: the GPU refused the KSP1 skin's "waiting for game" art and the MAP VIEW art stayed under it.
+    const int W = 1260, H = 840;
+    for (const char* skin : {"ksp1", "apollo"}) {
+        Screen s(W, H, skin);
+        Snapshot flight = demo(0);
+        flight.contract_events.reset();
+        s.display->set_flight_scene(FlightScene::Map);
+        s.display->draw(flight, 1);
+        std::vector<uint32_t> map_frame(size_t(W) * H);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) map_frame[size_t(y) * W + x] = s.pixel(x, y);
+        Snapshot waiting;
+        waiting.state = State::Connecting;
+        const gpu::Stats before = gpu::stats();
+        gpu::fail_next(W, H, 1);
+        s.display->draw(waiting, 2);
+        CHECK_EQ(gpu::stats().failed, before.failed + 1);
+        Screen fresh(W, H, skin);
+        fresh.display->draw(waiting, 2);
+        long stale = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const uint32_t m = map_frame[size_t(y) * W + x];
+                stale += s.pixel(x, y) == m && fresh.pixel(x, y) != m;
+            }
+        CHECK(stale < long(W) * H / 200);  // MAP VIEW's ribbon, frames and buttons are gone
+        // Not retried within a second, then built again: the frame matches a screen that never failed.
+        s.display->draw(waiting, 2.5);
+        CHECK_EQ(gpu::stats().failed, before.failed + 1);
+        s.display->draw(waiting, 3.1);
+        long differ = 0;
+        for (int y = 0; y < H; y += 3)
+            for (int x = 0; x < W; x += 3) differ += s.pixel(x, y) != fresh.pixel(x, y);
+        CHECK(differ < long(W / 3) * (H / 3) / 100);
     }
 }

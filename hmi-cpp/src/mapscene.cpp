@@ -1,10 +1,12 @@
 #include "mapscene.hpp"
+#include "gputextures.hpp"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstring>
 #include <random>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -497,23 +499,23 @@ std::optional<MapHit> map_scene_hit(const MapSceneLayout& l, int x, int y) {
 // ================================================================================================ renderer
 MapRenderer::~MapRenderer() {
     for (auto& [name, t] : textures_)
-        if (t.texture) SDL_DestroyTexture(t.texture);
+        if (t.texture) gpu::destroy(t.texture);
     for (auto& [name, t] : spheres_)
-        if (t.texture) SDL_DestroyTexture(t.texture);
+        if (t.texture) gpu::destroy(t.texture);
     for (auto& [name, t] : rays_)
-        if (t.texture) SDL_DestroyTexture(t.texture);
+        if (t.texture) gpu::destroy(t.texture);
 }
 
 SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
     if (renderer_ != c.renderer()) {  // a new canvas (resize, render reset): its textures are gone
         for (auto& [n, t] : textures_)
-            if (t.texture) SDL_DestroyTexture(t.texture);
+            if (t.texture) gpu::destroy(t.texture);
         textures_.clear();
         for (auto& [n, t] : spheres_)
-            if (t.texture) SDL_DestroyTexture(t.texture);
+            if (t.texture) gpu::destroy(t.texture);
         spheres_.clear();
         for (auto& [n, t] : rays_)
-            if (t.texture) SDL_DestroyTexture(t.texture);
+            if (t.texture) gpu::destroy(t.texture);
         rays_.clear();
         renderer_ = c.renderer();
     }
@@ -522,7 +524,7 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
     const std::string key = look ? "look:" + look->hash : "disc:" + material;
     Texture& slot = textures_[name];
     if (slot.key == key) return slot.texture;
-    if (slot.texture) SDL_DestroyTexture(slot.texture);
+    if (slot.texture) gpu::destroy(slot.texture);
     slot = Texture{};
     slot.key = key;
     SDL_Surface* surface = nullptr;
@@ -552,7 +554,7 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
                         size_t(slot.w) * 4);
         SDL_FreeSurface(argb);
     }
-    slot.texture = SDL_CreateTextureFromSurface(c.renderer(), surface);
+    slot.texture = gpu::from_surface(c.renderer(), surface);
     SDL_FreeSurface(surface);
     if (slot.texture) SDL_SetTextureBlendMode(slot.texture, SDL_BLENDMODE_NONE);
     return slot.texture;
@@ -638,6 +640,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     std::sort(views.begin(), views.end(), [](const BodyView& a, const BodyView& b) { return a.depth > b.depth; });
     info.bodies = int(r.bodies.size());
     const double half_diagonal = std::atan(std::hypot(area.w, area.h) / 2 / P.f);
+    std::set<std::string> cached_now;  // bodies whose sphere or ray cache this frame used: the others are freed
     for (const BodyView& v : views) {
         const MapBody& b = r.bodies[size_t(v.index)];
         const double rs = v.screen, D = v.depth;
@@ -738,10 +741,11 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             key += ":" + qz(light.x, 300) + "," + qz(light.y, 300) + "," + qz(light.z, 300) + ":" +
                    qz(std::remainder(b.spin * dt, TWO_PI), 3000) + ":" + qz(P.f, 10);
             RayCache& cache = rays_[b.name];
+            cached_now.insert("ray:" + b.name);
             if (!cache.texture || cache.w != w || cache.h != h) {
-                if (cache.texture) SDL_DestroyTexture(cache.texture);
+                if (cache.texture) gpu::destroy(cache.texture);
                 cache = RayCache{};
-                cache.texture = SDL_CreateTexture(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+                cache.texture = gpu::create(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
                 if (!cache.texture) continue;
                 SDL_SetTextureBlendMode(cache.texture, SDL_BLENDMODE_BLEND);
                 SDL_SetTextureScaleMode(cache.texture, SDL_ScaleModeLinear);
@@ -772,31 +776,39 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         // A large sphere goes through a cached texture, redrawn only when the view, the body's turn or the light
         // moved a visible step (or it moved a pixel on screen): the software renderer then copies it 1:1 instead
         // of rasterising a textured mesh and a translucent halo over a large part of the screen every frame.
-        // The texture covers the part of the sphere's square inside the view, at screen size (copied 1:1).
+        // The sphere's square inside the view, at screen size (copied 1:1). The texture itself is the size of the
+        // whole view and only `region` of it is used: a target sized to the region would change size with every zoom
+        // and camera step, and on the Pi's GL renderer each new target size pinned its old texture (gputextures.hpp).
         const Rect region = Rect::f(std::floor(centre.x - outer), std::floor(centre.y - outer), std::ceil(2 * outer) + 2,
                                     std::ceil(2 * outer) + 2).clip(area);
         if (region.w <= 0 || region.h <= 0) continue;
-        if (2 * outer < 240 || !SDL_RenderTargetSupported(c.renderer())) {
+        if (2 * outer < 240 || !SDL_RenderTargetSupported(c.renderer()) ||
+            (!spheres_.count(b.name) && spheres_.size() >= MAX_SPHERE_CACHES)) {
             paint(centre, 1);
             continue;
         }
         auto qz = [](double x, double steps) { return std::to_string(long(std::lround(x * steps))); };
         const Vec3 to_eye = *unit(pose.eye - v.center + Vec3{1e-9, 0, 0});
         const double turn = std::remainder(b.spin * dt, TWO_PI);
-        const Pt inside{float(centre.x - region.x), float(centre.y - region.y)};
-        std::string key = (texture ? "t" : "c") + std::to_string(region.w) + "x" + std::to_string(region.h) + ":" + qz(inside.x, 1) + "," + qz(inside.y, 1) + ":" + qz(rs / outer, 400) + ":" + qz(turn, 300);
+        const Rect local(region.x - area.x, region.y - area.y, region.w, region.h);  // in the texture
+        const Pt inside{float(centre.x - area.x), float(centre.y - area.y)};
+        std::string key = (texture ? "t" : "c") + std::to_string(local.x) + "," + std::to_string(local.y) + ":" +
+                          std::to_string(region.w) + "x" + std::to_string(region.h) + ":" + qz(inside.x, 1) + "," +
+                          qz(inside.y, 1) + ":" + qz(rs / outer, 400) + ":" + qz(turn, 300);
         for (const Vec3& w : {to_eye, pose.up, pose.forward, light}) key += ":" + qz(w.x, 300) + "," + qz(w.y, 300) + "," + qz(w.z, 300);
         SphereCache& cache = spheres_[b.name];
-        if (!cache.texture || cache.w != region.w || cache.h != region.h) {
-            if (cache.texture) SDL_DestroyTexture(cache.texture);
+        cached_now.insert("sphere:" + b.name);
+        if (!cache.texture || cache.w != area.w || cache.h != area.h) {
+            if (cache.texture) c.flush(), gpu::destroy(cache.texture);
             cache = SphereCache{};
-            cache.texture = SDL_CreateTexture(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, region.w, region.h);
+            cache.texture = gpu::create(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, area.w, area.h);
             if (!cache.texture) {
+                spheres_.erase(b.name);
                 paint(centre, 1);
                 continue;
             }
             SDL_SetTextureBlendMode(cache.texture, SDL_BLENDMODE_BLEND);
-            cache.w = region.w, cache.h = region.h;
+            cache.w = area.w, cache.h = area.h;
         }
         if (cache.key != key) {
             ++info.sphere_renders;
@@ -811,17 +823,26 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     c.set_clip(clip);
                 }
             } restore{c, previous, keep};
-            c.set_clip(Rect(0, 0, c.w, c.h));
             c.set_target(cache.texture);
+            c.set_clip(local);
             SDL_SetRenderDrawBlendMode(c.renderer(), SDL_BLENDMODE_NONE);
             SDL_SetRenderDrawColor(c.renderer(), 0, 0, 0, 0);
-            SDL_RenderClear(c.renderer());
+            const SDL_Rect clear{local.x, local.y, local.w, local.h};
+            SDL_RenderFillRect(c.renderer(), &clear);
             paint(inside, 1);
             c.flush();
             cache.key = key;
         }
-        c.image(cache.texture, float(region.x), float(region.y), float(region.w), float(region.h));
+        c.blit(cache.texture, local, region);
     }
+    // Caches of bodies not drawn from a cache this frame (out of view, small, or another focus) are freed.
+    c.flush();
+    for (auto it = spheres_.begin(); it != spheres_.end();)
+        if (!cached_now.count("sphere:" + it->first)) gpu::destroy(it->second.texture), it = spheres_.erase(it);
+        else ++it;
+    for (auto it = rays_.begin(); it != rays_.end();)
+        if (!cached_now.count("ray:" + it->first)) gpu::destroy(it->second.texture), it = rays_.erase(it);
+        else ++it;
 
     // Orbits of the bodies (around their parent now), faded behind each body like KSP's.
     for (size_t i = 0; i < r.bodies.size(); ++i) {

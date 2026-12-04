@@ -1,4 +1,5 @@
 #include "navball.hpp"
+#include "gputextures.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -103,8 +104,8 @@ Navball::Navball() {
 }
 
 Navball::~Navball() {
-    if (label_atlas_) SDL_DestroyTexture(label_atlas_);
-    if (lighting_) SDL_DestroyTexture(lighting_);
+    if (label_atlas_) gpu::destroy(label_atlas_);
+    if (lighting_) gpu::destroy(lighting_);
 }
 
 void Navball::build_labels(Canvas& c) {
@@ -112,7 +113,7 @@ void Navball::build_labels(Canvas& c) {
     // hemisphere's colour, composed once into one atlas.
     int px = std::max(8, static_cast<int>(2.3 * c.u));
     if (label_atlas_ && label_px_ == px && renderer_ == c.renderer() && label_font_ == c.font_path()) return;
-    if (label_atlas_) SDL_DestroyTexture(label_atlas_);
+    if (label_atlas_) gpu::destroy(label_atlas_);
     label_atlas_ = nullptr;
     sprites_.clear();
     renderer_ = c.renderer();
@@ -162,7 +163,7 @@ void Navball::build_labels(Canvas& c) {
         SDL_FreeSurface(items[i].surface);
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
-    label_atlas_ = SDL_CreateTextureFromSurface(c.renderer(), atlas);
+    label_atlas_ = gpu::from_surface(c.renderer(), atlas);
     SDL_FreeSurface(atlas);
     if (label_atlas_) {
         SDL_SetTextureBlendMode(label_atlas_, SDL_BLENDMODE_BLEND);
@@ -174,7 +175,7 @@ void Navball::build_lighting(Canvas& c, int size, double radius) {
     // Fixed screen-space light: sphere normals give volume while the attitude rotates underneath. Computed once
     // per size (shade and highlight merged into one straight-alpha layer), never in the frame loop.
     if (lighting_ && lighting_size_ == size && lighting_radius_ == radius && renderer_ == c.renderer()) return;
-    if (lighting_) SDL_DestroyTexture(lighting_);
+    if (lighting_) gpu::destroy(lighting_);
     lighting_size_ = size;
     lighting_radius_ = radius;
     std::vector<uint32_t> pixels(static_cast<size_t>(size) * size, 0);
@@ -197,7 +198,7 @@ void Navball::build_lighting(Canvas& c, int size, double radius) {
             pixels[static_cast<size_t>(iy) * size + ix] = alpha << 24 | ch(230) << 16 | ch(242) << 8 | ch(255);
         }
     }
-    lighting_ = SDL_CreateTexture(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
+    lighting_ = gpu::create(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
     if (!lighting_) return;
     SDL_UpdateTexture(lighting_, nullptr, pixels.data(), size * 4);
     SDL_SetTextureBlendMode(lighting_, SDL_BLENDMODE_BLEND);

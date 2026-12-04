@@ -1,4 +1,5 @@
 #include "apollo.hpp"
+#include "gputextures.hpp"
 #include "audio.hpp"
 #include "cockpit.hpp"
 #include "mechjebpage.hpp"
@@ -13,6 +14,7 @@
 #include "display.hpp"
 #include "flightdeck.hpp"
 #include "fmt.hpp"
+#include "log.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "orbitart.hpp"
@@ -653,7 +655,7 @@ ApolloSkin::ApolloSkin(Display& display, const Config& cfg, bool steampunk)
 }
 
 ApolloSkin::~ApolloSkin() {
-    if (panel_) SDL_DestroyTexture(panel_);
+    if (panel_) gpu::destroy(panel_);
 }
 
 ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
@@ -696,7 +698,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
 }
 
 void ApolloSkin::build(const Key& key, const Snapshot& s) {
-    if (panel_) SDL_DestroyTexture(panel_), panel_ = nullptr;
+    if (panel_) gpu::destroy(panel_), panel_ = nullptr;
     key_ = key;
     ++builds;
     SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, key.w, key.h, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -733,7 +735,7 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
         }
         SDL_RenderPresent(renderer);
         SDL_DestroyRenderer(renderer);
-        panel_ = SDL_CreateTextureFromSurface(d_.canvas().renderer(), surface);
+        panel_ = gpu::from_surface(d_.canvas().renderer(), surface);
         if (panel_) SDL_SetTextureBlendMode(panel_, SDL_BLENDMODE_NONE);
     }
     SDL_FreeSurface(surface);
@@ -781,7 +783,17 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
     face = std::make_unique<TypefaceScope>(c, steampunk_ ? steam_font(false) : flight_deck_font());
     render_now_ = now;
     Key key = key_for(s);
-    if (!panel_ || !(key == key_)) build(key, s);
+    if ((!panel_ || !(key == key_)) && (now - failed_at_ >= 1.0 || now < failed_at_)) {
+        build(key, s);  // the previous panel is gone either way: never the last screen's art under this one
+        if (!panel_) {
+            if (!failed_) log::warning("ksphmi.skin", std::string("panel art not uploaded (") + SDL_GetError() +
+                                                                "): plain background, retrying every second");
+            failed_at_ = now, failed_ = true;
+        } else if (failed_) {
+            log::info("ksphmi.skin", "panel art uploaded again");
+            failed_at_ = -1e9, failed_ = false;
+        }
+    }
     if (panel_)
         c.image(panel_, 0, 0, float(c.w), float(c.h));
     else

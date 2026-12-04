@@ -1,4 +1,5 @@
 #include "steampunk.hpp"
+#include "gputextures.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -17,7 +18,7 @@ SDL_Texture* load(Canvas& c, const char* file, bool aerospace = false) {
     const std::string path = find_app_dir() + (aerospace ? "/assets/apollo/" : "/assets/steampunk/") + file;
     SDL_Surface* s = SDL_LoadBMP(path.c_str());
     if (!s) throw std::runtime_error("steampunk asset " + path + ": " + SDL_GetError());
-    SDL_Texture* t = SDL_CreateTextureFromSurface(c.renderer(), s);
+    SDL_Texture* t = gpu::from_surface(c.renderer(), s);
     SDL_FreeSurface(s);
     if (!t) throw std::runtime_error(SDL_GetError());
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
@@ -33,19 +34,19 @@ SteampunkArt::SteampunkArt(Canvas& c, bool aerospace) : aerospace_(aerospace), c
             tube_ = load(c, "sight-tube.bmp");
         }
     } catch (...) {
-        SDL_DestroyTexture(panel_);
-        SDL_DestroyTexture(bezel_);
-        SDL_DestroyTexture(dial_);
-        SDL_DestroyTexture(tube_);
+        gpu::destroy(panel_);
+        gpu::destroy(bezel_);
+        gpu::destroy(dial_);
+        gpu::destroy(tube_);
         throw;
     }
 }
 SteampunkArt::~SteampunkArt() {
     c_.flush();
-    SDL_DestroyTexture(panel_);
-    SDL_DestroyTexture(bezel_);
-    SDL_DestroyTexture(dial_);
-    SDL_DestroyTexture(tube_);
+    gpu::destroy(panel_);
+    gpu::destroy(bezel_);
+    gpu::destroy(dial_);
+    gpu::destroy(tube_);
 }
 void SteampunkArt::panel(const Rect& r, double corner) {
     // Nine-slice the rails; keep screw heads circular and preserve their physical size at every aspect ratio.
