@@ -3003,6 +3003,171 @@ TEST(map_view_draws_the_games_detail_look_with_lit_oceans) {
     OrbitArt::set_looks(saved_looks);
 }
 
+TEST(map_view_sphere_off_axis_is_whole_and_has_no_inner_rim) {
+    // The Pi, 2026-12-04, orbiting Minmus (tests/data/map_view_minmus_v1.txt, FOLLOW GAME 308 km, 60 degree field):
+    // the textured disc was cut by straight vertical edges and a dark circle sat inside it. Off the view's axis a
+    // sphere projects to an ellipse larger than its angular radius; the rim, the halo and the cached square were a
+    // circle of the angular radius. Now they follow the projected limb: no column where many rows stop at once.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_minmus_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);  // the Pi's size: the sphere goes through its cached texture
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        s.display->draw(snap, 1);
+        const MapFrameInfo& f = s.display->last_map();
+        std::optional<Pt> at;
+        for (const auto& [n, p] : f.marks)
+            if (n == "body:Minmus") at = p;
+        CHECK(at.has_value() && f.spheres >= 1);
+        if (!at) continue;
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_minmus.png"));
+        auto lit = [&](int x, int y) {
+            const uint32_t p = s.pixel(x, y);
+            return (p >> 16 & 255) + (p >> 8 & 255) + (p & 255) > 150;
+        };
+        // Rays from the centre: where the disc ends (dark sky), and any thin dark ring well inside it.
+        auto luma = [&](double x, double y) {
+            const uint32_t p = s.pixel(int(x), int(y));
+            return .3 * (p >> 16 & 255) + .59 * (p >> 8 & 255) + .11 * (p & 255);
+        };
+        int rings = 0;
+        double shortest = 1e9, longest = 0;
+        for (int k = 0; k < 24; ++k) {
+            const double a = 6.283185307179586 * k / 24, dx = std::cos(a), dy = std::sin(a);
+            std::vector<double> b;
+            for (int r = 0; r < 260; ++r) b.push_back(luma(at->x + dx * r, at->y + dy * r));
+            int edge = 0;
+            while (edge + 3 < int(b.size()) && !(b[size_t(edge)] < 25 && b[size_t(edge) + 1] < 25 && b[size_t(edge) + 2] < 25)) ++edge;
+            shortest = std::min(shortest, double(edge)), longest = std::max(longest, double(edge));
+            for (int r = 10; r + 6 < edge; ++r)
+                if (b[size_t(r)] < .7 * std::min(b[size_t(r - 3)], b[size_t(r + 3)]) && b[size_t(r)] < .7 * std::min(b[size_t(r - 4)], b[size_t(r + 4)])) {
+                    ++rings;
+                    break;
+                }
+        }
+        CHECK(shortest > 60);  // the disc is there all round
+        if (rings > 3) check::fail(__FILE__, __LINE__, std::string(skin) + ": a dark circle inside the disc on " + std::to_string(rings) + " of 24 rays");
+        s.display->set_map_control(nullptr);
+    }
+}
+
+TEST(map_view_draws_the_games_relief_lit_by_the_sun) {
+    // "Bodies must be real 3D bodies: Minmus' surface is not flat" (user, 2026-12-04). A synthetic relief (never the
+    // game's): rolling highlands up to 4 km and 60 craters, on the Minmus dump (FOLLOW GAME, 308 km). With it the
+    // light comes per texel from the terrain's slopes and the outline carries the mountains (true scale).
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_minmus_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    const int W = 512, H = 256;
+    std::vector<int16_t> heights(size_t(W) * H);
+    uint32_t seed = 7;
+    auto rnd = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return double(seed >> 8) / double(1u << 24);
+    };
+    struct Crater {
+        double lat, lon, r, depth;
+    };
+    std::vector<Crater> craters;
+    for (int i = 0; i < 60; ++i) craters.push_back({std::asin(rnd() * 2 - 1), rnd() * 2 * PI - PI, .04 + .2 * rnd() * rnd(), 800 + 2500 * rnd()});
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double lat = PI / 2 - (y + .5) / H * PI, lon = -PI + (x + .5) / W * 2 * PI;
+            double h = 1500 + 1200 * std::sin(3 * lon + 1) * std::cos(2 * lat) + 900 * std::sin(5 * lat + 2 * lon);
+            for (const Crater& k : craters) {
+                const double d = std::acos(std::clamp(std::sin(lat) * std::sin(k.lat) + std::cos(lat) * std::cos(k.lat) * std::cos(lon - k.lon), -1.0, 1.0)) / k.r;
+                if (d < 1.3) h += d < 1 ? -k.depth * (1 - d * d) + k.depth * .25 : k.depth * .25 * (1.3 - d) / .3;
+            }
+            heights[size_t(y) * W + size_t(x)] = int16_t(std::clamp(h, -30000.0, 30000.0));
+        }
+    std::string bytes;
+    for (int16_t h : heights) bytes += char(uint16_t(h) & 255), bytes += char(uint16_t(h) >> 8);
+    static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t n = uint32_t(uint8_t(bytes[i])) << 16 | (i + 1 < bytes.size() ? uint32_t(uint8_t(bytes[i + 1])) << 8 : 0) |
+                           (i + 2 < bytes.size() ? uint8_t(bytes[i + 2]) : 0);
+        b64 += A[n >> 18 & 63], b64 += A[n >> 12 & 63];
+        b64 += i + 1 < bytes.size() ? A[n >> 6 & 63] : '=';
+        b64 += i + 2 < bytes.size() ? A[n & 63] : '=';
+    }
+    auto relief = parse_body_relief("v1 relief Minmus 512 256 5e1f0001 0 " + b64, 60000);
+    CHECK(relief.has_value());
+    if (!relief) return;
+    auto reliefs = std::make_shared<BodyReliefs>();
+    (*reliefs)["Minmus"] = std::make_shared<const BodyRelief>(std::move(*relief));
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        // The contrast inside the disc: the mean step between neighbouring pixels near the Minmus mark.
+        auto contrast = [&] {
+            const MapFrameInfo& f = s.display->last_map();
+            std::optional<Pt> at;
+            for (const auto& [n, p] : f.marks)
+                if (n == "body:Minmus") at = p;
+            if (!at) return -1.0;
+            double sum = 0;
+            int count = 0;
+            for (int y = int(at->y) - 60; y < int(at->y) + 60; ++y)
+                for (int x = int(at->x) - 60; x < int(at->x) + 60; ++x) {
+                    const uint32_t p = s.pixel(x, y), q = s.pixel(x, y + 1);
+                    sum += std::abs(int(p >> 8 & 255) - int(q >> 8 & 255)), ++count;
+                }
+            return sum / count;
+        };
+        auto shot = [&](const std::string& name) {
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_relief_" + name + ".png"));
+        };
+        OrbitArt::set_reliefs(std::make_shared<BodyReliefs>());
+        s.display->draw(snap, 1);
+        const double smooth = contrast();
+        shot("before");
+        snap.body_reliefs = reliefs;
+        s.display->draw(snap, 1);
+        const double rough = contrast();
+        shot("after");
+        CHECK(smooth > 0);
+        if (!(rough > smooth * 1.1))
+            check::fail(__FILE__, __LINE__, std::string(skin) + ": no relief in the light: " + std::to_string(smooth) + " -> " + std::to_string(rough));
+        // Close: ray-cast, the same relief per pixel.
+        CHECK(control.configure("free,-140,20,100,body"));
+        snap.body_reliefs = nullptr;
+        OrbitArt::set_reliefs(std::make_shared<BodyReliefs>());
+        s.display->draw(snap, 1);
+        shot("close_before");
+        snap.body_reliefs = reliefs;
+        s.display->draw(snap, 1);
+        CHECK(s.display->last_map().ray_spheres == 1);
+        shot("close_after");
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_reliefs(nullptr);
+}
+
 TEST(texture_memory_stays_flat_across_scenes_and_map_cameras) {
     // The Pi, 2026-12-04: 4 GB of GPU buffers after 50 minutes of MAP VIEW and VESSEL 3D, then failed allocations.
     // MAP VIEW's sphere caches were render targets sized to the sphere's square, so every zoom or camera step made a

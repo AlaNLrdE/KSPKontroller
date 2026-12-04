@@ -28,6 +28,9 @@ class OrbitArt {
     /// The detail looks (KSPHMIBodies.DetailPart) of the bodies MAP VIEW draws large; display thread only.
     static void set_details(std::shared_ptr<const BodyDetails> details);
     static std::shared_ptr<const BodyDetail> detail(const std::string& name);
+    /// The reliefs (KSPHMIBodies.Relief) of the bodies MAP VIEW draws large; display thread only.
+    static void set_reliefs(std::shared_ptr<const BodyReliefs> reliefs);
+    static std::shared_ptr<const BodyRelief> relief(const std::string& name);
     void body(Canvas& c, const std::string& name, double x, double y, double radius, bool crt);
     /// The scanline/vignette mask is baked once per viewport size, never per telemetry sample.
     void glass(Canvas& c, const Rect& viewport);

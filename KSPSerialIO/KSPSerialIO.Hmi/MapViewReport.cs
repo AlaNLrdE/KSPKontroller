@@ -195,7 +195,7 @@ namespace KSPSerialIO.Hmi
             if (!mappings.TryGetValue(b.bodyName, out uv) && mapped < MappingsPerBuild)
             {
                 ++mapped;
-                uv = TextureMapping(b, lon0, lon90);
+                uv = TextureMapping(b, lon0, lon90, north);
                 mappings[b.bodyName] = uv;
             }
             if (uv != null)
@@ -209,7 +209,7 @@ namespace KSPSerialIO.Hmi
         /// <summary>Texture u of the body's map sphere at longitude 0 and 90 on the equator: the scaled-space mesh
         /// vertex nearest each direction (its mesh must be readable), so the Pi wraps the colour map as KSP does.
         /// Null when unknown.</summary>
-        private static double[] TextureMapping(CelestialBody b, Vector3d lon0, Vector3d lon90)
+        private static double[] TextureMapping(CelestialBody b, Vector3d lon0, Vector3d lon90, Vector3d north)
         {
             try
             {
@@ -230,6 +230,17 @@ namespace KSPSerialIO.Hmi
                     if (d0 > dot0) { dot0 = d0; best0 = i; }
                     if (d90 > dot90) { dot90 = d90; best90 = i; }
                 }
+                // Once per body in the log: the texture v at the north pole (the HMI takes the map's top row as north).
+                Vector3 up = t.InverseTransformDirection((Vector3)north);
+                int pole = 0;
+                float dotPole = -2;
+                for (int i = 0; i < vertices.Length; ++i)
+                {
+                    float d = Vector3.Dot(vertices[i].normalized, up);
+                    if (d > dotPole) { dotPole = d; pole = i; }
+                }
+                Debug.Log(Tag + "map view texture mapping of " + b.bodyName + ": u " + uvs[best0].x.ToString("0.###") + " at longitude 0, " +
+                          uvs[best90].x.ToString("0.###") + " at 90, v " + uvs[pole].y.ToString("0.###") + " at the north pole");
                 return new double[] { uvs[best0].x, uvs[best90].x };
             }
             catch (Exception e)

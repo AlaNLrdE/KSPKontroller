@@ -3222,6 +3222,110 @@ TEST(body_detail_poller_downloads_once_and_reads_the_disk_cache_after) {
     CHECK(!old.poll(c, 1, {"Kerbin"}) && old.lists == 1);  // retried after 30 s, not every poll
 }
 
+TEST(body_relief_parses_heights_and_true_scale_normals) {
+    // The shared fixture (plugin tests write it): 8 x 4 heights of "The Mun", a ramp from -1000 m by 113 m per cell.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_relief_v1.txt");
+    std::string line;
+    std::getline(in, line);
+    const auto r = parse_body_relief(line, 200000);
+    CHECK(r && r->name == "The Mun" && r->width == 8 && r->height == 4 && r->sig == "1a2b3c4d" && !r->ocean);
+    if (!r) return;
+    CHECK(r->heights[0] == -1000 && r->heights[31] == 31 * 113 - 1000 && r->highest == 31 * 113 - 1000);
+    CHECK(!parse_body_relief("v1 pending", 200000) && !parse_body_relief("v1 none", 200000));
+    CHECK(!parse_body_relief(line, 0));
+    // Cell (x, y) is at latitude 90 - (y + .5) * 45, longitude -180 + (x + .5) * 45 (degrees).
+    const double deg = 3.14159265358979 / 180;
+    CHECK_NEAR(r->height_at(22.5 * deg, -112.5 * deg), 9 * 113 - 1000, 1e-6);  // cell (1, 1)
+    // Heights grow eastwards and southwards: normals lean west (against +east) and north.
+    float n[3];
+    r->normal_at(22.5 * deg, -112.5 * deg, n);
+    const double lon = -112.5 * deg, lat = 22.5 * deg;
+    const double east = -std::sin(lon) * n[0] + std::cos(lon) * n[1];
+    const double north = -std::sin(lat) * std::cos(lon) * n[0] - std::sin(lat) * std::sin(lon) * n[1] + std::cos(lat) * n[2];
+    CHECK(east < 0 && north > 0 && std::fabs(n[0] * n[0] + n[1] * n[1] + n[2] * n[2] - 1) < 1e-5);
+    // True scale: 113 m over 45 degrees of a 200 km moon is a slope of 0.0007, no exaggeration.
+    CHECK(std::fabs(east) < .002);
+}
+
+TEST(map_view_turns_the_bodies_as_the_game_does) {
+    // Live dumps 9.8 s apart (2026-12-04, Station Eta orbiting Minmus) with the game's own answers at those moments
+    // (kRPC Flight(body frame) latitude / longitude: -7.975, 47.162 then -7.692, 47.636). The map frame's axes must
+    // put the vessel where the game says, turn the body the way it turns, and the vessel's orbit must arrive there.
+    auto load = [](const char* name) {
+        std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/" + name, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        return parse_map_report(text.str());
+    };
+    const auto r0 = load("map_view_minmus_t0_v1.txt"), r1 = load("map_view_minmus_t1_v1.txt");
+    CHECK(r0 && r1);
+    if (!r0 || !r1) return;
+    const MapBody* m0 = r0->body("Minmus");
+    const MapBody* m1 = r1->body("Minmus");
+    const MapVessel* v0 = r0->active();
+    CHECK(m0 && m1 && v0);
+    if (!m0 || !m1 || !v0) return;
+    auto latlon = [](const MapBody& b, const Vec3& a, const Vec3& e, const Vec3& pos) {
+        const Vec3 d = pos * (1 / std::sqrt(dot(pos, pos)));
+        return std::make_pair(std::asin(dot(d, b.north)) * 180 / PI, std::atan2(dot(d, e), dot(d, a)) * 180 / PI);
+    };
+    auto [lat0, lon0] = latlon(*m0, m0->lon0, m0->lon90, v0->pos);
+    CHECK_NEAR(lat0, -7.975, .01);
+    CHECK_NEAR(lon0, 47.162, .01);
+    // Turned on by the HMI to the second dump's time: the same axes the game reported then.
+    const double dt = r1->ut - r0->ut;
+    Vec3 a, e;
+    m0->axes(dt, &a, &e);
+    CHECK(std::acos(std::clamp(dot(a, m1->lon0), -1.0, 1.0)) < 2e-5 && std::acos(std::clamp(dot(e, m1->lon90), -1.0, 1.0)) < 2e-5);
+    // The vessel propagated on its orbit from the first dump, against the turned axes: the game's second answer.
+    const Vec3 pos = r0->vessel_position(*v0, r1->ut) - r0->body_position("Minmus", r1->ut);
+    auto [lat1, lon1] = latlon(*m0, a, e, pos);
+    CHECK_NEAR(lat1, -7.692, .02);
+    CHECK_NEAR(lon1, 47.636, .02);
+}
+
+TEST(body_relief_poller_waits_for_the_game_then_keeps_it_on_disk) {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_relief_v1.txt");
+    std::string fixture;
+    std::getline(in, fixture);
+    std::atomic<int> asks{0};
+    std::atomic<bool> pending{true}, missing{false};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (missing) return {"", false, "No such procedure KSPHMIBodies.Relief"};
+        if (proc != "Relief") return {"", false, "no such procedure " + proc};
+        ++asks;
+        const std::string name = pb::dec_string(args.at(0));
+        if (name == "Jool") return {pb::enc_string("v1 none")};
+        return {pb::enc_string(pending ? "v1 pending" : fixture)};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    auto map = std::make_shared<MapReport>();
+    for (const char* name : {"Mun", "Jool"}) {
+        MapBody b;
+        b.name = name, b.radius = 200000;
+        map->bodies.push_back(b);
+    }
+    const std::string dir = check::make_temp_dir("ksphmi-relief");
+    BodyReliefPoller poller(dir);
+    CHECK(!poller.poll(c, 0, {"Mun"}, map) && asks == 1);       // sampling in the game
+    CHECK(!poller.poll(c, 1, {"Mun"}, map) && asks == 1);       // asked again after 2 s, not every poll
+    pending = false;
+    auto got = poller.poll(c, 2.1, {"Mun"}, map);
+    CHECK(got && got->count("Mun") && asks == 2 && got->at("Mun")->width == 8);
+    CHECK(poller.poll(c, 3, {"Mun"}, map) == got && asks == 2);  // confirmed this session: no more calls
+    CHECK(poller.poll(c, 4, {"Jool"}, map)->empty() && asks == 3);  // a gas giant: none, the Mun's dropped
+    CHECK(poller.poll(c, 9, {"Jool"}, map)->empty() && asks == 3);
+    missing = true;  // an older plugin, a restart: the disk's relief at once
+    BodyReliefPoller restarted(dir);
+    auto again = restarted.poll(c, 0, {"Mun"}, map);
+    CHECK(again && again->count("Mun") && restarted.disk_reads == 1);
+    CHECK(restarted.poll(c, 1, {"Mun"}, map) == again);  // the RpcError keeps it
+}
+
 TEST(fleet_poller_lists_the_fleet_and_the_planets) {
     // Kerbol (1) > Kerbin (2) > Mun (3); vessels 10 (relay at Kerbin), 11 (sub-orbital at the Mun), 12 (gone).
     auto list = [](std::initializer_list<uint64_t> ids) {

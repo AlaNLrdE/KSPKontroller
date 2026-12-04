@@ -158,6 +158,26 @@ private:
     std::string dir_, problem_;
 };
 
+/// The reliefs (KSPHMIBodies.Relief, KSPSerialIO.Hmi 0.19.21.0) of the bodies MAP VIEW draws large (`wanted`, the
+/// first three kept): read from the disk cache (`cache_dir`/<name>.relief.txt) at once, then asked of the game once
+/// per session per body (every 2 s while it answers "v1 pending": the plugin samples 131,072 heights over many
+/// frames, once per terrain); a different terrain signature replaces the cached one. `radius` of each body from the
+/// map report turns heights into normals. An older plugin (RpcError) is retried every 30 s. Link errors propagate.
+class BodyReliefPoller {
+public:
+    explicit BodyReliefPoller(std::string cache_dir = body_look_cache_dir()) : dir_(std::move(cache_dir)) {}
+    std::shared_ptr<const BodyReliefs> poll(krpc::Client& c, double now, const std::vector<std::string>& wanted,
+                                            const std::shared_ptr<const MapReport>& map);
+    int asks = 0, disk_reads = 0;  ///< tests
+
+private:
+    std::shared_ptr<const BodyReliefs> reliefs_;
+    std::set<std::string> confirmed_, none_;  ///< asked of the game this session: up to date / no terrain
+    std::map<std::string, double> next_;      ///< when to ask again while pending
+    double retry_ = -1e9;
+    std::string dir_, problem_;
+};
+
 /// KSPHMIFlight.Descent (KSPSerialIO.Hmi 0.19.8.5) twice a second while `wanted` (the path may meet the ground). An
 /// RpcError (an older plugin) leaves `known` false for 30 s, so the conic to sea level stands in; link errors
 /// propagate.
@@ -451,6 +471,7 @@ private:
     FleetPoller fleet_;
     BodyLookPoller looks_;
     BodyDetailPoller details_;
+    BodyReliefPoller reliefs_;
     DescentPoller descent_;
     TerrainPoller terrain_;
     VesselViewPoller vessel_view_;

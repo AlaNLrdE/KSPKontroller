@@ -8,6 +8,7 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <sstream>
 #include <thread>
 #include <tuple>
 
@@ -1668,6 +1669,90 @@ std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now,
     return details_;
 }
 
+std::shared_ptr<const BodyReliefs> BodyReliefPoller::poll(Client& c, double now, const std::vector<std::string>& asked,
+                                                         const std::shared_ptr<const MapReport>& map) {
+    std::vector<std::string> wanted(asked.begin(), asked.begin() + std::min<size_t>(asked.size(), 3));
+    auto radius_of = [&](const std::string& name) {
+        if (map)
+            for (const MapBody& b : map->bodies)
+                if (b.name == name) return b.radius;
+        return 0.0;
+    };
+    auto keep = [&](const std::string& name, std::optional<BodyRelief> relief) {
+        auto next = std::make_shared<BodyReliefs>();
+        if (reliefs_)
+            for (const auto& [n, r] : *reliefs_)
+                if (std::find(wanted.begin(), wanted.end(), n) != wanted.end()) (*next)[n] = r;
+        if (relief) (*next)[name] = std::make_shared<const BodyRelief>(std::move(*relief));
+        else next->erase(name);
+        reliefs_ = next;
+    };
+    if (reliefs_) {  // drop the ones no longer drawn large
+        bool stale = false;
+        for (const auto& [n, r] : *reliefs_) stale = stale || std::find(wanted.begin(), wanted.end(), n) == wanted.end();
+        if (stale) keep("", std::nullopt);
+    }
+    for (const std::string& name : wanted) {
+        const double radius = radius_of(name);
+        if (!(radius > 0) || none_.count(name)) continue;
+        std::string file;  // <dir>/<name>-relief.txt
+        if (!dir_.empty()) file = body_detail_file(dir_, name, "relief"), file.replace(file.size() - 4, 4, ".txt");
+        const bool held = reliefs_ && reliefs_->count(name);
+        if (!held && !file.empty()) {  // the disk first: relief on screen at once, checked with the game below
+            std::ifstream in(file, std::ios::binary);
+            std::stringstream text;
+            if (in) text << in.rdbuf();
+            if (auto r = parse_body_relief(text.str(), radius)) {
+                ++disk_reads;
+                keep(name, std::move(r));
+                return reliefs_;
+            }
+        }
+        if (confirmed_.count(name) || now < retry_ || now < next_[name]) continue;
+        try {
+            ++asks;
+            const std::string text = get_string(c, Call{"KSPHMIBodies", "Relief", {pb::enc_string(name)}});
+            if (text == "v1 pending") {
+                next_[name] = now + 2;
+                return reliefs_;
+            }
+            if (text == "v1 none") {
+                none_.insert(name);
+                keep(name, std::nullopt);
+                return reliefs_;
+            }
+            auto r = parse_body_relief(text, radius);
+            if (!r) throw pb::DecodeError("KSPHMIBodies.Relief is not format v1");
+            confirmed_.insert(name);
+            const bool same = held && reliefs_->at(name)->sig == r->sig;
+            if (!same) {
+                log::info(LOG, fmt::str("body relief of %s: %dx%d, highest %.0f m, from the game", name.c_str(), r->width,
+                                        r->height, r->highest));
+                if (!file.empty()) {
+                    std::error_code ec;
+                    std::filesystem::create_directories(dir_, ec);
+                    {
+                        std::ofstream out(file + ".part", std::ios::binary | std::ios::trunc);
+                        out << text;
+                    }
+                    std::filesystem::rename(file + ".part", file, ec);
+                }
+                keep(name, std::move(r));
+            }
+            return reliefs_;
+        } catch (const RpcError& e) {  // KSPSerialIO.Hmi before 0.19.21.0
+            if (short_error(e) != problem_) log::info(LOG, "body reliefs unavailable (smooth spheres): " + short_error(e));
+            problem_ = short_error(e);
+            retry_ = now + 30;
+        } catch (const pb::DecodeError& e) {
+            if (e.what() != problem_) log::warning(LOG, std::string("body reliefs: ") + e.what());
+            problem_ = e.what();
+            none_.insert(name);
+        }
+    }
+    return reliefs_;
+}
+
 void BodyDetailPoller::publish(const std::string& name, BodyDetail detail, const std::vector<std::string>& keep) {
     auto next = std::make_shared<BodyDetails>();
     if (details_)
@@ -2430,6 +2515,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         // Every flight scene (the popups); every second while CONTRACTS is shown, else every two. Read only.
         if (map_.load()) map_poller_.poll(c, monotonic(), s);  // twice a second, the camera every sample; read only
         else map_poller_.reset();
+        s.body_reliefs = reliefs_.poll(c, monotonic(), wanted_body_details(monotonic()), s.map);  // MAP VIEW's relief
         s.contracts = contracts_poller_.poll(c, monotonic(), contracts_.load());
         s.contracts_problem = contracts_poller_.problem();
         s.contract_events = contracts_poller_.events();

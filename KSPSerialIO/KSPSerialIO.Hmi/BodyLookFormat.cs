@@ -36,6 +36,34 @@ namespace KSPSerialIO.Hmi
             public string File;
         }
 
+        /// <summary>Size of a relief (global height map), cells: 0.7 degrees each.</summary>
+        public const int ReliefWidth = 512, ReliefHeight = 256;
+        /// <summary>KSPHMIBodies.Relief while the relief is being sampled, and for a body without terrain.</summary>
+        public const string ReliefPending = "v1 pending", ReliefNone = "v1 none";
+
+        /// <summary>The centre of relief cell (x, y), degrees: row 0 north, column 0 at longitude -180, eastwards (KSP's
+        /// latitude and longitude, as CelestialBody.GetRelSurfaceNVector takes them).</summary>
+        public static void ReliefCell(int w, int h, int x, int y, out double lat, out double lon)
+        {
+            lat = 90.0 - (y + 0.5) * 180.0 / h;
+            lon = -180.0 + (x + 0.5) * 360.0 / w;
+        }
+
+        /// <summary>KSPHMIBodies.Relief, format v1: "v1 relief name W H sig ocean base64" with W x H int16 heights
+        /// (metres above the body's radius, little-endian, rows north first); `sig` is the terrain signature
+        /// (TerrainTiles.Signature, 8 hex digits), `ocean` 1 when the body has a sea at height 0.</summary>
+        public static string Relief(string name, int w, int h, string sig, bool ocean, short[] heights)
+        {
+            var bytes = new byte[heights.Length * 2];
+            for (int i = 0; i < heights.Length; ++i)
+            {
+                bytes[2 * i] = (byte)(heights[i] & 255);
+                bytes[2 * i + 1] = (byte)((heights[i] >> 8) & 255);
+            }
+            return "v1 relief " + Uri.EscapeDataString(name) + " " + w + " " + h + " " + sig + " " + (ocean ? 1 : 0) + " " +
+                   Convert.ToBase64String(bytes);
+        }
+
         /// <summary>FNV-1a over the bytes.</summary>
         public static uint Hash(byte[] data)
         {
