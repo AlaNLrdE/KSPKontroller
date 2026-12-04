@@ -253,6 +253,14 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - SDL's **software** renderer rasterises each blended triangle through a temporary surface: opaque untextured
   batches must use `SDL_BLENDMODE_NONE`, rectangles `SDL_RenderFillRect`, glyphs `SDL_RenderCopy` (40 -> 9 ms
   per 2520x1680 frame on the PC). The GPU path keeps batched `SDL_RenderGeometry` with feathered edges.
+- **Draw blend mode leaks (2026-12-04)**: untextured `SDL_RenderGeometry` / `RenderFillRect` take the renderer's
+  draw blend mode. A raw `SDL_SetRenderDrawBlendMode(NONE)` left set (VESSEL 3D target clear, MAP VIEW sphere cache)
+  made every later translucent shape opaque on the GPU only (Pi and Mac alike, once that scene had been shown: a
+  solid Tracking Station sweep hiding the orbits); the software path reset it on its next opaque batch. `Canvas::flush`
+  and `fill_rect` now set the mode on every batch from `Canvas::set_blend` (default BLEND; NONE only to paint onto a
+  transparent cache). Never change the renderer's draw blend mode around the Canvas; use `set_blend`. Check: the
+  popup shadow beside a contract popup in VESSEL is (10,11,12), not (0,0,0), under `SDL_RENDER_DRIVER=opengl`;
+  render test `translucent_shapes_stay_translucent_whatever_blend_mode_was_left_on_the_renderer` (anti-aliased Canvas).
 - Never type `cat > file` without a heredoc in a Bash call: it waits on stdin until the tool times out.
 - `hmi-cpp/` is LF (`.gitattributes`): it is built on the Pi; the kiosk script and the unit must stay LF.
 - Measure on the Pi GPU before keeping a render optimisation: the layer cache (render target + NavBall-only
