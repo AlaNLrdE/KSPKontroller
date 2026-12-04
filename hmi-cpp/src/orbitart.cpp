@@ -49,7 +49,20 @@ std::shared_ptr<const BodyLooks>& shared_looks() {
     static std::shared_ptr<const BodyLooks> looks;
     return looks;
 }
+std::shared_ptr<const BodyDetails>& shared_details() {
+    static std::shared_ptr<const BodyDetails> details;
+    return details;
+}
 }  // namespace
+void OrbitArt::set_details(std::shared_ptr<const BodyDetails> details) { shared_details() = std::move(details); }
+std::shared_ptr<const BodyDetail> OrbitArt::detail(const std::string& name) {
+    const auto& all = shared_details();
+    if (!all) return nullptr;
+    const std::string key = material_key(name);
+    for (const auto& [body, d] : *all)
+        if (body == name || (!key.empty() && material_key(body) == key)) return d;
+    return nullptr;
+}
 void OrbitArt::set_looks(std::shared_ptr<const BodyLooks> looks) { shared_looks() = std::move(looks); }
 std::shared_ptr<const BodyLooks> OrbitArt::looks() { return shared_looks(); }
 std::shared_ptr<const BodyLook> OrbitArt::look(const std::string& name) {

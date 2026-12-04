@@ -131,6 +131,33 @@ private:
     std::string problem_;
 };
 
+/// The detail looks (KSPHMIBodies.Details / DetailPart, KSPSerialIO.Hmi 0.19.20.0) of the bodies MAP VIEW draws large
+/// (`wanted`, most recent first; the first two are kept): Details() every 5 s while any is wanted; a body whose
+/// listed hash is not held is read from the disk cache (`cache_dir`/<name>-<hash>.png) or downloaded one part
+/// (192 KiB) per poll, checked against its hash, saved and decoded. Details no longer wanted are dropped (memory:
+/// 8 MB per 2048 x 1024 look). Without zlib or the service (older DLL, retried every 30 s) it returns null.
+/// Link errors (krpc::ConnectionError) propagate.
+class BodyDetailPoller {
+public:
+    explicit BodyDetailPoller(std::string cache_dir = body_look_cache_dir()) : dir_(std::move(cache_dir)) {}
+    std::shared_ptr<const BodyDetails> poll(krpc::Client& c, double now, const std::vector<std::string>& wanted);
+    int lists = 0, parts = 0, disk_reads = 0, decoded = 0;  ///< tests
+
+private:
+    void publish(const std::string& name, BodyDetail detail, const std::vector<std::string>& keep);
+    std::shared_ptr<const BodyDetails> details_;
+    std::map<std::string, BodyDetailInfo> listed_;
+    std::set<std::string> bad_;  ///< name#hash that failed to decode: not fetched again
+    struct Download {
+        std::string name, hash;
+        size_t total = 0;
+        std::vector<uint8_t> bytes;
+    };
+    std::optional<Download> download_;
+    double next_list_ = -1e9, retry_ = -1e9;
+    std::string dir_, problem_;
+};
+
 /// KSPHMIFlight.Descent (KSPSerialIO.Hmi 0.19.8.5) twice a second while `wanted` (the path may meet the ground). An
 /// RpcError (an older plugin) leaves `known` false for 30 s, so the conic to sea level stands in; link errors
 /// propagate.
@@ -423,6 +450,7 @@ private:
     ShipReportPoller ship_;
     FleetPoller fleet_;
     BodyLookPoller looks_;
+    BodyDetailPoller details_;
     DescentPoller descent_;
     TerrainPoller terrain_;
     VesselViewPoller vessel_view_;

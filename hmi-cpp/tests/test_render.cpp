@@ -2751,6 +2751,154 @@ TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
     }
 }
 
+namespace {
+/// A synthetic Kerbin-like colour map (never the game's): noise continents, shallows, mountains, ice caps; alpha
+/// 255 on water, 0 on land, as KSP's scaled maps keep their gloss.
+std::vector<uint8_t> synthetic_planet_rgba(int w, int h) {
+    // Fractal value noise in 3D (seamless on the sphere): nine octaves from continents down to 1-pixel coastlines.
+    auto hash = [](int x, int y, int z, int o) {
+        uint32_t v = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u ^ uint32_t(o) * 2654435761u;
+        v ^= v >> 13, v *= 0x5bd1e995u, v ^= v >> 15;
+        return double(v & 0xffffff) / double(0xffffff) * 2 - 1;
+    };
+    auto noise = [&](double x, double y, double z, int o) {
+        const int xi = int(std::floor(x)), yi = int(std::floor(y)), zi = int(std::floor(z));
+        auto fade = [](double t) { return t * t * (3 - 2 * t); };
+        const double fx = fade(x - xi), fy = fade(y - yi), fz = fade(z - zi);
+        double sum = 0;
+        for (int c = 0; c < 8; ++c) {
+            const int dx = c & 1, dy = c >> 1 & 1, dz = c >> 2 & 1;
+            sum += hash(xi + dx, yi + dy, zi + dz, o) * (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * (dz ? fz : 1 - fz);
+        }
+        return sum;
+    };
+    auto fbm = [&](double x, double y, double z, int salt) {
+        double sum = 0, amp = .55, f = 1.6;
+        for (int o = 0; o < 9; ++o, amp *= .52, f *= 2.03) sum += amp * noise(x * f + 17, y * f - 5, z * f + 3, o + salt);
+        return sum;
+    };
+    std::vector<uint8_t> out(size_t(w) * size_t(h) * 4);
+    for (int y = 0; y < h; ++y) {
+        const double lat = 3.14159265 / 2 - (y + .5) / h * 3.14159265;
+        for (int x = 0; x < w; ++x) {
+            const double lon = (x + .5) / w * 6.2831853;
+            const double px = std::cos(lat) * std::cos(lon), py = std::cos(lat) * std::sin(lon), pz = std::sin(lat);
+            const double f = fbm(px, py, pz, 0) * 1.6, g = fbm(px, py, pz, 40);
+            uint8_t r, gr, b, a;
+            if (std::fabs(lat) > 1.30 + .05 * g) {
+                r = 235, gr = 240, b = 245, a = 0;  // ice
+            } else if (f > .05) {
+                // Green lowlands, tan dry land, grey-white mountains.
+                const double t = std::clamp(g * 1.4 + .5, 0.0, 1.0), high = std::clamp((f - .7) * 1.6, 0.0, 1.0);
+                const double lr = 55 + 95 * t, lg = 110 + 25 * t, lb = 40 + 50 * t;
+                r = uint8_t(lr + (175 - lr) * high), gr = uint8_t(lg + (170 - lg) * high), b = uint8_t(lb + (165 - lb) * high);
+                a = 0;
+            } else {
+                const double shallow = std::clamp((f + .15) * 5, 0.0, 1.0);
+                r = uint8_t(18 + 30 * shallow), gr = uint8_t(48 + 70 * shallow), b = uint8_t(105 + 60 * shallow);
+                a = 255;
+            }
+            uint8_t* p = &out[(size_t(y) * w + x) * 4];
+            p[0] = r, p[1] = gr, p[2] = b, p[3] = a;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+TEST(map_view_draws_the_games_detail_look_with_lit_oceans) {
+    // "In MAP VIEW Kerbin looks horrible; in the game it looks perfect" (user, 2026-12-04): the Pi drew a 256 x 128
+    // map (or the stock illustration smeared into a map). Now the game's detail look (2048 x 1024 there; 1024 x 512
+    // of synthetic land and sea here) with a soft sun glint on the water. KSPHMI_SHOTS keeps before / after frames.
+    const int W = 1024, H = 512;
+    const std::vector<uint8_t> rgba = synthetic_planet_rgba(W, H);
+    BodyLook small;  // what the Pi had: the small look only
+    small.width = 256, small.height = 128, small.hash = "5ma11000";
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 256; ++x)
+            for (int k = 0; k < 3; ++k) {
+                int sum = 0;
+                for (int yy = 0; yy < 4; ++yy)
+                    for (int xx = 0; xx < 4; ++xx) sum += rgba[(size_t(y * 4 + yy) * W + size_t(x * 4 + xx)) * 4 + size_t(k)];
+                small.rgb.push_back(uint8_t(sum / 16));
+            }
+    auto looks = std::make_shared<BodyLooks>();
+    (*looks)["Kerbin"] = std::make_shared<const BodyLook>(small);
+    BodyDetail detail;
+    detail.width = W, detail.height = H, detail.hash = "de7a1100";
+    for (size_t i = 0; i < size_t(W) * H; ++i) {
+        detail.argb.push_back(0xff000000u | uint32_t(rgba[i * 4]) << 16 | uint32_t(rgba[i * 4 + 1]) << 8 | rgba[i * 4 + 2]);
+        detail.gloss.push_back(rgba[i * 4 + 3]);
+    }
+    auto details = std::make_shared<BodyDetails>();
+    (*details)["Kerbin"] = std::make_shared<const BodyDetail>(detail);
+    if (const char* dir = std::getenv("KSPHMI_SHOTS"))  // the synthetic map itself
+        if (SDL_Surface* map = SDL_CreateRGBSurfaceWithFormatFrom(detail.argb.data(), W, H, 32, W * 4, SDL_PIXELFORMAT_ARGB8888)) {
+            CHECK(save_png(map, std::string(dir) + "/synthetic_look_map.png"));
+            SDL_FreeSurface(map);
+        }
+    const auto saved_looks = OrbitArt::looks();
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map_at = 1;
+        snap.body_looks = looks;
+        OrbitArt::set_details(std::make_shared<BodyDetails>());
+        const Rect viewport = map_scene_layout(*s.canvas).viewport;
+        // Detail (sum of colour steps between neighbours) and glint (bright, white-blue pixels) on the planet: the
+        // middle of the view, where FREE's body focus puts it.
+        const Rect view(viewport.centerx() - 200, viewport.centery() - 200, 400, 400);
+        auto measure = [&](double* edges, int* glints) {
+            *edges = 0, *glints = 0;
+            for (int y = view.y; y < view.bottom(); ++y)
+                for (int x = view.x; x + 1 < view.right(); ++x) {
+                    const uint32_t p = s.pixel(x, y), q = s.pixel(x + 1, y);
+                    const int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                    *edges += std::abs(int(p & 255) - int(q & 255)) + std::abs(int(p >> 8 & 255) - int(q >> 8 & 255));
+                    *glints += b > 175 && g > 130 && r > 90 && b >= r;
+                }
+        };
+        auto shot = [&](const std::string& name) {
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_look_" + name + ".png"));
+        };
+        for (const char* camera : {"free,80,10,1400,body", "free,60,5,1000,body"}) {
+            const std::string tag = std::string(camera).find(",1000,") != std::string::npos ? "close" : "far";
+            CHECK(control.configure(camera));
+            OrbitArt::set_details(std::make_shared<BodyDetails>());
+            s.display->draw(snap, 1);
+            double edges_before = 0;
+            int glints_before = 0;
+            measure(&edges_before, &glints_before);
+            shot(tag + "_before");
+            const auto asked = wanted_body_details(monotonic());
+            CHECK(std::find(asked.begin(), asked.end(), "Kerbin") != asked.end());  // MAP VIEW asks for it
+            snap.body_details = details;
+            s.display->draw(snap, 1);
+            snap.body_details.reset();
+            double edges_after = 0;
+            int glints_after = 0;
+            measure(&edges_after, &glints_after);
+            shot(tag + "_after");
+            CHECK(s.display->last_map().spheres >= 1);
+            if (tag == "close") CHECK(s.display->last_map().ray_spheres == 1);
+            if (!(edges_after > edges_before * 1.3))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + tag + ": no sharper with the detail look: " +
+                                                    std::to_string(edges_before) + " -> " + std::to_string(edges_after));
+            if (!(glints_after > glints_before + 40))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + tag + ": no glint on the water: " +
+                                                    std::to_string(glints_before) + " -> " + std::to_string(glints_after));
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_looks(saved_looks);
+}
+
 TEST(texture_memory_stays_flat_across_scenes_and_map_cameras) {
     // The Pi, 2026-12-04: 4 GB of GPU buffers after 50 minutes of MAP VIEW and VESSEL 3D, then failed allocations.
     // MAP VIEW's sphere caches were render targets sized to the sphere's square, so every zoom or camera step made a

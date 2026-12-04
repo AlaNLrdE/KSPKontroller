@@ -1,9 +1,16 @@
 #include "bodylooks.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
+#include <mutex>
 #include <sstream>
+
+#ifdef KSPHMI_HAVE_ZLIB
+#include <zlib.h>
+#endif
 
 namespace ksphmi {
 namespace {
@@ -29,6 +36,17 @@ std::string unescape(const std::string& s) {
 }
 
 bool size_ok(int w, int h) { return w > 0 && h > 0 && w <= 4096 && h <= 4096; }
+
+uint32_t be32(const uint8_t* p) { return uint32_t(p[0]) << 24 | uint32_t(p[1]) << 16 | uint32_t(p[2]) << 8 | p[3]; }
+
+std::mutex& wanted_mutex() {
+    static std::mutex m;
+    return m;
+}
+std::map<std::string, double>& wanted_map() {
+    static std::map<std::string, double> m;
+    return m;
+}
 
 }  // namespace
 
@@ -89,6 +107,196 @@ std::optional<BodyLook> parse_body_look(const std::string& text) {
     }
     for (int k = 0; k < 3; ++k) look.average[k] = uint8_t(std::clamp(sum[k] / std::max(weight, 1.0), 0.0, 255.0));
     return look;
+}
+
+std::optional<std::map<std::string, BodyDetailInfo>> parse_body_detail_list(const std::string& text) {
+    std::istringstream in(text);
+    std::string v;
+    if (!(in >> v) || v != "v2") return std::nullopt;
+    std::map<std::string, BodyDetailInfo> out;
+    std::string item;
+    while (in >> item) {
+        const size_t eq = item.rfind('=');
+        if (eq == std::string::npos || eq == 0) return std::nullopt;
+        BodyDetailInfo info;
+        char hash[17] = {0};
+        unsigned long long bytes = 0;
+        if (std::sscanf(item.c_str() + eq + 1, "%dx%d:%16[0-9a-f]:%llu", &info.width, &info.height, hash, &bytes) != 4 ||
+            info.width <= 0 || info.height <= 0 || info.width > 8192 || info.height > 8192 || bytes == 0 || bytes > (256u << 20))
+            return std::nullopt;
+        info.hash = hash, info.bytes = size_t(bytes);
+        out[unescape(item.substr(0, eq))] = info;
+    }
+    return out;
+}
+
+std::optional<BodyDetailPart> parse_body_detail_part(const std::string& text) {
+    std::istringstream in(text);
+    std::string v, data;
+    BodyDetailPart part;
+    long long total = -1, offset = -1;
+    if (!(in >> v >> part.hash >> total >> offset >> data) || v != "v2" || total <= 0 || offset < 0 || offset >= total)
+        return std::nullopt;
+    auto bytes = base64_decode(data);
+    if (!bytes || bytes->empty() || size_t(offset) + bytes->size() > size_t(total)) return std::nullopt;
+    part.total = size_t(total), part.offset = size_t(offset), part.bytes = std::move(*bytes);
+    return part;
+}
+
+std::string fnv1a_hex(const std::vector<uint8_t>& bytes) {
+    uint32_t h = 2166136261u;
+    for (uint8_t b : bytes) h = (h ^ b) * 16777619u;
+    char hex[9];
+    std::snprintf(hex, sizeof hex, "%08x", unsigned(h));
+    return hex;
+}
+
+bool png_supported() {
+#ifdef KSPHMI_HAVE_ZLIB
+    return true;
+#else
+    return false;
+#endif
+}
+
+std::optional<PngImage> decode_png(const std::vector<uint8_t>& png) {
+#ifndef KSPHMI_HAVE_ZLIB
+    (void)png;
+    return std::nullopt;
+#else
+    static const uint8_t signature[8] = {137, 80, 78, 71, 13, 10, 26, 10};
+    if (png.size() < 8 + 25 || !std::equal(signature, signature + 8, png.begin())) return std::nullopt;
+    PngImage img;
+    std::vector<uint8_t> idat;
+    bool header = false, end = false;
+    for (size_t at = 8; at + 12 <= png.size() && !end;) {
+        const uint32_t n = be32(&png[at]);
+        if (n > png.size() - at - 12) return std::nullopt;
+        const std::string type(reinterpret_cast<const char*>(&png[at + 4]), 4);
+        const uint8_t* data = &png[at + 8];
+        if (type == "IHDR") {
+            if (n < 13) return std::nullopt;
+            img.width = int(be32(data)), img.height = int(be32(data + 4));
+            const int depth = data[8], colour = data[9], interlace = data[12];
+            if (depth != 8 || (colour != 2 && colour != 6) || interlace != 0 || img.width <= 0 || img.height <= 0 ||
+                img.width > 8192 || img.height > 8192)
+                return std::nullopt;
+            img.channels = colour == 6 ? 4 : 3;
+            header = true;
+        } else if (type == "IDAT") {
+            idat.insert(idat.end(), data, data + n);
+        } else if (type == "IEND") {
+            end = true;
+        }
+        at += 12 + n;
+    }
+    if (!header || idat.empty()) return std::nullopt;
+    const size_t stride = size_t(img.width) * size_t(img.channels);
+    std::vector<uint8_t> raw((stride + 1) * size_t(img.height));
+    uLongf got = uLongf(raw.size());
+    if (uncompress(raw.data(), &got, idat.data(), uLong(idat.size())) != Z_OK || got != raw.size()) return std::nullopt;
+    img.pixels.resize(stride * size_t(img.height));
+    const int bpp = img.channels;
+    for (int y = 0; y < img.height; ++y) {
+        const uint8_t filter = raw[size_t(y) * (stride + 1)];
+        const uint8_t* in = &raw[size_t(y) * (stride + 1) + 1];
+        uint8_t* out = &img.pixels[size_t(y) * stride];
+        const uint8_t* up = y > 0 ? out - stride : nullptr;
+        for (size_t i = 0; i < stride; ++i) {
+            const int a = i >= size_t(bpp) ? out[i - bpp] : 0, b = up ? up[i] : 0, c = up && i >= size_t(bpp) ? up[i - bpp] : 0;
+            int predict = 0;
+            switch (filter) {
+                case 0: predict = 0; break;
+                case 1: predict = a; break;
+                case 2: predict = b; break;
+                case 3: predict = (a + b) / 2; break;
+                case 4: {
+                    const int p = a + b - c, pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
+                    predict = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+                    break;
+                }
+                default: return std::nullopt;
+            }
+            out[i] = uint8_t(in[i] + predict);
+        }
+    }
+    return img;
+#endif
+}
+
+std::optional<BodyDetail> make_body_detail(const std::vector<uint8_t>& png, const std::string& hash) {
+    auto img = decode_png(png);
+    if (!img) return std::nullopt;
+    BodyDetail d;
+    d.width = img->width, d.height = img->height, d.hash = hash;
+    const size_t n = size_t(d.width) * size_t(d.height);
+    d.argb.resize(n);
+    const int ch = img->channels;
+    // Water is the bluer side of an alpha mask: mean (blue - red/green) over the texels above and below half.
+    double blue[2] = {0, 0};
+    size_t count[2] = {0, 0};
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t* p = &img->pixels[i * size_t(ch)];
+        d.argb[i] = 0xff000000u | uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
+        if (ch == 4 && (i % 7) == 0) {
+            const int side = p[3] > 127;
+            blue[side] += p[2] - (p[0] + p[1]) / 2.0;
+            ++count[side];
+        }
+    }
+    if (ch == 4 && count[0] > 0 && count[1] > 0) {
+        const double low = blue[0] / double(count[0]), high = blue[1] / double(count[1]);
+        if (std::fabs(high - low) > 8) {  // no clear water side: no gloss at all rather than shiny land
+            d.gloss.resize(n);
+            const bool water_high = high > low;
+            for (size_t i = 0; i < n; ++i) {
+                const uint8_t a = img->pixels[i * 4 + 3];
+                d.gloss[i] = water_high ? a : uint8_t(255 - a);
+            }
+        }
+    }
+    return d;
+}
+
+void want_body_detail(const std::string& name, double now) {
+    std::lock_guard<std::mutex> lock(wanted_mutex());
+    wanted_map()[name] = now;
+}
+
+std::vector<std::string> wanted_body_details(double now, double within) {
+    std::vector<std::pair<double, std::string>> recent;
+    {
+        std::lock_guard<std::mutex> lock(wanted_mutex());
+        auto& m = wanted_map();
+        for (auto it = m.begin(); it != m.end();) {
+            if (now - it->second > within) it = m.erase(it);
+            else recent.emplace_back(it->second, it->first), ++it;
+        }
+    }
+    std::sort(recent.begin(), recent.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    std::vector<std::string> out;
+    for (const auto& [at, name] : recent) out.push_back(name);
+    return out;
+}
+
+std::string body_look_cache_dir() {
+    if (const char* dir = std::getenv("KSPHMI_LOOK_CACHE")) return dir;
+    if (const char* xdg = std::getenv("XDG_CACHE_HOME"); xdg && *xdg) return std::string(xdg) + "/ksphmi/looks";
+    if (const char* home = std::getenv("HOME"); home && *home) return std::string(home) + "/.cache/ksphmi/looks";
+    return "";
+}
+
+std::string body_detail_file(const std::string& dir, const std::string& name, const std::string& hash) {
+    std::string safe;
+    for (unsigned char ch : name) {
+        if (std::isalnum(ch) || ch == '_' || ch == '.') safe += char(ch);
+        else {
+            char hex[4];
+            std::snprintf(hex, sizeof hex, "%%%02X", ch);
+            safe += hex;
+        }
+    }
+    return dir + "/" + safe + "-" + hash + ".png";
 }
 
 std::vector<uint32_t> render_body_disc(const BodyLook& look, int size) {

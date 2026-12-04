@@ -1,5 +1,27 @@
 # Changelog
 
+* **0.19.20.0**: 20261204
+  Body looks like KSP's map view (user, 2026-12-04: "in MAP VIEW Kerbin looks horrible; in the game it looks
+  perfect"; Pi screenshot: a blurry Kerbin smeared into horizontal bands; docs/hmi.rst "The game's own looks", "MAP
+  VIEW scene", docs/plugin.rst). Root cause: the game had no look of Kerbin at all (Parallax Continued loads a scaled
+  colour map only while the body is in view, a 4 x 4 placeholder otherwise, and `BodyLooks` skipped it silently every
+  two minutes), so the Pi wrapped the stock illustration round the sphere; its foreshortened limb, stretched over a
+  hemisphere and mirrored, made the bands; and the real looks were only 256 x 128. `BodyLooks` now watches every body
+  once a second and captures a colour map as soon as it is loaded: one GPU blit to up to 2048 x 1024, read back in
+  strips over frames (at most about 3 ms a frame), then on a pool thread a 512 x 256 v1 look and a PNG detail look
+  (`BodyLookFormat`, RGBA when the alpha channel is the oceans' gloss mask), both saved in PluginData/BodyLooks.
+  Placeholders and materials without a colour map are logged once (with the shader's texture properties); a
+  material without `_MainTex` / `_ColorMap` falls back to its largest wide non-normal/height/detail texture (Jool's
+  `Terrain/Gas Giant` had none of the two: the next session's log tells which property it uses). New
+  `KSPHMIBodies.Details()` (`v2 name=WxH:hash:bytes ...`) and `DetailPart(name, hash, offset)` (`v2 hash total
+  offset base64`, 192 KiB a part). Shared fixture `hmi-cpp/tests/data/body_look_detail_v2.txt` (synthetic). HMI in
+  the same change: MAP VIEW asks for the detail look of the bodies it draws large (`BodyDetailPoller`, one part per
+  poll, cached in `~/.cache/ksphmi/looks/<name>-<hash>.png`, zlib-decoded; at most two held), textures the sphere
+  with it, adds a soft sun glint on water (per vertex through a gloss texture on the mesh, per pixel when ray-cast),
+  uses finer meshes for large spheres, takes KSP's texture layout as the default (u 0.25 at longitude 0, 1.0 at 90
+  east) and wraps the stock illustration from the disc's inner 63 degrees. Not yet tried in the game: a body gets
+  its look the first time the game shows it (its map view). `KSPSerialIO.dll` only changes version. No serial
+  packet or firmware change.
 * **0.19.18.0**: 20261204
   MAP VIEW colours and orbit lines like KSP's map (user, 2026-12-04, Pi screenshots: every body but Kerbin a grey dot,
   grey orbit lines, the outer planets' orbits crossing the view as long straight lines when zoomed on Kerbin; docs/hmi.rst

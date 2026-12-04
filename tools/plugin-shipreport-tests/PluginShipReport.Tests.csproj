@@ -15,5 +15,6 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\ContractsFormat.cs" Link="ContractsFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\TerrainFormat.cs" Link="TerrainFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MapViewFormat.cs" Link="MapViewFormat.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\BodyLookFormat.cs" Link="BodyLookFormat.cs" />
   </ItemGroup>
 </Project>

@@ -396,6 +396,8 @@ struct Snapshot {
     std::optional<RemoteKeys> remote_keys;
     /// Flight and Tracking Station: the bodies' real looks (KSPHMIBodies), by game body name; null without the service.
     std::shared_ptr<const BodyLooks> body_looks;
+    /// Flight only: detail looks of the bodies MAP VIEW draws large (KSPHMIBodies.DetailPart); null without them.
+    std::shared_ptr<const BodyDetails> body_details;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// Flight only: KSPHMIFlight.Descent, asked for while the path may meet the ground (descent.hpp). `descent_known`:
