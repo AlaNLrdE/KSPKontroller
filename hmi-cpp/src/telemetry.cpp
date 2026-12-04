@@ -1564,7 +1564,12 @@ std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, con
 }
 
 std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now, const std::vector<std::string>& asked) {
-    std::vector<std::string> wanted(asked.begin(), asked.begin() + std::min<size_t>(asked.size(), 2));
+    // The two bodies asked for last, each with its normal look when asked for too (plugin 0.19.22.0's "BODY#normal").
+    std::vector<std::string> wanted;
+    for (const std::string& name : asked)
+        if (name.find('#') == std::string::npos && wanted.size() < 2) wanted.push_back(name);
+    for (size_t i = 0, n = wanted.size(); i < n; ++i)
+        if (std::find(asked.begin(), asked.end(), wanted[i] + NORMAL_LOOK) != asked.end()) wanted.push_back(wanted[i] + NORMAL_LOOK);
     if (details_) {  // drop the looks no longer drawn large
         bool stale = false;
         for (const auto& [name, d] : *details_) stale = stale || std::find(wanted.begin(), wanted.end(), name) == wanted.end();
@@ -1671,7 +1676,9 @@ std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now,
 
 std::shared_ptr<const BodyReliefs> BodyReliefPoller::poll(Client& c, double now, const std::vector<std::string>& asked,
                                                          const std::shared_ptr<const MapReport>& map) {
-    std::vector<std::string> wanted(asked.begin(), asked.begin() + std::min<size_t>(asked.size(), 3));
+    std::vector<std::string> wanted;  // bodies only (no "#normal" looks), the last three asked for
+    for (const std::string& name : asked)
+        if (name.find('#') == std::string::npos && wanted.size() < 3) wanted.push_back(name);
     auto radius_of = [&](const std::string& name) {
         if (map)
             for (const MapBody& b : map->bodies)

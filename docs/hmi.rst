@@ -1286,6 +1286,24 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   illustration wrapped as a map: its longitudes now come from the disc's inner 63 degrees (the foreshortened limb
   stretched into horizontal bands: the Pi's screenshot of 2026-12-04) and the default texture mapping is KSP's
   (``u`` 0.25 at longitude 0, 1.0 at 90 east, as the live game reports).
+  **Alignment and the game's normal map** (plugin 0.19.22.0; the Pi, 2026-12-04: the KSC pad over open sea). The
+  geometry was right (the pad's position against ``lon0`` / ``lon90`` gives lat -0.097, lon -74.55, as kRPC; ``u0``
+  0.25 / ``u90`` 1 is KSP's ``u = 1 - (lon - 90) / 360``, CBAttributeMapSO's layout, ``v`` 1 at the north pole):
+  the texture was the stock illustration, whose continents are invented, because Kerbin never had a game look
+  (Parallax keeps ``_MainTex`` a placeholder; the plugin now reads ``_ColorMap``). Without a game colour map a body
+  with a relief is now coloured from it (``relief_colour_map``: seas blue by depth, land green to grey by height,
+  snow on the highest, polar ice; 1024 x 512 in the colour map's ``u`` layout): the real coastlines, the pad on the
+  coast. The illustration remains only for bodies with neither. MAP VIEW also asks for ``BODY#normal``, the game's
+  scaled normal map as geographic normals (R east, G north, B up; up to 1024 x 512, same ``u`` / ``v`` as the colour
+  map); with it the shade texture is built from those normals at their size (the relief's 512 x 256 otherwise) and
+  the ray-cast sphere lights each pixel with them, capped by the smooth sphere's light so peaks on the night side
+  stay dark. This is what shows mountains and craters from orbit in the game. Tests:
+  ``map_view_puts_the_texture_landmark_under_the_vessel`` (a synthetic landmark placed by KSP's own layout lies round
+  the vessel's icon after the body turned 600 s, mesh and ray-cast), ``map_view_without_a_colour_map_draws_the_reliefs_coastlines``,
+  ``map_view_lights_the_games_normal_map``. ``map_view_live_dump_shot`` reproduces a Pi frame offline from live
+  files kept out of the repository (``KSPHMI_LIVE_MAP``, ``KSPHMI_LIVE_RELIEF``, ``KSPHMI_LIVE_LOOK``,
+  ``KSPHMI_LIVE_NORMAL``, ``KSPHMI_SHOTS``). KSP's map view also draws the EVE ``layer2D`` cloud layers
+  (StockVolumetricClouds); the HMI does not yet.
 * **Orbits**: every body's orbit in its colour (``color`` = the renderer's ``nodeColor``, plugin 0.19.18.0: Duna
   red, Eve purple...; the line at 75 % of it, KSP's at half) and the orbits KSP draws for other vessels (the
   target's in KSP's target colour), each fading away behind its object as KSP's do. An orbit line shows only while
@@ -2124,7 +2142,8 @@ callbacks, the CRT palette and clipping restore the caller's state on every exit
 **The game's own looks** (KSPSerialIO.Hmi 0.19.8.4) replace those illustrations whenever the game has one, so
 themes and visual mods show on the Pi (user, 2026-12-02: Duna stayed red with BodyThemes' "Duna is alive"). The
 plugin's ``BodyLooks`` reads the colour map each body's map-view sphere is painted with (scaled-space material
-``_MainTex``, or ``_ColorMap`` for Parallax Continued's scaled shader since 0.19.12.0, else the largest wide
+``_ColorMap`` (Parallax Continued's scaled shader; first since 0.19.22.0, as Parallax leaves ``_MainTex`` a white
+placeholder), else ``_MainTex``, a placeholder skipped for the next property, else the largest wide
 texture whose name is not a normal, height or detail map, after every theme and mod) as a 512 x 256 (256 x 128
 before 0.19.20.0) equirectangular RGB map, saved under ``GameData/KSPSerialIO/PluginData/BodyLooks``: Parallax and
 Kopernicus load a body's scaled colour map only while it is in view (a 4 x 4 placeholder otherwise, logged once),

@@ -88,9 +88,11 @@ private:
         SDL_Texture* texture = nullptr;
         /// The oceans' gloss (white where water, half the map's size, drawn added): KSP's soft sun glint.
         SDL_Texture* gloss = nullptr;
-        /// The light over a relief: grey per texel from the terrain's normals and the Sun, multiplied over the map
-        /// (512 x 256, redrawn when the Sun moves a quarter degree over the body).
+        /// The light over the surface: grey per texel from the game's normal map (its size, at most 1024 x 512) or
+        /// else the relief's normals (512 x 256) and the Sun, multiplied over the map (redrawn when the Sun moves a
+        /// quarter degree over the body).
         SDL_Texture* shade = nullptr;
+        int shade_w = 0, shade_h = 0;
         std::string shade_key;
         std::vector<uint32_t> shade_px;
         std::string key;
@@ -119,9 +121,9 @@ private:
     };
     std::map<std::string, RayCache> rays_;
     SDL_Renderer* renderer_ = nullptr;
-    SDL_Texture* body_texture(Canvas& c, const std::string& name);
-    SDL_Texture* relief_shade(Canvas& c, Texture& slot, const BodyRelief& relief, const MapBody& b, double dt, const Vec3& light,
-                              double u0, double du);
+    SDL_Texture* body_texture(Canvas& c, const MapBody& b, double u0, double du);
+    SDL_Texture* surface_shade(Canvas& c, Texture& slot, const BodyRelief* relief, const BodyDetail* normal, const MapBody& b,
+                               double dt, const Vec3& light, double u0, double du);
     std::vector<Vec3> stars_;
 };
 

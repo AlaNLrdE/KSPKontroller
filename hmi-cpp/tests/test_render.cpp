@@ -3112,6 +3112,15 @@ TEST(map_view_draws_the_games_relief_lit_by_the_sun) {
     if (!relief) return;
     auto reliefs = std::make_shared<BodyReliefs>();
     (*reliefs)["Minmus"] = std::make_shared<const BodyRelief>(std::move(*relief));
+    // One colour map before and after (a plain synthetic look): only the light may change. Without a look the relief
+    // also colours the map (0.19.22.0), smoother than the stock illustration it replaces.
+    auto looks = std::make_shared<BodyLooks>();
+    {
+        BodyLook plain;
+        plain.width = 64, plain.height = 32, plain.hash = "9a1e0001";
+        for (int i = 0; i < 64 * 32; ++i) plain.rgb.insert(plain.rgb.end(), {150, 160, 150});
+        (*looks)["Minmus"] = std::make_shared<const BodyLook>(plain);
+    }
     for (const char* skin : {"ksp1", "classic"}) {
         Screen s(1920, 1080, skin);
         MapControl control;
@@ -3122,6 +3131,7 @@ TEST(map_view_draws_the_games_relief_lit_by_the_sun) {
         snap.map = map;
         snap.map_at = 1;
         snap.map_camera.reset();
+        snap.body_looks = looks;
         // The contrast inside the disc: the mean step between neighbouring pixels near the Minmus mark.
         auto contrast = [&] {
             const MapFrameInfo& f = s.display->last_map();
@@ -3150,8 +3160,8 @@ TEST(map_view_draws_the_games_relief_lit_by_the_sun) {
         s.display->draw(snap, 1);
         const double rough = contrast();
         shot("after");
-        CHECK(smooth > 0);
-        if (!(rough > smooth * 1.1))
+        CHECK(smooth >= 0);
+        if (!(rough > smooth * 1.1 + .2))
             check::fail(__FILE__, __LINE__, std::string(skin) + ": no relief in the light: " + std::to_string(smooth) + " -> " + std::to_string(rough));
         // Close: ray-cast, the same relief per pixel.
         CHECK(control.configure("free,-140,20,100,body"));
@@ -3166,6 +3176,7 @@ TEST(map_view_draws_the_games_relief_lit_by_the_sun) {
         s.display->set_map_control(nullptr);
     }
     OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
 }
 
 TEST(texture_memory_stays_flat_across_scenes_and_map_cameras) {
@@ -3257,4 +3268,310 @@ TEST(a_failed_art_upload_draws_no_stale_art_and_is_retried) {
             for (int x = 0; x < W; x += 3) differ += s.pixel(x, y) != fresh.pixel(x, y);
         CHECK(differ < long(W / 3) * (H / 3) / 100);
     }
+}
+
+namespace {
+std::string base64_of(const std::string& bytes) {
+    static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t n = uint32_t(uint8_t(bytes[i])) << 16 | (i + 1 < bytes.size() ? uint32_t(uint8_t(bytes[i + 1])) << 8 : 0) |
+                           (i + 2 < bytes.size() ? uint8_t(bytes[i + 2]) : 0);
+        b64 += A[n >> 18 & 63], b64 += A[n >> 12 & 63];
+        b64 += i + 1 < bytes.size() ? A[n >> 6 & 63] : '=';
+        b64 += i + 2 < bytes.size() ? A[n & 63] : '=';
+    }
+    return b64;
+}
+
+/// Great-circle angle (radians) between two latitude / longitude points (radians).
+double arc(double lat1, double lon1, double lat2, double lon2) {
+    return std::acos(std::clamp(std::sin(lat1) * std::sin(lat2) + std::cos(lat1) * std::cos(lat2) * std::cos(lon1 - lon2), -1.0, 1.0));
+}
+
+/// The pad dump (tests/data/map_view_pad_v1.txt) with time running `warp` times faster, the vessel's latitude and
+/// longitude (radians) straight from its position against the report's own lon0 / lon90 / north.
+std::shared_ptr<const MapReport> pad_report(double warp, double* lat, double* lon) {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_pad_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    if (!report || !report->active()) return nullptr;
+    report->warp = warp, report->paused = false;
+    const MapBody& k = *report->body("Kerbin");
+    const Vec3 p = report->active()->pos;
+    const double m = std::sqrt(dot(p, p));
+    *lat = std::asin(dot(p, k.north) / m);
+    *lon = std::atan2(dot(p, k.lon90), dot(p, k.lon0));
+    return std::make_shared<const MapReport>(std::move(*report));
+}
+}  // namespace
+
+TEST(map_view_puts_the_texture_landmark_under_the_vessel) {
+    // The Pi, 2026-12-04 (plugin 0.19.21.0): the ship on the KSC pad drawn over open sea. A synthetic landmark (a red
+    // disc 6 degrees across, never game geography) painted where KSP's own layout puts the vessel's latitude and
+    // longitude (CBAttributeMapSO: u = 1 - (lon - 90) / 360, v = 1 at the north pole, image rows north first) must
+    // lie round the vessel's icon after the body turned for 600 s of game time, far (mesh) and close (ray-cast).
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    const int W = 1024, H = 512;
+    BodyDetail look;
+    look.width = W, look.height = H, look.hash = "1a4d0001";
+    look.argb.assign(size_t(W) * H, 0xff2a6a3au);  // green land everywhere else
+    const double R = 10 * PI / 180;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double plat = PI / 2 - (y + .5) / H * PI;
+            const double u = (x + .5) / W, plon = (1 - u) * 2 * PI + PI / 2;  // KSP: u = 1 - (lon - 90) / 360
+            if (arc(plat, plon, lat, lon) < R) look.argb[size_t(y) * W + size_t(x)] = 0xffe02020u;
+        }
+    auto details = std::make_shared<BodyDetails>();
+    (*details)["Kerbin"] = std::make_shared<const BodyDetail>(look);
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        snap.body_looks = std::make_shared<BodyLooks>();
+        snap.body_details = details;
+        snap.body_reliefs = std::make_shared<BodyReliefs>();
+        const double now = 61, t = map->ut + 60 * map->warp;  // 60 s of real time at warp 10
+        const Vec3 rel = map->vessel_position(*map->active(), t) - map->body_position("Kerbin", t);
+        const double yaw = std::atan2(rel.y, rel.x) * 180 / PI, pitch = std::asin(rel.z / std::sqrt(dot(rel, rel))) * 180 / PI;
+        for (const double km : {1500.0, 250.0}) {
+            CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",vessel"));
+            s.display->draw(snap, now);
+            s.display->draw(snap, now);
+            const MapFrameInfo& f = s.display->last_map();
+            std::optional<Pt> at;
+            for (const auto& [n, p] : f.marks)
+                if (n == "vessel") at = p;
+            CHECK(at.has_value());
+            if (!at) continue;
+            if (km < 1000) CHECK(f.ray_spheres == 1);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_landmark_" + std::to_string(int(km)) + ".png"));
+            int red = 0, n = 0;
+            for (int k = 0; k < 36; ++k) {  // a ring round the icon, inside the landmark
+                const double a = 2 * PI * k / 36;
+                const uint32_t p = s.pixel(int(at->x + 34 * std::cos(a)), int(at->y + 34 * std::sin(a)));
+                const int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                red += r > g + 40 && r > b + 40, ++n;
+            }
+            if (red < n * 3 / 4)
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(int(km)) + " km: the landmark is not under the vessel (" +
+                                                    std::to_string(red) + " of " + std::to_string(n) + " red)");
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(map_view_without_a_colour_map_draws_the_reliefs_coastlines) {
+    // Kerbin's colour map never reached the Pi (Parallax keeps _MainTex a placeholder: plugin 0.19.21.0 gave up), so
+    // the Pi wrapped the stock illustration round it: invented continents, the KSC pad over sea. Without a game
+    // colour map the map is now coloured from the game's relief: a synthetic island (never game data) round the
+    // vessel in a sea, so the vessel sits on land and the sea a little further off is blue.
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    const int W = 512, H = 256;
+    std::string bytes;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double plat = PI / 2 - (y + .5) / H * PI, plon = -PI + (x + .5) / W * 2 * PI;
+            const double d = arc(plat, plon, lat, lon) * 180 / PI;
+            const int16_t h = int16_t(d < 12 ? 400 + 120 * (12 - d) : -1500);
+            bytes += char(uint16_t(h) & 255), bytes += char(uint16_t(h) >> 8);
+        }
+    auto relief = parse_body_relief("v1 relief Kerbin 512 256 15a1d000 1 " + base64_of(bytes), 600000);
+    CHECK(relief.has_value());
+    if (!relief) return;
+    auto reliefs = std::make_shared<BodyReliefs>();
+    (*reliefs)["Kerbin"] = std::make_shared<const BodyRelief>(std::move(*relief));
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        snap.body_looks = std::make_shared<BodyLooks>();
+        snap.body_details = std::make_shared<BodyDetails>();
+        snap.body_reliefs = reliefs;
+        const double now = 61, t = map->ut + 60 * map->warp;
+        const Vec3 rel = map->vessel_position(*map->active(), t) - map->body_position("Kerbin", t);
+        const double yaw = std::atan2(rel.y, rel.x) * 180 / PI, pitch = std::asin(rel.z / std::sqrt(dot(rel, rel))) * 180 / PI;
+        for (const double km : {1500.0, 250.0}) {
+            CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",vessel"));
+            s.display->draw(snap, now);
+            s.display->draw(snap, now);
+            std::optional<Pt> at;
+            for (const auto& [n, p] : s.display->last_map().marks)
+                if (n == "vessel") at = p;
+            CHECK(at.has_value());
+            if (!at) continue;
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_relief_coast_" + std::to_string(int(km)) + ".png"));
+            // Ring radii: inside the 12 degree island (land: green over blue), and (far) well outside it (sea: blue).
+            const double island = km > 1000 ? 30 : 90, sea = 110;
+            int land = 0, water = 0;
+            for (int k = 0; k < 36; ++k) {
+                const double a = 2 * PI * k / 36;
+                const uint32_t p = s.pixel(int(at->x + island * std::cos(a)), int(at->y + island * std::sin(a)));
+                land += (p >> 8 & 255) > (p & 255);
+                const uint32_t q = s.pixel(int(at->x + sea * std::cos(a)), int(at->y + sea * std::sin(a)));
+                water += (q & 255) > (q >> 8 & 255) + 10;
+            }
+            if (land < 30 || (km > 1000 && water < 20))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(int(km)) + " km: island " + std::to_string(land) +
+                                                    "/36 green, sea " + std::to_string(water) + "/36 blue");
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(map_view_lights_the_games_normal_map) {
+    // KSP's scaled planets are a colour map plus a normal map: that is what shows mountains from orbit. A synthetic
+    // normal look (plugin 0.19.22.0 "Kerbin#normal": R east, G north, B up) of ridges running north-south must shade
+    // a flat colour map in bands, far (shade texture over the mesh) and close (ray-cast).
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    BodyDetail flat, normal;
+    flat.width = 1024, flat.height = 512, flat.hash = "f1a70001";
+    flat.argb.assign(size_t(flat.width) * flat.height, 0xff6a7a5au);
+    normal.width = 1024, normal.height = 512, normal.hash = "b0b00001";
+    for (int y = 0; y < normal.height; ++y)
+        for (int x = 0; x < normal.width; ++x) {
+            const double e = .7 * std::sin(x * 2 * PI / 48);  // ridges every 48 texels, slopes facing east and west
+            const double z = std::sqrt(1 - e * e);
+            auto enc = [](double c) { return uint32_t(std::lround(127.5 + 127.5 * c)); };
+            normal.argb.push_back(0xff000000u | enc(e) << 16 | enc(0) << 8 | enc(z));
+        }
+    auto with = std::make_shared<BodyDetails>(), without = std::make_shared<BodyDetails>();
+    (*with)["Kerbin"] = (*without)["Kerbin"] = std::make_shared<const BodyDetail>(flat);
+    (*with)[std::string("Kerbin") + NORMAL_LOOK] = std::make_shared<const BodyDetail>(normal);
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        snap.body_looks = std::make_shared<BodyLooks>();
+        snap.body_reliefs = std::make_shared<BodyReliefs>();
+        const double now = 61, t = map->ut + 60 * map->warp;
+        const Vec3 rel = map->vessel_position(*map->active(), t) - map->body_position("Kerbin", t);
+        const double yaw = std::atan2(rel.y, rel.x) * 180 / PI, pitch = std::asin(rel.z / std::sqrt(dot(rel, rel))) * 180 / PI;
+        for (const double km : {1500.0, 250.0}) {
+            CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",vessel"));
+            auto contrast = [&] {
+                std::optional<Pt> at;
+                for (const auto& [n, p] : s.display->last_map().marks)
+                    if (n == "vessel") at = p;
+                if (!at) return -1.0;
+                double sum = 0, sum2 = 0;  // the spread of green below the icon
+                int count = 0;
+                for (int y = int(at->y) + 40; y < int(at->y) + 140; ++y)
+                    for (int x = int(at->x) - 150; x < int(at->x) + 150; ++x) {
+                        const double g = s.pixel(x, y) >> 8 & 255;
+                        sum += g, sum2 += g * g, ++count;
+                    }
+                const double mean = sum / count;
+                return std::sqrt(std::max(0.0, sum2 / count - mean * mean));
+            };
+            snap.body_details = without;
+            s.display->draw(snap, now);
+            const double before = contrast();
+            snap.body_details = with;
+            s.display->draw(snap, now);
+            s.display->draw(snap, now);
+            const double after = contrast();
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_normals_" + std::to_string(int(km)) + ".png"));
+            CHECK(before >= 0);
+            if (!(after > before * 2 + 2))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(int(km)) + " km: no ridges from the normal map: " +
+                                                    std::to_string(before) + " -> " + std::to_string(after));
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(map_view_live_dump_shot) {
+    // Offline reproduction of a Pi frame from live data kept OUT of the repository (game-derived): KSPHMI_LIVE_MAP =
+    // a map_view() dump, KSPHMI_LIVE_RELIEF = a KSPHMIBodies.Relief text (~/.cache/ksphmi/looks/<body>-relief.txt),
+    // KSPHMI_LIVE_LOOK / KSPHMI_LIVE_NORMAL = detail / normal look PNGs; FOLLOW GAME at the dump's camera, 1260 x 840,
+    // written to $KSPHMI_SHOTS/live_map.png with the vessel's mark. Skipped without KSPHMI_LIVE_MAP.
+    const char* dump = std::getenv("KSPHMI_LIVE_MAP");
+    const char* dir = std::getenv("KSPHMI_SHOTS");
+    if (!dump || !dir) return;
+    auto slurp = [](const char* path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    auto report = parse_map_report(slurp(dump));
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    const MapVessel* v = map->active();
+    const std::string body = v ? v->body : "Kerbin";
+    Snapshot snap = demo(0);
+    snap.contract_events.reset();
+    snap.map = map;
+    snap.map_at = 1;
+    snap.map_camera.reset();
+    snap.body_looks = std::make_shared<BodyLooks>();
+    auto details = std::make_shared<BodyDetails>();
+    for (const auto& [env, name] : {std::pair<const char*, std::string>{"KSPHMI_LIVE_LOOK", body}, {"KSPHMI_LIVE_NORMAL", body + NORMAL_LOOK}})
+        if (const char* path = std::getenv(env)) {
+            const std::string png = slurp(path);
+            auto d = make_body_detail(std::vector<uint8_t>(png.begin(), png.end()), "11ve0000");
+            CHECK(d.has_value());
+            if (d) (*details)[name] = std::make_shared<const BodyDetail>(std::move(*d));
+        }
+    snap.body_details = details;
+    auto reliefs = std::make_shared<BodyReliefs>();
+    if (const char* path = std::getenv("KSPHMI_LIVE_RELIEF"))
+        if (auto r = parse_body_relief(slurp(path), map->body(body) ? map->body(body)->radius : 600000))
+            (*reliefs)[body] = std::make_shared<const BodyRelief>(std::move(*r));
+    snap.body_reliefs = reliefs;
+    Screen s(1260, 840, "ksp1");
+    MapControl control;
+    s.display->set_map_control(&control);
+    s.display->set_flight_scene(FlightScene::Map);
+    if (const char* cam = std::getenv("KSPHMI_LIVE_CAMERA")) CHECK(control.configure(cam));
+    s.display->draw(snap, 1);
+    s.display->draw(snap, 1);
+    for (const auto& [n, p] : s.display->last_map().marks)
+        if (n == "vessel") std::printf("live dump: vessel mark at %.0f, %.0f\n", p.x, p.y);
+    CHECK(save_png(s.surface, std::string(dir) + "/live_map.png"));
+    s.display->set_map_control(nullptr);
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
 }

@@ -1,5 +1,24 @@
 # Changelog
 
+* **0.19.22.0**: 20261204
+  MAP VIEW Kerbin aligned with the game, and the game's normal map (user, 2026-12-04, plugin 0.19.21.0 + HMI d887948:
+  "the planet is still a texture, not a 3D body"; "the ship on the KSC pad is over the sea"; docs/hmi.rst "MAP VIEW
+  scene", docs/plugin.rst). Root cause: no geometry error (the vessel's position against the report's lon0 / lon90
+  gives lat -0.097, lon -74.55, as kRPC; u0 0.25 / u90 1 is KSP's `u = 1 - (lon - 90) / 360`). Kerbin never had a
+  colour map: Parallax Continued's `Custom/ParallaxScaled` samples `_ColorMap` and keeps `_MainTex` a 4 x 4 white
+  placeholder for ever, and `BodyLooks` took `_MainTex` first, saw a placeholder and gave up, so the Pi wrapped the
+  stock illustration (invented continents) round the sphere. Now `BodyLookFormat.ChooseColour` prefers `_ColorMap`
+  and skips placeholders to the next property; `swirl` / `control` textures are no colour map (Jool's
+  `_SwirlRotationControlTexture` was read as rainbow stripes). New: the scaled normal map (`_BumpMap`, Parallax
+  `UnpackScaleNormal` with `_PlanetBumpScale`) is captured like the colour map (linear blit, strips over frames, at
+  most 1024 x 512) and served as the detail look `BODY#normal` (`KSPHMIBodies.Details/DetailPart`): geographic normals
+  (R east, G north, B up) from the mesh's measured tangent / binormal (`BodyLookFormat.GeographicNormals`). Older HMIs
+  never ask for it. HMI in the same change: without a game colour map the map is coloured from the relief (real
+  coastlines, sea by depth, land by height, polar ice) instead of the illustration; the normal look lights the
+  surface per texel (shade texture at its size over the mesh, per pixel when ray-cast), the relief stays for the
+  outline. Tests: landmark under the vessel after the body turned, relief coastline, normal-map lighting (synthetic).
+  Clouds: KSP's map view shows the EVE `layer2D` cloud layers, not captured yet. `KSPSerialIO.dll` only changes
+  version. No serial packet or firmware change.
 * **0.19.21.0**: 20261204
   MAP VIEW bodies with real relief and orientation checked against the game (user, 2026-12-04: "bodies must be real
   3D bodies, Minmus' surface is not flat"; "if I look at Mexico I must see Mexico"; docs/hmi.rst "MAP VIEW scene",

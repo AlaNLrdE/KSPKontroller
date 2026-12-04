@@ -35,7 +35,9 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>Format v2: "v2 name=WxH:hash:bytes ..." (names URL-escaped): each body's detail look, a PNG of its
-        /// colour map at up to 2048 x 1024 (RGBA when the alpha channel is the oceans' gloss mask). 0.19.20.0.</summary>
+        /// colour map at up to 2048 x 1024 (RGBA when the alpha channel is the oceans' gloss mask). 0.19.20.0.
+        /// From 0.19.22.0 also "BODY#normal" entries: the scaled normal map at up to 1024 x 512 as geographic normals
+        /// (RGB = east, north, up, each 127.5 + 127.5 x component), same texture u / v as the colour map.</summary>
         [KRPCProcedure]
         public static string Details()
         {
