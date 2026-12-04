@@ -1343,7 +1343,7 @@ hmi_pack_sources() {
   # "._*" files and xattr headers: "mv cpp.new/*" leaves the dot files behind and "rmdir cpp.new" then fails.
   local tar_opts=()
   [ "$(uname -s)" = Darwin ] && tar_opts=(--no-xattrs --no-mac-metadata)
-  (cd "$HMI_DIR" && COPYFILE_DISABLE=1 tar ${tar_opts[@]+"${tar_opts[@]}"} -cf - CMakeLists.txt cmake config.toml include src tests systemd assets)
+  (cd "$HMI_DIR" && COPYFILE_DISABLE=1 tar ${tar_opts[@]+"${tar_opts[@]}"} -cf - CMakeLists.txt cmake config.toml include src tests systemd assets web)
 }
 
 deploy_hmi() {
