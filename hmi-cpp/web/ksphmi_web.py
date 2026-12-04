@@ -232,7 +232,7 @@ READ_ONLY_METHODS = {
         r"AtmosphericDensityAtPosition|TemperatureAt|DensityAt|PressureAt|BiomeAt)|"
         r"Vessel_(Flight|Position|Velocity|Rotation|Direction|BoundingBox|ResourcesInDecoupleStage|"
         r"AvailableThrustAt|MaxThrustAt|SpecificImpulseAt)|"
-        r"Node_(BurnVector|RemainingBurnVector|Position|Direction)|"
+        r"Node_(BurnVector|RemainingBurnVector|Position|Direction)|DockingPort_(Position|Direction|Rotation)|"
         r"Resources_(Amount|Max|HasResource|WithResource|Density|FlowMode)|Control_GetActionGroup|"
         r"Parts_(WithName|WithTitle|WithTag|WithModule|InStage|InDecoupleStage|ModulesWithName)|"
         r"Part_(Position|CenterOfMass|BoundingBox|Direction|Velocity|Rotation)|Flight_SimulateAerodynamicForceAt)"),

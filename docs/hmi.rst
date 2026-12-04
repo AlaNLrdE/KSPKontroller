@@ -1116,10 +1116,67 @@ the repository, and point ``KSPHMI_DEMO_VESSEL`` at it: ``--demo`` then shows th
 
 **Scene lettering** (user, 2026-12-03: "the font in COCKPIT PANEL, MECHJEB, ORBIT and CONTRACTS is very small;
 only INSTRUMENTS reads well"). Every scene drawn through a ``CockpitPainter`` (cockpit panel, MechJeb, ORBIT,
-VESSEL, CONTRACTS, the Tracking Station) letters text at ``readable_units(units)``: under 2.8u it is 40 % larger,
+DOCKING, VESSEL, CONTRACTS, the Tracking Station) letters text at ``readable_units(units)``: under 2.8u it is 40 % larger,
 at least 1.95u and at most 2.8u. Each painter's ``text()`` and ``measure()`` apply it (and the Apollo / Steampunk
 lamp legends), so layouts keep their order of sizes and text with a room still shrinks to fit it. The scene
 ribbon is 4.4u tall with 3.6u tabs, as wide as the ribbon allows (at most 17u).
+
+.. _hmi-docking-scene:
+
+DOCKING scene
+-------------
+
+A docking port alignment indicator (user, 2026-12-04), the concept of NavyFish's Docking Port Alignment Indicator
+mod (DPAI; not installed, none of its code or art) drawn in our own skins. The fifth flight scene, between ORBIT and
+VESSEL: one numpad ``*`` from ORBIT, Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene docking``. Read only, KSP 1
+only (kRPC); KSP 2 shows "NO DOCKING DATA IN KSP 2".
+
+**Which ports.** The own port is KSP's "Control From Here" part when that part is a docking port, else the first
+free (``ready``) port facing the target, else the first port; a vessel without ports uses its own centre and axes
+(``Vessel.ReferenceFrame``, the same axes). The target is the targeted docking port, else the target vessel's
+nearest free port, else that vessel's centre of mass (no axis: no alignment, roll or cone). No plugin command
+picks a port, so the scene has no selection buttons: it names the ports it uses in PORTS (``CONTROL`` or ``FACING
+TARGET``, ``NEAREST FREE``, a port state other than ready) with the hint "chosen in KSP: Control From Here, Set as
+Target", and the HMI log says ``docking: own ... , target ...`` whenever the choice changes.
+
+**Data** (``DockingStreams`` in telemetry.cpp, only while the scene shows: ``Source::set_docking``, forwarded by the
+Redux source). Five 2 Hz streams (``TargetDockingPort``, ``TargetVessel``, ``TargetBody``,
+``Parts.Controlling``, ``Parts.DockingPorts``) say when to choose again; the choice takes a few synchronous calls
+(at most 8 ports per vessel; again every 5 s while it is automatic). The geometry is streamed at 15 Hz in the own
+port's ``DockingPort.ReferenceFrame`` (x right, y out of the port, z out of its bottom): the target port's
+``Position``, ``Direction``, its bottom axis (``TransformDirection((0, 0, 1), target frame, own frame)``) and its
+part's ``Velocity``, or the target vessel's ``Position`` / ``Velocity``; port states and the docked part at 2 Hz.
+A failing call (the target left physics range, a port was destroyed) drops the geometry and chooses again; a
+refused call shows "NO DOCKING DATA" with kRPC's message. The web service allows the ``DockingPort_Position /
+Direction / Rotation`` reads.
+
+**Geometry** (``solve_docking`` in docking.cpp, pure and unit tested). On screen right is +x and up is -z, looking
+out of the port. Lateral offset = (x, -z) of the target; closure = the range rate; drift = the lateral velocity.
+Alignment: the target's axis reversed should be our +y; ``yaw = atan2(a.x, a.y)``, ``pitch = atan2(-a.z, a.y)``
+with ``a = -direction`` tell where to steer. Roll brings the two ports' tops (-z) together. The approach cone is
+the angle of our port off the target port's axis. Lamps: **ALIGNED** pitch and yaw under 2 degrees, **ON AXIS**
+inside a 3 degree cone or within 0.15 m of the axis, **ROLL** under 5 degrees, **TOO FAST** closing faster than
+``docking_speed_limit`` (a tenth of the distance per second, 0.2 to 5 m/s), **DOCKED** the own port docked.
+
+**Screen** (``docking_scene_layout`` / ``paint_docking_scene``, one layout for every skin with its
+``CockpitPainter``). The ALIGNMENT frame holds a dark well (light drawing in every skin): crosshair, half and full
+scale rings whose scale follows the target and its drift (0.5, 1, 2, 5, 10 ... m: ``docking_scale``), the target
+port as a square (blue, green on axis; an arrowhead on the rim when off scale), its drift over the next 10 s (amber
+arrow), the alignment marker (magenta ring with wings, 20 degrees at the rim, green when aligned), our boresight and
+the roll index on the rim (green under 5 degrees). Beside it PORTS (own, target, vessel), APPROACH (distance,
+closure, safe speed, ahead, lateral X / Y, drift X / Y), ALIGNMENT ERRORS (pitch, yaw, roll, off axis) and the five
+lamps. Without geometry the well says why: READING DOCKING PORTS..., NO DOCKING DATA, NO TARGET, TARGET IS A BODY,
+DOCKED (to the part held), NO GEOMETRY.
+
+**Without the game**: ``--demo`` runs a synthetic approach (``demo_docking``: 60 m out, closing over 135 s, then
+docked for 15 s, looping; it starts mid approach). ``./ci sim --docking`` (kspsim ``--docking``,
+``tools/kspsim/docking.py``, the same numbers) targets a port on "Demo Station" approaching the controlling port;
+without it kspsim's vessel has no port and no target. ``./ci test_hmi --sim`` runs the HMI against it and checks
+the ``docking:`` log line. Tests: ``docking_solution_from_synthetic_port_frames`` (two ports placed in a world frame
+under several rotations), ``docking_scale_and_speed_limit``, ``docking_demo_approach_closes_then_docks``,
+``docking_scene_fits_every_screen_in_every_state`` (every skin and size, eleven states; ``KSPHMI_SHOTS=DIR`` writes
+``SKIN_docking_approach.png``, ``_close`` and ``_no_target``), kspsim ``test_docking_procedures``. Not yet checked
+against the live game: the signs of pitch, yaw and roll against KSP's own view of a real approach.
 
 .. _hmi-vessel-scene:
 
@@ -1127,7 +1184,7 @@ VESSEL scene
 ------------
 
 A flight scene of its own for the VESSEL panel (user, 2026-12-03: "does VESSEL have a dedicated screen with *
-and /? if not, add it"), between ORBIT and CONTRACTS: three numpad ``/`` from INSTRUMENTS, one ``*`` from ORBIT,
+and /? if not, add it"), between DOCKING and CONTRACTS: three numpad ``/`` from INSTRUMENTS, one ``*`` from DOCKING,
 Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The spinning wireframe (``Display::vessel_contents``;
 the shaded side view with an older plugin) fills a VESSEL VIEW frame, with REAL / WIRE / FUEL / HEAT / STATE buttons
 (a click picks a mode, Ctrl+0 or numpad 0 step through them; the same setting as the panel's). The VESSEL DATA
@@ -1148,7 +1205,7 @@ the wireframe and back. Test ``vessel_3d_view_draws_the_model_and_falls_back_to_
 CONTRACTS scene
 ---------------
 
-The sixth flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
+The seventh flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
 with * or /"): after VESSEL and before MAP VIEW (the last since 2026-12-04), so from INSTRUMENTS two numpad ``/``
 on the game PC (or Ctrl+"-", or its ribbon tab) reach it, and ``*`` / Ctrl+"+" from VESSEL. ``--flight-scene contracts`` / ``[display]
 flight_scene`` start on it. It is read only.
@@ -1242,7 +1299,7 @@ skin and size; ``SKIN_contract_popup.png``).
 MAP VIEW scene
 --------------
 
-The seventh flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
+The eighth flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
 map view shows"): last in the cycle, after CONTRACTS, so one numpad ``/`` from INSTRUMENTS (or Ctrl+"-", or its
 ribbon tab); ``--flight-scene map``. A perspective 3D view like KSP's map, drawn with the same colours and markers
 in every skin (the skin only frames it and letters the MAP CAMERA column):

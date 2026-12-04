@@ -28,6 +28,7 @@
 #include "check.hpp"
 #include "cockpitinput.hpp"
 #include "descent.hpp"
+#include "docking.hpp"
 #include "config.hpp"
 #include "contracts.hpp"
 #include "endpoint.hpp"
@@ -3559,7 +3560,11 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(step_scene(FlightScene::Instruments, 1) == FlightScene::Cockpit);
     CHECK(step_scene(FlightScene::Cockpit, 1) == FlightScene::MechJeb);
     CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Orbit);
-    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Vessel);
+    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Docking);  // DOCKING between ORBIT and VESSEL
+    CHECK(step_scene(FlightScene::Docking, 1) == FlightScene::Vessel);
+    CHECK(step_scene(FlightScene::Vessel, -1) == FlightScene::Docking);
+    CHECK(parse_flight_scene("docking") == FlightScene::Docking);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Docking)), "docking");
     CHECK(step_scene(FlightScene::Vessel, 1) == FlightScene::Contracts);
     CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Vessel);  // numpad / three times from instruments
     CHECK(parse_flight_scene("vessel") == FlightScene::Vessel);
@@ -5233,4 +5238,117 @@ TEST(map_keys_and_numpad_counts) {
     kb.release_all();
     const KeyResult warp = kb.down(KeyEvent{Key::Period}, 0);
     CHECK(warp.vessel_real == 0 && warp.commands.size() == 1 && warp.commands[0].kind == Command::WarpUp);
+}
+
+// ================================================================================================ DOCKING scene
+namespace {
+
+Quat axis_angle(const Vec3& axis, double degrees) {
+    const double h = degrees * PI / 360;
+    const Vec3 a = *unit(axis);
+    return {a.x * std::sin(h), a.y * std::sin(h), a.z * std::sin(h), std::cos(h)};
+}
+Quat conj(const Quat& q) { return {-q.x, -q.y, -q.z, q.w}; }
+
+/// Two ports placed in a world frame, read the way kRPC reports them: everything in the own port's frame (its axes
+/// rotated to the world by `own`; x right, y out of the port, z out of its bottom).
+Docking synthetic(const Quat& own, const Vec3& own_at, const Quat& target, const Vec3& target_at, const Vec3& velocity) {
+    Docking d;
+    d.target = Docking::Target::Port;
+    d.geometry = true;
+    d.position = rotate(conj(own), target_at - own_at);
+    d.velocity = rotate(conj(own), velocity);
+    d.facing = rotate(conj(own), rotate(target, {0, 1, 0}));
+    d.bottom = rotate(conj(own), rotate(target, {0, 0, 1}));
+    return d;
+}
+
+}  // namespace
+
+TEST(docking_solution_from_synthetic_port_frames) {
+    const Quat head_on = axis_angle({0, 0, 1}, 180);  // facing back at the own port, tops together
+    // Head on, 20 m ahead, 0.5 m right and 0.3 m up (up is -z), closing at 0.8 m/s: aligned and on axis.
+    for (const Quat& world : {Quat{}, axis_angle({1, 2, -3}, 71), axis_angle({-4, .5, 1}, 200)}) {
+        // The same scene turned anywhere in the world: the own port's frame sees the same thing.
+        const Vec3 at = rotate(world, {.5, 20, -.3}), v = rotate(world, {0, -.8, 0});
+        const auto s = solve_docking(synthetic(world, {100, -50, 7}, world * head_on, Vec3{100, -50, 7} + at, v));
+        CHECK(s);
+        CHECK_NEAR(s->distance, std::sqrt(.25 + 400 + .09), 1e-9);
+        CHECK_NEAR(s->axial, 20, 1e-9);
+        CHECK_NEAR(s->x, .5, 1e-9);
+        CHECK_NEAR(s->y, .3, 1e-9);
+        CHECK_NEAR(s->closure, .8 * 20 / s->distance, 1e-9);
+        CHECK_NEAR(s->vx, 0, 1e-9);
+        CHECK_NEAR(*s->yaw, 0, 1e-7);
+        CHECK_NEAR(*s->pitch, 0, 1e-7);
+        CHECK_NEAR(*s->roll, 0, 1e-7);
+        CHECK_NEAR(*s->off_axis, std::hypot(.5, .3), 1e-9);
+        CHECK_NEAR(*s->cone, std::atan2(std::hypot(.5, .3), 20) * 180 / PI, 1e-7);
+        CHECK(s->aligned && s->on_axis && !s->too_fast);
+        CHECK_NEAR(s->speed_limit, docking_speed_limit(s->distance), 1e-12);
+    }
+    // The target port turned 10 degrees: its axis reversed points 10 degrees right, so steer right (+yaw).
+    auto s = solve_docking(synthetic({}, {}, axis_angle({0, 0, 1}, 170), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(*s->yaw - 10) < 1e-7 && std::fabs(*s->pitch) < 1e-7 && !s->aligned);
+    CHECK(s->on_axis == false);  // 30 m out on our axis is 5.2 m off its (tilted) axis: 10 degrees
+    CHECK_NEAR(*s->cone, 10, 1e-7);
+    // Tilted about our right axis: its axis reversed points up, so pitch up.
+    s = solve_docking(synthetic({}, {}, head_on * axis_angle({1, 0, 0}, 4), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(std::fabs(*s->pitch) - 4) < 1e-7 && std::fabs(*s->yaw) < 1e-7);
+    // Rolled about its own axis by 25 degrees: roll +25 brings the tops together; 3 degrees is within the band.
+    s = solve_docking(synthetic({}, {}, head_on * axis_angle({0, 1, 0}, 25), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(*s->roll - 25) < 1e-7 && s->aligned);
+    s = solve_docking(synthetic({}, {}, head_on * axis_angle({0, 1, 0}, -3), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(*s->roll + 3) < 1e-7);
+    // Closing too fast for the distance; opening (negative closure); behind the port.
+    s = solve_docking(synthetic({}, {}, head_on, {0, 10, 0}, {0, -1.5, 0}));
+    CHECK(s && s->too_fast && std::fabs(s->speed_limit - 1) < 1e-12);
+    s = solve_docking(synthetic({}, {}, head_on, {0, 10, 0}, {.2, .3, -.1}));
+    CHECK(s && s->closure < 0 && !s->too_fast && std::fabs(s->vx - .2) < 1e-12 && std::fabs(s->vy - .1) < 1e-12);
+    s = solve_docking(synthetic({}, {}, head_on, {0, -5, 0}, {}));
+    CHECK(s && s->axial < 0 && !s->on_axis);
+    // A vessel's centre of mass: no axis, so no alignment, roll or cone.
+    Docking com = synthetic({}, {}, head_on, {1, 40, 2}, {0, -1, 0});
+    com.target = Docking::Target::Vessel, com.facing.reset(), com.bottom.reset();
+    s = solve_docking(com);
+    CHECK(s && !s->yaw && !s->pitch && !s->roll && !s->cone && !s->aligned && !s->on_axis);
+    // No geometry, or a broken value: nothing to show.
+    Docking none;
+    CHECK(!solve_docking(none));
+    Docking broken = synthetic({}, {}, head_on, {0, 10, 0}, {});
+    broken.position.x = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!solve_docking(broken));
+}
+
+TEST(docking_scale_and_speed_limit) {
+    CHECK_EQ(docking_scale(0), .5);
+    CHECK_EQ(docking_scale(.43), .5);
+    CHECK_EQ(docking_scale(.44), 1.0);
+    CHECK_EQ(docking_scale(.8), 1.0);
+    CHECK_EQ(docking_scale(.95), 2.0);
+    CHECK_EQ(docking_scale(3), 5.0);
+    CHECK_EQ(docking_scale(-40), 50.0);
+    CHECK_EQ(docking_scale(90), 200.0);
+    CHECK_EQ(docking_scale(std::numeric_limits<double>::infinity()), .5);
+    CHECK_EQ(docking_speed_limit(1), .2);
+    CHECK_NEAR(docking_speed_limit(20), 2, 1e-12);
+    CHECK_EQ(docking_speed_limit(1000), 5.0);
+}
+
+TEST(docking_demo_approach_closes_then_docks) {
+    // --demo's approach: geometry while closing, the velocity is the position's rate, then docked.
+    double last = 1e9;
+    for (double t = 0; t < 85; t += 5) {
+        const Docking d = demo_docking(t);
+        const auto s = solve_docking(d);
+        CHECK(s && d.own_state == "ready" && d.target == Docking::Target::Port);
+        CHECK(s->distance < last);
+        last = s->distance;
+        const double before = solve_docking(demo_docking(t - .01))->distance;
+        const double after = solve_docking(demo_docking(t + .01))->distance;
+        CHECK_NEAR(s->closure, (before - after) / .02, 1e-3);
+    }
+    const Docking docked = demo_docking(90);
+    CHECK(!docked.geometry && docked.own_state == "docked" && !docked.docked_to.empty());
+    CHECK(demo_docking(150).geometry);  // the loop starts again
 }

@@ -98,6 +98,9 @@ def main(argv=None) -> int:
                     help="ignore the board's throttle axis (engine off unless the window's slider says otherwise)")
     ap.add_argument("--redux-orbit", action="store_true",
                     help="answer KSP2ORB1 (KSP 2 Redux orbit report v1) on UDP 50003 from the simulated orbit")
+    ap.add_argument("--docking", action="store_true",
+                    help="target a docking port on 'Demo Station' approaching the vessel's own port (the HMI's "
+                         "DOCKING scene; tools/kspsim/docking.py)")
     ap.add_argument("--headless", action="store_true", help="no window; print the status every 2 s")
     ap.add_argument("--seconds", type=float, default=0, help="with --headless: quit after this long (0 = never)")
     args = ap.parse_args(argv)
@@ -114,6 +117,8 @@ def main(argv=None) -> int:
     if args.node:
         dv, _, seconds = args.node.partition(",")
         sim.set_node(float(dv), float(seconds or 300))
+    if args.docking:
+        sim.docking_since = sim.ut
     if args.sas:
         sim.set_game(sas=True)
         sim.sas_mode = sas_names.index(args.sas) + 1

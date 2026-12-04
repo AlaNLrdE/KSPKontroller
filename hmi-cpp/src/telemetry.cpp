@@ -507,6 +507,217 @@ private:
     double next_poll_ = -1e9;
 };
 
+// ------------------------------------------------------------------------------------------- docking
+/// The DOCKING scene's kRPC reads (docking.hpp), created only while that scene is shown (KrpcSource::set_docking).
+///
+/// Which ports: the target and the vessel's "control from here" part are streams (2 Hz). When one of them changes,
+/// and every RESELECT seconds while the choice is automatic (no controlling port, or a target vessel rather than a
+/// port), the ports are chosen again with a few synchronous calls: the own port is the controlling part's port, else
+/// the first free port facing the target; the target is the targeted port, else the target vessel's nearest free
+/// port, else its centre of mass. The geometry is then streamed at GEOMETRY_RATE in the own port's ReferenceFrame:
+/// the target port's position, direction, its bottom axis (TransformDirection) and its part's velocity, or the target
+/// vessel's position and velocity. At most MAX_PORTS ports are looked at per vessel. Read only.
+class DockingStreams {
+public:
+    static constexpr double KEY_RATE = 2, GEOMETRY_RATE = 15, RESELECT = 5;
+    static constexpr size_t MAX_PORTS = 8;
+
+    DockingStreams(Client& c, uint64_t vessel) : c_(c), keys_(c), geometry_(c) {
+        parts_ = object(c, sc("Vessel_get_Parts", {obj(vessel)}));
+        vessel_frame_ = object(c, sc("Vessel_get_ReferenceFrame", {obj(vessel)}));
+        if (!parts_ || !vessel_frame_) throw RpcError("no vessel parts or reference frame");
+        keys_.add("port", sc("get_TargetDockingPort"), KEY_RATE);
+        keys_.add("vessel", sc("get_TargetVessel"), KEY_RATE);
+        keys_.add("body", sc("get_TargetBody"), KEY_RATE);
+        keys_.add("control", sc("Parts_get_Controlling", {obj(parts_)}), KEY_RATE);
+        keys_.add("ports", sc("Parts_get_DockingPorts", {obj(parts_)}), KEY_RATE);
+    }
+
+    Docking sample(double now) {
+        Key key;
+        key.port = stream_object(c_, keys_.id("port"));
+        key.vessel = stream_object(c_, keys_.id("vessel"));
+        key.body = stream_object(c_, keys_.id("body"));
+        key.control = stream_object(c_, keys_.id("control"));
+        for (const auto& item : pb::dec_items(c_.stream(keys_.id("ports")).data)) {
+            key.ports.push_back(pb::dec_object(item));
+            if (key.ports.size() == MAX_PORTS) break;
+        }
+        if (!chosen_ || !(key == key_) || (automatic_ && now >= reselect_at_)) {
+            key_ = key;
+            choose();
+            reselect_at_ = now + RESELECT;
+        }
+        Docking d = base_;
+        if (geometry_.has("own_state")) d.own_state = state(geometry_.id("own_state"));
+        if (geometry_.has("target_state")) d.target_state = state(geometry_.id("target_state"));
+        if (geometry_.has("docked")) {
+            const uint64_t part = stream_object(c_, geometry_.id("docked"));
+            if (part != docked_part_) {
+                docked_part_ = part;
+                docked_title_ = part ? get_string(c_, sc("Part_get_Title", {obj(part)})) : "";
+            }
+            d.docked_to = docked_title_;
+        }
+        if (geometry_.has("pos") && geometry_.has("vel")) {
+            try {
+                d.position = vec3(c_.stream(geometry_.id("pos")).data);
+                d.velocity = vec3(c_.stream(geometry_.id("vel")).data);
+                if (geometry_.has("dir")) d.facing = vec3(c_.stream(geometry_.id("dir")).data);
+                if (geometry_.has("bottom")) d.bottom = vec3(c_.stream(geometry_.id("bottom")).data);
+                d.geometry = d.position.finite() && d.velocity.finite();
+            } catch (const krpc::ConnectionError&) {
+                throw;
+            } catch (const std::exception&) {  // the target left physics range or was destroyed: choose again soon
+                d.geometry = false, d.facing.reset(), d.bottom.reset();
+                reselect_at_ = std::min(reselect_at_, now + 1);
+                automatic_ = true;
+            }
+        }
+        return d;
+    }
+
+private:
+    struct Key {
+        uint64_t port = 0, vessel = 0, body = 0, control = 0;
+        std::vector<uint64_t> ports;
+        bool operator==(const Key& o) const {
+            return port == o.port && vessel == o.vessel && body == o.body && control == o.control && ports == o.ports;
+        }
+    };
+
+    std::string state(uint64_t id) {
+        static const char* const names[] = {"ready", "docked", "docking", "undocking", "shielded", "moving"};
+        return enum_name(names, pb::dec_sint32(c_.stream(id).data));
+    }
+    std::string port_state(uint64_t port) {
+        static const char* const names[] = {"ready", "docked", "docking", "undocking", "shielded", "moving"};
+        return enum_name(names, pb::dec_sint32(c_.invoke(sc("DockingPort_get_State", {obj(port)})).data));
+    }
+    uint64_t port_frame(uint64_t port) {
+        auto it = frames_.find(port);
+        if (it != frames_.end()) return it->second;
+        const uint64_t f = object(c_, sc("DockingPort_get_ReferenceFrame", {obj(port)}));
+        return frames_[port] = f;
+    }
+    std::string title(uint64_t part) {
+        auto it = titles_.find(part);
+        if (it != titles_.end()) return it->second;
+        return titles_[part] = get_string(c_, sc("Part_get_Title", {obj(part)}));
+    }
+    std::string port_title(uint64_t port) { return title(object(c_, sc("DockingPort_get_Part", {obj(port)}))); }
+    /// The target (port or vessel) position in `frame`.
+    Vec3 target_position(uint64_t target, bool port, uint64_t frame) {
+        return vec3(c_.invoke(sc(port ? "DockingPort_Position" : "Vessel_Position", {obj(target), obj(frame)})).data);
+    }
+
+    /// Choose both ports and rebuild the geometry streams (synchronous calls; see the class comment).
+    void choose() {
+        geometry_.clear();
+        chosen_ = true;
+        automatic_ = false;
+        base_ = Docking{};
+        base_.own_ports = int(key_.ports.size());
+        // The target first: the own port that faces it depends on where it is.
+        uint64_t target = 0;
+        bool target_port = false;
+        if (key_.port) {
+            target = key_.port, target_port = true;
+            base_.target = Docking::Target::Port;
+        } else if (key_.vessel) {
+            base_.target = Docking::Target::Vessel;
+            base_.target_name = get_string(c_, sc("Vessel_get_Name", {obj(key_.vessel)}));
+            base_.target_vessel = base_.target_name;
+            target = key_.vessel;
+            automatic_ = true;  // its nearest free port changes as we move
+        } else if (key_.body) {
+            base_.target = Docking::Target::Body;
+            base_.target_name = get_string(c_, sc("CelestialBody_get_Name", {obj(key_.body)}));
+        }
+        // The own port: "control from here", else the first free port facing the target, else the first port.
+        uint64_t own = 0;
+        if (key_.control) {
+            if (key_.control != control_part_)
+                control_part_ = key_.control, control_port_ = object(c_, sc("Part_get_DockingPort", {obj(key_.control)}));
+            own = control_port_;
+            base_.own_controlling = own != 0;
+        }
+        if (!own && !key_.ports.empty()) {
+            if (key_.ports.size() > 1) automatic_ = true;
+            double best = -2;
+            for (const uint64_t p : key_.ports) {
+                if (port_state(p) != "ready") continue;
+                double facing = -1;
+                if (target) {
+                    const Vec3 at = target_position(target, target_port, port_frame(p));
+                    const double len = std::sqrt(dot(at, at));
+                    facing = len > 1e-6 ? at.y / len : -1;
+                }
+                if (facing > best) best = facing, own = p;
+            }
+            if (!own) own = key_.ports.front();
+        }
+        const uint64_t frame = own ? port_frame(own) : vessel_frame_;
+        if (own) {
+            base_.own_name = port_title(own);
+            geometry_.add("own_state", sc("DockingPort_get_State", {obj(own)}), KEY_RATE);
+            geometry_.add("docked", sc("DockingPort_get_DockedPart", {obj(own)}), KEY_RATE);
+        }
+        // A target vessel: its nearest free port, else its centre of mass.
+        if (base_.target == Docking::Target::Vessel) {
+            const uint64_t parts = object(c_, sc("Vessel_get_Parts", {obj(key_.vessel)}));
+            const auto ports = parts ? pb::dec_items(c_.invoke(sc("Parts_get_DockingPorts", {obj(parts)})).data)
+                                     : std::vector<std::string>{};
+            double nearest = 1e300;
+            for (size_t i = 0; i < ports.size() && i < MAX_PORTS; ++i) {
+                const uint64_t p = pb::dec_object(ports[i]);
+                if (port_state(p) != "ready") continue;
+                const Vec3 at = target_position(p, true, frame);
+                const double d2 = dot(at, at);
+                if (d2 < nearest) nearest = d2, target = p, target_port = true;
+            }
+            if (target_port) base_.target = Docking::Target::VesselPort;
+        }
+        if (target_port) {
+            const uint64_t part = object(c_, sc("DockingPort_get_Part", {obj(target)}));
+            base_.target_name = title(part);
+            if (base_.target_vessel.empty()) {
+                const uint64_t vessel = object(c_, sc("Part_get_Vessel", {obj(part)}));
+                if (vessel) base_.target_vessel = get_string(c_, sc("Vessel_get_Name", {obj(vessel)}));
+            }
+            geometry_.add("target_state", sc("DockingPort_get_State", {obj(target)}), KEY_RATE);
+            geometry_.add("pos", sc("DockingPort_Position", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("vel", sc("Part_Velocity", {obj(part), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("dir", sc("DockingPort_Direction", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("bottom", sc("TransformDirection", {pb::enc_tuple({0, 0, 1}), obj(port_frame(target)), obj(frame)}),
+                          GEOMETRY_RATE);
+        } else if (base_.target == Docking::Target::Vessel) {
+            geometry_.add("pos", sc("Vessel_Position", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("vel", sc("Vessel_Velocity", {obj(target), obj(frame)}), GEOMETRY_RATE);
+        }
+        static const char* const kinds[] = {"none", "body", "port", "nearest free port", "centre of mass"};
+        const std::string line =
+            "docking: own " + (own ? base_.own_name + (base_.own_controlling ? " (control from here)" : " (facing the target)")
+                                   : std::string("vessel centre (no port)")) +
+            ", target " + kinds[int(base_.target)] +
+            (base_.target_name.empty() ? "" : " " + base_.target_name) +
+            (base_.target_vessel.empty() || base_.target_vessel == base_.target_name ? "" : " on " + base_.target_vessel);
+        if (line != logged_) log::info(LOG, line), logged_ = line;
+    }
+
+    Client& c_;
+    uint64_t parts_ = 0, vessel_frame_ = 0;
+    Group keys_, geometry_;
+    Key key_;
+    bool chosen_ = false, automatic_ = false;
+    double reselect_at_ = 0;
+    Docking base_;
+    uint64_t control_part_ = 0, control_port_ = 0, docked_part_ = 0;
+    std::string docked_title_, logged_;
+    std::map<uint64_t, uint64_t> frames_;
+    std::map<uint64_t, std::string> titles_;
+};
+
 // ------------------------------------------------------------------------------------------- maneuver orbit
 /// The orbit after the first maneuver node (Node.orbit) as state vectors at the node's UT, read with
 /// Orbit.position_at / velocity_at in the body's non-rotating frame, the frame of the current orbit. Only the node
@@ -2132,6 +2343,10 @@ void KrpcSource::set_map(bool shown) {
     if (map_.exchange(shown) != shown) wake();
 }
 
+void KrpcSource::set_docking(bool shown) {
+    if (docking_.exchange(shown) != shown) wake();
+}
+
 void KrpcSource::set_contracts(bool shown) {
     if (contracts_.exchange(shown) != shown) wake();
 }
@@ -2394,6 +2609,9 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     }
     std::unique_ptr<CockpitStreams> cockpit;  // only while the cockpit panel scene is shown
     double cockpit_retry = 0;
+    std::unique_ptr<DockingStreams> docking;  // only while the DOCKING scene is shown
+    double docking_retry = 0;
+    std::string docking_problem;
     // Commands in flight go through their own thread on this connection (see command_loop), with the vessel's
     // Control object looked up once.
     const uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
@@ -2510,6 +2728,33 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
                 optional_step([&] { s.cockpit = cockpit->sample(now); }, [&] { cockpit.reset(), cockpit_retry = now + 2; });
         } else {
             cockpit.reset();
+        }
+        if (docking_.load()) {  // ports chosen on a change, the geometry streamed in the own port's frame; read only
+            const double now = monotonic();
+            if (!docking && now >= docking_retry) {
+                try {
+                    docking = std::make_unique<DockingStreams>(c, vessel);
+                    docking_problem.clear();
+                } catch (const RpcError& e) {
+                    docking_problem = short_error(e);
+                    log::warning(LOG, "docking data unavailable: " + docking_problem);
+                    docking_retry = now + 5;
+                }
+            }
+            if (docking) {
+                try {
+                    s.docking = docking->sample(now);
+                } catch (const krpc::ConnectionError&) {
+                    throw;
+                } catch (const std::exception& e) {  // a port vanished between calls: start over in a moment
+                    docking_problem = short_error(e);
+                    log::warning(LOG, "docking data: " + docking_problem);
+                    docking.reset(), docking_retry = now + 2;
+                }
+            }
+            s.docking_problem = docking_problem;
+        } else {
+            docking.reset();
         }
         if (mechjeb_.load()) {  // one Revision call every 0.5 s, the report only when it changed
             s.mechjeb = mechjeb_poller_.poll(c, monotonic());
@@ -2660,6 +2905,7 @@ Snapshot DemoSource::sample(double ut) const {
     s.map = demo_map_report();  // the shared fixture's game (--flight-scene map), as if just received
     s.map_at = monotonic();
     s.contracts = demo_contracts_report(s.ut);  // the shared fixture, moved to this UT (--flight-scene contracts)
+    s.docking = demo_docking(ut / std::max(1.0, speed_));  // a synthetic approach in real seconds (--flight-scene docking)
     s.orbit_state = OrbitState{position, velocity, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
     s.maneuver_orbit = demo_maneuver(a, e, mu);
     // ORBIT's context: Kerbin's moons on circular orbits (Minmus tilted 6 degrees), the Sun off to one side.

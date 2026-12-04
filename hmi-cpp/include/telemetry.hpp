@@ -63,6 +63,8 @@ public:
     virtual void set_contracts(bool) {}
     /// Whether the MAP VIEW scene is on screen (display thread): the map report and camera are polled only then.
     virtual void set_map(bool) {}
+    /// Whether the DOCKING scene is on screen (display thread): the docking ports are read only then.
+    virtual void set_docking(bool) {}
 
 protected:
     explicit Source(const char* name);
@@ -427,6 +429,7 @@ public:
     void set_mechjeb(bool shown) override;
     void set_contracts(bool shown) override;
     void set_map(bool shown) override;
+    void set_docking(bool shown) override;
 
 protected:
     void run() override;
@@ -487,6 +490,7 @@ private:
     MechJebPoller mechjeb_poller_;
     std::atomic<bool> map_{false};  ///< the MAP VIEW scene is shown: follow() polls the map report and camera
     MapPoller map_poller_;
+    std::atomic<bool> docking_{false};  ///< the DOCKING scene is shown: follow() keeps DockingStreams
     std::atomic<bool> contracts_{false};  ///< the CONTRACTS scene is shown: follow() polls the contracts faster
     ContractsPoller contracts_poller_;
     std::optional<MechJebReply> mechjeb_reply_;  ///< the plugin's last MechJeb reply (input_mutex_)
