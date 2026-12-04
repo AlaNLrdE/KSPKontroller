@@ -115,9 +115,12 @@ Module.preRun = [].concat(Module.preRun || [], [function () {
   // Disk caches (vessel models, body looks, terrain) persist in IndexedDB when the browser has it.
   FS.mkdirTree('/cache');
   FS.mkdirTree('/home');
-  if (typeof indexedDB !== 'undefined' && FS.filesystems.IDBFS) {
+  // Emscripten 3.x/4.x exposes IDBFS as a global (linked by -lidbfs.js); FS.filesystems is gone (Chrome, 2026-12-04:
+  // "Cannot read properties of undefined (reading 'IDBFS')" stopped the page after the download).
+  var idbfs = typeof IDBFS !== 'undefined' ? IDBFS : (FS.filesystems && FS.filesystems.IDBFS);
+  if (typeof indexedDB !== 'undefined' && idbfs) {
     try {
-      FS.mount(FS.filesystems.IDBFS, {}, '/cache');
+      FS.mount(idbfs, {}, '/cache');
       addRunDependency('ksphmi-idbfs');
       FS.syncfs(true, function (err) {
         if (err) console.warn('ksphmi: cache not loaded from IndexedDB', err);
