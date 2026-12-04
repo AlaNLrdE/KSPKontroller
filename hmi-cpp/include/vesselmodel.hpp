@@ -99,7 +99,8 @@ private:
 
 /// The model flattened for drawing: every placed vertex in the root part's frame with its normal, atlas UV, base
 /// colour and part, triangles front-face wound (Unity's clockwise), and the texture atlas (cell 0 is white for
-/// untextured submeshes; a UV outside 0..1 is wrapped per triangle into its cell).
+/// untextured submeshes; a UV outside 0..1 is wrapped per triangle into its cell, and a triangle that crosses a
+/// texture repeat is cut along the whole-number UV lines so each piece wraps into the cell on its own).
 struct ModelGeometry {
     std::vector<Vec3f> pos, nrm;
     std::vector<std::array<float, 2>> uv;
@@ -109,6 +110,7 @@ struct ModelGeometry {
     int atlas_size = 0, atlas_cell = 0;
     std::vector<uint32_t> atlas;  ///< ARGB8888, atlas_size squared
     size_t textures = 0;
+    size_t cut_triangles = 0;  ///< pieces of triangles cut where they cross a texture repeat (UV past a whole number)
 };
 /// `max_atlas`: the renderer's largest texture side.
 ModelGeometry build_model_geometry(const VesselModel& model, int max_atlas = 2048);
@@ -127,7 +129,8 @@ struct ModelFrame {
     size_t culled = 0;
 };
 /// Projects `g` with `proj` (the wireframe's spin, tilt and fit), lights each vertex (a fixed light from the upper
-/// left front plus ambient), tints it by its part's Vessel Viewer colour in `mode` (from `wire`'s live state), drops
+/// left front plus ambient), tints it by its part's Vessel Viewer colour in `mode` (from `wire`'s live state; REAL keeps
+/// the textures' and materials' own colours), drops
 /// back faces and sorts the rest farthest first.
 void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mode, const WireProjection& proj,
                    ModelFrame& out);

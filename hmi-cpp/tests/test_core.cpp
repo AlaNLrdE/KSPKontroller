@@ -1270,9 +1270,13 @@ TEST(vessel_wire_colours_follow_vessel_viewer) {
     WirePart p;
     p.stage = 7;  // beyond the gradient: magenta, as Vessel Viewer
     CHECK(vv_part_color(p, VesselMode::Stage, g) == (Rgb{255, 0, 255}));
-    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::State, 1))), "FUEL");
-    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Fuel, -1))), "STATE");
-    CHECK(step_vessel_mode(VesselMode::Heat, 7) == VesselMode::Fuel);
+    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::State, 1))), "REAL");  // REAL comes first
+    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Real, 1))), "WIRE");
+    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Wire, 1))), "FUEL");
+    CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Real, -1))), "STATE");
+    CHECK(step_vessel_mode(VesselMode::Heat, 7) == VesselMode::Stage);
+    CHECK(vv_part_color(p, VesselMode::Real, g) == vv_real_color());  // neutral lines in the wireframe
+    CHECK(vv_part_color(p, VesselMode::Wire, g) == vv_real_color());
 }
 
 TEST(vessel_wire_projection_spins_without_changing_size) {
@@ -1505,6 +1509,50 @@ TEST(vessel_model_geometry_culls_back_faces_and_sorts_far_first) {
     CHECK(frame.indices.size() >= 6 * 2 && frame.indices.size() <= 6 * 3);
 }
 
+TEST(vessel_model_cuts_triangles_across_texture_repeats) {
+    // KSP tiles textures (UV past 1); one atlas cell cannot repeat, so a triangle across u = 1 or v = 1 is cut along it
+    // and each piece samples its own repeat of the cell: no piece may span the cell edge to edge (the old clamp
+    // smeared the cell's last column over the whole rest of the triangle).
+    const std::string body = "b=0:0:0:1000000:1000000:0\np=0:0:0,65535:0:0,0:65535:0\nn=0:0:-127,0:0:-127,0:0:-127\n"
+                             "u=2048:0,10240:0,2048:6144\nt=0:2:1\n";  // u 0.5 .. 2.5 across, v 0 .. 1.5 up
+    const std::string key = fnv64_hex(body);
+    auto mesh = parse_model_mesh("v=1 mesh=" + key + " verts=3 tris=1 subs=1\n" + body);
+    CHECK(mesh.has_value());
+    if (!mesh) return;
+    VesselModel model;
+    model.manifest.revision = 1, model.manifest.parts = 1;
+    ModelInstance inst;
+    inst.mesh = key;
+    inst.materials.push_back(ModelMaterial{"00000000000000aa", Rgb{255, 255, 255}});
+    model.manifest.instances.push_back(inst);
+    model.meshes[key] = std::make_shared<const ModelMesh>(*mesh);
+    ModelTexture t;
+    t.key = "00000000000000aa", t.w = t.h = 4, t.argb.assign(16, 0xFF336699u);
+    model.textures[t.key] = std::make_shared<const ModelTexture>(t);
+    const ModelGeometry g = build_model_geometry(model);
+    CHECK(g.cut_triangles >= 4 && g.tris.size() / 3 >= 4);
+    // Every piece's UVs lie inside cell 1 and no piece spans more than one repeat.
+    const float cell0 = float(g.atlas_cell) / float(g.atlas_size);
+    double area = 0;
+    for (size_t i = 0; i + 2 < g.tris.size(); i += 3) {
+        float u0 = 1, u1 = 0;
+        for (int k = 0; k < 3; ++k) {
+            const auto& uv = g.uv[g.tris[i + size_t(k)]];
+            CHECK(uv[0] >= cell0 - 1e-6f && uv[0] <= 2 * cell0 + 1e-6f && uv[1] >= 0 && uv[1] <= cell0 + 1e-6f);
+            u0 = std::min(u0, uv[0]), u1 = std::max(u1, uv[0]);
+        }
+        CHECK(u1 - u0 <= cell0 + 1e-5f);
+        const Vec3f &a = g.pos[g.tris[i]], &b = g.pos[g.tris[i + 1]], &c = g.pos[g.tris[i + 2]];
+        area += std::fabs((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2;
+    }
+    CHECK(std::fabs(area - .5) < 1e-3);  // the pieces cover the triangle exactly (1 m right triangle)
+    // Winding kept: the pieces turn the same way as the triangle (0, 2, 1), clockwise in x / y.
+    for (size_t i = 0; i + 2 < g.tris.size(); i += 3) {
+        const Vec3f &a = g.pos[g.tris[i]], &b = g.pos[g.tris[i + 1]], &c = g.pos[g.tris[i + 2]];
+        CHECK((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) < 0);
+    }
+}
+
 TEST(vessel_model_tints_and_atlas) {
     auto model = parse_model_bundle(read_data("vessel_model_v1.txt"));
     auto wire = parse_vessel_wire(read_data("vessel_wire_v1.txt"));
@@ -1515,14 +1563,20 @@ TEST(vessel_model_tints_and_atlas) {
     CHECK(g.atlas_size >= 2 * g.atlas_cell && g.atlas.size() == size_t(g.atlas_size) * size_t(g.atlas_size));
     for (const auto& uv : g.uv) CHECK(uv[0] > 0 && uv[0] < 1 && uv[1] > 0 && uv[1] < 1);
     CHECK(model_tint(Rgb{255, 0, 0}) == (Rgb{255, 77, 77}));
-    ModelFrame fuel, heat;
+    ModelFrame fuel, heat, real;
     const auto proj = fit_vessel_wire(*wire, 0, 0, 400, 600, 20);
     project_model(g, *wire, VesselMode::Fuel, proj, fuel);
     project_model(g, *wire, VesselMode::Heat, proj, heat);
-    CHECK(!fuel.indices.empty() && fuel.indices == heat.indices);  // same view, other colours
+    project_model(g, *wire, VesselMode::Real, proj, real);
+    CHECK(!fuel.indices.empty() && fuel.indices == heat.indices && real.indices == fuel.indices);  // same view, other colours
     bool differs = false;
     for (size_t i = 0; i < fuel.verts.size(); ++i) differs |= fuel.verts[i].g != heat.verts[i].g;
     CHECK(differs);
+    // REAL: the material colour times the light only, so grey materials stay grey (no tint).
+    bool grey = true;
+    for (size_t i = 0; i < real.verts.size(); ++i)
+        if (g.base[i].r == g.base[i].g && g.base[i].g == g.base[i].b) grey &= real.verts[i].r == real.verts[i].g && real.verts[i].g == real.verts[i].b;
+    CHECK(grey);
     for (const auto& v : fuel.verts) CHECK(v.x > -1 && v.x < 401 && v.y > -1 && v.y < 601);
 }
 
@@ -1694,7 +1748,7 @@ TEST(keyboard_maps_ksp_default_flight_keys) {
     CHECK(kb.down(digit(5, true), 0).commands.empty());
     CHECK(kb.down(digit(3, true), 0).commands.empty());
     CHECK(kb.down(digit(2, true), 0).commands.empty());
-    CHECK(kb.down(digit(0, true), 0).vessel_mode);  // Ctrl+0: VESSEL fuel / heat
+    CHECK(kb.down(digit(0, true), 0).vessel_mode);  // Ctrl+0: the next VESSEL mode
     CHECK(kb.down(digit(0, true), 0).commands.empty());
     CHECK(kb.down(key(Key::Escape), 0).quit);
     CHECK(kb.down(key(Key::Q), 0).commands.empty() && !kb.down(key(Key::Q), 0).quit);  // Q is roll left, not quit
@@ -4808,7 +4862,15 @@ TEST(map_keys_and_numpad_counts) {
     CHECK(kb.down(seven, 0).map_focus == 1);
     CHECK(kb.down(KeyEvent{Key::Digit, 6}, 0).commands.size() == 1);  // plain 6 stays action group 6
     auto k = parse_remote_keys("v1 steps=1 side=0 system=0 vessel=0 skin=0 skins=0 map=3 focus=2");
-    CHECK(k && k->map == 3 && k->focus == 2);
+    CHECK(k && k->map == 3 && k->focus == 2 && !k->real);
     auto old = parse_remote_keys("v1 steps=1 side=0 system=0 vessel=0 skin=0 skins=0");
     CHECK(old && !old->map && !old->focus);
+    // Numpad "." (0.19.15.0) / Ctrl+".": the VESSEL drawing's REAL mode and back; "." alone stays warp up.
+    auto real = parse_remote_keys("v1 steps=1 side=0 system=0 vessel=0 skin=0 skins=0 map=0 focus=0 real=5");
+    CHECK(real && real->real == 5);
+    const KeyResult dot = kb.down(KeyEvent{Key::Period, -1, true}, 0);
+    CHECK(dot.vessel_real == 1 && dot.commands.empty());
+    kb.release_all();
+    const KeyResult warp = kb.down(KeyEvent{Key::Period}, 0);
+    CHECK(warp.vessel_real == 0 && warp.commands.size() == 1 && warp.commands[0].kind == Command::WarpUp);
 }

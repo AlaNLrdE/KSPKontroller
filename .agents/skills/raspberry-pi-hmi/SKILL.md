@@ -547,7 +547,7 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Signalling a local test instance: `pkill -USR2 -f build/hmi-cpp/ksphmi` also matches the Bash tool's own
   shell (its command line contains the pattern) and kills it; use `pkill -USR2 -x ksphmi`.
 
-## VESSEL 3D model (2026-12-04, plugin 0.19.13.0, docs/hmi.rst "VESSEL 3D model")
+## VESSEL 3D model (2026-12-04, plugin 0.19.13.0 / 0.19.15.0, docs/hmi.rst "VESSEL 3D model")
 
 - Real meshes exported by the plugin (`VesselModelExport`, 4 ms per frame), drawn by `Display::draw_model` with ONE
   textured `SDL_RenderGeometry` call: CPU projection/light/cull/painter sort in `src/vesselmodel.cpp` (core, no SDL,
@@ -555,7 +555,12 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   never broken by texture switches. SDL >= 2.0.18 suffices (PC deps 2.30, Pi sysroot 2.32): no raw GL path needed.
 - Gate: `[display] vessel_3d = auto` (GPU renderer only), `on` (software too: render tests and `--screenshot` need
   `--vessel-3d on`, offscreen frames are software), `off`. Ctrl+7 / the scene's 3D button / `--vessel-view` switch
-  3D and WIRE. The model is drawn only when its revision equals the wireframe's (part order for the tints).
+  3D and WIRE for the data modes. The model is drawn only when its revision equals the wireframe's (part order for the
+  tints). Modes (user 2026-12-04, `VESSEL_MODES` = 6): REAL (default, always 3D, untinted, no legend; the wireframe
+  with a one-line note without a model), WIRE (wireframe only, neutral lines), FUEL, HEAT, STAGE, STATE (3D or wire
+  per Ctrl+7). Ctrl+"." / numpad "." (plugin `real=N`) jump to REAL and back to the mode before.
+- docs/hmi.rst: subsections under a `^^^` level-3 section use `^` too; a `~~~` title there made Sphinx fail with
+  "Inconsistent title style" (fixed 2026-12-04). Bare `:ref:` to those labels also failed: give the link text.
 - Unity front faces are clockwise on screen: with y-down pixels keep `cross > 0`; a negative-determinant instance
   turns its winding. Fixtures: `vessel_model_v1.txt` (plugin tests write it, `KSPHMI_WRITE_FIXTURES=1`) and
   `vessel_model_kerbal_x_v1.txt` (`python3 tools/vessel_model_fixture.py`, synthetic solids from the Kerbal X wire).
@@ -566,7 +571,26 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   so the key was empty and the bundle "did not parse". Copy the key into a local first.
 - Render tests: `ksphmi_render_tests` needs `LD_LIBRARY_PATH=<deps lib>:<deps lib>/pulseaudio` and `KSPHMI_FONT`
   when run by hand under WSL (or use `./ci test_hmi`); a worktree can symlink `build/hmi-cpp-deps` (and
-  `build/venv`) to the main checkout's (ignored paths).
+  `build/venv`) to the main checkout's (ignored paths). Symlink those two only, never `build` itself: `./ci build_hmi`
+  would then build into the main checkout's `build/hmi-cpp`.
+- Live vessel offline (2026-12-04, 0.19.15.0): dump read-only over kRPC from WSL (`krpc.connect(address=<default
+  gateway>)`, `conn.ksphmi_flight.vessel_wire()`, `vessel_wire_state()`, `vessel_model()` and each key's
+  `vessel_model_mesh(k)` / `vessel_model_texture(k)`) into the scratchpad as `vessel_wire.txt`,
+  `vessel_wire_state.txt`, `vessel_model.txt` (manifest + every text) and run `KSPHMI_DEMO_VESSEL=DIR ksphmi --demo
+  --flight-scene vessel --vessel-3d on ...` (`--screenshot`, or `--bench N --windowed` for WSLg GL numbers). Never
+  commit game-derived data. Before/after binaries: `git worktree add --detach <scratch>/before HEAD` and build there.
+- Black patches = decimation, not the HMI: vertex clustering kept the cell's first UV, so decimated triangles spanned
+  KSP's texture atlases (black gaps). Check a dumped mesh's `u=` against its `p=`: a tank side whose vertices all share
+  one u is broken. Fixed in the plugin (UV squares in the cluster key, 0.19.15.0) and needs a new export in the game;
+  the HMI separately cuts triangles across whole-number UVs (atlas cells cannot tile).
+- Pi frame count in flight: frames are drawn only on new samples (`rate_hz` = 10) unless something animates; the
+  VESSEL drawing now sets `Display::vessel_spinning()` so main.cpp draws every tick, and the 3D model renders into a
+  cached target texture at `VESSEL_MODEL_HZ` (15). A perf line of ~600 frames/min means "drawn only on samples", not
+  necessarily a slow draw: compare draw + present with 33 ms. The perf line adds `vessel 3D N renders, project X ms,
+  submit Y ms`.
+- Plugin export: decimation/encoding run on a pool thread (`ModelJob`, copies only); Unity's thread does mesh array
+  copies and GPU read-backs. The finish line names the slowest step of each kind; a single read-back or array copy is
+  the floor of the busiest frame.
 
 ## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW; 2026-12-03/04)
 

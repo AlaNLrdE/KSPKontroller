@@ -78,7 +78,7 @@ public:
     void staging(const Rect& rect, const Snapshot& s);
     /// ORBIT panel; its contents are clipped to the plot area and the caller's clip is restored.
     void orbit(const Rect& rect, const Snapshot& s);
-    /// VESSEL panel (classic skin): frame, title, FUEL / HEAT / STAGE / STATE buttons and the drawing.
+    /// VESSEL panel (classic skin): frame, title, REAL / WIRE / FUEL / HEAT / STAGE / STATE buttons and the drawing.
     void vessel(const Rect& rect, const Snapshot& s);
     /// The drawing inside `area`, clipped to it (the caller's clip is restored): the spinning wireframe in the
     /// chosen mode with its legend on black (Snapshot::vessel_wire), else the older shaded side view (fuel or heat,
@@ -99,6 +99,16 @@ public:
     bool vessel_model_drawn() const { return model_drawn_; }
     const ModelFrame& vessel_model_frame() const { return model_frame_; }
     int vessel_model_projections() const { return model_projections_; }
+    /// The 3D view's renders (projection + geometry into its cached texture) since the last call, for the perf line.
+    struct ModelStats {
+        int renders = 0;
+        double project_ms = 0, render_ms = 0;  ///< totals
+    };
+    ModelStats take_vessel_model_stats() {
+        const ModelStats s = model_stats_;
+        model_stats_ = {};
+        return s;
+    }
     /// Lines in the last wireframe raster and how many times it was drawn (tests, bench).
     size_t vessel_wire_lines() const { return wire_lines_; }
     int vessel_wire_rasters() const { return wire_rasters_; }
@@ -197,6 +207,9 @@ public:
     /// A popup is waiting or the last frame showed one: draw every frame in full (a NavBall-only frame would
     /// draw the globe over it, and the frame after the last popup must erase it).
     bool popup_busy() const { return !popups_.empty() || popup_rect_.w > 0; }
+    /// Whether the last frame drew the spinning VESSEL drawing (wireframe or 3D, not held): it moves between
+    /// samples, so the frame loop draws every tick while it shows (both are cached textures between their redraws).
+    bool vessel_spinning() const { return vessel_spinning_; }
     /// The art cache key part of the MechJeb scene: page and ascent path.
     std::string mechjeb_key(const Snapshot& s) const;
 
@@ -368,7 +381,8 @@ private:
     Navball navball_;
     Config cfg_;
     std::string config_skin_, skin_, chosen_skin_;
-    VesselMode vessel_mode_ = VesselMode::Fuel;
+    VesselMode vessel_mode_ = VesselMode::Real;
+    bool vessel_spinning_ = false;
     std::optional<double> spin_hold_;
     double now_ = 0;  ///< the time of the frame being drawn (Display::draw)
     // The wireframe raster, redrawn at most VESSEL_WIRE_HZ times a second (or when its input changes).
@@ -376,11 +390,12 @@ private:
     SDL_Texture* wire_texture_ = nullptr;
     int wire_tw_ = 0, wire_th_ = 0;
     const VesselWire* wire_drawn_ = nullptr;
-    VesselMode wire_mode_ = VesselMode::Fuel;
+    VesselMode wire_mode_ = VesselMode::Real;
     double wire_at_ = -1e9, wire_spin_ = 0;
     size_t wire_lines_ = 0;
     int wire_rasters_ = 0;
-    // The 3D view: geometry and atlas built once per model, projected at most VESSEL_WIRE_HZ times a second.
+    // The 3D view: geometry and atlas built once per model; projected and rendered into model_target_ (plot sized) at
+    // most VESSEL_MODEL_HZ times a second, or when the wire, mode, plot or held spin changes; every frame copies it.
     bool model_ready(const std::shared_ptr<const VesselModel>& model);
     void draw_model(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker);
     bool model_allowed_ = false, model_chosen_ = true, model_drawn_ = false;
@@ -391,10 +406,14 @@ private:
     ModelFrame model_frame_;
     VesselOverlay model_overlay_;
     const VesselWire* model_wire_ = nullptr;
-    VesselMode model_mode_ = VesselMode::Fuel;
+    VesselMode model_mode_ = VesselMode::Real;
     Rect model_plot_;
     double model_at_ = -1e9, model_spin_ = 0;
     int model_projections_ = 0;
+    SDL_Texture* model_target_ = nullptr;  ///< null when the renderer has no target textures: drawn every frame then
+    int model_tw_ = 0, model_th_ = 0;
+    bool model_target_failed_ = false;
+    ModelStats model_stats_;
     FlightScene flight_scene_ = FlightScene::Instruments;
     const CockpitInput* cockpit_input_ = nullptr;
     bool cockpit_shown_ = false;

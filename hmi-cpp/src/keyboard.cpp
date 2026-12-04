@@ -94,7 +94,10 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
         case Key::Space: r.commands.push_back({Command::Stage}); break;
         case Key::Backspace: r.commands.push_back({Command::Abort}); break;
         case Key::Comma: r.commands.push_back({Command::WarpDown}); break;
-        case Key::Period: r.commands.push_back({Command::WarpUp}); break;
+        case Key::Period:  // Ctrl+".": the VESSEL drawing's REAL mode and back (never sent to KSP); "." alone: warp up
+            if (e.ctrl) ctrl_used_ = true, r.vessel_real = 1;
+            else r.commands.push_back({Command::WarpUp});
+            break;
         case Key::Slash: r.commands.push_back({Command::WarpStop}); break;
         case Key::F5: r.commands.push_back({Command::Quicksave}); break;
         case Key::M:  // Ctrl+M mutes the HMI's own sounds and never reaches KSP; plain M is the map view

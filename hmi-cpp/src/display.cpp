@@ -254,7 +254,7 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
                         VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
         return;
     }
-    // FUEL / HEAT / STAGE / STATE: a row of buttons under the title, the chosen one lit.
+    // REAL / WIRE / FUEL / HEAT / STAGE / STATE: a row of buttons under the title, the chosen one lit.
     const auto cells = vessel_mode_cells(Rect::f(rect.x + 1.2 * u, rect.y + 4.6 * u, rect.w - 2.4 * u, 2.3 * u), .5 * u);
     for (int i = 0; i < VESSEL_MODES; ++i) {
         const bool on = static_cast<int>(vessel_mode_) == i;
@@ -317,17 +317,61 @@ bool Display::model_ready(const std::shared_ptr<const VesselModel>& model) {
 void Display::draw_model(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker) {
     const bool changed = model_wire_ != &wire || model_mode_ != vessel_mode_ || !(model_plot_ == plot) ||
                          (spin_hold_ && spin != model_spin_);
-    if (changed || now_ - model_at_ >= 1.0 / VESSEL_WIRE_HZ || now_ < model_at_) {
-        const WireProjection proj = fit_vessel_wire(wire, plot.x, plot.y, plot.w, plot.h, spin);
+    // The model goes into a plot-sized target texture at VESSEL_MODEL_HZ: tens of thousands of triangles are
+    // projected and submitted 15 times a second, and every frame in between copies one texture (on the Pi a 51 000
+    // triangle vessel submitted every frame cost 10 ms of draw and 5 ms of present, 2026-12-04).
+    if (!model_target_failed_ && (!model_target_ || model_tw_ != plot.w || model_th_ != plot.h)) {
+        c_.flush();  // the batch may still use the old target
+        if (model_target_) SDL_DestroyTexture(model_target_), model_target_ = nullptr;
+        model_target_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, plot.w, plot.h);
+        if (model_target_) {
+            SDL_SetTextureBlendMode(model_target_, SDL_BLENDMODE_NONE);  // opaque: the plot's own black is inside it
+        } else {
+            log::warning("ksphmi.display", fmt::str("vessel 3D: no %dx%d target texture (%s): the model is drawn every frame",
+                                                    plot.w, plot.h, SDL_GetError()));
+            model_target_failed_ = true;
+        }
+        model_tw_ = plot.w, model_th_ = plot.h;
+        model_wire_ = nullptr;  // render it again
+    }
+    const bool due = changed || model_wire_ == nullptr || now_ - model_at_ >= 1.0 / VESSEL_MODEL_HZ || now_ < model_at_;
+    if (due) {
+        const double t0 = monotonic();
+        // Projected in the texture's own pixels when there is one; the overlay is in screen pixels.
+        const Rect into = model_target_ ? Rect(0, 0, plot.w, plot.h) : plot;
+        const WireProjection proj = fit_vessel_wire(wire, into.x, into.y, into.w, into.h, spin);
         project_model(model_geometry_, wire, vessel_mode_, proj, model_frame_);
-        model_overlay_ = vessel_overlay(wire, proj, pulse, marker);
+        WireProjection screen = proj;
+        screen.ox += plot.x - into.x, screen.oy += plot.y - into.y;
+        model_overlay_ = vessel_overlay(wire, screen, pulse, marker);
         ++model_projections_;
         model_wire_ = &wire, model_mode_ = vessel_mode_, model_plot_ = plot, model_at_ = now_, model_spin_ = spin;
+        const double t1 = monotonic();
+        ++model_stats_.renders;
+        model_stats_.project_ms += (t1 - t0) * 1000;
+        if (model_target_) {
+            SDL_Texture* previous = SDL_GetRenderTarget(c_.renderer());
+            const Rect keep = c_.clip();
+            c_.set_clip(Rect(0, 0, c_.w, c_.h));
+            c_.set_target(model_target_);
+            SDL_SetRenderDrawBlendMode(c_.renderer(), SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(c_.renderer(), 0, 0, 0, 255);
+            SDL_RenderClear(c_.renderer());
+            if (!model_frame_.indices.empty())
+                SDL_RenderGeometry(c_.renderer(), model_atlas_, reinterpret_cast<const SDL_Vertex*>(model_frame_.verts.data()),
+                                   int(model_frame_.verts.size()), model_frame_.indices.data(), int(model_frame_.indices.size()));
+            c_.set_target(previous);
+            c_.set_clip(keep);
+            model_stats_.render_ms += (monotonic() - t1) * 1000;
+        }
     }
     c_.flush();
-    if (!model_frame_.indices.empty())
+    if (model_target_) {
+        c_.image(model_target_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+    } else if (!model_frame_.indices.empty()) {
         SDL_RenderGeometry(c_.renderer(), model_atlas_, reinterpret_cast<const SDL_Vertex*>(model_frame_.verts.data()),
                            int(model_frame_.verts.size()), model_frame_.indices.data(), int(model_frame_.indices.size()));
+    }
     for (const WireSegment& l : model_overlay_.lines) {
         const Color c{uint8_t(l.argb >> 16), uint8_t(l.argb >> 8), uint8_t(l.argb), 255};
         if (l.black_box)
@@ -345,10 +389,13 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
     const bool offer_3d = model_allowed_ && model && model->revision() == wire.revision;
     model_drawn_ = false;
     if (plot.w > 4 && plot.h > 4) {
+        vessel_spinning_ = !spin_hold_;
         const double spin = spin_hold_ ? *spin_hold_ : std::fmod(now_ * VESSEL_SPIN_DEG_PER_S, 360.0);
         const double pulse = spin_hold_ ? .25 : now_ / VESSEL_PULSE_SECONDS;  // a held frame holds the pulse
         const double marker = std::clamp(std::min(plot.w, plot.h) * .022, 2.0, std::max(2.0, .75 * u));
-        if (offer_3d && model_chosen_ && model_ready(model)) {
+        // REAL is the 3D model whatever Ctrl+7 chose, WIRE always the wireframe, the data modes follow Ctrl+7.
+        const bool want_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
+        if (offer_3d && want_3d && model_ready(model)) {
             draw_model(plot, wire, spin, pulse, marker);
             model_drawn_ = true;
         } else {
@@ -374,6 +421,9 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         if (offer_3d) {  // which view this is, when there is a choice (Ctrl+7 or the VESSEL scene's 3D button)
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
             c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+        } else if (vessel_mode_ == VesselMode::Real) {  // REAL without a model: the wireframe, and why
+            const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
+            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
         }
     }
     // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
@@ -394,6 +444,8 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         }
     };
     switch (vessel_mode_) {
+        case VesselMode::Real:
+        case VesselMode::Wire: break;  // the vessel's own look: nothing to explain
         case VesselMode::Fuel: {
             const double split = lx + (lr - lx) * .26;
             swatch(lx, vv_fuel_color(-1), "NONE", split - lx);
@@ -603,6 +655,7 @@ Display::~Display() {
     if (descent_map_) SDL_DestroyTexture(descent_map_);
     if (wire_texture_) SDL_DestroyTexture(wire_texture_);
     if (model_atlas_) SDL_DestroyTexture(model_atlas_);
+    if (model_target_) SDL_DestroyTexture(model_target_);
     free_layer();
 }
 
@@ -621,6 +674,7 @@ bool Display::set_layer_cache(bool on) {
 
 void Display::draw(const Snapshot& snap, double now) {
     now_ = now;
+    vessel_spinning_ = false;
     if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);  // kept while a sample lacks them
     layer_valid_ = false;
     if (layer_cache_ && !layer_) {

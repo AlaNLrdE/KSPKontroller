@@ -95,6 +95,7 @@ std::optional<RemoteKeys> parse_remote_keys(const std::string& text) {
         else if (key == "skins") k.skins = v;
         else if (key == "map") k.map = v;
         else if (key == "focus") k.focus = v;
+        else if (key == "real") k.real = v;
     }
     if (!steps) return std::nullopt;
     return k;

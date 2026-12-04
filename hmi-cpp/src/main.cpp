@@ -100,7 +100,8 @@ void usage(FILE* out) {
                  "                     frames over the cached layer; full frames when the layer cache is off)\n"
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
                  "  --vessel-heat      start the VESSEL drawing on HEAT (= --vessel-mode heat)\n"
-                 "  --vessel-mode M    first VESSEL mode: fuel, heat, stage or state (Ctrl+0 steps through them)\n"
+                 "  --vessel-mode M    first VESSEL mode: real (default), wire, fuel, heat, stage or state (Ctrl+0 steps\n"
+                 "                     through them, Ctrl+\".\" jumps to real and back)\n"
                  "  --vessel-3d M      the VESSEL 3D view: auto (GPU renderer only), on or off (overrides [display] vessel_3d)\n"
                  "  --vessel-view V    first VESSEL view: 3d or wire (Ctrl+7 switches outside MAP VIEW; overrides [display] vessel_view)\n"
                  "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
@@ -590,15 +591,16 @@ int run(int argc, char** argv) {
         AudioOut audio(audio_cfg);
         AudioDirector director;
         Keyboard keyboard;     // the HMI keyboard as a remote KSP keyboard (keyboard.hpp)
-        // Ctrl+0 / numpad 0 step the VESSEL drawing's colours: FUEL, HEAT, STAGE, STATE (kept across rebuilds).
-        VesselMode vessel_mode = VesselMode::Fuel;
+        // Ctrl+0 / numpad 0 step the VESSEL drawing's modes: REAL, WIRE, FUEL, HEAT, STAGE, STATE (kept across rebuilds).
+        VesselMode vessel_mode = VesselMode::Real;
+        VesselMode vessel_before_real = VesselMode::Wire;  // where Ctrl+"." / numpad "." return from REAL
         bool vessel_mode_known = args.vessel_mode.empty();
         for (int i = 0; i < VESSEL_MODES; ++i) {
             std::string name = vessel_mode_name(static_cast<VesselMode>(i));
             std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
             if (args.vessel_mode == name) vessel_mode = static_cast<VesselMode>(i), vessel_mode_known = true;
         }
-        if (!vessel_mode_known) log::warning(LOG, "unknown VESSEL mode '" + args.vessel_mode + "', using fuel");
+        if (!vessel_mode_known) log::warning(LOG, "unknown VESSEL mode '" + args.vessel_mode + "', using real");
         bool orbit_side = args.orbit_side, orbit_system = args.orbit_system;  // Ctrl+8 / Ctrl+9: ORBIT views
         // Ctrl+7: the VESSEL drawing's 3D view or the wireframe (kept across rebuilds).
         bool vessel_view_3d = (args.vessel_view.empty() ? cfg.display.vessel_view : args.vessel_view) != "wire";
@@ -607,6 +609,7 @@ int run(int argc, char** argv) {
         FlightScene scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
         SceneRemote scene_remote, side_remote, system_remote, vessel_remote, skin_remote;  // the numpad remote's counts
         SceneRemote map_remote, focus_remote;  // numpad 6 / 7: MAP VIEW's FOLLOW GAME / FREE and focus
+        SceneRemote real_remote;               // numpad ".": the VESSEL drawing's REAL mode and back
         MapControl map_control;  // the MAP VIEW camera (kept across screen rebuilds, like the skin)
         if (!args.map_camera.empty() && !map_control.configure(args.map_camera))
             log::warning(LOG, "unknown --map-camera '" + args.map_camera + "', following the game");
@@ -706,9 +709,13 @@ int run(int argc, char** argv) {
                 map_input_at = monotonic();
                 last = nullptr;  // redraw now
             }
-            if (r.vessel_mode || r.vessel_pick) {
+            if (r.vessel_mode || r.vessel_pick || r.vessel_real) {
                 vessel_mode = r.vessel_pick ? static_cast<VesselMode>(std::clamp(*r.vessel_pick, 0, VESSEL_MODES - 1))
                                             : step_vessel_mode(vessel_mode, r.vessel_mode);
+                for (int i = 0; i < r.vessel_real; ++i) {  // each press: REAL, or back to the mode before it
+                    if (vessel_mode != VesselMode::Real) vessel_before_real = vessel_mode, vessel_mode = VesselMode::Real;
+                    else vessel_mode = vessel_before_real;
+                }
                 display->set_vessel_mode(vessel_mode);
                 log::info(LOG, std::string("VESSEL mode: ") + vessel_mode_name(vessel_mode));
                 last = nullptr;  // redraw now
@@ -927,6 +934,10 @@ int run(int argc, char** argv) {
                     log::info(LOG, fmt::str("numpad remote: VESSEL mode x%d", n));
                     toggles.vessel_mode = n;
                 }
+                if (const int n = real_remote.step(k.real, tick)) {  // numpad ".": REAL and back, like Ctrl+"."
+                    log::info(LOG, fmt::str("numpad remote: VESSEL REAL x%d", n));
+                    toggles.vessel_real = n;
+                }
                 // Numpad 1-5: the skin, like Ctrl+1..5 here (the last one pressed wins).
                 if (skin_remote.step(k.skins, tick) && k.skin && *k.skin >= 1 && *k.skin <= 5) {
                     static const char* const skins[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2"};
@@ -942,7 +953,7 @@ int run(int argc, char** argv) {
                     log::info(LOG, fmt::str("numpad remote: MAP VIEW focus x%d", n));
                     toggles.map_focus = n;
                 }
-                if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode || !toggles.skin.empty() ||
+                if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode || toggles.vessel_real || !toggles.skin.empty() ||
                     toggles.map_follow || toggles.map_focus)
                     apply_keys(toggles);
             }
@@ -964,12 +975,13 @@ int run(int argc, char** argv) {
             const bool map_due = map && (map_dragging || tick - map_input_at < 1.0 || tick - map_drawn_at >= 1.0 / 20);
             if (mechjeb) mechjeb_input.update(*snap, tick);
             else if (mechjeb_input.busy(tick) || mechjeb_input.keypad().is_open()) mechjeb_input.reset();
-            // Redraw on new data; animated or ageing screens (waiting, stale counter) every tick. Between samples
-            // only the NavBall turns: a NavBall-only frame over the cached layer when there is one.
+            // Redraw on new data; animated or ageing screens (waiting, stale counter) and the spinning VESSEL drawing
+            // (its 3D model and wireframe are cached textures redrawn at 15 Hz) every tick. Between samples only the
+            // NavBall turns: a NavBall-only frame over the cached layer when there is one.
             const bool shot = shot_signal != 0;
             bool full = shot || snap != last || snap->state != State::Flight || stale(*snap, tick) ||
                         (panel && cockpit_input.busy(tick)) || (mechjeb && mechjeb_input.busy(tick)) ||
-                        display->popup_busy() || map_due;
+                        display->popup_busy() || map_due || display->vessel_spinning();
             bool anim = !full && snap->state == State::Flight && display->navball().animating();
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
             if (full || anim) {
@@ -1013,10 +1025,14 @@ int run(int argc, char** argv) {
                 log::warning(LOG, "audio dump: no audio device open, nothing to dump");
             }
             if (args.bench && frames >= args.bench) {
+                const auto model = display->take_vessel_model_stats();
                 std::printf("HMI_RENDER_MS=%.1f HMI_PRESENT_MS=%.1f HMI_PRESENT_CPU_MS=%.1f frames=%d full=%d "
-                            "navball_only=%d layer_cache=%s size=%dx%d output=%s\n",
+                            "navball_only=%d layer_cache=%s size=%dx%d output=%s model_renders=%d model_project_ms=%.2f "
+                            "model_render_ms=%.2f\n",
                             draw_ms / frames, present_ms / frames, present_cpu_ms / frames, frames, full_frames,
-                            anim_frames, display->layer_cache() ? "on" : "off", out.w(), out.h(), out.kind().c_str());
+                            anim_frames, display->layer_cache() ? "on" : "off", out.w(), out.h(), out.kind().c_str(),
+                            model.renders, model.renders ? model.project_ms / model.renders : 0.0,
+                            model.renders ? model.render_ms / model.renders : 0.0);
                 break;
             }
             if (!args.screenshot.empty() && tick >= deadline) {
@@ -1025,11 +1041,15 @@ int run(int argc, char** argv) {
                 break;
             }
             if (!args.bench && tick - perf_since >= 60 && frames) {
+                const auto model = display->take_vessel_model_stats();
                 log::info(LOG, fmt::str("perf: %d frames in %.0f s, draw %.1f ms, present %.1f ms (cpu %.1f ms) per "
-                                        "frame; full %d at %.1f ms, navball-only %d at %.1f ms",
+                                        "frame; full %d at %.1f ms, navball-only %d at %.1f ms%s",
                                         frames, tick - perf_since, draw_ms / frames, present_ms / frames,
                                         present_cpu_ms / frames, full_frames, full_frames ? full_ms / full_frames : 0.0,
-                                        anim_frames, anim_frames ? anim_ms / anim_frames : 0.0));
+                                        anim_frames, anim_frames ? anim_ms / anim_frames : 0.0,
+                                        model.renders ? fmt::str("; vessel 3D %d renders, project %.1f ms, submit %.1f ms",
+                                                                 model.renders, model.project_ms / model.renders,
+                                                                 model.render_ms / model.renders).c_str() : ""));
                 draw_ms = present_ms = present_cpu_ms = full_ms = anim_ms = 0;
                 frames = full_frames = anim_frames = 0, perf_since = tick;
             }

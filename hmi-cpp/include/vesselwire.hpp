@@ -17,11 +17,16 @@
 
 namespace ksphmi {
 
-/// What the VESSEL drawing colours parts by (Vessel Viewer's Resources, Heat, Stage and State modes); Ctrl+0 /
-/// numpad 0 step through them, the FUEL / HEAT / STAGE / STATE buttons pick one.
-enum class VesselMode { Fuel, Heat, Stage, State };
-constexpr int VESSEL_MODES = 4;
-const char* vessel_mode_name(VesselMode m);  ///< "FUEL", "HEAT", "STAGE", "STATE"
+/// What the VESSEL drawing shows (user, 2026-12-04): REAL, the 3D model with its own textures and colours, lit, no
+/// tint (the wireframe with a note when there is no model); WIRE, the wireframe only in neutral lines (Vessel
+/// Viewer's "White"); and Vessel Viewer's Resources, Heat, Stage and State colours, solid 3D or wireframe per the
+/// Ctrl+7 choice. REAL and WIRE have no legend. Ctrl+0 / numpad 0 step through them, the buttons pick one, Ctrl+"." /
+/// numpad "." jump to REAL and back. REAL is the first and the default.
+enum class VesselMode { Real, Wire, Fuel, Heat, Stage, State };
+constexpr int VESSEL_MODES = 6;
+const char* vessel_mode_name(VesselMode m);  ///< "REAL", "WIRE", "FUEL", "HEAT", "STAGE", "STATE"
+/// REAL and WIRE: the vessel's look without data colours (neutral wire lines, no tint, no legend).
+inline bool vessel_mode_plain(VesselMode m) { return m == VesselMode::Real || m == VesselMode::Wire; }
 VesselMode step_vessel_mode(VesselMode m, int steps);
 
 /// Vessel Viewer's "Medium" spin (degrees per second about the vessel's long axis) and its isometric tilt.
@@ -31,6 +36,9 @@ constexpr double VESSEL_TILT_DEG = -15.0;
 constexpr double VESSEL_PULSE_SECONDS = 1.3;
 /// The raster is redrawn at most this often (the Pi renders in software).
 constexpr double VESSEL_WIRE_HZ = 15.0;
+/// The 3D model is projected and rendered into its cached texture at most this often; the frames between show the
+/// texture (docs/hmi.rst "VESSEL 3D model", performance).
+constexpr double VESSEL_MODEL_HZ = 15.0;
 
 struct Rgb {
     uint8_t r = 0, g = 0, b = 0;
@@ -96,7 +104,9 @@ Rgb vv_heat_color(int permille);
 std::vector<Rgb> vv_stage_gradient(int colours);  ///< red -> yellow -> green -> cyan -> blue
 Rgb vv_state_color(bool root, char state);
 Rgb vv_engine_color(char kind);
+/// A part's colour in `mode`; REAL and WIRE give the wireframe's neutral line grey (vv_real_color()).
 Rgb vv_part_color(const WirePart& part, VesselMode mode, const std::vector<Rgb>& gradient);
+Rgb vv_real_color();
 
 /// Orthographic view of a turning vessel: spin about the long (y) axis, then the fixed tilt. The scale fits the
 /// bounding cylinder about the spin axis (engine cones at full thrust included), so the size never pumps.
