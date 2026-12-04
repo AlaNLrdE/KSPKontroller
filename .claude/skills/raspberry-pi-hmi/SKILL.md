@@ -596,7 +596,8 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   modes. KeypadEnter is unbound in KSP 1 (install `settings.cfg`); numpad "." is KSP's NAVBALL_TOGGLE. The model is drawn only when its revision equals the wireframe's (part order for the
   tints). Modes (user 2026-12-04, `VESSEL_MODES` = 5): REAL (default, always 3D, untinted, no legend; the wireframe
   with a one-line note without a model), WIRE (wireframe only, neutral lines), FUEL, HEAT, STATE (3D or wire
-  per the 3D switch). Ctrl+"." / numpad "." (plugin `real=N`) jump to REAL and back to the mode before.
+  per the 3D switch). Ctrl+"." (HMI keyboard only) jumps to REAL and back; numpad "." is KSP's NAVBALL_TOGGLE, so the remote dropped it
+  (0.19.17.0, `real=` stays 0). Check `settings.cfg` before giving any game-PC key a new job.
 - docs/hmi.rst: subsections under a `^^^` level-3 section use `^` too; a `~~~` title there made Sphinx fail with
   "Inconsistent title style" (fixed 2026-12-04). Bare `:ref:` to those labels also failed: give the link text.
 - Unity front faces are clockwise on screen: with y-down pixels keep `cross > 0`; a negative-determinant instance

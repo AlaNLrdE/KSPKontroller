@@ -7,7 +7,8 @@
   keeps each part's inverse stage and the stage count (`p=stage,root`, `stages=`) for format stability; they existed
   only for those colours and are now parsed and unused. The 3D switch (solid model or wireframe) gets a key on the
   game PC: `NumpadRemoteKeys` counts numpad Enter (`view=N` in `KSPHMIFlight.RemoteKeys`; KSP 1 binds nothing to
-  `KeypadEnter`, checked in the install's `settings.cfg`, where numpad "." turns out to be KSP's NAVBALL_TOGGLE), and
+  `KeypadEnter`, checked in the install's `settings.cfg`, where numpad "." turns out to be KSP's NAVBALL_TOGGLE: numpad "." no longer jumps to REAL and `real=` stays 0;
+  user, 2026-12-04), and
   the HMI applies it like Ctrl+7 outside MAP VIEW with a `numpad remote: VESSEL 3D switch xN` line. The switch now
   affects FUEL / HEAT / STATE only: REAL is always the 3D model and WIRE always lines, so there it is ignored (logged)
   and the VESSEL scene's 3D lamp stays dark; in a data mode the lamp is lit for 3D and dark for the wireframe, and the

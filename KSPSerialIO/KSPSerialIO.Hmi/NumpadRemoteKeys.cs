@@ -24,8 +24,8 @@ namespace KSPSerialIO.Hmi
 
         /// <summary>All counts, format v1: "v1 steps=N side=N system=N vessel=N skin=K skins=N map=N focus=N" (skin:
         /// the last numpad 1-5 pressed, 0 before any; skins: how many skin presses so far; map / focus: numpad 6 / 7,
-        /// the MAP VIEW scene's FOLLOW GAME / FREE toggle and focus step, 0.19.14.0; real: numpad ".", the VESSEL
-        /// drawing's REAL mode and back, 0.19.15.0; view: numpad Enter, the VESSEL 3D switch, 0.19.17.0).</summary>
+        /// the MAP VIEW scene's FOLLOW GAME / FREE toggle and focus step, 0.19.14.0; real: always 0 since 0.19.17.0
+        /// (numpad "." is KSP's NAVBALL_TOGGLE); view: numpad Enter, the VESSEL 3D switch, 0.19.17.0).</summary>
         public static string Report
         {
             get
@@ -46,7 +46,8 @@ namespace KSPSerialIO.Hmi
             if (Input.GetKeyDown(KeyCode.Keypad0)) ++vessel;
             if (Input.GetKeyDown(KeyCode.Keypad6)) ++mapFollow;
             if (Input.GetKeyDown(KeyCode.Keypad7)) ++mapFocus;
-            if (Input.GetKeyDown(KeyCode.KeypadPeriod)) ++real;
+            // Numpad "." (real=, 0.19.15.0) is no longer counted: it is KSP's NAVBALL_TOGGLE (user, 2026-12-04);
+            // real stays 0 in the report so older HMIs parse it.
             if (Input.GetKeyDown(KeyCode.KeypadEnter)) ++view;
             KeyCode[] skinKeys = { KeyCode.Keypad1, KeyCode.Keypad2, KeyCode.Keypad3, KeyCode.Keypad4, KeyCode.Keypad5 };
             for (int i = 0; i < skinKeys.Length; ++i)

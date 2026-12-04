@@ -129,12 +129,10 @@ connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``
 ``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
 
 **Numpad scene remote.** On the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
-(unbound in KSP 1 except numpad ``.``, KSP's default NAVBALL_TOGGLE, so that key also hides or shows the game's
-navball; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
+(unbound in KSP 1, except numpad ``.``, KSP's default NAVBALL_TOGGLE, which the remote leaves alone; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
 ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
 Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
-(plugin 0.19.14.0: ``map=N focus=N`` in the report), numpad ``.`` jumps the VESSEL drawing to REAL and back like
-Ctrl+"." (plugin 0.19.15.0: ``real=N``), numpad Enter flips the VESSEL 3D switch like Ctrl+7 outside MAP VIEW
+(plugin 0.19.14.0: ``map=N focus=N`` in the report), numpad Enter flips the VESSEL 3D switch like Ctrl+7 outside MAP VIEW
 (plugin 0.19.17.0: ``view=N``; KSP 1 binds nothing to ``KeypadEnter``, checked in the install's ``settings.cfg``;
 on MAP VIEW it is logged and ignored, as Ctrl+7 is the focus there), and
 numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
@@ -964,8 +962,8 @@ the 3D model with its textures and material colours, lit, no tint and no legend,
 model, an older plugin or a software renderer, the wireframe with a one-line note), **WIRE** (the wireframe only, in
 neutral grey lines, Vessel Viewer's "White"), and **FUEL / HEAT / STATE**, Vessel Viewer's colours, drawn as
 the solid 3D model or the wireframe as the 3D switch says (in 3D they tint the real look: 30 % white plus 70 % of the
-mode colour, multiplied into texture and material colour). ``Ctrl+"."`` / numpad ``.`` jump to REAL and, pressed
-again, back to the mode before; ``--vessel-mode real|wire|fuel|...``. The engine cones and the centre-of-mass marker are drawn over it. The wireframe stays the alternative
+mode colour, multiplied into texture and material colour). ``Ctrl+"."`` (a keyboard on the HMI only: numpad ``.`` is KSP's
+NAVBALL_TOGGLE, so the remote does not use it since 0.19.17.0) jumps to REAL and, pressed again, back to the mode before; ``--vessel-mode real|wire|fuel|...``. The engine cones and the centre-of-mass marker are drawn over it. The wireframe stays the alternative
 for the data modes (the **3D switch**: ``Ctrl+7`` outside MAP VIEW, numpad Enter on the game PC through the numpad
 remote, the VESSEL scene's **3D** button; ``[display] vessel_view = "3d" | "wire"`` and ``--vessel-view`` pick the
 first state, nothing is saved) and the
