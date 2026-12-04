@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from krpc.schema import KRPC_pb2 as K
 
-from . import physics
+from . import physics, terrain
 
 log = logging.getLogger("kspsim.krpc")
 
@@ -114,6 +114,18 @@ def read_string(data: bytes) -> str:
             break
         shift += 7
     return data[i:i + n].decode("utf-8")
+
+
+def read_sint32(data: bytes) -> int:
+    """A protobuf sint32 argument (zigzag varint)."""
+    n = read_varint(data)
+    return (n >> 1) ^ -(n & 1)
+
+
+def descent_fixture() -> str:
+    """KSPHMIFlight.Descent's shared fixture (hmi-cpp/tests/data/descent_report_v1.txt)."""
+    with open(os.path.join(FIXTURES, "descent_report_v1.txt"), encoding="utf-8") as f:
+        return f.read().strip()
 
 
 def read_float(data: bytes) -> float:
@@ -257,10 +269,16 @@ def services_message(ksphmi: bool = True) -> K.Services:
         throttle = flight.procedures.add(name="Throttle")  # float Throttle(): the throttle KSP applies
         throttle.return_type.code = K.Type.FLOAT
         throttle.game_scenes.append(K.Procedure.FLIGHT)
-        for name in ("VesselShape", "VesselState", "VesselWire", "VesselWireState", "Contracts"):  # VESSEL, CONTRACTS
+        for name in ("VesselShape", "VesselState", "VesselWire", "VesselWireState", "Contracts", "Descent"):  # VESSEL, CONTRACTS, DESCENT
             proc = flight.procedures.add(name=name)
             proc.return_type.code = K.Type.STRING
             proc.game_scenes.append(K.Procedure.FLIGHT)
+        tile = flight.procedures.add(name="TerrainTile")  # string TerrainTile(string body, int level, int x, int y)
+        tile.parameters.add(name="body").type.code = K.Type.STRING
+        for param in ("level", "x", "y"):
+            tile.parameters.add(name=param).type.code = K.Type.SINT32
+        tile.return_type.code = K.Type.STRING
+        tile.game_scenes.append(K.Procedure.FLIGHT)
         # The MechJeb scene (report format v1, shared fixture): revision, report, settings and actions.
         for name, code, params in (("MechJebRevision", K.Type.UINT32, ()), ("MechJebReport", K.Type.STRING, ()),
                                    ("MechJebSet", K.Type.STRING, ("key", "value")),
@@ -319,6 +337,10 @@ class KrpcServer:
         self.context_port = context_port
         # KSPHMIFlight.Contracts: the fixture, with the contracts a test or the operator finished ({id: (state, UT)})
         self.contracts_finished: dict[str, tuple[str, float]] = {}
+        # KSPHMIFlight.Descent: None answers like a plugin older than 0.19.8.5 (the HMI's sea-level conic); a text
+        # (e.g. descent_fixture()) is served as it is. KSPHMIFlight.TerrainTile serves synthetic ground (terrain.py).
+        self.descent_report: str | None = None
+        self.terrain_tiles = 0
         self.contracts_ut_shift = 0.0
 
     def finish_contract(self, contract_id: str, state: str = "completed", after: float = 1.0) -> None:
@@ -533,6 +555,17 @@ class KrpcServer:
             return enc_string(vessel_wire_fixture(proc == "VesselWire"))
         if proc == "Contracts":  # the fixture, with finish_contract()'s changes (read only)
             return enc_string(contracts_report(self.contracts_finished, self.contracts_ut_shift))
+        if proc == "Descent":
+            if self.descent_report is None:
+                raise RpcFailure("kspsim does not implement KSPHMIFlight.Descent")
+            return enc_string(self.descent_report)
+        if proc == "TerrainTile":
+            body = read_string(args.get(0, b"\x00"))
+            level, x, y = (read_sint32(args.get(i, b"\x00")) for i in (1, 2, 3))
+            if not terrain.valid(level, x, y):
+                return enc_string("v1 none error=no%20such%20tile")
+            self.terrain_tiles += 1
+            return enc_string(terrain.synthetic_tile(body, level, x, y))
         if proc == "Throttle":
             with sim.lock:
                 return enc_float(sim.vessel.controls.throttle)

@@ -1,5 +1,21 @@
 # Changelog
 
+* **0.19.12.0**: 20261204
+  DESCENT ground map from the game's own terrain (docs/hmi.rst, "DESCENT view"; user, 2026-12-04: "a real landing
+  map"). New procedure `KSPHMIFlight.TerrainTile(body, level, x, y)` (format v1, `TerrainTiles` + plain
+  `TerrainFormat`): 64 x 64 cells of heights, ground colours and biomes sampled from the body's live PQS
+  (`GetSurfaceHeight`, the PQS mods' `OnVertexBuild` colour pass, `ScienceUtil` biomes), so stock, Kopernicus and
+  Parallax terrain all work. A tile not built yet is queued ("v1 pending") and sampled on Unity's main thread at
+  most 3 ms per frame; each finished tile is logged with its cost and saved under
+  `GameData/KSPSerialIO/PluginData/TerrainTiles/BODY-SIG/` (SIG hashes the radius and PQS mods). The Descent report
+  (format v1 kept: readers ignore unknown words) gains `slope=` (degrees at a land site), `depth=` (sea depth at a
+  splashdown), `terrain=SIG` and `sites=` (launch sites, the Space Center as KSC, visible contract waypoints).
+  Shared fixtures `hmi-cpp/tests/data/terrain_tile_v1.txt` and `descent_report_v1.txt` (synthetic). `BodyLooks`
+  also reads `_ColorMap`: Parallax Continued's scaled shader keeps the colour map there for every stock body, so
+  Kerbin never had a look. The SPLASHDOWN-with-"Grasslands" report on Kerbin (1.33 N 60.57 E) was right about the
+  water (79 m deep) and only KSP's coarse biome map says land; the Pi now labels it "WATER, Grasslands biome".
+  Not yet tried in the game: tile cost per cell and the PQS colour pass on every mod need a session.
+  `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.11.0**: 20261204
   Contract popups and finished contracts (docs/hmi.rst, "CONTRACTS scene"; user, 2026-12-04): `KSPHMIFlight.Contracts`
   now also lists the contracts finished since the player was last at the Space Center, as KSP's own list does

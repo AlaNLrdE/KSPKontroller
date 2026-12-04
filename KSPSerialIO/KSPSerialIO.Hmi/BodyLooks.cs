@@ -23,6 +23,7 @@ namespace KSPSerialIO.Hmi
         private readonly Queue<CelestialBody> pending = new Queue<CelestialBody>();
         private float nextPass;
         private readonly HashSet<string> logged = new HashSet<string>();
+        private static readonly string[] ColorProperties = { "_MainTex", "_ColorMap" };
 
         /// <summary>Unity: only flight and the Tracking Station draw planets on the Pi.</summary>
         public void Start()
@@ -63,7 +64,20 @@ namespace KSPSerialIO.Hmi
         {
             Renderer renderer = body.scaledBody != null ? body.scaledBody.GetComponent<Renderer>() : null;
             Material material = renderer != null ? renderer.sharedMaterial : null;
-            Texture texture = material != null && material.HasProperty("_MainTex") ? material.GetTexture("_MainTex") : null;
+            // Stock and Kopernicus scaled shaders keep the colour map in _MainTex; Parallax Continued's scaled shader (it
+            // replaces every stock body's with Parallax_StockPlanetTextures) in _ColorMap: Kerbin had no look (2026-12-04).
+            Texture texture = null;
+            string property = null;
+            foreach (string name in ColorProperties)
+                if (material != null && material.HasProperty(name) && material.GetTexture(name) != null)
+                {
+                    texture = material.GetTexture(name);
+                    property = name;
+                    break;
+                }
+            if (texture == null && material != null && logged.Add(body.bodyName + "#shader"))
+                Debug.Log(Tag + "body look of " + body.bodyName + ": no colour map on shader " +
+                          (material.shader != null ? material.shader.name : "?") + " (yet)");
             if (texture == null || texture.width < 64 || texture.height < 32) return;  // not loaded now: keep the last one
             int w = BodyLookCache.Width, h = BodyLookCache.Height;
             RenderTexture target = RenderTexture.GetTemporary(w, h, 0, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
@@ -86,7 +100,7 @@ namespace KSPSerialIO.Hmi
                         rgb[i + 2] = p.b;
                     }
                 if (BodyLookCache.Put(body.bodyName, rgb))
-                    Debug.Log(Tag + "body look of " + body.bodyName + " captured from " + texture.name + " (" + texture.width +
+                    Debug.Log(Tag + "body look of " + body.bodyName + " captured from " + texture.name + " (" + property + ", " + texture.width +
                               "x" + texture.height + "), revision " + BodyLookCache.Revision);
             }
             finally

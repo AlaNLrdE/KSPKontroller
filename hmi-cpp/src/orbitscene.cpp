@@ -101,9 +101,19 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
             if (dv->impact_speed)
                 row("IMPACT SPEED", fmt::speed(*dv->impact_speed) +
                     (dv->impact_down ? "  (" + fmt::speed(std::max(0.0, *dv->impact_down)) + " down)" : ""), warn);
-            if (dv->water || !dv->biome.empty())
-                row("SITE", !dv->biome.empty() ? dv->biome : (*dv->water ? "WATER" : "LAND"), value);
-            if (dv->terrain) row("SITE HEIGHT", fmt::distance(dv->ground), value);
+            if (dv->water || !dv->biome.empty()) {
+                const std::string site = descent_site_name(*dv);
+                row("SITE", !site.empty() ? site : (*dv->water ? "WATER" : "LAND"), value);
+            }
+            if (dv->located) row("IMPACT AT", descent_latlon(dv->lat, dv->lon), value);
+            if (dv->terrain && dv->water && *dv->water)
+                row("SITE HEIGHT", "SEA LEVEL" + (dv->depth ? "  (" + fmt::distance(*dv->depth) + " deep)" : std::string()), value);
+            else if (dv->terrain) row("SITE HEIGHT", fmt::distance(dv->ground), value);
+            if (dv->slope && !(dv->water && *dv->water)) {
+                const int level = slope_level(*dv->slope);
+                row("SITE SLOPE", fmt::str("%.0f°", *dv->slope) + (level == 2 ? "  STEEP" : level == 1 ? "  ROUGH" : "  FLAT"),
+                    level == 2 ? bad : level == 1 ? warn : good);
+            }
             if (dv->range) row("RANGE", fmt::distance(*dv->range), value);
             if (dv->radar) row("RADAR ALT", fmt::distance(*dv->radar), value);
             if (dv->burn) {

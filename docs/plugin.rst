@@ -305,6 +305,29 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   ``ContractsFormat`` (plain C#: ``StateWord``, ``ShowFinished``) writes text format v1, removes KSP's rich-text
   tags and line breaks, and is tested by ``tools/plugin-shipreport-tests`` against
   ``hmi-cpp/tests/data/contracts_report_v1.txt``.
+* ``TerrainTiles`` (0.19.12.0, a ``KSPAddon.Startup.Flight`` object) serves the DESCENT ground map's terrain
+  (:doc:`hmi`, *DESCENT view*; user, 2026-12-04: "as realistic as possible, from the game's own world"):
+  ``KSPHMIFlight.TerrainTile(body, level, x, y)`` answers a tile it holds, else queues it and answers
+  ``v1 pending``. ``Update`` samples the queue on Unity's main thread for at most 3 ms per frame (a
+  ``Stopwatch``, checked every 8 cells): each cell's height is ``pqsController.GetSurfaceHeight`` at
+  ``GetRelSurfaceNVector(lat, lon)`` minus the PQS radius (what ``CelestialBody.TerrainAltitude`` does), its
+  colour comes from running every PQS mod's ``OnVertexBuild`` on the build data that height pass left in
+  ``PQS.vbData`` (by reflection, like ``PQS.Mod_OnVertexBuild``; a mod that throws without a real quad is left out
+  for that body and logged once), its biome from ``ScienceUtil.GetExperimentBiome``. Stock, Kopernicus and
+  Parallax planets all work the same way because the live PQS is sampled, never loose files. Each finished tile is
+  logged with its cost (``KSPSerialIO[HMI] terrain tile Kerbin-SIG/7_66_63: 4096 cells in N ms over F frames (U
+  us per cell)``), kept in memory (192 tiles) and saved under ``GameData/KSPSerialIO/PluginData/TerrainTiles/
+  BODY-SIG/`` so it is sampled once per terrain; ``SIG`` hashes the body's radius and PQS mods, so a terrain mod
+  change starts a new folder. ``TerrainFormat`` (plain C#) writes the text and the Descent report's ``sites=``
+  (launch sites from ``PSystemSetup.LaunchSites``, the Space Center's pad as ``ksc``, and visible contract
+  waypoints from ``FinePrint.WaypointManager``) and is tested against ``hmi-cpp/tests/data/terrain_tile_v1.txt``
+  and ``descent_report_v1.txt``. The Descent report itself also gains ``slope=`` (four ``TerrainAltitude`` samples
+  20 m around the site), ``depth=`` (the sea's depth at a splashdown) and ``terrain=SIG``. Game-derived tiles never
+  go into the repository; fixtures and the demo are synthetic.
+* ``BodyLooks`` reads the colour map from the scaled-space material's ``_MainTex`` and, since 0.19.12.0, from
+  ``_ColorMap``: Parallax Continued's scaled shader keeps it there and replaces every stock body's material
+  (Parallax_StockPlanetTextures), so Kerbin and the other stock bodies never had a look (only OPM's planets, on
+  Kopernicus' ``_MainTex``). A material with neither is logged once per body (``no colour map on shader ...``).
 * ``ShipReportFormat`` writes the text (format version 1, documented in :doc:`hmi`) and has no game types, so
   ``tools/plugin-shipreport-tests`` tests it against ``hmi-cpp/tests/data/ship_report_v1.txt``.
 * ``MechJebFormat`` (plain C#) holds the MechJeb report format v1 (:doc:`hmi`, *MechJeb scene*): the keys, their

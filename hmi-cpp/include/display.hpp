@@ -236,6 +236,8 @@ public:
     std::optional<Pt> last_impact_marker, last_burn_marker;
     /// The DESCENT view drew its ground map (the ORBIT scene, with a located report).
     bool last_descent_map = false;
+    /// Percent of the ground map drawn from terrain tiles (-1: no terrain at all), for tests.
+    int last_descent_terrain_cover = -1;
     /// Where AN, DN and the Sun glyph were drawn (tests).
     std::optional<Pt> last_an_marker, last_dn_marker, last_sun_marker;
 
@@ -278,6 +280,14 @@ private:
     /// The ground map around the path, rebuilt only when its window, size, body look or colour mode change.
     SDL_Texture* descent_map_ = nullptr;
     std::string descent_map_key_;
+    /// Biome names placed when the map was built (fractions of the map), and its height range, contour step, cover.
+    struct MapLabel {
+        std::string text;
+        float x = 0, y = 0;
+    };
+    std::vector<MapLabel> descent_map_labels_;
+    double descent_map_low_ = 0, descent_map_high_ = 0, descent_map_contour_ = 0;
+    int descent_map_cover_ = 0;
     void inertial_orbit(const Rect& rect, const Snapshot& s);
     int apsis_label_width();
     /// KSP's map pin: a label box with a point at `p`. `dir` 0: box above, point down; 1: box right, point left;

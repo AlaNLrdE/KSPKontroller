@@ -561,6 +561,41 @@ class KrpcTest(unittest.TestCase):
             conn.close()
             server.stop()
 
+    def test_descent_map_terrain_tiles(self):
+        """The DESCENT ground map (docs/hmi.rst "DESCENT view"): the tile format reproduces the shared fixture the
+        plugin's TerrainFormat writes, the Descent fixture carries its sites= word, and the server answers
+        KSPHMIFlight.TerrainTile with synthetic ground and Descent with the fixture (none: an older plugin)."""
+        import krpc
+        from kspsim import terrain
+        from kspsim.krpcserver import KrpcServer, descent_fixture
+
+        data = os.path.join(ROOT, "hmi-cpp", "tests", "data")
+        with open(os.path.join(data, "terrain_tile_v1.txt"), encoding="utf-8") as f:
+            self.assertEqual(terrain.sample_tile(), f.read().strip())
+        sites = [("ksc", -0.0972077, -74.5576778, "KSC"), ("site", -6.5603, -143.95, "Desert Launch Site"),
+                 ("waypoint", 2.55, 47.25, "Site Alpha-7")]
+        self.assertIn(" sites=" + terrain.sites_text(sites) + " ", descent_fixture())
+        self.assertEqual(terrain.cell(0, 0, 0, 64, 0, 0), (90 - 180 / 128, -180 + 180 / 128))
+        self.assertTrue(terrain.valid(11, 4095, 2047) and not terrain.valid(12, 0, 0) and not terrain.valid(0, 2, 0))
+
+        sim = Simulator("orbit")
+        server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        server.start()
+        conn = krpc.connect(name="test", address="127.0.0.1", rpc_port=server.rpc_port, stream_port=server.stream_port)
+        try:
+            with self.assertRaises(Exception):  # like a plugin older than 0.19.8.5: the HMI's sea-level conic
+                conn.ksphmi_flight.descent()
+            server.descent_report = descent_fixture()
+            self.assertEqual(conn.ksphmi_flight.descent(), descent_fixture())
+            text = conn.ksphmi_flight.terrain_tile("Kerbin", 7, 66, 63)
+            self.assertTrue(text.startswith("v1 tile body=Kerbin level=7 x=66 y=63 size=64 sig=51a51a51 ocean=1 "))
+            self.assertEqual(text, terrain.synthetic_tile("Kerbin", 7, 66, 63))
+            self.assertTrue(conn.ksphmi_flight.terrain_tile("Kerbin", 2, 8, 0).startswith("v1 none"))
+            self.assertEqual(server.terrain_tiles, 1)
+        finally:
+            conn.close()
+            server.stop()
+
     def test_mechjeb_procedures(self):
         """The HMI MechJeb scene's procedures (hmi-cpp/src/telemetry.cpp MechJebPoller, send_mechjeb): the report
         starts as the shared fixture, MechJebSet validates like the plugin, actions change ascent.enabled/status."""

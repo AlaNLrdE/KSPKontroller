@@ -5,6 +5,7 @@
 // Pure logic (no SDL): the ORBIT panel and the ORBIT scene draw it (descentview.cpp).
 #pragma once
 
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <vector>
@@ -22,6 +23,13 @@ struct DescentSample {
     double lat = 0, lon = 0;  ///< degrees; meaningful only when DescentReport::located
 };
 
+/// A landmark the plugin lists for the ground map: the Space Center, another launch site or a contract waypoint.
+struct DescentSite {
+    std::string kind;   ///< ksc, site, waypoint (others: drawn as a site)
+    double lat = 0, lon = 0;
+    std::string name;
+};
+
 /// KSPHMIFlight.Descent, format v1 (docs/hmi.rst "DESCENT view").
 struct DescentReport {
     double in = 0;                     ///< seconds to the impact
@@ -33,6 +41,10 @@ struct DescentReport {
     std::optional<double> g, mass, thrust;      ///< at the impact (m/s^2), kg, N (running engines, full throttle)
     std::optional<double> range;                ///< ground distance to the impact, m
     std::optional<double> mj_in, mj_lat, mj_lon;  ///< MechJeb's landing (with drag), when its predictions run
+    std::optional<double> slope;                ///< the ground's slope at the site, degrees (on land, 0.19.12.0)
+    std::optional<double> depth;                ///< the sea's depth at a splashdown, m (0.19.12.0)
+    std::optional<uint32_t> terrain;            ///< the body's terrain signature: KSPHMIFlight.TerrainTile serves it
+    std::vector<DescentSite> sites;             ///< launch sites and contract waypoints on the body
     std::vector<DescentSample> profile;
 };
 /// Parse the plugin's text; nothing for "v1 none", another version or a malformed report.
@@ -64,8 +76,17 @@ struct Descent {
     std::optional<SuicideBurn> burn;
     std::optional<double> drag_in;     ///< MechJeb's landing (with drag)
     std::optional<double> drag_lat, drag_lon;
+    std::optional<double> slope, depth;   ///< at the site (DescentReport)
     std::vector<DescentSample> profile;
 };
+
+/// The site's name for the badge and the readouts: the biome, and "WATER" (or "WATER, <biome> biome" when KSP's
+/// coarse biome map still says land there, as Kerbin's Grasslands at a coastal inlet: 2026-12-04) for a splashdown.
+std::string descent_site_name(const Descent& d);
+/// "1.33°N 60.57°E" (two decimals, longitude wrapped to +/-180).
+std::string descent_latlon(double lat, double lon);
+/// The slope verdict: 0 gentle (under 10 degrees), 1 rough (10-20), 2 steep (20 and more).
+int slope_level(double degrees);
 
 /// The DESCENT view's data for this snapshot, or nothing when the vessel is not coming down. `active`: whether the
 /// view was showing on the previous frame. It opens when the path meets the ground and the vessel falls (vertical

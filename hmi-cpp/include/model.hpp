@@ -24,6 +24,8 @@
 namespace ksphmi {
 
 // ------------------------------------------------------------------------------------------- navigation
+struct TerrainSet;
+
 struct Navigation {
     Quat rotation{0, 0, 0, 1};
     double pitch = 0, heading = 0, roll = 0;
@@ -394,6 +396,8 @@ struct Snapshot {
     std::shared_ptr<const DescentReport> descent;
     bool descent_known = false;
     double descent_at = 0;
+    /// Flight only: the DESCENT ground map's terrain tiles (TerrainPoller, KSPHMIFlight.TerrainTile); null without.
+    std::shared_ptr<const TerrainSet> terrain;
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.

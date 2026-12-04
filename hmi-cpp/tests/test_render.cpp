@@ -2205,8 +2205,23 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
             s.display->draw(snap, monotonic());
             CHECK(s.display->last_descent_map && s.display->last_impact_marker);
             CHECK(lettered || (has("IMPACT IN") && has("SUICIDE BURN") && has("BURN TIME")));
+            // The ground map (user, 2026-12-04): relief from the terrain tiles over the whole map, the impact's and
+            // the ship's positions labelled as such, the site's slope, a scale bar, the waypoints, the biomes.
+            CHECK(s.display->last_descent_terrain_cover == 100);
+            CHECK(lettered || (has("IMPACT 2.") && has("SHIP 2.") && has("SLOPE") && has("N") && has(" km")));
+            CHECK(lettered || (has("Crater Survey") && has("Site Alpha-7") && has("Midland") && has("ELEV ")));
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
                 if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_descent_scene.png"));
+            // Without terrain tiles (a plugin older than 0.19.12.0) the map still draws, from the body's look.
+            Snapshot plain = snap;
+            plain.terrain.reset();
+            auto old_report = std::make_shared<DescentReport>(*snap.descent);
+            old_report->terrain.reset(), old_report->sites.clear(), old_report->slope.reset();
+            plain.descent = old_report;
+            seen.clear();
+            s.display->draw(plain, monotonic());
+            CHECK(s.display->last_descent_map && s.display->last_descent_terrain_cover == -1);
+            CHECK(lettered || has("GROUND: GAME COLOUR MAP, NO RELIEF"));
             // SYSTEM (numpad 9) still shows the system, not the fall.
             s.display->orbit_system = true;
             s.display->draw(snap, monotonic());
