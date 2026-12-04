@@ -108,8 +108,8 @@ void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPaint
 
     // ---- the program strip: one label / value cell per known figure ----
     {
-        int crewed = 0, kerbals = 0;
-        for (const FleetVessel& v : f.vessels) crewed += v.crew > 0, kerbals += v.crew;
+        int kerbals = 0;
+        for (const FleetVessel& v : f.vessels) kerbals += v.crew;
         std::vector<std::pair<std::string, std::string>> cells = {{"DATE", fmt::clock(f.ut)}};
         if (f.funds) cells.push_back({"FUNDS", program_value(*f.funds)});
         if (f.science) cells.push_back({"SCIENCE", program_value(*f.science)});

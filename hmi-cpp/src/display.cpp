@@ -1842,7 +1842,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     }
     // Side view: the equator, edge-on through the body.
     if (orbit_side) {
-        std::vector<Point2> eq{{rect.x, cy}, {rect.right(), cy}};
+        std::vector<Point2> eq{{double(rect.x), cy}, {double(rect.right()), cy}};  // clang: no int -> double narrowing
         for (const auto& d : dash_polyline(eq, .8 * u, .6 * u))
             orbit_line({{static_cast<float>(d.front().first), static_cast<float>(d.front().second)},
                         {static_cast<float>(d.back().first), static_cast<float>(d.back().second)}},
