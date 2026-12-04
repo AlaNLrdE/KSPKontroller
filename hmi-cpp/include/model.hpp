@@ -16,6 +16,7 @@
 #include "descent.hpp"
 #include "contracts.hpp"
 #include "mechjeb.hpp"
+#include "mapview.hpp"
 #include "shipreport.hpp"
 #include "vec.hpp"
 #include "vesselview.hpp"
@@ -241,6 +242,8 @@ struct RemoteKeys {
     /// Numpad 1-5 choose the skin (0.19.9.0): the last one pressed (1 Classic .. 5 KSP2, 0 none yet) and how many
     /// such presses so far; empty from an older plugin.
     std::optional<int> skin, skins;
+    /// Numpad 6 / 7 (0.19.14.0): the MAP VIEW scene's FOLLOW GAME / FREE toggle and focus step; empty from an older plugin.
+    std::optional<int> map, focus;
 };
 
 // ---- the Tracking Station (tracking.cpp draws it, FleetPoller reads it) ----
@@ -414,6 +417,15 @@ struct Snapshot {
     /// The newest contract events of this source (ContractWatcher::recent(), rising sequence numbers): the Display
     /// queues the ones it has not seen as popups. Null before the first.
     std::shared_ptr<const std::vector<ContractEvent>> contract_events;
+    /// Flight only, while the MAP VIEW scene is shown: KSPHMIFlight.MapView (mapview.hpp; null = no data yet, an older
+    /// plugin or a kRPC error, `map_problem` says why; the scene then draws map_from_snapshot()). `map_at`: monotonic
+    /// seconds when that report arrived (the HMI propagates from its UT). `map_camera`: KSPHMIFlight.MapCamera,
+    /// read every sample, newer than the report's camera; `map_camera_at` when it arrived.
+    std::shared_ptr<const MapReport> map;
+    std::string map_problem;
+    double map_at = 0;
+    std::optional<MapCamera> map_camera;
+    double map_camera_at = 0;
     std::optional<MechJebReply> mechjeb_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
 };

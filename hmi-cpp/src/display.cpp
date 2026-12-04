@@ -611,6 +611,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     orbit_scene_shown_ = orbit_scene(snap);
     contracts_shown_ = contracts_scene(snap);
     vessel_scene_shown_ = vessel_scene(snap);
+    map_shown_ = map_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
     if (skin_ == "ksp1" || skin_ == "ksp2") {
@@ -635,6 +636,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     else if (orbit_scene_shown_) orbit_scene_classic(snap);
     else if (contracts_shown_) contracts_classic(snap, now);
     else if (vessel_scene_shown_) vessel_scene_classic(snap);
+    else if (map_shown_) map_scene_classic(snap, now);
     else if (snap.state == State::Flight) flight(snap);
     else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
@@ -713,6 +715,24 @@ void Display::vessel_scene_classic(const Snapshot& s) {
     auto draw = [&](const Rect& r) { vessel_contents(r, s, VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL}); };
     paint_vessel_scene(c_, true, s, painter, vessel_mode_, draw);
     paint_vessel_scene(c_, false, s, painter, vessel_mode_, draw);
+}
+
+std::optional<MapHit> Display::map_hit(int x, int y) const {
+    if (!map_shown_) return std::nullopt;
+    return map_scene_hit(map_scene_layout(c_), x, y);
+}
+
+MapFrameInfo Display::map_view(const Rect& area, const Snapshot& s, double now) {
+    if (!map_renderer_) map_renderer_ = std::make_unique<MapRenderer>();
+    last_map_ = map_renderer_->draw(c_, area, s, map_control(), now);
+    return last_map_;
+}
+
+void Display::map_scene_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    auto draw = [&](const Rect& r) { return map_view(r, s, now); };
+    paint_map_scene(c_, true, s, painter, &map_control(), draw);
+    paint_map_scene(c_, false, s, painter, &map_control(), draw);
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {

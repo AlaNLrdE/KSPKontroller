@@ -1,0 +1,363 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using UnityEngine;
+using Debug = UnityEngine.Debug;
+
+namespace KSPSerialIO.Hmi
+{
+    /// <summary>
+    /// The Pi HMI's MAP VIEW scene (user, 2026-12-04): KSPHMIFlight.MapView returns what KSP's map view shows as
+    /// MapViewFormat text: bodies, the active vessel's patched conics from its PatchedConicSolver (and the flight plan
+    /// after its maneuver nodes) in the colours KSP's renderers use, the target, the other vessels and the map camera.
+    /// Built on Unity's main thread inside the kRPC call, at most twice a second, with bounded work: at most
+    /// MaxVessels vessels (active, target, then nearest), MaxPatches patches per list and the texture mapping of
+    /// at most two bodies per build (measured once per body). KSPHMIFlight.MapCamera returns only the camera line,
+    /// cheap enough to ask for every HMI sample. Read only.
+    /// </summary>
+    public static class MapViewReport
+    {
+        private const string Tag = "KSPSerialIO[HMI] ";
+        private const int MaxVessels = 40, MaxPatches = 12, MappingsPerBuild = 2;
+        private static float cachedAt = -10f;
+        private static string cached = "", lastBody = "", lastError = "";
+        private static uint revision;
+        private static bool frameChecked;
+        private static readonly Dictionary<string, double[]> mappings = new Dictionary<string, double[]>();
+        private static int builds;
+        private static double buildMsSum, buildMsMax;
+
+        /// <summary>KSPHMIFlight.MapView: the report, rebuilt when older than half a second.</summary>
+        public static string Report()
+        {
+            if (cached.Length > 0 && Time.unscaledTime - cachedAt < 0.5f) return cached;
+            cachedAt = Time.unscaledTime;
+            var watch = Stopwatch.StartNew();
+            try
+            {
+                MapViewFormat.MapData d = Build();
+                d.BuildMs = watch.Elapsed.TotalMilliseconds;
+                string body = MapViewFormat.Body(d);
+                if (body != lastBody) ++revision;
+                lastBody = body;
+                d.Rev = revision;
+                cached = MapViewFormat.Report(d);
+                lastError = "";
+                Measure(d.BuildMs);
+            }
+            catch (Exception e)
+            {
+                if (e.Message != lastError) Debug.LogWarning(Tag + "map view report failed: " + e);
+                lastError = e.Message;
+                if (cached.Length == 0) cached = MapViewFormat.Report(new MapViewFormat.MapData());
+            }
+            return cached;
+        }
+
+        /// <summary>KSPHMIFlight.MapCamera: the map camera only (MapViewFormat.CameraReport).</summary>
+        public static string CameraReport()
+        {
+            CelestialBody sun = Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
+            return MapViewFormat.CameraReport(sun != null ? MapCamera(sun) : null, Planetarium.GetUniversalTime());
+        }
+
+        private static void Measure(double ms)
+        {
+            ++builds;
+            buildMsSum += ms;
+            buildMsMax = Math.Max(buildMsMax, ms);
+            if (builds < 120) return;  // about once a minute while the scene is shown
+            Debug.Log(Tag + string.Format("map view perf: {0} builds, {1:F2} ms mean, {2:F2} ms max", builds, buildMsSum / builds, buildMsMax));
+            builds = 0;
+            buildMsSum = buildMsMax = 0;
+        }
+
+        /// <summary>A world-space vector in KSP's inertial frame: Orbit places a relative position at
+        /// world = rel.xzy with rel = Planetarium.Zup.WorldToLocal(inertial), so inertial = Zup.LocalToWorld(world.xzy).</summary>
+        private static Vector3d E(Vector3d world)
+        {
+            return Planetarium.Zup.LocalToWorld(new Vector3d(world.x, world.z, world.y));
+        }
+
+        private static MapViewFormat.V3 V(Vector3d v)
+        {
+            return new MapViewFormat.V3(v.x, v.y, v.z);
+        }
+
+        private static MapViewFormat.V3 Unit(Vector3d v)
+        {
+            double m = v.magnitude;
+            return m > 0 ? V(v / m) : new MapViewFormat.V3(0, 0, 0);
+        }
+
+        private static string Rgb(Color c)
+        {
+            return MapViewFormat.Color(c.r, c.g, c.b);
+        }
+
+        private static MapViewFormat.OrbitData OrbitOf(Orbit o, double ut)
+        {
+            if (o == null || o.referenceBody == null) return null;
+            if (!frameChecked)
+            {
+                // KSP's own position against the plane reported (once a session): the Pi's drawing depends on it.
+                frameChecked = true;
+                Vector3d rel = Planetarium.Zup.LocalToWorld(o.getRelativePositionAtUT(ut));
+                double nu = o.TrueAnomalyAtUT(ut), r = o.RadiusAtTrueAnomaly(nu);
+                Vector3d mine = (o.OrbitFrame.X * Math.Cos(nu) + o.OrbitFrame.Y * Math.Sin(nu)) * r;
+                Debug.Log(Tag + string.Format("map view frame check: |kspPos - planePos| = {0:F1} m of {1:F0} m",
+                                              (rel - mine).magnitude, rel.magnitude));
+            }
+            return new MapViewFormat.OrbitData
+            {
+                Body = o.referenceBody.bodyName,
+                Sma = o.semiMajorAxis,
+                Ecc = o.eccentricity,
+                Inc = o.inclination,
+                Lan = o.LAN,
+                ArgPe = o.argumentOfPeriapsis,
+                MeanAtEpoch = o.meanAnomalyAtEpoch,
+                Epoch = o.epoch,
+                P = Unit(o.OrbitFrame.X),
+                Q = Unit(o.OrbitFrame.Y),
+            };
+        }
+
+        private static MapViewFormat.MapData Build()
+        {
+            var d = new MapViewFormat.MapData();
+            double ut = Planetarium.GetUniversalTime();
+            CelestialBody sun = Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
+            if (sun == null) return d;
+            d.Ut = ut;
+            d.Warp = TimeWarp.CurrentRate;
+            d.Paused = FlightDriver.Pause;
+            d.Sun = sun.bodyName;
+            d.Filter = (int)MapViewFiltering.vesselTypeFilter;
+            Color[] patchColors = MapView.PatchColors, targetColors = MapView.TargetPatchColors;
+            if (patchColors != null) foreach (Color c in patchColors) d.PatchColors.Add(Rgb(c));
+            if (targetColors != null) foreach (Color c in targetColors) d.TargetColors.Add(Rgb(c));
+            d.Camera = MapCamera(sun);
+            int mapped = 0;
+            foreach (CelestialBody b in FlightGlobals.Bodies)
+                if (b != null) d.Bodies.Add(Body(b, sun, ut, ref mapped));
+            Vessel active = FlightGlobals.ActiveVessel;
+            ITargetable target = FlightGlobals.fetch != null ? FlightGlobals.fetch.VesselTarget : null;
+            Vessel targetVessel = target != null ? target.GetVessel() : null;
+            if (target is CelestialBody) targetVessel = null;
+            if (target != null)
+            {
+                d.TargetKind = target is CelestialBody ? "body" : targetVessel != null ? "vessel" : "other";
+                d.TargetName = target.GetName() ?? "";
+            }
+            Vessels(d, active, targetVessel, ut);
+            if (active != null) Patches(d, active, target != null, ut);
+            return d;
+        }
+
+        private static MapViewFormat.BodyData Body(CelestialBody b, CelestialBody sun, double ut, ref int mapped)
+        {
+            Vector3d at = b.position;
+            Vector3d north = (b.GetWorldSurfacePosition(90, 0, 0) - at).normalized;
+            Vector3d lon0 = (b.GetWorldSurfacePosition(0, 0, 0) - at).normalized;
+            Vector3d lon90 = (b.GetWorldSurfacePosition(0, 90, 0) - at).normalized;
+            var data = new MapViewFormat.BodyData
+            {
+                Name = b.bodyName,
+                Parent = b.referenceBody != null && b.referenceBody != b ? b.referenceBody.bodyName : "",
+                Radius = b.Radius,
+                Mu = b.gravParameter,
+                Soi = b == sun || double.IsInfinity(b.sphereOfInfluence) ? 0 : b.sphereOfInfluence,
+                Atmosphere = b.atmosphere ? b.atmosphereDepth : 0,
+                Spin = b.rotates && b.rotationPeriod > 0 ? 2 * Math.PI / b.rotationPeriod : 0,
+                North = Unit(E(north)),
+                Lon0 = Unit(E(lon0)),
+                Lon90 = Unit(E(lon90)),
+                Pos = V(E(at - sun.position)),
+            };
+            if (b != sun && b.orbitDriver != null)
+            {
+                data.Color = Rgb(b.orbitDriver.orbitColor);
+                OrbitRendererBase renderer = b.orbitDriver.Renderer;
+                data.OrbitShown = renderer == null || renderer.drawMode != OrbitRendererBase.DrawMode.OFF;
+                data.Orbit = OrbitOf(b.orbit, ut);
+            }
+            double[] uv;
+            if (!mappings.TryGetValue(b.bodyName, out uv) && mapped < MappingsPerBuild)
+            {
+                ++mapped;
+                uv = TextureMapping(b, lon0, lon90);
+                mappings[b.bodyName] = uv;
+            }
+            if (uv != null)
+            {
+                data.U0 = uv[0];
+                data.U90 = uv[1];
+            }
+            return data;
+        }
+
+        /// <summary>Texture u of the body's map sphere at longitude 0 and 90 on the equator: the scaled-space mesh
+        /// vertex nearest each direction (its mesh must be readable), so the Pi wraps the colour map as KSP does.
+        /// Null when unknown.</summary>
+        private static double[] TextureMapping(CelestialBody b, Vector3d lon0, Vector3d lon90)
+        {
+            try
+            {
+                MeshFilter filter = b.scaledBody != null ? b.scaledBody.GetComponent<MeshFilter>() : null;
+                Mesh mesh = filter != null ? filter.sharedMesh : null;
+                if (mesh == null || !mesh.isReadable) return null;
+                Vector3[] vertices = mesh.vertices;
+                Vector2[] uvs = mesh.uv;
+                if (vertices.Length == 0 || uvs.Length != vertices.Length) return null;
+                Transform t = b.scaledBody.transform;
+                Vector3 a = t.InverseTransformDirection((Vector3)lon0), c = t.InverseTransformDirection((Vector3)lon90);
+                int best0 = 0, best90 = 0;
+                float dot0 = -2, dot90 = -2;
+                for (int i = 0; i < vertices.Length; ++i)
+                {
+                    Vector3 n = vertices[i].normalized;
+                    float d0 = Vector3.Dot(n, a), d90 = Vector3.Dot(n, c);
+                    if (d0 > dot0) { dot0 = d0; best0 = i; }
+                    if (d90 > dot90) { dot90 = d90; best90 = i; }
+                }
+                return new double[] { uvs[best0].x, uvs[best90].x };
+            }
+            catch (Exception e)
+            {
+                Debug.LogWarning(Tag + "map view texture mapping of " + b.bodyName + ": " + e.Message);
+                return null;
+            }
+        }
+
+        private static void Vessels(MapViewFormat.MapData d, Vessel active, Vessel target, double ut)
+        {
+            var others = new List<Vessel>();
+            foreach (Vessel v in FlightGlobals.Vessels)
+                if (v != null && v != active && v != target && v.mainBody != null) others.Add(v);
+            if (active != null)
+            {
+                Vector3d here = active.GetWorldPos3D();
+                others.Sort((x, y) => (x.GetWorldPos3D() - here).sqrMagnitude.CompareTo((y.GetWorldPos3D() - here).sqrMagnitude));
+            }
+            var list = new List<Vessel>();
+            if (active != null && active.mainBody != null) list.Add(active);
+            if (target != null && target.mainBody != null) list.Add(target);
+            foreach (Vessel v in others)
+            {
+                if (list.Count >= MaxVessels) break;
+                list.Add(v);
+            }
+            foreach (Vessel v in list)
+            {
+                bool shown = true;
+                try { shown = MapViewFiltering.CheckAgainstFilter(v); } catch (Exception) { }
+                OrbitRendererBase renderer = v.orbitRenderer;
+                var data = new MapViewFormat.VesselData
+                {
+                    Name = v.vesselName ?? "",
+                    Type = MapViewFormat.Snake(v.vesselType.ToString()),
+                    Situation = MapViewFormat.Snake(v.situation.ToString()),
+                    Body = v.mainBody.bodyName,
+                    Active = v == active,
+                    Target = v == target,
+                    Shown = shown || v == active || v == target,
+                    Fixed = v.LandedOrSplashed,
+                    OrbitShown = v == active || v == target || (renderer != null && renderer.drawMode != OrbitRendererBase.DrawMode.OFF),
+                    Pos = V(E(v.GetWorldPos3D() - v.mainBody.position)),
+                };
+                if (renderer != null) data.Color = Rgb(renderer.orbitColor);
+                if (!data.Fixed) data.Orbit = OrbitOf(v.orbit, ut);
+                d.Vessels.Add(data);
+            }
+        }
+
+        private static MapViewFormat.PatchData Patch(Orbit o, bool plan, int index, PatchedConicRenderer pcr, bool target, double ut)
+        {
+            var p = new MapViewFormat.PatchData
+            {
+                Plan = plan,
+                Index = index,
+                Start = o.StartUT,
+                End = o.patchEndTransition == Orbit.PatchTransitionType.FINAL ? double.NaN : o.EndUT,
+                From = MapViewFormat.Transition(o.patchStartTransition.ToString()),
+                To = MapViewFormat.Transition(o.patchEndTransition.ToString()),
+                Approach = target && o.closestTgtApprUT > 0 ? o.closestTgtApprUT : double.NaN,
+                Orbit = OrbitOf(o, ut),
+            };
+            Color[] colors = MapView.PatchColors;
+            p.Color = colors != null && colors.Length > 0 ? Rgb(colors[(index + (plan ? 1 : 0)) % colors.Length]) : "ffffff";
+            p.Dashed = plan;
+            PatchRendering rendering = pcr != null ? pcr.FindRenderingForPatch(o) : null;
+            if (rendering != null)
+            {
+                p.Color = Rgb(rendering.patchColor);
+                p.Dashed = rendering.lineMaterial != null && rendering.lineMaterial == MapView.DottedLinesMaterial;
+            }
+            return p;
+        }
+
+        private static void Patches(MapViewFormat.MapData d, Vessel v, bool target, double ut)
+        {
+            PatchedConicSolver solver = v.patchedConicSolver;
+            PatchedConicRenderer pcr = v.patchedConicRenderer;
+            int index = 0;
+            if (solver != null && solver.patches != null)
+            {
+                foreach (Orbit o in solver.patches)
+                {
+                    if (o == null || !o.activePatch || index >= MaxPatches) break;
+                    d.Patches.Add(Patch(o, false, index++, pcr, target, ut));
+                    if (o.patchEndTransition == Orbit.PatchTransitionType.MANEUVER) break;
+                }
+            }
+            if (index == 0 && v.orbit != null) d.Patches.Add(Patch(v.orbit, false, 0, pcr, target, ut));
+            if (solver == null || solver.maneuverNodes == null) return;
+            int planned = 0;
+            for (int n = 0; n < solver.maneuverNodes.Count; ++n)
+            {
+                ManeuverNode node = solver.maneuverNodes[n];
+                if (node == null) continue;
+                Vector3d dv = node.DeltaV;  // KSP: x radial, y normal, z prograde
+                d.Nodes.Add(new MapViewFormat.NodeData { Index = n, Ut = node.UT, Dv = new MapViewFormat.V3(dv.z, dv.y, dv.x) });
+                for (Orbit o = node.nextPatch; o != null && o.activePatch && planned < MaxPatches; o = o.nextPatch)
+                {
+                    d.Patches.Add(Patch(o, true, planned++, pcr, target, ut));
+                    if (o.patchEndTransition == Orbit.PatchTransitionType.MANEUVER ||
+                        o.patchEndTransition == Orbit.PatchTransitionType.FINAL) break;
+                }
+            }
+        }
+
+        private static MapViewFormat.CameraData MapCamera(CelestialBody sun)
+        {
+            PlanetariumCamera cam = PlanetariumCamera.fetch;
+            Camera unity = PlanetariumCamera.Camera;
+            if (cam == null || unity == null) return null;
+            MapObject target = cam.target;
+            var c = new MapViewFormat.CameraData
+            {
+                Map = MapView.MapIsEnabled,
+                Fov = unity.fieldOfView,
+                Distance = cam.Distance,
+                Heading = cam.camHdg * Mathf.Rad2Deg,
+                Pitch = cam.camPitch * Mathf.Rad2Deg,
+            };
+            Vector3d pivotScaled = target != null ? (Vector3d)target.transform.position : (Vector3d)cam.GetPivot().position;
+            if (target != null)
+            {
+                c.Focus = target.GetName() ?? "";
+                c.Kind = target.type == MapObject.ObjectType.CelestialBody ? "body"
+                       : target.type == MapObject.ObjectType.Vessel ? "vessel"
+                       : target.type == MapObject.ObjectType.ManeuverNode ? "node" : "other";
+                if (target.vessel != null) c.Focus = target.vessel.vesselName ?? c.Focus;
+                if (target.celestialBody != null) c.Focus = target.celestialBody.bodyName;
+            }
+            c.Pivot = V(E(ScaledSpace.ScaledToLocalSpace(pivotScaled) - sun.position));
+            c.Eye = V(E(((Vector3d)unity.transform.position - pivotScaled) * ScaledSpace.ScaleFactor));
+            c.Forward = Unit(E(unity.transform.forward));
+            c.Up = Unit(E(unity.transform.up));
+            return c;
+        }
+    }
+}

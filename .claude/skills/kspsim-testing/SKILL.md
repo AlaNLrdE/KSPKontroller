@@ -91,6 +91,9 @@ want COM5 and port 50000 (it checks).
 - `KSPHMIFlight.VesselWire` / `VesselWireState` (2026-12-04) serve the stock Kerbal X fixture
   (hmi-cpp/tests/data/vessel_wire_kerbal_x_*v1.txt, the HMI's --demo vessel) byte for byte; `VesselShape` /
   `VesselState` keep the old side-view fixture for HMIs before the wireframe.
+- `KSPHMIFlight.MapView` / `MapCamera` (2026-12-04) serve the MAP VIEW fixture (hmi-cpp/tests/data/map_view_v1.txt)
+  byte for byte and its camera line (`map_camera_report()`); the fixture's UT stays fixed, the HMI propagates from
+  the time it first received it (call as `conn.ksphmi_flight.map_view()`).
 - End-to-end HMI check without the game: start `KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)` in a Python
   script, write a temp config (`[krpc]` address/ports, `discovery = false`) and run `build/hmi-cpp/ksphmi --config
   F --flight-scene mechjeb --screenshot X.png --seconds 4`; the HMI log lines prove the procedures were called.

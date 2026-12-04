@@ -593,6 +593,12 @@ class KrpcTest(unittest.TestCase):
             server.contracts_finished.clear()
             server.contracts_ut_shift = 0.0
             self.assertEqual(conn.ksphmi_flight.contracts(), fixture_contracts)
+            with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "map_view_v1.txt"), encoding="utf-8") as f:
+                fixture_map = f.read().replace("\r\n", "\n")
+            self.assertEqual(conn.ksphmi_flight.map_view(), fixture_map)  # MAP VIEW scene, byte for byte
+            camera = conn.ksphmi_flight.map_camera()
+            self.assertTrue(camera.startswith("v=1 ut=1000000\ncamera focus=Kerbal%20X kind=vessel map=1 "))
+            self.assertIn(camera.split("\n")[1] + "\n", fixture_map)
             self.assertNotIn("ascent.t_minus", fixture)  # idle vessel: no timed launch armed
             self.assertEqual(fixture_values()[1]["ascent.status"], "Awaiting liftoff")
             rev = call("MechJebRevision")

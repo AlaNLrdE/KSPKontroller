@@ -2944,10 +2944,12 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Orbit);
     CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Vessel);
     CHECK(step_scene(FlightScene::Vessel, 1) == FlightScene::Contracts);
-    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Vessel);  // numpad / twice from instruments
+    CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Vessel);  // numpad / three times from instruments
     CHECK(parse_flight_scene("vessel") == FlightScene::Vessel);
-    CHECK(step_scene(FlightScene::Contracts, 1) == FlightScene::Instruments);
-    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Contracts);  // numpad / once from instruments
+    CHECK(step_scene(FlightScene::Contracts, 1) == FlightScene::Map);
+    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Instruments);
+    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Map);  // numpad / once from instruments
+    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Contracts);
     CHECK(parse_flight_scene("contracts") == FlightScene::Contracts);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Contracts)), "contracts");
     CHECK(parse_flight_scene("mechjeb") == FlightScene::MechJeb);
@@ -2955,7 +2957,9 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(parse_flight_scene("cockpit") == FlightScene::Cockpit);
     CHECK(parse_flight_scene("panel") == FlightScene::Cockpit);
     CHECK(parse_flight_scene("instruments") == FlightScene::Instruments);
-    CHECK(!parse_flight_scene("map"));
+    CHECK(parse_flight_scene("map") == FlightScene::Map);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Map)), "map");
+    CHECK(!parse_flight_scene("atlas"));
 }
 
 TEST(numpad_scene_remote_steps_by_the_change_in_ksps_count) {
@@ -4100,4 +4104,249 @@ TEST(krpc_resources_list_the_six_slots_then_every_other_propellant) {
     CHECK(labels[1] == "LIQUID FUEL");
     CHECK(labels.back() == "LQD METHANE");
     CHECK(hmi_resource_label("LqdHydrogen") == "LQD HYDROGEN");
+}
+
+// ================================================================================================ MAP VIEW scene
+namespace {
+std::string map_fixture() {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_v1.txt", std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+double gap(const Vec3& a, const Vec3& b) { return std::sqrt(dot(a - b, a - b)); }
+}  // namespace
+
+TEST(map_view_v1_parses_the_shared_fixture) {
+    const std::string text = map_fixture();
+    CHECK(!text.empty());
+    CHECK_EQ(std::string(demo_map_text()), text);  // the demo shows exactly the fixture
+    std::string why;
+    auto r = parse_map_report(text, &why);
+    CHECK(r.has_value());
+    if (!r) return;
+    CHECK_EQ(r->rev, 7u);
+    CHECK_NEAR(r->ut, 1000000, 1e-9);
+    CHECK_EQ(r->sun, "Kerbol");
+    CHECK_EQ(r->source, "plugin");
+    CHECK_EQ(r->bodies.size(), size_t(4));
+    CHECK_EQ(r->vessels.size(), size_t(5));
+    CHECK_EQ(r->patches.size(), size_t(4));
+    CHECK_EQ(r->nodes.size(), size_t(1));
+    CHECK_EQ(r->patch_colors.size(), size_t(5));
+    CHECK(r->patch_colors[1] == (MapRgb{0xff, 0xa1, 0x3a}));
+    CHECK(r->camera && r->camera->focus == "Kerbal X" && r->camera->kind == "vessel" && r->camera->map);
+    CHECK_NEAR(r->camera->fov, 60, 1e-9);
+    CHECK_EQ(r->target_kind, "vessel");
+    CHECK_EQ(r->target_name, "Kerbin Station");
+    const MapBody* kerbin = r->body("Kerbin");
+    CHECK(kerbin && kerbin->parent == "Kerbol" && kerbin->parent_index == 0 && kerbin->atmosphere == 70000);
+    CHECK(kerbin && kerbin->u0 && kerbin->u90 && kerbin->orbit && kerbin->orbit->body == "Kerbol");
+    CHECK(r->bodies[0].parent.empty() && !r->bodies[0].orbit);
+    const MapVessel* active = r->active();
+    CHECK(active && active->name == "Kerbal X" && active->type == "ship" && active->orbit && active->orbit->body == "Kerbin");
+    CHECK(r->target_vessel() && r->target_vessel()->name == "Kerbin Station");
+    CHECK(r->vessels[4].fixed && !r->vessels[4].orbit && r->vessels[4].type == "flag");
+    CHECK(r->patches[0].approach && !r->patches[0].end && !r->patches[0].plan);
+    CHECK(r->patches[2].plan && r->patches[2].from == "encounter" && r->patches[2].to == "escape" && r->patches[2].dashed);
+    CHECK_NEAR(r->nodes[0].magnitude(), 846.931, .01);
+    // Propagated from the elements, every position meets the one reported at the report's UT.
+    for (size_t i = 0; i < r->bodies.size(); ++i) CHECK(gap(r->body_position(int(i), r->ut), r->bodies[i].pos) < 5);
+    for (const MapVessel& v : r->vessels) {
+        const Vec3 rel = r->vessel_position(v, r->ut) - r->body_position(v.body, r->ut);
+        CHECK(gap(rel, v.pos) < 5);
+    }
+    // The flight plan is continuous: each patch starts where the one before ends, in absolute positions.
+    auto absolute = [&](const MapPatch& p, double ut) {
+        const MapBody* b = r->body(p.orbit.body);
+        return r->body_position(p.orbit.body, ut) + p.orbit.position(b->mu, ut).value_or(Vec3{});
+    };
+    for (size_t i = 2; i < r->patches.size(); ++i) {
+        const MapPatch &a = r->patches[i - 1], &b = r->patches[i];
+        CHECK(a.end && std::fabs(*a.end - b.start) < 1e-3);
+        CHECK(gap(absolute(a, *a.end), absolute(b, b.start)) < 50);
+    }
+    // The Mun flyby's encounter sits on the Mun's sphere of influence; the flyby misses the surface.
+    const MapPatch& flyby = r->patches[2];
+    CHECK_NEAR(std::sqrt(dot(*flyby.orbit.position(r->body("Mun")->mu, flyby.start), *flyby.orbit.position(r->body("Mun")->mu, flyby.start))),
+               r->body("Mun")->soi, 100);
+    CHECK(flyby.orbit.periapsis() > r->body("Mun")->radius);
+}
+
+TEST(map_report_rejects_other_versions_and_keeps_unknown_words) {
+    std::string why;
+    CHECK(!parse_map_report("v=2 rev=1 ut=1\n", &why) && why.find("v1") != std::string::npos);
+    CHECK(!parse_map_report("", &why));
+    CHECK(!parse_map_report("v=1 ut=1\nbody name=X radius=oops\n", &why) && why.find("line 2") != std::string::npos);
+    auto r = parse_map_report("v=1 rev=3 ut=10 later=1\nfuture kind=1\nbody name=Sun%20X parent=- radius=5 mu=7 extra=1 pos=0,0,0 orbit=0\n");
+    CHECK(r && r->bodies.size() == 1 && r->bodies[0].name == "Sun X" && r->bodies[0].radius == 5);
+    CHECK(r && !r->camera && r->vessels.empty());
+    double ut = 0;
+    auto cam = parse_map_camera("v=1 ut=12.5\ncamera focus=Mun kind=body map=0 fov=55 pivot=1,2,3 eye=0,0,10 fwd=0,0,-1 up=0,1,0\n", &ut);
+    CHECK(cam && cam->focus == "Mun" && cam->kind == "body" && !cam->map && cam->fov == 55 && cam->eye.z == 10);
+    CHECK_NEAR(ut, 12.5, 1e-12);
+    CHECK(!parse_map_camera("v=1 ut=12.5\ncamera=-\n"));
+    CHECK(map_rgb("4dd2ff") == (MapRgb{0x4d, 0xd2, 0xff}) && map_rgb("zz") == MapRgb{});
+}
+
+TEST(map_orbit_propagates_like_ksp_elements) {
+    // A state vector, its conic and back: elliptic and hyperbolic, positions within a millimetre.
+    const double mu = 3.5316e12;
+    for (const Vec3 v : {Vec3{0, 2300, 150}, Vec3{0, 4200, 300}}) {
+        const Vec3 r0{700000, 0, 0};
+        auto o = MapOrbit::from_state("Kerbin", mu, r0, v, 500);
+        CHECK(o && o->usable());
+        if (!o) continue;
+        CHECK(gap(*o->position(mu, 500), r0) < 1e-3);
+        CHECK((o->ecc > 1) == (v.y > 3000) && o->inc > 0 && o->inc < 10);
+        // Energy is kept along the conic (vis-viva), an hour later.
+        const Vec3 later = *o->position(mu, 500 + 3600);
+        const double r = std::sqrt(dot(later, later));
+        CHECK(r > 600000);
+        // The next periapsis: its UT gives the periapsis radius.
+        auto when = o->time_of(mu, 0, 500);
+        if (o->ecc < 1) {
+            CHECK(when && *when >= 500);
+            CHECK_NEAR(std::sqrt(dot(*o->position(mu, *when), *o->position(mu, *when))), o->periapsis(), 1e-3);
+            auto period = o->period(mu);
+            CHECK(period && gap(*o->position(mu, 500 + *period), r0) < 1e-2);
+        }
+    }
+    MapOrbit bad;
+    bad.sma = 0;
+    CHECK(!bad.usable() && !bad.position(1, 1));
+}
+
+TEST(map_control_follows_the_game_and_takes_over_on_a_drag) {
+    auto r = demo_map_report();
+    MapControl m;
+    CHECK(m.mode() == MapControl::Mode::Follow);
+    const MapCamera& game = *r->camera;
+    MapPose p = m.pose(*r, r->ut, &game, 0);
+    CHECK(m.following());
+    const MapVessel* active = r->active();
+    CHECK(gap(p.pivot, r->vessel_position(*active, r->ut)) < 5);  // the pivot is the vessel KSP follows
+    CHECK(gap(p.eye - p.pivot, game.eye) < 1e-6);
+    // Without KSP's camera it draws its own view, still in FOLLOW mode.
+    p = m.pose(*r, r->ut, nullptr, .1);
+    CHECK(!m.following() && m.mode() == MapControl::Mode::Follow);
+    p = m.pose(*r, r->ut, &game, .2);
+    // A drag takes over from the game's view: FREE, from the same eye.
+    m.drag(0, 0, 800);
+    CHECK(m.mode() == MapControl::Mode::Free);
+    const MapPose q = m.pose(*r, r->ut, &game, .3);
+    CHECK(!m.following());
+    CHECK(gap(q.eye - q.pivot, p.eye - p.pivot) < 1);
+    const double yaw0 = m.yaw();
+    CHECK_NEAR(yaw0, std::atan2(game.eye.y, game.eye.x), .05);  // the game's heading (smoothed a little)
+    m.drag(400, 0, 800);  // half the height: a quarter turn
+    CHECK_NEAR(m.yaw(), yaw0 - PI / 2, 1e-9);
+    m.drag(0, 1e6, 800);
+    CHECK(m.pitch() <= 1.53);
+    const double d = m.distance();
+    m.zoom(2);
+    CHECK_NEAR(m.distance(), d / 2, 1e-6);
+    m.toggle_mode();
+    CHECK(m.mode() == MapControl::Mode::Follow);
+    // FREE settings from the command line; focus on the body: the pivot is Kerbin's centre.
+    CHECK(m.configure("free,-40,25,30000,body"));
+    CHECK(m.mode() == MapControl::Mode::Free && m.focus() == MapControl::Focus::Body);
+    const MapPose b = m.pose(*r, r->ut, &game, 1);
+    CHECK(gap(b.pivot, r->body_position("Kerbin", r->ut)) < 1e-6);
+    CHECK_NEAR(std::sqrt(dot(b.eye - b.pivot, b.eye - b.pivot)), 3e7, 1e-3);
+    CHECK_NEAR((b.eye - b.pivot).z / 3e7, std::sin(25 * PI / 180), 1e-9);
+    CHECK(m.configure("free"));
+    CHECK(m.configure("follow") && m.mode() == MapControl::Mode::Follow);
+    CHECK(!m.configure("free,x") && !m.configure("orbit") && !m.configure("free,1,2,3,moon"));
+    m.next_focus();
+    CHECK(m.mode() == MapControl::Mode::Free && m.focus() == MapControl::Focus::Body);
+    m.next_focus();
+    CHECK(m.focus() == MapControl::Focus::Target && m.focus_point(*r, r->ut).second == "Kerbin Station");
+}
+
+TEST(map_projector_projects_and_hides_behind_spheres) {
+    MapPose pose;
+    pose.eye = {0, 0, 0};
+    pose.forward = {1, 0, 0};
+    pose.up = {0, 0, 1};
+    pose.pivot = {100, 0, 0};
+    pose.fov = 90;
+    const MapProjector P(pose, 200, 100);
+    auto c = P.project({100, 0, 0});
+    CHECK(c && std::fabs(c->first - 100) < 1e-9 && std::fabs(c->second - 50) < 1e-9);
+    auto up = P.project({100, 0, 100});  // 45 degrees up: the top edge with a 90 degree vertical field
+    CHECK(up && std::fabs(up->second) < 1e-9);
+    auto right = P.project({100, -50, 0});  // right-handed: -y is to the right when looking along +x with z up
+    CHECK(right && right->first > 100);
+    CHECK(!P.project({-10, 0, 0}));
+    CHECK(P.hidden_by({300, 0, 0}, {200, 0, 0}, 20));
+    CHECK(!P.hidden_by({150, 0, 0}, {200, 0, 0}, 20));
+    CHECK(!P.hidden_by({300, 0, 100}, {200, 0, 0}, 20));
+    CHECK(!P.hidden_by({180, 0, 0}, {200, 0, 0}, 20));  // on the near surface
+    CHECK_NEAR(P.sphere_radius({200, 0, 0}, 20), 50 * 20 / std::sqrt(200.0 * 200 - 400), 1e-9);
+}
+
+TEST(map_from_snapshot_is_what_krpc_gives) {
+    // An older plugin: the current body, its moons, the orbit, node and target from kRPC, in the map's frame.
+    Snapshot s = DemoSource().sample(0);
+    MapReport r = map_from_snapshot(s);
+    CHECK_EQ(r.source, "krpc");
+    CHECK(!r.bodies.empty() && r.bodies[0].name == s.body && r.bodies[0].radius == s.body_radius);
+    CHECK(r.active() && r.active()->orbit);
+    CHECK(!r.patches.empty() && !r.patches[0].plan);
+    const Vec3 k = s.orbit_state->position;
+    CHECK(gap(r.active()->pos, Vec3{k.x, k.z, k.y}) < 1e-9);  // kRPC's y (north) is the map's z
+    CHECK(gap(r.vessel_position(*r.active(), s.ut), Vec3{k.x, k.z, k.y}) < 1e-3);
+    CHECK_EQ(r.bodies.size(), size_t(1 + s.satellites.size()));
+    if (s.maneuver_orbit) CHECK(r.patches.size() == 2 && r.patches[1].plan && r.patches[1].dashed && r.nodes.size() == 1);
+    Snapshot none;
+    CHECK(map_from_snapshot(none).bodies.empty());
+}
+
+TEST(map_poller_reads_the_report_and_the_camera) {
+    std::atomic<int> mode{0};  // 0 serve, 1 no procedure
+    std::atomic<int> reports{0}, cameras{0};
+    const std::string good = map_fixture();
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>&) -> FakeResult {
+        if (mode == 1) return {"", false, "No such procedure " + proc};
+        if (proc == "MapView") return ++reports, FakeResult{pb::enc_string(good)};
+        if (proc == "MapCamera")
+            return ++cameras, FakeResult{pb::enc_string("v=1 ut=1000001\ncamera focus=Mun kind=body map=1 fov=50 pivot=0,0,0 eye=0,0,1 fwd=0,0,-1 up=0,1,0\n")};
+        return {"", false, "No such procedure"};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    MapPoller poller(.5, 5);
+    Snapshot s;
+    poller.poll(c, 10, s);
+    CHECK(s.map && s.map->bodies.size() == 4 && s.map_problem.empty() && s.map_at == 10);
+    CHECK(s.map_camera && s.map_camera->focus == "Mun" && s.map_camera_at == 10);
+    const auto first = s.map;
+    poller.poll(c, 10.2, s);  // within the period: the camera only
+    CHECK_EQ(reports.load(), 1);
+    CHECK_EQ(cameras.load(), 2);
+    poller.poll(c, 10.6, s);  // the same text: the same report, still from its arrival time
+    CHECK(s.map == first && s.map_at == 10 && reports == 2);
+    mode = 1;
+    poller.poll(c, 11.2, s);
+    CHECK(s.map == first && !s.map_problem.empty());  // an older plugin: the last report stays, and why
+    poller.reset();
+    Snapshot after;
+    poller.poll(c, 12, after);  // a reset forgets the report; the plugin still does not answer
+    CHECK(!after.map && !after.map_problem.empty() && reports == 2);
+}
+
+TEST(map_keys_and_numpad_counts) {
+    Keyboard kb;
+    KeyEvent six{Key::Digit, 6, true}, seven{Key::Digit, 7, true};
+    CHECK(kb.down(six, 0).map_follow);
+    CHECK(kb.down(seven, 0).map_focus == 1);
+    CHECK(kb.down(KeyEvent{Key::Digit, 6}, 0).commands.size() == 1);  // plain 6 stays action group 6
+    auto k = parse_remote_keys("v1 steps=1 side=0 system=0 vessel=0 skin=0 skins=0 map=3 focus=2");
+    CHECK(k && k->map == 3 && k->focus == 2);
+    auto old = parse_remote_keys("v1 steps=1 side=0 system=0 vessel=0 skin=0 skins=0");
+    CHECK(old && !old->map && !old->focus);
 }

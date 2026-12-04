@@ -485,6 +485,31 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Cost (PC, WSL): 0.6-0.8 ms per raster for 16 000 edges; the 1920x1080 VESSEL scene 2.7 ms per frame (old shaded
   side view 4.9 ms). Pi frame rate with a full-budget live vessel not yet measured.
 
+## MAP VIEW scene (2026-12-04, plugin 0.19.14.0, docs/hmi.rst "MAP VIEW scene")
+
+- Files: `mapview.hpp/.cpp` (core: report parser, `MapOrbit` Kepler propagation, `map_from_snapshot` kRPC
+  fallback, `MapControl` FOLLOW GAME / FREE camera, `MapProjector` perspective + ray-sphere occlusion),
+  `mapview_fixture.cpp` (embedded fixture), `mapscene.hpp/.cpp` (layout, hits, `MapRenderer`: stars, UV spheres via
+  `Canvas::triangles`, halos, lines, markers). Plugin `MapViewFormat.cs` (plain) + `MapViewReport.cs` (game).
+- Frame: KSP's inertial frame = `Planetarium.Zup.LocalToWorld(world.xzy)` (read from `Orbit.getPositionFromTrueAnomaly`
+  IL with `tools/managed-inspect` il: it adds `Zup.WorldToLocal(OrbitFrame vector).xzy` to the body's position).
+  Orbits travel as elements plus `OrbitFrame.X` / `Y` (p, q), so the Pi never needs KSP's angle conventions.
+  kRPC's body frame is left-handed with y north: swap y and z for the map's frame.
+- Patches not around the vessel's current body must be anchored relative to that body (`here(t) + B(start) -
+  here(start)`): absolute heliocentric positions put the Mun flyby 200,000 km off (Kerbin moves ~9 km/s).
+- The fixture's game is computed by `tools/plugin-shipreport-tests/map_scenario.py` (writes `MapViewSample.cs`);
+  `KSPHMI_WRITE_FIXTURES=1` on the plugin tests rewrites `map_view_v1.txt`; then copy it into
+  `src/mapview_fixture.cpp` (test_core compares). A grazing flyby needs the transfer apoapsis well past the moon's
+  orbit (12.8 Mm for the Mun) or the flyby is almost radial (e ~ 1.0005, through the Mun).
+- Software renderer cost: a textured sphere and its translucent halo over a quarter of a 2520x1680 screen cost
+  ~15 ms per frame on the PC; a scaled blended `RenderCopy` is just as slow. Large spheres go through a cached
+  texture at screen size (only the part inside the view, copied 1:1) redrawn when a quantised key (view, turn,
+  light, screen position) changes. Render targets: save `SDL_GetRenderTarget` and the canvas clip, set the clip to
+  the whole canvas before `set_target` (it re-applies the clip on the new target), restore both after.
+- Screenshots: `ksphmi --demo --flight-scene map --map-camera free,-120,20,30000,body --size 1920x1080
+  --screenshot F` (follow is the default); `--bench 60 --offscreen` for costs. Markers behind a planet are hidden
+  (the follow fixture view hides the node: test markers on the FREE transfer view).
+
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 
 - Logic in `src/audio.cpp` (core, no SDL: AudioDirector, synthesis, Mixer, WAV, SampleRing); the device in
@@ -514,7 +539,7 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Signalling a local test instance: `pkill -USR2 -f build/hmi-cpp/ksphmi` also matches the Bash tool's own
   shell (its command line contains the pattern) and kills it; use `pkill -USR2 -x ksphmi`.
 
-## Adding a flight scene (CONTRACTS and VESSEL, 2026-12-03)
+## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW; 2026-12-03/04)
 
 A new scene in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
 `Ctl::Tab*` (cockpitinput.hpp/.cpp: name, parse, legend, press), `ribbon_layout` (tabs are computed from

@@ -25,6 +25,7 @@
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
 #include "vesselscene.hpp"
+#include "mapscene.hpp"
 #include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
@@ -1867,7 +1868,8 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
             const Rect& f = l.face[size_t(i)];
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
             const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
-                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts;
+                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
+                             Ctl(i) == Ctl::TabMap;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
@@ -2459,5 +2461,100 @@ TEST(vessel_scene_fits_every_screen_in_every_skin) {
             seen.clear();
             s.display->draw(eva, 1);
             CHECK(lettered || (has("NAME") && !has("HOTTEST PART")));  // the kerbal, not the vessel
+        }
+}
+
+TEST(map_scene_fits_every_screen_in_every_skin) {
+    // The MAP VIEW flight scene (user, 2026-12-04): KSP's map from the shared fixture in 3D, every skin and size:
+    // the markers KSP shows, text on screen, tabs and buttons hit, the clip restored, KSP colours kept.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(FlightScene::Map);
+            Snapshot snap = demo(0);
+            snap.map_at = 1;  // drawn at now = 1: the fixture's own UT
+            snap.contract_events.reset();
+            s.display->draw(snap, 1);
+            CHECK(s.display->map_shown());
+            const MapFrameInfo& f = s.display->last_map();
+            CHECK(f.drawn && f.source == "plugin" && f.following && f.focus == "Kerbal X");
+            CHECK_NEAR(f.t, 1000000, 1e-6);
+            CHECK(f.patches == 1 && f.plan == 3 && f.nodes == 1 && f.vessels >= 3 && f.vessels_total == 5);
+            CHECK(f.events.size() >= 4 && f.events[0].label.rfind("NODE", 0) == 0);
+            auto marked = [&](const std::string& name) {
+                for (const auto& [n, p] : f.marks)
+                    if (n == name) return true;
+                return false;
+            };
+            if (!(marked("vessel") && marked("approach") && marked("Pe") && marked("target"))) {
+                std::string names;
+                for (const auto& [n, p] : f.marks) names += n + " ";
+                check::fail(__FILE__, __LINE__, std::string(skin) + ": markers missing, drawn: " + names);
+            }
+            CHECK(s.canvas->clip() == Rect(0, 0, w, h));  // the view's clip is gone after the frame
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_follow.png"));
+            // FREE, the whole transfer from above Kerbin: the encounter, the Mun's ghost, the escape.
+            CHECK(control.configure("free,-120,20,30000,body"));
+            s.display->draw(snap, 1);
+            const MapFrameInfo& g = s.display->last_map();
+            CHECK(!g.following && g.focus == "Kerbin");
+            bool encounter = false, escape = false, ap = false, node = false;
+            for (const auto& [n, p] : g.marks) {
+                encounter = encounter || n == "encounter", escape = escape || n == "escape", ap = ap || n == "Ap";
+                node = node || n == "node";
+                if (n != "vessel" && n.rfind("body:", 0) != 0) {
+                    const Rect view = map_scene_layout(*s.canvas).viewport;
+                    if (!(p.x >= view.x && p.x <= view.right() && p.y >= view.y && p.y <= view.bottom()))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": marker outside the view: " + n);
+                }
+            }
+            CHECK(encounter && escape && ap && node);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_transfer.png"));
+            // Close to Kerbin: the textured sphere, its triangles and the cached sphere texture.
+            CHECK(control.configure("free,-100,10,1400,body"));
+            s.display->draw(snap, 1);
+            CHECK(s.display->last_map().spheres >= 1 && s.display->last_map().triangles > 100);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_kerbin.png"));
+            const MapSceneLayout l = map_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.view, l.viewport, l.data, l.follow, l.free, l.focus, l.reset, l.zoom_in, l.zoom_out})
+                CHECK(screen.contains(r));
+            CHECK(l.view.contains(l.viewport) && !l.view.collides(l.data));
+            for (const Rect* r : {&l.follow, &l.free, &l.focus, &l.reset, &l.zoom_in, &l.zoom_out}) CHECK(l.data.contains(*r));
+            auto kind_at = [&](const Rect& r) {
+                auto hit = s.display->map_hit(r.centerx(), r.centery());
+                return hit ? hit->kind : MapHit::Tab;
+            };
+            CHECK(kind_at(l.follow) == MapHit::Follow && kind_at(l.free) == MapHit::Free && kind_at(l.focus) == MapHit::Focus &&
+                  kind_at(l.reset) == MapHit::Reset && kind_at(l.zoom_in) == MapHit::ZoomIn &&
+                  kind_at(l.zoom_out) == MapHit::ZoomOut && kind_at(l.viewport) == MapHit::View);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                CHECK(screen.contains(t));
+                const auto hit = s.display->map_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->kind == MapHit::Tab && hit->index == i);
+            }
+            // An older plugin: what kRPC gives, and the scene says so.
+            Snapshot old = demo(0);
+            old.map.reset();
+            old.map_problem = "No such procedure MapView";
+            control.reset();
+            s.display->draw(old, 1);
+            CHECK(s.display->last_map().drawn && s.display->last_map().source == "krpc");
+            CHECK(seen.count("kRPC ONLY: UPDATE KSPSerialIO.Hmi FOR KSP'S MAP DATA") == 1);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_krpc.png"));
+            s.display->set_map_control(nullptr);
         }
 }

@@ -14,6 +14,7 @@
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "mapscene.hpp"
 #include "orbitscene.hpp"
 #include "vesselscene.hpp"
 #include "config.hpp"
@@ -158,6 +159,21 @@ public:
     int contracts_page() const { return contracts_page_; }
     /// Classic skin's CONTRACTS scene.
     void contracts_classic(const Snapshot& s, double now);
+    /// True when `s` is drawn as the MAP VIEW scene (in flight with that scene chosen).
+    bool map_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Map; }
+    /// Whether the last draw() showed the MAP VIEW scene: only then do clicks and drags reach it.
+    bool map_shown() const { return map_shown_; }
+    /// The MAP VIEW scene's tab, view or button under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<MapHit> map_hit(int x, int y) const;
+    /// Classic skin's MAP VIEW scene.
+    void map_scene_classic(const Snapshot& s, double now);
+    /// The MAP VIEW drawing inside `area` (every skin), with the shared camera; clipped, the caller's clip restored.
+    MapFrameInfo map_view(const Rect& area, const Snapshot& s, double now);
+    /// The MAP VIEW camera, owned by the caller so it survives screen rebuilds; null uses the Display's own.
+    void set_map_control(MapControl* control) { map_control_ = control; }
+    MapControl& map_control() { return map_control_ ? *map_control_ : own_map_control_; }
+    /// What the last MAP VIEW frame showed (tests, the perf line).
+    const MapFrameInfo& last_map() const { return last_map_; }
     /// Contract popups (contractpopup.hpp; user, 2026-12-04): queue the snapshot's new contract events, then draw
     /// the current popup over any flight scene. Every skin calls it last in its frame, with its own painter.
     void contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, double now);
@@ -349,6 +365,11 @@ private:
     bool orbit_scene_shown_ = false;
     bool contracts_shown_ = false;
     bool vessel_scene_shown_ = false;
+    bool map_shown_ = false;
+    MapControl* map_control_ = nullptr;
+    MapControl own_map_control_;
+    std::unique_ptr<MapRenderer> map_renderer_;
+    MapFrameInfo last_map_;
     int contracts_page_ = 0;  ///< pages turned by hand in the CONTRACTS scene
     ContractPopups popups_;
     Rect popup_rect_;  ///< where the last frame drew a popup (w = 0: none)

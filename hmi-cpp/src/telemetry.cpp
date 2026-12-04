@@ -1313,6 +1313,59 @@ void ContractsPoller::reset() {
     problem_.clear();
 }
 
+void MapPoller::poll(Client& c, double now, Snapshot& s) {
+    std::string why;
+    if (now >= next_) {
+        next_ = now + period_;
+        try {
+            ++fetches;
+            std::string text = get_string(c, Call{"KSPHMIFlight", "MapView", {}});
+            if (text == text_ && report_) {
+                // unchanged: keep its arrival time
+            } else if (auto parsed = parse_map_report(text, &why)) {
+                report_ = std::make_shared<const MapReport>(std::move(*parsed));
+                text_ = std::move(text);
+                at_ = now;
+                why.clear();
+            } else {
+                why = "report does not parse: " + why;
+            }
+        } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.14.0, or the scene is changing
+            why = short_error(e);
+        }
+        if (why.empty() && !problem_.empty()) log::info(LOG, "map view: KSPHMIFlight.MapView answers again");
+        if (!why.empty()) {
+            if (why != problem_) log::info(LOG, "map view unavailable: " + why);
+            next_ = now + retry_seconds_;
+        }
+        problem_ = why;
+    }
+    if (report_ && problem_.empty()) {
+        try {
+            ++camera_fetches;
+            double ut = 0;
+            if (auto cam = parse_map_camera(get_string(c, Call{"KSPHMIFlight", "MapCamera", {}}), &ut)) camera_ = *cam;
+            else camera_.reset();
+            camera_at_ = now;
+        } catch (const RpcError&) {
+            camera_.reset();
+        }
+    }
+    s.map = report_;
+    s.map_at = at_;
+    s.map_camera = camera_;
+    s.map_camera_at = camera_at_;
+    s.map_problem = problem_;
+}
+
+void MapPoller::reset() {
+    report_.reset();
+    text_.clear();
+    camera_.reset();
+    next_ = -1e9;
+    problem_.clear();
+}
+
 DescentPoller::Result DescentPoller::poll(Client& c, double now, bool wanted) {
     if (!wanted) {
         last_ = {};
@@ -1693,6 +1746,10 @@ void KrpcSource::set_mechjeb(bool shown) {
     if (mechjeb_.exchange(shown) != shown) wake();
 }
 
+void KrpcSource::set_map(bool shown) {
+    if (map_.exchange(shown) != shown) wake();
+}
+
 void KrpcSource::set_contracts(bool shown) {
     if (contracts_.exchange(shown) != shown) wake();
 }
@@ -2023,7 +2080,9 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
             optional_step([&] { s.remote_keys = parse_remote_keys(pb::dec_string(c.stream(remote.id("RemoteKeys")).data)); },
                           [&] { remote.clear(); });
         else if (remote.has("SceneSteps"))  // KSPSerialIO.Hmi 0.19.8.2: the scene keys only
-            optional_step([&] { s.remote_keys = RemoteKeys{pb::dec_sint32(c.stream(remote.id("SceneSteps")).data), {}, {}, {}}; },
+            optional_step([&] { RemoteKeys k;
+                k.steps = pb::dec_sint32(c.stream(remote.id("SceneSteps")).data);
+                s.remote_keys = k; },
                           [&] { remote.clear(); });
         // Optional resources/staging sample: a failure blanks that panel, never the session.
         if (systems)
@@ -2075,6 +2134,8 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
             mechjeb_poller_.reset();
         }
         // Every flight scene (the popups); every second while CONTRACTS is shown, else every two. Read only.
+        if (map_.load()) map_poller_.poll(c, monotonic(), s);  // twice a second, the camera every sample; read only
+        else map_poller_.reset();
         s.contracts = contracts_poller_.poll(c, monotonic(), contracts_.load());
         s.contracts_problem = contracts_poller_.problem();
         s.contract_events = contracts_poller_.events();
@@ -2209,6 +2270,8 @@ Snapshot DemoSource::sample(double ut) const {
     panel.warp_rate = 1;
     s.cockpit = panel;
     s.mechjeb = demo_mechjeb_report();  // the shared fixture's values (--demo --flight-scene mechjeb)
+    s.map = demo_map_report();  // the shared fixture's game (--flight-scene map), as if just received
+    s.map_at = monotonic();
     s.contracts = demo_contracts_report(s.ut);  // the shared fixture, moved to this UT (--flight-scene contracts)
     s.orbit_state = OrbitState{position, velocity, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
     s.maneuver_orbit = demo_maneuver(a, e, mu);
@@ -2433,6 +2496,8 @@ void DemoSource::run() {
         Snapshot s = sample(elapsed * speed_);
         // A popup a few seconds in: a requirement met, then the contract completed (contracts.hpp DEMO_*_AT).
         s.contracts = demo_contracts_report(s.ut, elapsed);
+        s.map = demo_map_report();  // the shared fixture, moving on from its UT (--flight-scene map)
+        s.map_at = start;
         contracts.feed(s.contracts);
         s.contract_events = contracts.recent();
         publish(std::move(s));

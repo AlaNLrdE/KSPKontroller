@@ -305,6 +305,31 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   ``ContractsFormat`` (plain C#: ``StateWord``, ``ShowFinished``) writes text format v1, removes KSP's rich-text
   tags and line breaks, and is tested by ``tools/plugin-shipreport-tests`` against
   ``hmi-cpp/tests/data/contracts_report_v1.txt``.
+* ``MapViewReport`` (0.19.14.0) serves the HMI's MAP VIEW scene (:doc:`hmi`, *MAP VIEW scene*; user, 2026-12-04:
+  "show exactly what the game's map view shows"): ``KSPHMIFlight.MapView`` builds, on Unity's thread inside the
+  call and at most twice a second, every ``FlightGlobals.Bodies`` entry (radius, ``gravParameter``, sphere of
+  influence, atmosphere, ``orbitDriver.orbitColor``, whether its orbit renderer draws, rotation rate, the surface
+  directions of longitude 0 and 90 from ``GetWorldSurfacePosition``, the texture ``u`` there from the nearest
+  scaled-space mesh vertex, measured once per body and at most two bodies per build), at most 40 vessels (the
+  active one, the target, then the nearest; ``MapViewFiltering.CheckAgainstFilter``, ``VesselType`` and situation
+  in snake case, the orbit renderer's colour and draw mode; landed ones as a position turning with their body),
+  the active vessel's patches from its ``PatchedConicSolver`` (``patches`` while ``activePatch``, then each
+  maneuver node's ``nextPatch`` chain: elements, ``StartUT`` / ``EndUT``, ``patchStartTransition`` /
+  ``patchEndTransition``, ``closestTgtApprUT``; the colour and dotted material from
+  ``PatchedConicRenderer.FindRenderingForPatch``, else ``MapView.PatchColors``), the maneuver nodes (UT and
+  ``DeltaV``), the target, ``MapView.PatchColors`` / ``TargetPatchColors``, ``TimeWarp.CurrentRate``, the pause
+  and ``PlanetariumCamera`` (focus ``MapObject``, distance, ``camHdg`` / ``camPitch``, field of view, and the
+  camera transform's eye, forward and up). Every vector is converted into KSP's inertial frame with
+  ``Planetarium.Zup.LocalToWorld(world.xzy)`` (``Orbit.getPositionFromTrueAnomaly`` places a relative position at
+  ``world = rel.xzy`` with ``rel = Zup.WorldToLocal(inertial)``, read from its IL), orbits also carry
+  ``OrbitFrame.X`` / ``Y``, so the Pi never depends on KSP's angle conventions. The first orbit of a session logs
+  ``KSPSerialIO[HMI] map view frame check: |kspPos - planePos| = N m`` (KSP's own position against the reported
+  plane: it must be near 0) and every 120 builds ``map view perf: N builds, X ms mean, Y ms max``. The revision
+  grows when the text changes. ``KSPHMIFlight.MapCamera`` returns only the camera line, cheap enough for every HMI
+  sample. Read only. ``MapViewFormat`` (plain C#) writes text format v1 and is tested by
+  ``tools/plugin-shipreport-tests`` against ``hmi-cpp/tests/data/map_view_v1.txt``, generated from the synthetic
+  game in ``MapViewSample.cs`` (``map_scenario.py``: Kerbol, Kerbin, the Mun, Minmus, a Mun transfer node).
+  ``NumpadRemoteKeys`` adds numpad 6 / 7 (``map=`` / ``focus=``: the scene's FOLLOW GAME / FREE and focus).
 * ``ShipReportFormat`` writes the text (format version 1, documented in :doc:`hmi`) and has no game types, so
   ``tools/plugin-shipreport-tests`` tests it against ``hmi-cpp/tests/data/ship_report_v1.txt``.
 * ``MechJebFormat`` (plain C#) holds the MechJeb report format v1 (:doc:`hmi`, *MechJeb scene*): the keys, their
