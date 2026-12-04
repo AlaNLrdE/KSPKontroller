@@ -58,10 +58,11 @@ Config repo_config() {
 }
 
 struct Screen {
-    Screen(int w, int h, const std::string& skin = "classic", Config cfg = Config()) {
+    /// `antialias`: the Canvas as on a GPU renderer (feathered edges, no opaque-batch shortcut).
+    Screen(int w, int h, const std::string& skin = "classic", Config cfg = Config(), bool antialias = false) {
         surface = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
         renderer = SDL_CreateSoftwareRenderer(surface);
-        canvas = std::make_unique<Canvas>(renderer, w, h, false);
+        canvas = std::make_unique<Canvas>(renderer, w, h, antialias);
         cfg.display.skin = skin;
         display = std::make_unique<Display>(cfg, *canvas);
         display->hold_vessel_spin(30);  // frames drawn at different times stay comparable
@@ -1043,6 +1044,55 @@ TEST(tracking_station_shows_the_fleet_in_every_skin) {
             if (!has("ACTIVE MISSIONS") && std::string(skin) == "classic")  // the others bake the cards into cached art
                 check::fail(__FILE__, __LINE__, std::string(skin) + ": no static cards without a fleet");
         }
+}
+
+TEST(translucent_shapes_stay_translucent_whatever_blend_mode_was_left_on_the_renderer) {
+    // The Pi, 2026-12-04: after the VESSEL 3D view (or a MAP VIEW sphere cache) cleared its render target with the
+    // draw blend mode NONE and left it set, every translucent shape on the GPU renderer was drawn opaque (a solid
+    // green Tracking Station sweep over the planets). The software path reset it on its next opaque batch; an
+    // anti-aliased Canvas (the GPU path) never did. Each batch now sets the mode itself.
+    for (bool antialias : {false, true}) {
+        SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, 64, 64, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(surface);
+        {
+            Canvas c(renderer, 64, 64, antialias);
+            for (int frame = 0; frame < 60; ++frame) {
+                c.clear(Color{0, 0, 0});
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);  // as a raw render-target clear leaves it
+                c.polygon({{8, 8}, {56, 8}, {56, 56}, {8, 56}}, Color{theme::GOOD.r, theme::GOOD.g, theme::GOOD.b, 56}, false);
+                c.fill_rect(0, 0, 4, 4, Color{theme::GOOD.r, theme::GOOD.g, theme::GOOD.b, 56});
+                c.flush();
+            }
+            auto at = [&](int x, int y) { return static_cast<const uint32_t*>(surface->pixels)[y * (surface->pitch / 4) + x]; };
+            for (uint32_t px : {at(32, 32), at(2, 2)}) {
+                const int g = int((px >> 8) & 0xFF);
+                if (std::abs(g - theme::GOOD.g * 56 / 255) > 3)
+                    check::fail(__FILE__, __LINE__, std::string(antialias ? "anti-aliased" : "plain") +
+                                                        ": not blended, green " + std::to_string(g));
+            }
+        }
+        SDL_DestroyRenderer(renderer);
+        SDL_FreeSurface(surface);
+    }
+    // The whole chain: the VESSEL 3D view, then the Tracking Station, matches the same after the wireframe view.
+    for (const char* skin : {"classic", "ksp1"}) {
+        const int W = 1260, H = 840;
+        Screen fresh(W, H, skin, Config(), true), after(W, H, skin, Config(), true);
+        after.display->set_vessel_3d_allowed(true);
+        Snapshot flight = demo(0);
+        flight.contract_events.reset();
+        const Snapshot tracking = demo_tracking(0);
+        for (Screen* s : {&fresh, &after}) {
+            s->display->set_flight_scene(FlightScene::Vessel);
+            s->display->draw(flight, 1);
+            CHECK(s->display->vessel_model_drawn() == (s == &after));
+            s->display->draw(tracking, 2);
+        }
+        long differ = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) differ += after.pixel(x, y) != fresh.pixel(x, y);
+        if (differ > 0) check::fail(__FILE__, __LINE__, std::string(skin) + ": " + std::to_string(differ) + " pixels differ");
+    }
 }
 
 TEST(the_games_body_look_replaces_the_illustration) {

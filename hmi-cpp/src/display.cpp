@@ -357,9 +357,8 @@ void Display::draw_model(const Rect& plot, const VesselWire& wire, double spin, 
             const Rect keep = c_.clip();
             c_.set_clip(Rect(0, 0, c_.w, c_.h));
             c_.set_target(model_target_);
-            SDL_SetRenderDrawBlendMode(c_.renderer(), SDL_BLENDMODE_NONE);
             SDL_SetRenderDrawColor(c_.renderer(), 0, 0, 0, 255);
-            SDL_RenderClear(c_.renderer());
+            SDL_RenderClear(c_.renderer());  // a clear never blends: no draw blend mode to set (or leak)
             if (!model_frame_.indices.empty())
                 SDL_RenderGeometry(c_.renderer(), model_atlas_, reinterpret_cast<const SDL_Vertex*>(model_frame_.verts.data()),
                                    int(model_frame_.verts.size()), model_frame_.indices.data(), int(model_frame_.indices.size()));

@@ -963,17 +963,21 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         }
         const double grow = outer / rs;
         // Halo, sphere and rim, drawn at `k` times their size around `origin` (k = 1, origin = centre: in place).
-        auto paint = [&](Pt origin, double k) {
+        // `cache`: into a cleared (transparent) cache texture, where the halo replaces the clear colour, alpha
+        // included (blending it onto transparent black would darken it), and the sphere and rim blend as on screen.
+        auto paint = [&](Pt origin, double k, bool cache) {
             auto move = [&](Pt q) {
                 return Pt{float(origin.x + (q.x - centre.x) * k), float(origin.y + (q.y - centre.y) * k)};
             };
             std::vector<Pt> outline;
             for (const Pt& q : limb) outline.push_back(move(q));
             if (b.atmosphere > 0) {
+                if (cache) c.set_blend(SDL_BLENDMODE_NONE);
                 if (!outline.empty())
                     halo_limb(f, outline, move(mid), grow, scaled(OrbitArt::atmosphere_color(b.name), 2.6), light);
                 else
                     halo(f, origin, rs * .98 * k, outer * k, scaled(OrbitArt::atmosphere_color(b.name), 2.6), light);
+                c.set_blend(SDL_BLENDMODE_BLEND);
             }
             std::vector<SDL_Vertex> moved = verts;
             if (k != 1 || origin.x != centre.x || origin.y != centre.y)
@@ -1019,7 +1023,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (region.w <= 0 || region.h <= 0) continue;
         if (2 * outer < 240 || !SDL_RenderTargetSupported(c.renderer()) ||
             (!spheres_.count(b.name) && spheres_.size() >= MAX_SPHERE_CACHES)) {
-            paint(centre, 1);
+            paint(centre, 1, false);
             continue;
         }
         auto qz = [](double x, double steps) { return std::to_string(long(std::lround(x * steps))); };
@@ -1039,7 +1043,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             cache.texture = gpu::create(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, area.w, area.h);
             if (!cache.texture) {
                 spheres_.erase(b.name);
-                paint(centre, 1);
+                paint(centre, 1, false);
                 continue;
             }
             SDL_SetTextureBlendMode(cache.texture, SDL_BLENDMODE_BLEND);
@@ -1060,11 +1064,11 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             } restore{c, previous, keep};
             c.set_target(cache.texture);
             c.set_clip(local);
-            SDL_SetRenderDrawBlendMode(c.renderer(), SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawBlendMode(c.renderer(), SDL_BLENDMODE_NONE);  // the Canvas sets its own per batch
             SDL_SetRenderDrawColor(c.renderer(), 0, 0, 0, 0);
             const SDL_Rect clear{local.x, local.y, local.w, local.h};
             SDL_RenderFillRect(c.renderer(), &clear);
-            paint(inside, 1);
+            paint(inside, 1, true);
             c.flush();
             cache.key = key;
         }
