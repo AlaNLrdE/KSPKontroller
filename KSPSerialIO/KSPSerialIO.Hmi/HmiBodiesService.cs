@@ -60,5 +60,22 @@ namespace KSPSerialIO.Hmi
         {
             return BodyLookCache.DetailPart(name, hash, offset);
         }
+
+        /// <summary>The game's own icons (GameArt, 0.19.23.0), format v1 (GameArtFormat): "v1 gameart" then "atlas ..." and
+        /// "sprite ..." lines: map icons, waypoint icons and NavBall markers, where each sits in which PNG atlas. Read
+        /// from the user's running game; only "v1 gameart" before the first capture.</summary>
+        [KRPCProcedure]
+        public static string GameArt()
+        {
+            return GameArtCache.Describe();
+        }
+
+        /// <summary>Format v1: "v1 hash total offset base64", an atlas PNG's bytes from `offset` (at most 196608); "" when
+        /// `hash` is no longer the atlas's (ask GameArt again) or `offset` is outside it. 0.19.23.0.</summary>
+        [KRPCProcedure]
+        public static string GameArtPart(string name, string hash, int offset)
+        {
+            return GameArtCache.Part(name, hash, offset);
+        }
     }
 }

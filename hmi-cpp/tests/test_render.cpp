@@ -3575,3 +3575,54 @@ TEST(map_view_live_dump_shot) {
     OrbitArt::set_reliefs(nullptr);
     OrbitArt::set_looks(nullptr);
 }
+
+// ------------------------------------------------------------------------------------------------ game art (0.19.23.0)
+TEST(ksp1_draws_the_games_own_icons_and_other_skins_keep_theirs) {
+    // "With the KSP1 Stock skin the HMI must use the same icons as the game" (user, 2026-12-04): MAP VIEW, ORBIT and the
+    // NavBall draw KSP's own sprites (here the SYNTHETIC atlas of tests/data/game_art_v1.txt, never the game's art);
+    // every other skin, and ksp1 without the art (an older plugin), keeps the drawn icons. KSPHMI_SHOTS keeps
+    // before / after frames. Launch sites, KSC and waypoints (plugin 0.19.23.0 map report) show in every skin.
+    const auto art = load_game_art_file(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt");
+#ifdef KSPHMI_HAVE_ZLIB
+    CHECK(art != nullptr);
+#endif
+    if (!art) return;
+    for (const char* skin : {"ksp1", "classic", "ksp2"}) {
+        for (FlightScene scene : {FlightScene::Map, FlightScene::Instruments, FlightScene::Orbit}) {
+            Screen s(1920, 1080, skin);
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(scene);
+            Snapshot snap = demo(0);
+            snap.contract_events.reset();
+            snap.map_at = 1;
+            if (scene == FlightScene::Map) CHECK(control.configure("free,100,25,2600,body"));
+            auto frame = [&] {
+                s.display->draw(snap, 1);
+                s.canvas->flush();
+                std::vector<uint32_t> px;
+                for (int y = 0; y < s.surface->h; ++y)
+                    for (int x = 0; x < s.surface->w; ++x) px.push_back(s.pixel(x, y));
+                return px;
+            };
+            const std::string name = std::string(skin) + "_" + (scene == FlightScene::Map ? "map" : scene == FlightScene::Orbit ? "orbit" : "instruments");
+            const auto before = frame();
+            const MapFrameInfo drawn = s.display->last_map();
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/game_icons_" + name + "_before.png"));
+            s.display->set_game_art(art);
+            const auto after = frame();
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/game_icons_" + name + "_after.png"));
+            size_t changed = 0;
+            for (size_t i = 0; i < before.size(); ++i) changed += before[i] != after[i];
+            const bool ksp1 = std::string(skin) == "ksp1";
+            if (ksp1 != (changed > 200))
+                check::fail(__FILE__, __LINE__, name + ": " + std::to_string(changed) + " pixels changed with the game art");
+            if (scene == FlightScene::Map) {
+                CHECK(drawn.game_icons == 0);
+                CHECK((s.display->last_map().game_icons > 5) == ksp1);
+                CHECK(drawn.sites == 4 && s.display->last_map().sites == 4);  // the hidden Desert site is not drawn
+            }
+            s.display->set_map_control(nullptr);
+        }
+    }
+}

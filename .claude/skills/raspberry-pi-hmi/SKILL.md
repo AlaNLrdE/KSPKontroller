@@ -624,6 +624,25 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   plus their normals, the relief poller ignores `#` names. KSP's map view also shows EVE `layer2D` clouds
   (GameData/StockVolumetricClouds/Clouds/clouds.cfg): not drawn by the HMI yet.
 
+- **Game icons for ksp1 (2026-12-04, plugin 0.19.23.0, docs/hmi.rst "The game's own icons")**. Plugin `GameArt` finds
+  the textures through live objects (`MapView.UINodePrefab` -> `MapNode.iconSprites` = `OrbitIcons` sheet; index per
+  type from the game's `MapNode.GetIconIndex`, KSP 1.12 table in `GameArtFormat.KspIconIndex`; FinePrint
+  `ContractDefs.sprites._sprites`; `NavBall.*Vector` / `progradeWaypoint` (target) / `NavBallBurnVector.vectorProgr` /
+  `NavBallCursor`), blits + strip read-back, PNG atlases in PluginData/GameArt. Check what the game serves:
+  `c.ksphmi_bodies.game_art()` (description), `.game_art_part(name, hash, 0)`; KSP.log `game art X captured`, `no
+  texture found for navball.X` (then look at that transform's components). Pi: journal `game art: ... from the game|
+  the disk cache`, cache `~/.cache/ksphmi/gameart` (game-derived: never copy it into the repo; scratchpad only). Only
+  `Display::game_icons()` decides (ksp1 + art); every drawing site falls back to its glyph when `draw()` returns
+  false. NavBall markers are coloured sprites (drawn untinted), map icons white (tinted). The synthetic atlas is
+  `tools/gameart/synthetic_atlas.py` -> `tests/data/game_art_v1.txt` (`--check`, `--png DIR`); demo frames with it:
+  `KSPHMI_GAME_ART=hmi-cpp/tests/data/game_art_v1.txt ksphmi --demo --skin ksp1 ...`.
+- **Map sites (0.19.23.0)**: launch sites, runway, KSC and contract waypoints are all `FinePrint.WaypointManager`
+  waypoints in KSP (`SiteNode.SetupWaypoint` ids `launchsite` / `runway` / `ksc`): the report's `site` lines.
+  Drawn only while their body is >= 2.5u across and `shown`. Read the IL of a switch with the rebuilt
+  `tools/managed-inspect/il` (`IL_ALL=1` prints `switch 0:IL_x 1:IL_y` and branch targets): that is how
+  `GetIconIndex`'s enum-to-index table was read. Installing pip packages (UnityPy) is denied here: locate asset names
+  with `grep -a -o` over `KSP_x64_Data/sharedassets*.assets` (`OrbitIcons_*`, `navBall_vectors`, `NavBallVector*`).
+
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 
 - Logic in `src/audio.cpp` (core, no SDL: AudioDirector, synthesis, Mixer, WAV, SampleRing); the device in

@@ -1431,6 +1431,57 @@ close up FREE, the kRPC fallback; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_map_follow.
 the arc's IMPACT and no periapsis, no orbit line on the pad; ``SKIN_map_suborbital_follow.png``,
 ``SKIN_map_suborbital_close.png``, ``SKIN_map_pad_follow.png``).
 
+**Launch sites, KSC and waypoints** (plugin 0.19.23.0; user, 2026-12-04: "the launch site icons are not drawn"): the
+map report's ``site`` lines (``MapSite``: launch sites incl. Making History's and mods', the runway, KSC, contract
+and custom waypoints) are drawn on their body's surface, turning with it, in every skin, where KSP shows them
+(``shown``) and only while their body is at least 2.5u across (KSP fades waypoints with the camera's distance),
+faded behind a body like every map icon. ksp1 uses the game's own icons; the other skins a drawn tower / strip /
+roofed block, or a pin in the waypoint's colour. ``MapFrameInfo::sites`` counts them. Flags and landed vessels are
+vessels of the report. Anomalies are not shown (KSP's map does not show them either).
+
+.. _hmi-game-icons:
+
+The game's own icons (KSP1 Stock skin)
+--------------------------------------
+
+User, 2026-12-04: "with the KSP1 Stock skin the HMI must use the same icons as the original game". With plugin
+0.19.23.0 the ``ksp1`` skin (Ctrl+4) draws, instead of its drawn glyphs:
+
+* **MAP VIEW**: KSP's map icons from its ``OrbitIcons`` sprite sheet (``MapNode.iconSprites``): the vessel types
+  (ship, probe, station, base, lander, rover, plane, relay, EVA, flag, debris, asteroid / comet = space object,
+  unknown, deployed science), Ap, Pe (with KSP's caption above), AN (caption right), DN (left), the maneuver node,
+  SOI encounter and escape, impact, closest approach (own and target), small bodies, launch site, runway and KSC,
+  and FinePrint's waypoint icons over their ``marker``. White icons are tinted as KSP tints them at runtime (the
+  map's marker and orbit colours), faded behind bodies.
+* **ORBIT** (panel and scene): Ap / Pe / AN / DN, the vessel and the closest approach marks.
+* **NavBall**: KSP's ``navBall_vectors`` markers (prograde, retrograde, normal, anti-normal, radial out / in,
+  target / anti-target, maneuver) and the ``NavBallCursor`` level indicator, in their own colours.
+
+How it travels: the plugin copies the textures from the running game (``GameArt``, :doc:`plugin`) and
+``KSPHMIBodies.GameArt`` describes them: ``v1 gameart``, ``atlas NAME W H HASH BYTES CELLW CELLH SOURCE`` and
+``sprite KEY ATLAS X Y W H INDEX TINT SOURCE`` lines (keys ``map.vessel.TYPE``, ``map.ap`` ..., ``map.icon.N`` for
+every KSP index, ``waypoint.ID``, ``navball.KIND``); ``GameArtPart(name, hash, offset)`` sends an atlas PNG 192 KiB
+at a time. ``GameArtPoller`` (telemetry thread, flight) publishes the art cached on disk at once
+(``~/.cache/ksphmi/gameart/gameart.txt`` and ``<atlas>-<hash>.png``, ``$KSPHMI_GAME_ART_CACHE``), asks for the
+description every 30 s and downloads only atlases whose hash it does not hold: once per game install. ``GameArt``
+decodes the atlases and marks an icon *coloured* when a tenth of its visible pixels are not grey (NavBall markers
+keep their colours; grey icons take the HMI's tint); ``GameIcons`` (display thread) keeps one texture per atlas
+(``gpu::``) and draws each icon as a textured quad in the Canvas batch. ``Display::game_icons()`` is non-null only for
+ksp1 with art: every other skin, and ksp1 with an older plugin (no ``GameArt``: logged once, retried every 60 s) or
+an icon missing from the art, keep the drawn icons. Journal: ``game art: N icons (C coloured) in A atlases from the
+game|the disk cache``, ``game art: A atlases ready``.
+
+Where the art goes: **only between the user's own machines.** It is read from the user's own KSP install while it
+runs, kept in the mod's ``PluginData/GameArt`` there, sent over the LAN to the user's own Pi / Mac HMI and cached
+there. Game-derived images are never committed: the repository holds only the synthetic atlas
+``hmi-cpp/tests/data/game_art_v1.txt`` (drawn by ``tools/gameart/synthetic_atlas.py``, ``--png DIR`` to look at
+it), which the plugin's format test, the HMI's parser and its render tests share. Screenshots with it:
+``KSPHMI_GAME_ART=hmi-cpp/tests/data/game_art_v1.txt ksphmi --demo --skin ksp1 --flight-scene map --screenshot F``,
+or ``KSPHMI_SHOTS=DIR ksphmi_render_tests ksp1_draws_the_games_own_icons`` (``game_icons_SKIN_SCENE_before|after.png``).
+Tests: ``game_art_fixture_parses_and_decodes_the_synthetic_atlases``,
+``game_art_poller_downloads_once_then_reads_the_disk_cache``, ``map_report_reads_the_launch_sites_and_waypoints``
+(core), ``ksp1_draws_the_games_own_icons_and_other_skins_keep_theirs`` (render).
+
 .. _hmi-descent:
 
 DESCENT view

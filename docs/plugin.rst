@@ -361,6 +361,32 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   ``PluginData/BodyReliefs/NAME-SIG.txt`` (``SIG`` = the terrain signature, as for the tiles). ``MapViewReport``'s
   texture mapping also logs, once per body, the texture ``u`` at longitude 0 / 90 and ``v`` at the north pole (the
   HMI takes the map's top row as north).
+* ``GameArt`` (0.19.23.0, flight and Tracking Station) copies the game's own icons for the HMI's KSP1 Stock skin
+  (:doc:`hmi`, *The game's own icons*; user, 2026-12-04: "the HMI must use the same icons as the game"). It finds
+  them through the live objects, never by file: the map icons are ``MapView.UINodePrefab``'s ``MapNode.iconSprites``
+  (protected array, read by reflection; the ``OrbitIcons`` sprite sheet, sprites ``OrbitIcons_Ship``,
+  ``OrbitIcons_Ap`` ...), and which icon each vessel type and marker uses comes from the running game's own
+  ``MapNode.GetIconIndex`` (``GameArtFormat.KspIconIndex`` holds KSP 1.12's table, read from the IL, as a fallback;
+  a difference is logged); the waypoint icons are FinePrint's ``ContractDefs.sprites`` (a private dictionary by icon
+  id, plus their ``marker`` background); the NavBall markers are the textures on the ``NavBall`` component's vector
+  transforms (``progradeVector`` ... ``radialInVector``, ``progradeWaypoint`` / ``retrogradeWaypoint`` = target /
+  anti-target, ``NavBallBurnVector.vectorProgr`` = maneuver; the ``navBall_vectors`` sheet) and the
+  ``NavBallCursor`` level indicator: a UI image's sprite, a sprite renderer's, or a mesh renderer's main texture
+  with the mesh's UV bounds through the material's tiling / offset and colour. These textures are not readable:
+  each one is copied with one ``Graphics.Blit`` into a RenderTexture and the part its icons use is read back with
+  ``ReadPixels`` in 64-row strips over the following frames (at most about 1 ms a frame), then a pool thread writes
+  the RGBA PNG atlas ``PluginData/GameArt/<texture>-<hash>.png`` and the description ``gameart.txt``
+  (``GameArtFormat``: atlas size, hash, KSP's grid cell when all its icons share one size; per icon its key, rect,
+  KSP index and the game's tint). It looks again every 3 s and captures a texture again only when the texture or the
+  rectangles change. ``KSPHMIBodies.GameArt`` / ``GameArtPart`` serve them (format v1, shared fixture
+  ``hmi-cpp/tests/data/game_art_v1.txt`` with SYNTHETIC atlases drawn by ``tools/gameart/synthetic_atlas.py``). Log:
+  ``game art NAME captured, WxH (N icons, cells CxC) in F frames``, ``game art: no texture found for navball.X``.
+  The game's art never enters the repository: it stays in the user's install and goes only to the user's own HMI.
+* ``MapViewReport`` 0.19.23.0 adds ``site`` lines: every ``FinePrint.WaypointManager`` waypoint (KSP turns each
+  launch site, the runway and KSC into a waypoint with id ``launchsite`` / ``runway`` / ``ksc`` in
+  ``SiteNode.SetupWaypoint``; contract and custom waypoints keep their icon id and colour), with body, latitude,
+  longitude, altitude and ``shown`` as KSP decides it (the waypoint's ``visible``, ``SiteNode.showNode`` and the
+  map filter's site bit 8192). Anomalies are not map markers in KSP and are not sent. Log ``map view sites: ...``.
 * ``MapViewReport`` (0.19.14.0) serves the HMI's MAP VIEW scene (:doc:`hmi`, *MAP VIEW scene*; user, 2026-12-04:
   "show exactly what the game's map view shows"): ``KSPHMIFlight.MapView`` builds, on Unity's thread inside the
   call and at most twice a second, every ``FlightGlobals.Bodies`` entry (radius, ``gravParameter``, sphere of

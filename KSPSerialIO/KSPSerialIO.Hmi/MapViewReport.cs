@@ -152,6 +152,7 @@ namespace KSPSerialIO.Hmi
                 d.TargetName = target.GetName() ?? "";
             }
             Vessels(d, active, targetVessel, ut);
+            Sites(d);
             if (active != null) Patches(d, active, target != null, ut);
             return d;
         }
@@ -247,6 +248,62 @@ namespace KSPSerialIO.Hmi
             {
                 Debug.LogWarning(Tag + "map view texture mapping of " + b.bodyName + ": " + e.Message);
                 return null;
+            }
+        }
+
+        private const int MaxSites = 80;
+        private static FieldInfo showNodeField;
+        private static string lastSitesLog = "";
+
+        /// <summary>KSP's map markers on bodies (0.19.23.0; user, 2026-12-04: "the launch site icons are not drawn"):
+        /// FinePrint.WaypointManager holds them all, launch sites, the runway and KSC as well (SiteNode.SetupWaypoint
+        /// makes a waypoint with id launchsite / runway / ksc for each), contract and custom waypoints with their
+        /// icon id and colour (Waypoint.node's icon colour, SystemUtilities.RandomColor of its seed). shown follows
+        /// KSP: the waypoint's visible flag, for sites also SiteNode.showNode and the map filter's site bit (8192,
+        /// SiteNode.OnUpdateNodeIcon). Anomalies are not map markers in KSP (KerbNet shows them) and are left out.</summary>
+        private static void Sites(MapViewFormat.MapData d)
+        {
+            FinePrint.WaypointManager manager = FinePrint.WaypointManager.Instance();
+            if (manager == null || manager.Waypoints == null) return;
+            var hidden = new HashSet<FinePrint.Waypoint>();
+            if (MapView.fetch != null && MapView.fetch.siteNodes != null)
+            {
+                if (showNodeField == null) showNodeField = typeof(SiteNode).GetField("showNode", BindingFlags.Instance | BindingFlags.NonPublic);
+                foreach (SiteNode n in MapView.fetch.siteNodes)
+                    if (n != null && n.wayPoint != null && showNodeField != null && !(bool)showNodeField.GetValue(n)) hidden.Add(n.wayPoint);
+            }
+            bool sitesFiltered = ((int)MapViewFiltering.vesselTypeFilter & 8192) == 0;
+            var kinds = new Dictionary<string, int>();
+            foreach (FinePrint.Waypoint w in manager.Waypoints)
+            {
+                if (w == null || d.Sites.Count >= MaxSites) continue;
+                string kind = MapViewFormat.SiteKind(w.id);
+                Color color = Color.white;
+                if (w.node != null)
+                    try { color = w.node.VisualIconData.color; } catch (Exception) { }
+                d.Sites.Add(new MapViewFormat.SiteData
+                {
+                    Kind = kind,
+                    Icon = w.id ?? "",
+                    Name = w.name ?? "",
+                    Body = w.celestialName ?? "",
+                    Lat = w.latitude,
+                    Lon = w.longitude,
+                    Alt = w.altitude,
+                    Color = Rgb(color),
+                    Shown = w.visible && !hidden.Contains(w) && (kind == "waypoint" || !sitesFiltered),
+                    Surface = w.isOnSurface,
+                });
+                int n0;
+                kinds.TryGetValue(kind, out n0);
+                kinds[kind] = n0 + 1;
+            }
+            var log = new System.Text.StringBuilder();
+            foreach (var pair in kinds) log.Append(' ').Append(pair.Key).Append('=').Append(pair.Value);
+            if (log.ToString() != lastSitesLog)
+            {
+                lastSitesLog = log.ToString();
+                Debug.Log(Tag + "map view sites:" + (lastSitesLog.Length > 0 ? lastSitesLog : " none"));
             }
         }
 

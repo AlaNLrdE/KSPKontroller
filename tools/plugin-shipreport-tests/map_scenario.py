@@ -222,6 +222,11 @@ lat, lon = math.radians(-0.1), math.radians(-74.6)
 flag = mul(add(mul(add(mul(lon0, math.cos(lon)), mul(lon90, math.sin(lon))), math.cos(lat)), mul(north, math.sin(lat))), 600_070.0)
 out.append("        d.Vessels.Add(new MapViewFormat.VesselData { Name = \"KSC Flag\", Type = \"flag\", Situation = \"landed\", "
            "Body = \"Kerbin\", Fixed = true, Shown = true, OrbitShown = false, Color = \"8c8c8c\", Pos = %s });" % v3(flag))
+# KSP's map markers on Kerbin (0.19.23.0): launch sites, the runway, KSC (a site hidden by KSP: Desert) and a contract waypoint.
+sites = [('launch_site', 'launchsite', 'Launch Pad', 'Kerbin', -0.0972, -74.5577, 68.2, 'ffffff', 'true', 'true'), ('runway', 'runway', 'Runway', 'Kerbin', -0.0486, -74.7247, 69.9, 'ffffff', 'true', 'true'), ('ksc', 'ksc', 'Kerbal Space Center', 'Kerbin', -0.0912, -74.6489, 70.0, 'ffffff', 'true', 'true'), ('launch_site', 'launchsite', 'Desert Launch Site', 'Kerbin', -6.5604, -143.95, 822.0, 'ffffff', 'false', 'true'), ('waypoint', 'dish', 'Site Kappa-7', 'Kerbin', 12.25, -60.5, 0.0, 'f08a24', 'true', 'true')]
+for kind, icon, name, body, lat, lon, alt, color, shown, surf in sites:
+    out.append("        d.Sites.Add(new MapViewFormat.SiteData { Kind = \"%s\", Icon = \"%s\", Name = \"%s\", Body = \"%s\", Lat = %r, Lon = %r, "
+               "Alt = %r, Color = \"%s\", Shown = %s, Surface = %s });" % (kind, icon, name, body, lat, lon, alt, color, shown, surf))
 patches = [(False, 0, vessel, UT, None, "initial", "final", "4dd2ff", False, ca_ut),
            (True, 0, transfer, NODE_UT, t_in, "maneuver", "encounter", "ffa13a", True, None),
            (True, 1, flyby, t_in, t_out, "encounter", "escape", "c45cff", True, None),

@@ -800,6 +800,28 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     const MapProjector P(pose, area.w, area.h, area.x, area.y);
     const double u = c.u;
     Frame f{c, r, P, t, u, area, {}, {}, info};
+    // The ksp1 skin's game icons (plugin 0.19.23.0): KSP's own map sprites, tinted as KSP tints them; every other skin
+    // (and ksp1 with an older plugin) keeps the drawn icons below.
+    const GameIcons* gi = icons;
+    auto game_icon = [&](const std::string& key, Pt q, double size_u, Color tint) {
+        if (!gi || !gi->draw(c, key, q.x, q.y, float(size_u * u), f.k(tint))) return false;
+        ++info.game_icons;
+        return true;
+    };
+    // An icon with KSP's caption beside it (MapNode.AttachLabel: Ap / Pe above, AN right, DN left); its box for the
+    // value lines. `side`: 0 above, 1 right, 2 left.
+    auto game_pin = [&](Pt q, const std::string& key, const std::string& legend, Color tint, int side) -> std::optional<Rect> {
+        if (!game_icon(key, q, 2.4, tint)) return std::nullopt;
+        const double half = 1.2 * u;
+        const Rect box = Rect::f(q.x - half, q.y - half, 2 * half, 2 * half);
+        const double x = side == 1 ? q.x + half + .2 * u : side == 2 ? q.x - half - .2 * u : q.x;
+        const double y = side == 0 ? q.y - half - .7 * u : q.y;
+        const Anchor a = side == 1 ? Anchor::MidLeft : side == 2 ? Anchor::MidRight : Anchor::Center;
+        c.text(legend, 1.4f, f.k(SHADOW), x + 1, y + 1, a);
+        c.text(legend, 1.4f, f.k(tint), x, y, a);
+        f.labels.push_back(box);
+        return box;
+    };
     // The overlay (what this view follows) is drawn last, on a backing, and its box is reserved first so no
     // vessel, body or marker label is placed under it.
     std::string mode = info.following ? "FOLLOW GAME" : "FREE CAMERA";
@@ -1283,7 +1305,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (!rel) return;
             auto q = f.marker(pl.at(*when) + *rel);
             if (!q) return;
-            const Rect box = pin(f, *q, name, fill);
+            const auto icon = game_pin(*q, std::string(name) == "Ap" ? "map.ap" : "map.pe", name, fill, 0);
+            const Rect box = icon ? *icon : pin(f, *q, name, fill);
             f.mark(name, *q);
             ++info.markers;
             const double alt = std::sqrt(dot(*rel, *rel)) - radius_of(o.body);
@@ -1295,8 +1318,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (impact_ut) {
             if (auto rel = o.at(*pl.span.impact))
                 if (auto q = f.marker(pl.at(*impact_ut) + *rel)) {
-                    c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
-                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(IMPACT));
+                    if (!game_icon("map.impact", *q, 2.4, IMPACT)) {
+                        c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
+                        c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(IMPACT));
+                    }
                     f.label("IMPACT", 1.5f, IMPACT, q->x + 1.2 * u, q->y, Anchor::MidLeft);
                     f.mark("impact", *q);
                     ++info.markers;
@@ -1308,8 +1333,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (rel)
                 if (auto q = f.marker(pl.at(*p.end) + *rel)) {
                     const Color ink = p.to == "impact" ? IMPACT : SOI;
-                    c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
-                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(ink));
+                    if (!game_icon("map." + p.to, *q, 2.4, ink)) {
+                        c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
+                        c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(ink));
+                    }
                     std::string what = p.to == "impact" ? "IMPACT" : p.to == "escape" ? "ESCAPE" : "ENCOUNTER";
                     if (p.to == "encounter")
                         for (const MapPatch& next : r.patches)
@@ -1342,7 +1369,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     auto q = f.marker(at);
                     if (!q) return std::nullopt;
                     const float k = float(.9 * u);
-                    c.polygon({{q->x, q->y + k}, {q->x - k, q->y - k * .6f}, {q->x + k, q->y - k * .6f}}, f.k(ink));
+                    if (!game_icon(std::string(name) == "approach" ? "map.approach" : "map.approach_target", *q, 2.4, ink))
+                        c.polygon({{q->x, q->y + k}, {q->x - k, q->y - k * .6f}, {q->x + k, q->y - k * .6f}}, f.k(ink));
                     f.mark(name, *q);
                     ++info.markers;
                     return q;
@@ -1376,7 +1404,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     auto q = f.marker(cur.at(*when) + *rel);
                     if (!q) continue;
                     const char* name = k == 0 ? "AN" : "DN";
-                    const Rect box = pin(f, *q, name, NODES);
+                    const auto icon = game_pin(*q, k == 0 ? "map.an" : "map.dn", name, NODES, k == 0 ? 1 : 2);
+                    const Rect box = icon ? *icon : pin(f, *q, name, NODES);
                     f.mark(name, *q);
                     ++info.markers;
                     pin_text(f, box, fmt::str("%s%.1f°", k == 0 ? "" : "-", nl->second * 180 / PI), countdown(*when - t), LABEL_INK);
@@ -1393,9 +1422,11 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (!rel) break;
             if (auto q = f.marker(pl.at(n.ut) + *rel)) {
                 const float k = float(1.0 * u);
-                c.circle(q->x, q->y, k * 1.15f, f.k(Color{0, 0, 0, 220}));
-                c.ring(q->x, q->y, k, std::max(1.5f, float(.25 * u)), f.k(NODE_ICON));
-                c.circle(q->x, q->y, k * .35f, f.k(NODE_ICON));
+                if (!game_icon("map.node", *q, 2.6, NODE_ICON)) {
+                    c.circle(q->x, q->y, k * 1.15f, f.k(Color{0, 0, 0, 220}));
+                    c.ring(q->x, q->y, k, std::max(1.5f, float(.25 * u)), f.k(NODE_ICON));
+                    c.circle(q->x, q->y, k * .35f, f.k(NODE_ICON));
+                }
                 f.mark("node", *q);
                 ++info.markers;
                 f.label(fmt::str("%.1f m/s", n.magnitude()) + "  " + countdown(n.ut - t), 1.6f, NODE_ICON, q->x + 1.6 * u, q->y,
@@ -1414,11 +1445,56 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (q.x < area.x - 50 || q.x > area.right() + 50 || q.y < area.y - 50 || q.y > area.bottom() + 50) continue;
         f.dim = f.hidden(p) ? Frame::BEHIND_BODY_OPACITY : 1;  // behind a nearer body: faded, as KSP's icons
         if (v.screen < 3) {
-            c.circle(q.x, q.y, float(.55 * u), f.k(Color{0, 0, 0, 200}));
-            c.circle(q.x, q.y, float(.4 * u), f.k(v.index == sun ? Color{255, 240, 190} : rgb(b.color)));
+            const Color ink = v.index == sun ? Color{255, 240, 190} : rgb(b.color);
+            if (!game_icon("map.body", q, 1.8, ink)) {
+                c.circle(q.x, q.y, float(.55 * u), f.k(Color{0, 0, 0, 200}));
+                c.circle(q.x, q.y, float(.4 * u), f.k(ink));
+            }
         }
         f.mark("body:" + b.name, q);
         f.label(b.name, 1.5f, LABEL_DIM, q.x, q.y + std::max(v.screen, .6 * u) + .4 * u, Anchor::MidTop);
+    }
+    // KSP's markers on the bodies (plugin 0.19.23.0): launch sites, the runway, KSC and contract / custom waypoints,
+    // where KSP shows them (its visible flag and site filter), faded behind a body like every map icon. KSP fades a
+    // waypoint out as the camera moves away (Waypoint.SetFadeRange): here a body under 2.5u across shows none.
+    for (const MapSite& x : r.sites) {
+        if (!x.shown) continue;
+        const int bi = r.body_index(x.body);
+        if (bi < 0) continue;
+        bool big = false;
+        for (const BodyView& v : views) big = big || (v.index == bi && v.screen * 2 > 2.5 * u);
+        if (!big) continue;
+        const auto p = r.site_position(x, t);
+        if (!p) continue;
+        auto q = f.marker(*p);
+        if (!q) continue;
+        ++info.sites;
+        f.mark("site:" + x.name, *q);
+        const Color ink = rgb(x.color);
+        if (x.kind == "waypoint") {
+            const bool marker = gi && gi->has("waypoint.marker");
+            // KSP: the waypoint's icon in its colour over the "marker" background (Waypoint.SetupMapNode).
+            if (marker) game_icon("waypoint.marker", *q, 2.8, Color{0, 0, 0, 200});
+            if (game_icon("waypoint." + x.icon, *q, marker ? 1.6 : 2.2, ink)) continue;
+            // Drawn: a pin in the waypoint's colour.
+            const float k = float(.8 * u);
+            c.polygon({{q->x, q->y}, {q->x - k, q->y - 1.3f * k}, {q->x, q->y - 2.4f * k}, {q->x + k, q->y - 1.3f * k}}, f.k(Color{0, 0, 0, 200}));
+            c.polygon({{q->x, q->y - .3f * k}, {q->x - .7f * k, q->y - 1.3f * k}, {q->x, q->y - 2.2f * k}, {q->x + .7f * k, q->y - 1.3f * k}}, f.k(ink));
+            continue;
+        }
+        if (game_icon("map." + x.kind, *q, 2.2, ink)) continue;
+        // Drawn: a tower (launch site), a strip (runway) or a roofed block (KSC), white on a dark disc.
+        const float k = float(.75 * u);
+        c.circle(q->x, q->y, k * 1.3f, f.k(Color{0, 0, 0, 170}));
+        if (x.kind == "runway") {
+            c.polygon({{q->x - 1.1f * k, q->y - .3f * k}, {q->x + 1.1f * k, q->y - .3f * k}, {q->x + 1.1f * k, q->y + .3f * k},
+                       {q->x - 1.1f * k, q->y + .3f * k}}, f.k(ink));
+        } else if (x.kind == "ksc") {
+            c.polygon({{q->x - .8f * k, q->y}, {q->x, q->y - .8f * k}, {q->x + .8f * k, q->y}}, f.k(ink));
+            c.polygon({{q->x - .6f * k, q->y}, {q->x + .6f * k, q->y}, {q->x + .6f * k, q->y + .7f * k}, {q->x - .6f * k, q->y + .7f * k}}, f.k(ink));
+        } else {
+            c.polygon({{q->x, q->y - k}, {q->x + .55f * k, q->y + .8f * k}, {q->x - .55f * k, q->y + .8f * k}}, f.k(ink));
+        }
     }
     // Vessels by type (KSP's filter), the target and the active vessel last so they stay on top.
     info.vessels_total = int(r.vessels.size());
@@ -1436,8 +1512,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         ++info.vessels;
         const double k = v->active ? 1.15 : .85;
         const Color ink = v->active ? Color{255, 255, 255} : v->target ? target_color : Color{200, 208, 220};
-        c.circle(q->x, q->y, float(1.35 * u * k), f.k(Color{0, 0, 0, 170}));
-        vessel_glyph(c, *q, v->type, u * k, f.k(ink));
+        if (!game_icon(game_art_vessel_key(v->type), *q, 2.6 * k, ink)) {
+            c.circle(q->x, q->y, float(1.35 * u * k), f.k(Color{0, 0, 0, 170}));
+            vessel_glyph(c, *q, v->type, u * k, f.k(ink));
+        }
         f.mark(v->active ? "vessel" : v->target ? "target" : "other:" + v->name, *q);
         if (v->active || v->target) f.label(v->name, 1.6f, ink, q->x, q->y + 1.8 * u, Anchor::MidTop, v->active);
     }

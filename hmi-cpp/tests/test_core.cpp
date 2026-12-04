@@ -5234,3 +5234,111 @@ TEST(map_keys_and_numpad_counts) {
     const KeyResult warp = kb.down(KeyEvent{Key::Period}, 0);
     CHECK(warp.vessel_real == 0 && warp.commands.size() == 1 && warp.commands[0].kind == Command::WarpUp);
 }
+
+// ------------------------------------------------------------------------------------------------ game art (0.19.23.0)
+TEST(game_art_fixture_parses_and_decodes_the_synthetic_atlases) {
+    // The shared fixture: KSPHMIBodies.GameArt's description and one GameArtPart per atlas, SYNTHETIC atlases drawn by
+    // tools/gameart/synthetic_atlas.py (never the game's art). The plugin's format test reads the same file.
+#ifdef KSPHMI_HAVE_ZLIB
+    std::string why;
+    const auto art = load_game_art_file(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt", &why);
+    CHECK(art != nullptr);
+    if (!art) return;
+    CHECK(art->atlases.size() == 3 && art->atlases.count("OrbitIcons") && art->atlases.count("navBall_vectors"));
+    CHECK(art->atlases.at("OrbitIcons")->info.cell_w == 32 && art->atlases.at("OrbitIcons")->info.width == 256);
+    const GameSprite* ship = art->find("map.vessel.ship");
+    CHECK(ship && ship->index == 20 && ship->w == 32 && !ship->coloured);  // white: KSP tints it at runtime
+    const GameSprite* pro = art->find("navball.prograde");
+    CHECK(pro && pro->coloured && pro->w == 64);  // the NavBall markers carry their colours
+    CHECK(art->find("map.ap") && art->find("map.ap")->index == 2 && art->find("map.launch_site"));
+    CHECK(art->find("waypoint.marker") && !art->find("no.such.icon"));
+    CHECK(game_art_vessel_key("space_object") == "map.vessel.space_object" && game_art_vessel_key("") == "map.vessel.unknown");
+    // A wrong hash drops the atlas; no atlas at all: no art.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt");
+    std::string description, line;
+    while (std::getline(in, line))
+        if (line.rfind("v1 ", 0) != 0 || line == "v1 gameart") description += line + "\n";
+    CHECK(!make_game_art(description, {}, &why) && !why.empty());
+    CHECK(!parse_game_art("v2 gameart\n") && parse_game_art("v1 gameart\n").has_value());
+    CHECK(!parse_game_art("v1 gameart\nsprite k a 0 0 0 4 1 ffffffff -\n"));  // zero width
+    CHECK(!parse_game_art_part("") && !parse_game_art_part("v1 abc 10 10 AAAA"));
+#endif
+}
+
+TEST(game_art_poller_downloads_once_then_reads_the_disk_cache) {
+#ifdef KSPHMI_HAVE_ZLIB
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt");
+    std::string description, line;
+    std::vector<std::string> parts;
+    while (std::getline(in, line)) {
+        if (line.rfind("v1 ", 0) == 0 && line != "v1 gameart") parts.push_back(line);
+        else description += line + "\n";
+    }
+    const auto list = parse_game_art(description);
+    CHECK(list.has_value());
+    if (!list) return;
+    std::map<std::string, std::vector<uint8_t>> pngs;
+    for (const std::string& p : parts) {
+        const auto part = parse_game_art_part(p);
+        for (const auto& [name, info] : list->atlases)
+            if (part && info.hash == part->hash) pngs[name] = part->bytes;
+    }
+    std::atomic<int> lists{0}, part_calls{0};
+    std::atomic<bool> missing{false};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (missing) return {"", false, "No such procedure KSPHMIBodies.GameArt"};
+        if (proc == "GameArt") return ++lists, FakeResult{pb::enc_string(description)};
+        if (proc == "GameArtPart") {  // 1000 bytes per part: several polls per atlas
+            ++part_calls;
+            const std::string name = pb::dec_string(args.at(0)), h = pb::dec_string(args.at(1));
+            const size_t offset = size_t(pb::dec_sint32(args.at(2)));
+            const auto it = pngs.find(name);
+            if (it == pngs.end() || offset >= it->second.size()) return {pb::enc_string("")};
+            const auto& png = it->second;
+            const size_t n = std::min<size_t>(1000, png.size() - offset);
+            return {pb::enc_string("v1 " + h + " " + std::to_string(png.size()) + " " + std::to_string(offset) + " " +
+                                   base64(std::vector<uint8_t>(png.begin() + long(offset), png.begin() + long(offset + n))))};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    const std::string dir = check::make_temp_dir("ksphmi-gameart");
+    GameArtPoller poller(dir);
+    std::shared_ptr<const GameArt> art;
+    for (int i = 0; i < 40 && !art; ++i) art = poller.poll(c, 100 + i);
+    CHECK(art && art->atlases.size() == 3 && art->find("navball.level"));
+    CHECK(part_calls >= 3);
+    const int fetched = part_calls;
+    CHECK(poller.poll(c, 200) == art && part_calls == fetched);  // same description: nothing fetched again
+    // A restart: the art comes from the disk cache at once, and the game is only asked for the description.
+    missing = true;
+    GameArtPoller again(dir);
+    const auto cached = again.poll(c, 1);
+    CHECK(cached && cached->id == art->id && part_calls == fetched);
+    CHECK(again.poll(c, 100) == cached);  // an older plugin keeps the cached art
+#endif
+}
+
+TEST(map_report_reads_the_launch_sites_and_waypoints) {
+    // Plugin 0.19.23.0: KSP's map markers on bodies (FinePrint waypoints: launch sites, runway, KSC, contracts).
+    const auto r = demo_map_report();
+    CHECK(r && r->sites.size() == 5);
+    if (!r || r->sites.size() != 5) return;
+    CHECK(r->sites[0].kind == "launch_site" && r->sites[0].icon == "launchsite" && r->sites[0].name == "Launch Pad");
+    CHECK(r->sites[3].name == "Desert Launch Site" && !r->sites[3].shown);
+    CHECK(r->sites[4].kind == "waypoint" && r->sites[4].icon == "dish" && r->sites[4].color == (MapRgb{0xf0, 0x8a, 0x24}));
+    // On Kerbin's surface (radius + altitude from its centre) at the report's time.
+    const auto p = r->site_position(r->sites[0], r->ut);
+    CHECK(p.has_value());
+    if (p) {
+        const Vec3 d = *p - r->body_position("Kerbin", r->ut);
+        CHECK(std::fabs(std::sqrt(dot(d, d)) - 600068.2) < 1);
+    }
+    MapSite nowhere = r->sites[0];
+    nowhere.body = "Eeloo";
+    CHECK(!r->site_position(nowhere, r->ut));
+}

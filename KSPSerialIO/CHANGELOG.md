@@ -1,5 +1,24 @@
 # Changelog
 
+* **0.19.23.0**: 20261204
+  The game's own icons for the HMI's KSP1 Stock skin, and the map's launch sites (user, 2026-12-04: "with the KSP1
+  Stock skin the HMI must use the same icons as the original game"; "in MAP VIEW the launch site icons are not
+  drawn"; docs/hmi.rst "The game's own icons", docs/plugin.rst). New `GameArt` (flight, Tracking Station) finds the
+  icon textures through the live objects: `MapView.UINodePrefab`'s `MapNode.iconSprites` (the `OrbitIcons` sheet;
+  which icon each vessel type / marker uses from the game's own `MapNode.GetIconIndex`, KSP 1.12's table read from
+  the IL as fallback), FinePrint `ContractDefs.sprites` (waypoint icons) and the `NavBall` vector transforms,
+  `NavBallBurnVector.vectorProgr` and `NavBallCursor` (the `navBall_vectors` sheet, the level indicator); copies
+  each texture with one GPU blit and reads back the part its icons use in strips over frames; saves PNG atlases and
+  their description in PluginData/GameArt. `KSPHMIBodies.GameArt` / `GameArtPart` serve them (format v1,
+  `GameArtFormat`; shared fixture `game_art_v1.txt` with synthetic atlases from `tools/gameart/synthetic_atlas.py`).
+  The game's art never enters the repository and only travels to the user's own HMI. `MapViewReport` adds `site`
+  lines: every `FinePrint.WaypointManager` waypoint (launch sites, runway and KSC are waypoints `launchsite` /
+  `runway` / `ksc` in KSP; contract and custom waypoints with icon and colour), shown as KSP decides (visible,
+  `SiteNode.showNode`, site filter bit). HMI in the same change: `GameArtPoller` (disk cache
+  `~/.cache/ksphmi/gameart`, keyed by hash: fetched once per install), `GameIcons`; ksp1 draws the game's icons in
+  MAP VIEW, ORBIT and the NavBall, other skins (and ksp1 with an older plugin) keep the drawn ones; MAP VIEW draws the
+  sites in every skin. `tools/managed-inspect/il` prints branch and switch targets with IL_ALL=1. `KSPSerialIO.dll`
+  only changes version. No serial packet or firmware change.
 * **0.19.22.0**: 20261204
   MAP VIEW Kerbin aligned with the game, and the game's normal map (user, 2026-12-04, plugin 0.19.21.0 + HMI d887948:
   "the planet is still a texture, not a 3D body"; "the ship on the KSC pad is over the sea"; docs/hmi.rst "MAP VIEW

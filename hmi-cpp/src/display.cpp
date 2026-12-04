@@ -10,6 +10,7 @@
 #include "resource_ui.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
 #include <cstddef>
 #include <initializer_list>
@@ -135,6 +136,11 @@ Display::Display(const Config& cfg, Canvas& canvas)
       skin_(config_skin_ == "auto" ? auto_skin("") : config_skin_) {
     orbit_art_ = std::make_unique<OrbitArt>();
     target_art_ = std::make_unique<OrbitArt>();
+    if (const char* file = std::getenv("KSPHMI_GAME_ART"); file && *file) {  // --demo / screenshots: a synthetic atlas
+        std::string why;
+        game_art_ = load_game_art_file(file, &why);
+        log::info("ksphmi.display", game_art_ ? std::string("game art from ") + file : "KSPHMI_GAME_ART " + std::string(file) + ": " + why);
+    }
     if (!known_skin(cfg.display.skin) && cfg.display.skin != "auto")
         log::warning("ksphmi.display", "unknown skin '" + cfg.display.skin + "', using auto");
     log::info("ksphmi.display", "skin: " + skin_ + (config_skin_ == "auto" ? " (auto until a game answers)" : " (config)"));
@@ -754,6 +760,9 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     map_shown_ = map_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
+    if (snap.game_art) game_art_ = snap.game_art;  // kept while a sample lacks it
+    icons_.set(c_, game_art_);
+    navball_.icons = game_icons();
     if (skin_ == "ksp1" || skin_ == "ksp2") {
         auto& skin=skin_=="ksp2"?ksp2_:ksp1_;
         if(!skin)skin=std::make_unique<GameSkin>(*this,skin_=="ksp2");
@@ -865,6 +874,7 @@ std::optional<MapHit> Display::map_hit(int x, int y) const {
 MapFrameInfo Display::map_view(const Rect& area, const Snapshot& s, double now) {
     map_drawn_ = true;
     if (!map_renderer_) map_renderer_ = std::make_unique<MapRenderer>();
+    map_renderer_->icons = game_icons();
     last_map_ = map_renderer_->draw(c_, area, s, map_control(), now);
     return last_map_;
 }
@@ -1525,6 +1535,22 @@ bool Display::behind_body(const OrbitState& state, const Vec3& v, double radius)
 
 Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
     const double u = c_.u;
+    // ksp1 with the game's art: KSP's own Ap / Pe / AN / DN icon with its caption beside it (MapNode.AttachLabel).
+    const std::string key = legend == "Ap" ? "map.ap" : legend == "Pe" ? "map.pe" : legend == "AN" ? "map.an" : legend == "DN" ? "map.dn" : "";
+    if (const GameIcons* gi = game_icons(); gi && !orbit_crt && !key.empty()) {
+        const float size = float((orbit_detail ? 2.6 : 2.2) * u);
+        if (gi->draw(c_, key, p.x, p.y, size, fill)) {
+            const double half = size / 2.0;
+            const Rect box = Rect::f(p.x - half, p.y - half, 2 * half, 2 * half);
+            const float units = orbit_detail ? 1.7f : 1.4f;
+            const double x = dir == 1 || legend == "AN" ? p.x + half + .2 * u : legend == "DN" ? p.x - half - .2 * u : p.x;
+            const double y = legend == "Ap" || legend == "Pe" ? p.y - half - .7 * u : p.y;
+            const Anchor a = legend == "AN" ? Anchor::MidLeft : legend == "DN" ? Anchor::MidRight : Anchor::Center;
+            orbit_text(legend, units, fill, x, y, a);
+            orbit_labels_.push_back(box);
+            return box;
+        }
+    }
     const float units = orbit_detail ? 2.0f : 1.7f;
     const double w = c_.text_width(c_.font(units), legend) + 1.0 * u, h = 2.3 * u, tip = .75 * u;
     Rect box;
@@ -1583,6 +1609,8 @@ void Display::pin_value(const Rect& box, double away_from, const std::string& to
 
 void Display::vessel_icon(Pt p, const std::string& type) {
     const double u = c_.u, k = orbit_detail ? 1.25 : 1.0;
+    if (const GameIcons* gi = game_icons(); gi && !orbit_crt && gi->draw(c_, game_art_vessel_key(type), p.x, p.y, float(2.8 * u * k), VALUE))
+        return;
     c_.circle(p.x, p.y, static_cast<float>(1.55 * u * k), orbit_ink(BG));
     c_.ring(p.x, p.y, static_cast<float>(1.55 * u * k), static_cast<float>(std::max(1.0, .12 * u)), orbit_ink(MUTED));
     vessel_glyph(c_, p, type, u * k, orbit_ink(VALUE));
@@ -2201,6 +2229,9 @@ void Display::target_marks(const Snapshot& s, const std::function<Pt(const Vec3&
         // KSP's closest approach: an hourglass on each orbit (the vessel's orange, the target's magenta) and a dotted
         // line between them, each half in its marker's colour.
         auto hourglass = [&](Pt p, Color color) {
+            if (const GameIcons* gi = game_icons(); gi && !orbit_crt &&
+                gi->draw(c_, color == orbit_style.approach_target ? "map.approach_target" : "map.approach", p.x, p.y, float(2.4 * u), color))
+                return;
             const float h = static_cast<float>(1.1 * u), w = static_cast<float>(.7 * u), o = static_cast<float>(.2 * u);
             c_.polygon({{p.x - w - o, p.y - h - o}, {p.x + w + o, p.y - h - o}, {p.x, p.y}}, orbit_ink(BG));
             c_.polygon({{p.x, p.y}, {p.x + w + o, p.y + h + o}, {p.x - w - o, p.y + h + o}}, orbit_ink(BG));
