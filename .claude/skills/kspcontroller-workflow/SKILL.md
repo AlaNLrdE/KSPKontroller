@@ -145,6 +145,25 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
   When extending the hardware suite, update `verify.check_board` too and propagate a nonzero test-process
   exit code: otherwise its older passing cases can hide a failure of the new case.
 
+## Parallel agents changing the plugin (2026-12-04)
+
+- The harness refused `isolation: worktree` here (".git entry belongs to the folder" check under the repo tool):
+  create `git worktree add .claude/worktrees/NAME -b agent/NAME main` yourself and brief the agent with absolute
+  paths and the main checkout's `build/hmi-cpp-deps` / `build/venv` (read-only). Remove a stopped agent's empty
+  worktree with `git worktree remove` + `git branch -d`.
+- Give each parallel plugin change its own version up front (0.19.10, .11, .12, ...): merges then conflict only on
+  `AssemblyInfo.cs` (take the highest) and `CHANGELOG.md` (keep every entry, newest first). Expect the same
+  "one line lists every procedure" conflicts in `tools/kspsim/krpcserver.py` (service declaration loop, imports)
+  and the summary line of `tools/plugin-shipreport-tests/Program.cs`: union them. `git rerere` records each
+  resolution.
+- After each merge run, from the main checkout: plugin build, plugin tests, kspsim tests (venv), `./ci test_hmi`,
+  `verify.py --docs-only`; then `deploy_hmi` (Pi-only, no OK needed). `merge_agent.py`'s full verify FAILs on
+  `ship report: installed` until the new plugin is installed with KSP closed: expected, not a merge problem.
+- An HMI feature that needs a newer plugin must say so on screen when the procedure is missing (2026-12-04: STAGE /
+  STATE silently drew the FUEL side view on plugin 0.19.9 and the user thought it was broken).
+- kRPC from WSL: the game PC is the default gateway (`ip route | awk '/default/{print $3}'`); kRPC 0.7's Python
+  `Module` objects expose `field_list` / `event_list` (each `.name` / `.value`), not `fields`.
+
 ## Never call Debug.Log from a worker thread
 
 KSP's in-game debug console creates TextMeshPro UI objects per log line; off the main thread this crashes UnityPlayer

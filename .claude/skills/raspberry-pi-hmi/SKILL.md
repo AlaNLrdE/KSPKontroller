@@ -351,6 +351,10 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   forward axis when wider, and skips meshes far outside their part's colliders: struts and fuel lines are
   skipped that way by design (`vessel view: skipped mesh` in KSP.log names each one with its shader).
   Render a dumped shape with a stdlib PNG rasterizer to look at it before asking the user.
+- Resources on kRPC (2026-12-04): `SystemsStreams` streams the six fixed slots (RESOURCE_NAMES) plus every other
+  name from `Resources_get_Names` read at each topology change (LqdMethane and mod propellants were invisible
+  before); `hmi_resource_names` appends them after the six, `hmi_resource_label` splits CamelCase
+  ("LQD METHANE"). Check a live vessel's names with the venv krpc client before assuming a resource is absent.
   A bump on one part that the game does not show (2026-12-03, Tundra Rodan pod's nose shroud drawn open): the
   shape was measured on the scene's first frames, in the model's rest pose, before KSP applied the part's
   animation (read `ModuleAnimateGeneric` fields with kRPC: `m.field_list`, each `f.name` / `f.value`;
