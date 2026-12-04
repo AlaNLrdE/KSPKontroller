@@ -1203,6 +1203,105 @@ std::shared_ptr<const VesselWire> VesselWirePoller::poll(Client& c, double now) 
     return wire_;
 }
 
+// ================================================================================================ VesselModelPoller
+void VesselModelPoller::reset() {
+    manifest_.reset();
+    model_.reset();
+    next_ = -1e9;
+}
+
+void VesselModelPoller::fail(const std::string& why, double now, double retry) {
+    if (why != problem_) log::warning(LOG, "vessel 3D model unavailable (wireframe instead): " + why);
+    problem_ = why;
+    manifest_.reset();
+    next_ = now + retry;
+}
+
+std::shared_ptr<const VesselModel> VesselModelPoller::poll(Client& c, double now, uint32_t wire_revision) {
+    if (model_ && model_->revision() == wire_revision) return model_;
+    if (now < next_) return nullptr;
+    try {
+        if (!manifest_ || manifest_->revision != wire_revision) {
+            ++manifest_fetches;
+            const std::string text = get_string(c, Call{"KSPHMIFlight", "VesselModel", {}});
+            auto m = parse_model_manifest(text);
+            if (!m) {
+                fail("the vessel model manifest does not parse (KSPHMIFlight.VesselModel, format v1)", now, 5);
+                return nullptr;
+            }
+            if (m->revision != wire_revision) {  // the plugin is still reading this revision's meshes
+                next_ = now + 1.0;
+                return nullptr;
+            }
+            manifest_ = std::move(*m);
+            started_ = now, fetched_bytes = 0;
+        }
+        if (stored_bytes_ > 96u * 1024 * 1024) meshes_.clear(), textures_.clear(), stored_bytes_ = 0;  // memory bound
+        const double until = monotonic() + budget_;
+        size_t missing = 0;
+        for (const std::string& key : manifest_->keys()) {
+            bool texture = false;
+            for (const auto& inst : manifest_->instances)
+                for (const auto& mat : inst.materials) texture |= mat.texture == key;
+            if (texture ? textures_.count(key) > 0 : meshes_.count(key) > 0) continue;
+            if (monotonic() > until) {
+                ++missing;
+                continue;
+            }
+            std::optional<std::string> text = disk_.get(key, texture);
+            if (text) ++disk_hits;
+            else {
+                ++key_fetches;
+                text = get_string(c, Call{"KSPHMIFlight", texture ? "VesselModelTexture" : "VesselModelMesh", {pb::enc_string(key)}});
+                fetched_bytes += text->size();
+                if (text->empty()) {  // the plugin no longer holds it (store trimmed): ask for the manifest again
+                    fail("the game no longer has model " + key + "; asking again", now, 2);
+                    return nullptr;
+                }
+            }
+            if (texture) {
+                auto t = parse_model_texture(*text);
+                if (!t || t->key != key) {
+                    fail("vessel model texture " + key + " does not parse", now, 5);
+                    return nullptr;
+                }
+                stored_bytes_ += t->argb.size() * 4;
+                textures_[key] = std::make_shared<const ModelTexture>(std::move(*t));
+            } else {
+                auto m = parse_model_mesh(*text);
+                if (!m || m->key != key) {
+                    fail("vessel model mesh " + key + " does not parse", now, 5);
+                    return nullptr;
+                }
+                stored_bytes_ += m->pos.size() * 32 + m->triangles() * 12;
+                meshes_[key] = std::make_shared<const ModelMesh>(std::move(*m));
+            }
+            disk_.put(key, texture, *text);
+        }
+        if (missing) {
+            next_ = now;  // the rest next poll
+            return nullptr;
+        }
+        auto model = std::make_shared<VesselModel>();
+        model->manifest = *manifest_;
+        for (const std::string& key : manifest_->keys()) {
+            if (const auto m = meshes_.find(key); m != meshes_.end()) model->meshes[key] = m->second;
+            if (const auto t = textures_.find(key); t != textures_.end()) model->textures[key] = t->second;
+        }
+        if (!problem_.empty()) log::info(LOG, "vessel 3D model available again");
+        problem_.clear();
+        log::info(LOG, fmt::str("vessel 3D model: %zu instances, %zu meshes, %zu textures, %lld triangles, %zu bytes "
+                                "fetched in %.0f ms (revision %u)",
+                                model->manifest.instances.size(), model->meshes.size(), model->textures.size(),
+                                model->manifest.triangles, fetched_bytes, (monotonic() - started_) * 1000, wire_revision));
+        model_ = model;
+        return model_;
+    } catch (const RpcError& e) {  // no such procedure (KSPSerialIO.Hmi.dll older than 0.19.13.0), scene changing
+        fail(short_error(e), now, 30);
+    }
+    return nullptr;
+}
+
 // ================================================================================================ MechJebPoller
 std::string send_mechjeb(Client& c, const Command& cmd) {
     if (cmd.kind == Command::MechJebSet)
@@ -2055,6 +2154,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     log::info(LOG, "following " + name + " around " + body_name);
     vessel_view_.reset();
     vessel_wire_.reset();
+    vessel_model_.reset();
     mechjeb_poller_.reset();  // the contracts poller is not: a vessel or SOI change must not hide a popup
     auto d = [&](const std::string& key) { return pb::dec_double(c.stream(streams.id(key)).data); };
     while (!stopping()) {
@@ -2118,6 +2218,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         // The wireframe first; an older plugin without it gets the side view (one cheap retry every 5 s).
         if (!eva) {
             s.vessel_wire = vessel_wire_.poll(c, monotonic());
+            if (s.vessel_wire) s.vessel_model = vessel_model_.poll(c, monotonic(), s.vessel_wire->revision);
             if (!s.vessel_wire) s.vessel_view = vessel_view_.poll(c, monotonic());
         }
         {  // the ground path, only while the vessel may come down
@@ -2300,6 +2401,7 @@ Snapshot DemoSource::sample(double ut) const {
     s.received = monotonic();
     s.vessel_view = std::make_shared<const VesselView>(demo_vessel_view(ut));
     s.vessel_wire = demo_vessel_wire();  // the shared fixture, spinning (--flight-scene vessel)
+    s.vessel_model = demo_vessel_model();  // its synthetic 3D model (null without tests/data: the wireframe)
     return s;
 }
 

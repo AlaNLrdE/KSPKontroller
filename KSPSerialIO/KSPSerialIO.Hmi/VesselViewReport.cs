@@ -38,6 +38,8 @@ namespace KSPSerialIO.Hmi
         private float settleAt;
         private static readonly float[] SettleDelays = { 1f, 3f };
         private string lastError = "";
+        /// <summary>The 3D model's export, spread over frames (started on every published revision).</summary>
+        private readonly VesselModelExport model = new VesselModelExport();
 
         public void Start()
         {
@@ -50,6 +52,8 @@ namespace KSPSerialIO.Hmi
             GameEvents.onVesselWasModified.Remove(OnModified);
             GameEvents.onVesselChange.Remove(OnModified);
             Publish(new List<VesselPartShape>(), null, new List<int[]>(), true);
+            model.Abort();
+            VesselModelCache.Manifest = VesselModelFormat.Empty(VesselViewCache.Revision);
             parts.Clear();
             wireParts.Clear();
             wireEngines.Clear();
@@ -59,6 +63,7 @@ namespace KSPSerialIO.Hmi
 
         public void Update()
         {
+            model.Step();  // every frame, a few milliseconds at most
             if (Time.unscaledTime < nextPoll) return;
             nextPoll = Time.unscaledTime + 0.5f;
             try
@@ -114,6 +119,7 @@ namespace KSPSerialIO.Hmi
             wireEngines.Clear();
             var shapes = new List<VesselPartShape>();
             var wire = new List<WirePart>();
+            var sources = new List<ModelSource>();
             int maxStage = 0;
             if (active != null && active.rootPart != null)
             {
@@ -124,13 +130,15 @@ namespace KSPSerialIO.Hmi
                 foreach (Part p in active.parts)
                 {
                     if (p.FindModuleImplementing<LaunchClamp>() != null) continue;  // ground equipment (clamps, towers)
-                    WirePart w = Wire(p, root);
+                    int before = sources.Count;
+                    WirePart w = Wire(p, root, wire.Count, sources);
                     if (w.Meshes.Count > 0 || w.Engines.Count > 0)
                     {
                         wire.Add(w);
                         wireParts.Add(p);
                         maxStage = Math.Max(maxStage, p.inverseStage);
                     }
+                    else Drop(sources, before);
                     List<Vector3> cloud = Points(p, root);
                     if (cloud.Count < 3) continue;
                     foreach (Vector3 v in cloud)
@@ -164,8 +172,13 @@ namespace KSPSerialIO.Hmi
             string wireText = VesselWireFormat.Wire(VesselViewCache.Revision, stages, wire, VesselWireFormat.PartEdgeBudget,
                                                     VesselWireFormat.VesselEdgeBudget);
             if (onlyIfChanged && VesselViewFormat.Shape(VesselViewCache.Revision, shapes) == VesselViewCache.Shape &&
-                wireText == VesselViewCache.Wire) return;
+                wireText == VesselViewCache.Wire)
+            {
+                Drop(sources, 0);
+                return;
+            }
             Publish(shapes, wireText, null, false);
+            model.Start(VesselViewCache.Revision, wire.Count, sources);
             Debug.Log(Tag + "vessel view rev " + VesselViewCache.Revision + ": " + shapes.Count + " parts; wireframe " +
                       wire.Count + " parts, " + wireEngines.Count + " engines, " + VesselViewCache.Wire.Length + " chars, " +
                       clock.ElapsedMilliseconds + " ms");
@@ -223,7 +236,7 @@ namespace KSPSerialIO.Hmi
         /// far outside the part's colliders); an unreadable mesh gives its bounding box's twelve edges. Its engine is
         /// Vessel Viewer's: the first ModuleEngines and its first thrust transform.
         /// </summary>
-        private WirePart Wire(Part p, Transform root)
+        private WirePart Wire(Part p, Transform root, int index, List<ModelSource> sources)
         {
             var w = new WirePart { Stage = p.inverseStage, Root = p.parent == null };
             Bounds? body = ColliderBox(p, root);
@@ -233,7 +246,9 @@ namespace KSPSerialIO.Hmi
                 MeshRenderer r = mf.GetComponent<MeshRenderer>();
                 if (r == null || !r.enabled || !mf.gameObject.activeInHierarchy || IsEffect(r) ||
                     mf.gameObject.layer == TransparentFxLayer || mf.sharedMesh == null) continue;
-                AddMesh(w, mf.sharedMesh, toRoot * mf.transform.localToWorldMatrix, body);
+                Matrix4x4 m = toRoot * mf.transform.localToWorldMatrix;
+                if (AddMesh(w, mf.sharedMesh, m, body))
+                    sources.Add(new ModelSource { Part = index, Mesh = mf.sharedMesh, ToRoot = m, Materials = r.sharedMaterials });
             }
             foreach (SkinnedMeshRenderer smr in p.FindModelComponents<SkinnedMeshRenderer>())
             {
@@ -241,16 +256,23 @@ namespace KSPSerialIO.Hmi
                     smr.gameObject.layer == TransparentFxLayer || smr.sharedMesh == null) continue;
                 Mesh mesh = smr.sharedMesh;
                 Matrix4x4 toWorld = smr.transform.localToWorldMatrix;
+                Mesh baked = null;
                 try
                 {
-                    if (baked == null) baked = new Mesh();
-                    baked.Clear();
+                    baked = new Mesh();
                     smr.BakeMesh(baked);  // Unity 2019.4: the baked vertices already include the transform's scale
                     mesh = baked;
                     toWorld = Matrix4x4.TRS(smr.transform.position, smr.transform.rotation, Vector3.one);
                 }
-                catch (Exception) { }  // the shared mesh's bounds instead
-                AddMesh(w, mesh, toRoot * toWorld, body);
+                catch (Exception)  // the shared mesh's bounds instead
+                {
+                    if (baked != null) Destroy(baked);
+                    baked = null;
+                }
+                if (AddMesh(w, mesh, toRoot * toWorld, body))  // the model export owns the baked copy (the pose now)
+                    sources.Add(new ModelSource { Part = index, Mesh = mesh, Baked = baked != null, ToRoot = toRoot * toWorld,
+                                                  Materials = smr.sharedMaterials });
+                else if (baked != null) Destroy(baked);
             }
             ModuleEngines engine = p.FindModuleImplementing<ModuleEngines>();
             if (engine != null)
@@ -271,9 +293,16 @@ namespace KSPSerialIO.Hmi
             return w;
         }
 
-        private Mesh baked;
+        /// <summary>Destroys the baked meshes of sources[from..] and removes them.</summary>
+        private static void Drop(List<ModelSource> sources, int from)
+        {
+            for (int i = from; i < sources.Count; ++i)
+                if (sources[i].Baked && sources[i].Mesh != null) Destroy(sources[i].Mesh);
+            sources.RemoveRange(from, sources.Count - from);
+        }
 
-        private static void AddMesh(WirePart w, Mesh mesh, Matrix4x4 toRoot, Bounds? body)
+        /// <summary>Adds the mesh's points and triangles to the part's wireframe; false when it was skipped.</summary>
+        private static bool AddMesh(WirePart w, Mesh mesh, Matrix4x4 toRoot, Bounds? body)
         {
             var m = new WireMesh();
             var cloud = new List<Vector3>();
@@ -290,9 +319,10 @@ namespace KSPSerialIO.Hmi
                         (i & 2) != 0 ? b.max.y : b.min.y, (i & 4) != 0 ? b.max.z : b.min.z)));
                 m.Lines.AddRange(new[] { 0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7 });
             }
-            if (cloud.Count == 0 || (body.HasValue && !Within(cloud, body.Value))) return;  // logged by Points
+            if (cloud.Count == 0 || (body.HasValue && !Within(cloud, body.Value))) return false;  // logged by Points
             foreach (Vector3 v in cloud) m.Vertices.Add(new double[] { v.x, v.y, v.z });
             w.Meshes.Add(m);
+            return true;
         }
 
         /// <summary>

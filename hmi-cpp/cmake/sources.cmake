@@ -35,6 +35,7 @@ set(KSPHMI_CORE_SOURCES
   src/telemetry.cpp
   src/terrain.cpp
   src/vec.cpp
+  src/vesselmodel.cpp
   src/vesselview.cpp
   src/vesselwire.cpp
   src/vesselwire_fixture.cpp)

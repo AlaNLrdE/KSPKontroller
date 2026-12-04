@@ -102,3 +102,11 @@ want COM5 and port 50000 (it checks).
   kspsim.test_kspsim` from tools/ instead.
 - Pixel A/B of two HMI builds (2026-11-19): `./ci sim --headless --no-board --address 127.0.0.1 --warp 0 --scene S --skin K` freezes physics (dt = 0), so off-screen `ksphmi --config F --size WxH --screenshot` frames of flight, editor and facility scenes are byte-identical run to run (config: `[krpc]` 127.0.0.1, `discovery = false`). The waiting screen's link-search dot animates: ~390 px differ even for one binary against itself, so compare a same-binary pair before calling it a regression.
 - Linux socket shutdown (2026-11-21): close() does not wake a thread blocked in accept() or recvfrom(); the port stays LISTENING/bound, so "closed" kept accepting clients and an immediate restart hit EADDRINUSE on the UDP context port. `KrpcServer.stop()` shuts listeners down (`SHUT_RDWR`) before close and joins the context thread; Windows/macOS passed without it. Any new kspsim server socket needs the same.
+- VESSEL 3D model (2026-12-04): `KSPHMIFlight.VesselModel` / `VesselModelMesh(key)` / `VesselModelTexture(key)` serve
+  the synthetic Kerbal X bundle (`tools/kspsim/vesselmodel.py`, kspsim's copy of the format; `""` for an unknown key).
+  End to end: `python -m kspsim --no-board --headless --rpc-port P --stream-port P+1` then `KSPHMI_MODEL_CACHE=DIR
+  ksphmi --config F --flight-scene vessel --vessel-3d on --screenshot X --seconds 6` twice: the log says `vessel 3D
+  model: ... 442525 bytes fetched` the first time and `0 bytes` (disk cache) the second.
+- 2026-12-04: the HMI's `Resources_get_Names` (a87412f) crashed kspsim's RPC thread (KeyError on args[1]), so every
+  HMI session against the simulator ended after ~3 s ("connection closed by the server"); kspsim now answers it.
+  A repeating "kRPC session ended" against kspsim: read the Traceback in kspsim's log first.

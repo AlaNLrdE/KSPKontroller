@@ -23,6 +23,9 @@ fps = 30                 # 30 with the Pi's GPU (~11 ms per frame); the NavBall 
 layer_cache = "off"      # on = NavBall-only frames over a cached screen; auto = with a GPU renderer. Off: on the Pi 4
                          # V3D (2026-11-14, --bench 300) it cost more than it saved: full redraw 2.8 ms draw + 11.8 ms
                          # present (3.7 ms CPU); cached NavBall frames 5.3 + 20.5 ms (1.4 ms CPU), full cached 10.5 + 32.7 ms
+vessel_3d = "auto"       # the VESSEL drawing's real 3D vessel (plugin 0.19.13.0): auto = with a GPU renderer only,
+                         # on = also in software (slow), off = the wireframe only
+vessel_view = "3d"       # 3d | wire: the VESSEL view shown first when 3D is available (Ctrl+7 switches)
 fullscreen = true
 width = 0                # 0 = the monitor's own resolution
 height = 0

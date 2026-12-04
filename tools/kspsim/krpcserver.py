@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from krpc.schema import KRPC_pb2 as K
 
-from . import physics, terrain
+from . import physics, terrain, vesselmodel
 
 log = logging.getLogger("kspsim.krpc")
 
@@ -279,6 +279,13 @@ def services_message(ksphmi: bool = True) -> K.Services:
             tile.parameters.add(name=param).type.code = K.Type.SINT32
         tile.return_type.code = K.Type.STRING
         tile.game_scenes.append(K.Procedure.FLIGHT)
+        # The VESSEL 3D model (plugin 0.19.13.0): the manifest, then each mesh and texture by its key.
+        for name, params in (("VesselModel", ()), ("VesselModelMesh", ("key",)), ("VesselModelTexture", ("key",))):
+            proc = flight.procedures.add(name=name)
+            proc.return_type.code = K.Type.STRING
+            for param in params:
+                proc.parameters.add(name=param).type.code = K.Type.STRING
+            proc.game_scenes.append(K.Procedure.FLIGHT)
         # The MechJeb scene (report format v1, shared fixture): revision, report, settings and actions.
         for name, code, params in (("MechJebRevision", K.Type.UINT32, ()), ("MechJebReport", K.Type.STRING, ()),
                                    ("MechJebSet", K.Type.STRING, ("key", "value")),
@@ -553,6 +560,13 @@ class KrpcServer:
             return enc_string(vessel_view_fixture(proc == "VesselShape"))
         if proc in ("VesselWire", "VesselWireState"):  # the wireframe (plugin 0.19.10.0): the Kerbal X fixture
             return enc_string(vessel_wire_fixture(proc == "VesselWire"))
+        if proc in ("VesselModel", "VesselModelMesh", "VesselModelTexture"):  # 3D model: the synthetic Kerbal X
+            model = vesselmodel.fixture()
+            if proc == "VesselModel":
+                return enc_string(model.manifest)
+            key = read_string(args.get(0, b"\x00"))
+            store = model.meshes if proc == "VesselModelMesh" else model.textures
+            return enc_string(store.get(key, ""))  # the plugin answers "" for a key it does not hold
         if proc == "Contracts":  # the fixture, with finish_contract()'s changes (read only)
             return enc_string(contracts_report(self.contracts_finished, self.contracts_ut_shift))
         if proc == "Descent":
@@ -853,6 +867,9 @@ class KrpcServer:
             if proc == 'Parts_get_All':
                 count = max(0, min(100, int(r['stage_parts']))) * (max(0, int(r['stage_number'])) + 1)
                 return enc_list([sim.vessel_uid * 10000 + 5000 + i for i in range(count)])
+            if proc == 'Resources_get_Names':  # the HMI lists every resource the vessel holds (a87412f)
+                return K.List(items=[enc_string(n) for n in ('ElectricCharge', 'LiquidFuel', 'Oxidizer', 'MonoPropellant',
+                                                               'SolidFuel', 'XenonGas')]).SerializeToString()
             if proc.startswith('Resources_'):
                 data = args[1]
                 length = read_varint(data)

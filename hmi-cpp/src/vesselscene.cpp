@@ -45,6 +45,8 @@ VesselSceneLayout vessel_scene_layout(const Canvas& c) {
     for (int i = VESSEL_MODES - 1; i >= 0; --i)
         l.modes[size_t(i)] = Rect::f(l.view.right() - 1.6 * u - bw - (VESSEL_MODES - 1 - i) * (bw + .8 * u), by, bw, bh);
     l.key = Rect::f(l.modes[0].x - 1.2 * u - 7.0 * u, by + (bh - 2.2 * u) / 2, 7.0 * u, 2.2 * u);
+    const double vw = std::min(7.0 * u, bw);
+    l.view3d = Rect::f(l.key.x - 1.2 * u - vw, by, vw, bh);
     l.drawing = Rect::f(l.view.x + 1.4 * u, by + bh + 1.0 * u, l.view.w - 2.8 * u,
                         l.view.bottom() - 1.4 * u - (by + bh + 1.0 * u));
     return l;
@@ -56,11 +58,12 @@ std::optional<VesselHit> vessel_scene_hit(const VesselSceneLayout& l, int x, int
         if (in(l.ribbon.tabs[size_t(i)])) return VesselHit{VesselHit::Tab, i};
     for (int i = 0; i < VESSEL_MODES; ++i)
         if (in(l.modes[size_t(i)])) return VesselHit{VesselHit::Mode, i};
+    if (in(l.view3d)) return VesselHit{VesselHit::View, 0};
     return std::nullopt;
 }
 
 void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, VesselMode mode,
-                        const std::function<void(const Rect&)>& draw_vessel) {
+                        const std::function<void(const Rect&)>& draw_vessel, std::optional<bool> view_3d) {
     const VesselSceneLayout l = vessel_scene_layout(c);
     const double u = c.u;
     paint_ribbon(c, art, FlightScene::Vessel, p);
@@ -72,6 +75,7 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             for (int i = 0; i < VESSEL_MODES; ++i)
                 p.lamp(c, l.modes[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), Lamp::Off, true);
             p.keycap(c, l.key, "Ctrl+0");
+            p.lamp(c, l.view3d, "3D", Lamp::Off, true);
             c.rounded_rect(l.drawing, float(.6 * u), p.well());  // the view's dark well, as the VESSEL panel's
         }
         return;
@@ -82,6 +86,7 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             p.lamp(c, l.modes[size_t(i)], vessel_mode_name(m), m != mode ? Lamp::Off : m == VesselMode::Heat ? Lamp::Amber : Lamp::Green,
                    false);
         }
+        p.lamp(c, l.view3d, "3D", view_3d && *view_3d ? Lamp::Green : Lamp::Off, false);
     }
     draw_vessel(eva ? Rect::f(l.view.x + 1.4 * u, l.view.y + 5.4 * u, l.view.w - 2.8 * u, l.view.h - 6.8 * u)
                     : l.drawing);

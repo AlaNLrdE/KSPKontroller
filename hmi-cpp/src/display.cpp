@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <initializer_list>
 
 #include "apollo.hpp"
@@ -272,33 +273,108 @@ std::array<Rect, VESSEL_MODES> Display::vessel_mode_cells(const Rect& r, double 
     return cells;
 }
 
-void Display::vessel_wire(const Rect& area, const VesselWire& wire) {
+std::optional<bool> Display::vessel_view_lamp(const Snapshot& s) const {
+    if (!model_allowed_ || !s.vessel_model || !s.vessel_wire || s.vessel_model->revision() != s.vessel_wire->revision)
+        return std::nullopt;
+    return model_chosen_;
+}
+
+static_assert(sizeof(ModelVertex) == sizeof(SDL_Vertex) && offsetof(ModelVertex, r) == offsetof(SDL_Vertex, color) &&
+                  offsetof(ModelVertex, u) == offsetof(SDL_Vertex, tex_coord),
+              "ModelVertex must match SDL_Vertex");
+
+bool Display::model_ready(const std::shared_ptr<const VesselModel>& model) {
+    if (model_built_ == model) return !model_failed_ && model_atlas_;
+    model_built_ = model;
+    model_failed_ = false;
+    c_.flush();  // the batch may still use the previous atlas
+    if (model_atlas_) SDL_DestroyTexture(model_atlas_), model_atlas_ = nullptr;
+    const double t0 = monotonic();
+    SDL_RendererInfo info{};
+    int max_side = 2048;
+    if (SDL_GetRendererInfo(c_.renderer(), &info) == 0 && info.max_texture_width > 0)
+        max_side = std::min({4096, info.max_texture_width, info.max_texture_height > 0 ? info.max_texture_height : 4096});
+    model_geometry_ = build_model_geometry(*model, max_side);
+    const int size = model_geometry_.atlas_size;
+    model_atlas_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
+    if (!model_atlas_ || SDL_UpdateTexture(model_atlas_, nullptr, model_geometry_.atlas.data(), size * 4) != 0) {
+        log::warning("ksphmi.display", fmt::str("vessel 3D: atlas %dx%d upload failed (%s): wireframe instead", size, size, SDL_GetError()));
+        if (model_atlas_) SDL_DestroyTexture(model_atlas_), model_atlas_ = nullptr;
+        model_failed_ = true;
+        return false;
+    }
+    SDL_SetTextureBlendMode(model_atlas_, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(model_atlas_, SDL_ScaleModeLinear);
+    model_geometry_.atlas.clear();
+    model_geometry_.atlas.shrink_to_fit();
+    model_wire_ = nullptr;  // project again
+    log::info("ksphmi.display", fmt::str("vessel 3D: %zu vertices, %zu triangles, atlas %dx%d (%zu textures, %d px cells), built in %.1f ms",
+                                  model_geometry_.pos.size(), model_geometry_.tris.size() / 3, size, size,
+                                  model_geometry_.textures, model_geometry_.atlas_cell, (monotonic() - t0) * 1000));
+    return true;
+}
+
+void Display::draw_model(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker) {
+    const bool changed = model_wire_ != &wire || model_mode_ != vessel_mode_ || !(model_plot_ == plot) ||
+                         (spin_hold_ && spin != model_spin_);
+    if (changed || now_ - model_at_ >= 1.0 / VESSEL_WIRE_HZ || now_ < model_at_) {
+        const WireProjection proj = fit_vessel_wire(wire, plot.x, plot.y, plot.w, plot.h, spin);
+        project_model(model_geometry_, wire, vessel_mode_, proj, model_frame_);
+        model_overlay_ = vessel_overlay(wire, proj, pulse, marker);
+        ++model_projections_;
+        model_wire_ = &wire, model_mode_ = vessel_mode_, model_plot_ = plot, model_at_ = now_, model_spin_ = spin;
+    }
+    c_.flush();
+    if (!model_frame_.indices.empty())
+        SDL_RenderGeometry(c_.renderer(), model_atlas_, reinterpret_cast<const SDL_Vertex*>(model_frame_.verts.data()),
+                           int(model_frame_.verts.size()), model_frame_.indices.data(), int(model_frame_.indices.size()));
+    for (const WireSegment& l : model_overlay_.lines) {
+        const Color c{uint8_t(l.argb >> 16), uint8_t(l.argb >> 8), uint8_t(l.argb), 255};
+        if (l.black_box)
+            c_.fill_rect(float(l.a.first), float(l.a.second), float(l.b.first - l.a.first), float(l.b.second - l.a.second), c);
+        else
+            c_.line(Pt{float(l.a.first), float(l.a.second)}, Pt{float(l.b.first), float(l.b.second)}, std::max(1.0f, float(c_.u * .12)), c);
+    }
+}
+
+void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::shared_ptr<const VesselModel>& model) {
     const double u = c_.u;
     c_.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), Color{0, 0, 0});  // Vessel Viewer's black
     const double legend_h = 4.0 * u;
     const Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
+    const bool offer_3d = model_allowed_ && model && model->revision() == wire.revision;
+    model_drawn_ = false;
     if (plot.w > 4 && plot.h > 4) {
         const double spin = spin_hold_ ? *spin_hold_ : std::fmod(now_ * VESSEL_SPIN_DEG_PER_S, 360.0);
-        const bool changed = wire_drawn_ != &wire || wire_mode_ != vessel_mode_ || plot.w != wire_raster_.width() ||
-                             plot.h != wire_raster_.height() || (spin_hold_ && spin != wire_spin_);
-        if (changed || now_ - wire_at_ >= 1.0 / VESSEL_WIRE_HZ || now_ < wire_at_) {
-            if (plot.w != wire_raster_.width() || plot.h != wire_raster_.height()) wire_raster_.resize(plot.w, plot.h);
-            const double pulse = spin_hold_ ? .25 : now_ / VESSEL_PULSE_SECONDS;  // a held frame holds the pulse
-            const double marker = std::clamp(std::min(plot.w, plot.h) * .022, 2.0, std::max(2.0, .75 * u));
-            wire_lines_ = draw_vessel_wire(wire_raster_, wire, vessel_mode_, spin, pulse, marker);
-            ++wire_rasters_;
-            wire_drawn_ = &wire, wire_mode_ = vessel_mode_, wire_at_ = now_, wire_spin_ = spin;
-            c_.flush();  // the batch may still hold last frame's copy of the texture
-            if (!wire_texture_ || wire_tw_ != plot.w || wire_th_ != plot.h) {
-                if (wire_texture_) SDL_DestroyTexture(wire_texture_);
-                wire_texture_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
-                                                  plot.w, plot.h);
-                if (wire_texture_) SDL_SetTextureBlendMode(wire_texture_, SDL_BLENDMODE_NONE);
-                wire_tw_ = plot.w, wire_th_ = plot.h;
+        const double pulse = spin_hold_ ? .25 : now_ / VESSEL_PULSE_SECONDS;  // a held frame holds the pulse
+        const double marker = std::clamp(std::min(plot.w, plot.h) * .022, 2.0, std::max(2.0, .75 * u));
+        if (offer_3d && model_chosen_ && model_ready(model)) {
+            draw_model(plot, wire, spin, pulse, marker);
+            model_drawn_ = true;
+        } else {
+            const bool changed = wire_drawn_ != &wire || wire_mode_ != vessel_mode_ || plot.w != wire_raster_.width() ||
+                                 plot.h != wire_raster_.height() || (spin_hold_ && spin != wire_spin_);
+            if (changed || now_ - wire_at_ >= 1.0 / VESSEL_WIRE_HZ || now_ < wire_at_) {
+                if (plot.w != wire_raster_.width() || plot.h != wire_raster_.height()) wire_raster_.resize(plot.w, plot.h);
+                wire_lines_ = draw_vessel_wire(wire_raster_, wire, vessel_mode_, spin, pulse, marker);
+                ++wire_rasters_;
+                wire_drawn_ = &wire, wire_mode_ = vessel_mode_, wire_at_ = now_, wire_spin_ = spin;
+                c_.flush();  // the batch may still hold last frame's copy of the texture
+                if (!wire_texture_ || wire_tw_ != plot.w || wire_th_ != plot.h) {
+                    if (wire_texture_) SDL_DestroyTexture(wire_texture_);
+                    wire_texture_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                                      plot.w, plot.h);
+                    if (wire_texture_) SDL_SetTextureBlendMode(wire_texture_, SDL_BLENDMODE_NONE);
+                    wire_tw_ = plot.w, wire_th_ = plot.h;
+                }
+                if (wire_texture_) SDL_UpdateTexture(wire_texture_, nullptr, wire_raster_.pixels(), plot.w * 4);
             }
-            if (wire_texture_) SDL_UpdateTexture(wire_texture_, nullptr, wire_raster_.pixels(), plot.w * 4);
+            if (wire_texture_) c_.image(wire_texture_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
         }
-        if (wire_texture_) c_.image(wire_texture_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+        if (offer_3d) {  // which view this is, when there is a choice (Ctrl+7 or the VESSEL scene's 3D button)
+            const std::string tag = model_drawn_ ? "3D" : "WIRE";
+            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+        }
     }
     // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
     const Color ink{196, 200, 204}, dim{120, 126, 132};
@@ -400,7 +476,7 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
         return;
     }
     if (s.vessel_wire) {
-        vessel_wire(area, *s.vessel_wire);
+        vessel_wire(area, *s.vessel_wire, s.vessel_model);
         c_.set_clip(previous_clip);
         return;
     }
@@ -526,6 +602,7 @@ Display::~Display() {
     for (auto& [key, texture] : gauge_faces_) SDL_DestroyTexture(texture);
     if (descent_map_) SDL_DestroyTexture(descent_map_);
     if (wire_texture_) SDL_DestroyTexture(wire_texture_);
+    if (model_atlas_) SDL_DestroyTexture(model_atlas_);
     free_layer();
 }
 
@@ -711,8 +788,8 @@ std::optional<VesselHit> Display::vessel_hit(int x, int y) const {
 void Display::vessel_scene_classic(const Snapshot& s) {
     ClassicCockpitPainter painter;
     auto draw = [&](const Rect& r) { vessel_contents(r, s, VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL}); };
-    paint_vessel_scene(c_, true, s, painter, vessel_mode_, draw);
-    paint_vessel_scene(c_, false, s, painter, vessel_mode_, draw);
+    paint_vessel_scene(c_, true, s, painter, vessel_mode_, draw, vessel_view_lamp(s));
+    paint_vessel_scene(c_, false, s, painter, vessel_mode_, draw, vessel_view_lamp(s));
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {

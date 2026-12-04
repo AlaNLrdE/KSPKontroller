@@ -88,6 +88,7 @@ struct KeyResult {
     std::string skin;
     int vessel_mode = 0;               ///< Ctrl+0 / numpad 0: steps through FUEL, HEAT, STAGE, STATE
     std::optional<int> vessel_pick;    ///< a click on a VESSEL mode button: that VesselMode
+    bool vessel_view = false;          ///< Ctrl+7 or the VESSEL scene's 3D button: 3D view <-> wireframe
     bool orbit_side = false, orbit_system = false;  ///< Ctrl+8 / Ctrl+9: toggle ORBIT's side view / system zoom
     int flight_scene = 0;
     bool toggle_mute = false;  ///< Ctrl+M: the HMI's cockpit sounds on / off (consumed, never sent to KSP)

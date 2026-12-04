@@ -83,8 +83,21 @@ public:
     /// chosen mode with its legend on black (Snapshot::vessel_wire), else the older shaded side view (fuel or heat,
     /// parts farthest first; plugins before 0.19.10.0 and KSP 2 Redux), or a kerbal's card on EVA.
     void vessel_contents(const Rect& area, const Snapshot& s, const VesselStyle& style);
-    /// The wireframe and its legend (vessel_contents with a wireframe).
-    void vessel_wire(const Rect& area, const VesselWire& wire);
+    /// The wireframe or, with `model` of the same revision, the 3D view chosen and allowed (vessel_3d), and the legend
+    /// (vessel_contents with a wireframe).
+    void vessel_wire(const Rect& area, const VesselWire& wire, const std::shared_ptr<const VesselModel>& model = nullptr);
+    /// The 3D view: `allowed` (a GPU renderer, or [display] vessel_3d = "on"); `chosen` (3D or WIRE, Ctrl+7 or the
+    /// VESSEL scene's 3D button). The wireframe stays the fallback (older plugin, software renderer, failed upload).
+    void set_vessel_3d_allowed(bool allowed) { model_allowed_ = allowed; }
+    bool vessel_3d_allowed() const { return model_allowed_; }
+    void set_vessel_view_3d(bool chosen) { model_chosen_ = chosen; }
+    bool vessel_view_3d() const { return model_chosen_; }
+    /// The 3D button's lamp for `s`: nullopt when no 3D view can be shown (no model, not allowed), else the choice.
+    std::optional<bool> vessel_view_lamp(const Snapshot& s) const;
+    /// Whether the last VESSEL drawing was the 3D model, and its last frame (tests, bench).
+    bool vessel_model_drawn() const { return model_drawn_; }
+    const ModelFrame& vessel_model_frame() const { return model_frame_; }
+    int vessel_model_projections() const { return model_projections_; }
     /// Lines in the last wireframe raster and how many times it was drawn (tests, bench).
     size_t vessel_wire_lines() const { return wire_lines_; }
     int vessel_wire_rasters() const { return wire_rasters_; }
@@ -351,6 +364,21 @@ private:
     double wire_at_ = -1e9, wire_spin_ = 0;
     size_t wire_lines_ = 0;
     int wire_rasters_ = 0;
+    // The 3D view: geometry and atlas built once per model, projected at most VESSEL_WIRE_HZ times a second.
+    bool model_ready(const std::shared_ptr<const VesselModel>& model);
+    void draw_model(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker);
+    bool model_allowed_ = false, model_chosen_ = true, model_drawn_ = false;
+    std::shared_ptr<const VesselModel> model_built_;
+    bool model_failed_ = false;
+    ModelGeometry model_geometry_;
+    SDL_Texture* model_atlas_ = nullptr;
+    ModelFrame model_frame_;
+    VesselOverlay model_overlay_;
+    const VesselWire* model_wire_ = nullptr;
+    VesselMode model_mode_ = VesselMode::Fuel;
+    Rect model_plot_;
+    double model_at_ = -1e9, model_spin_ = 0;
+    int model_projections_ = 0;
     FlightScene flight_scene_ = FlightScene::Instruments;
     const CockpitInput* cockpit_input_ = nullptr;
     bool cockpit_shown_ = false;

@@ -2,6 +2,8 @@
 // Needs the TTF font (fonts-freefont-ttf, or KSPHMI_FONT).
 #include <SDL.h>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <iterator>
@@ -2409,6 +2411,71 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
                 CHECK(!s.display->popup_busy());
             }
         }
+}
+
+TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
+    // The real vessel in 3D (plugin 0.19.13.0; the --demo model is the synthetic Kerbal X): drawn only when allowed (a
+    // GPU renderer, or vessel_3d = "on" as here in software), chosen (3D, not WIRE) and of the wireframe's revision.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen s(1920, 1080, skin);
+        s.display->set_flight_scene(FlightScene::Vessel);
+        Snapshot snap = demo(0);
+        CHECK(snap.vessel_model && snap.vessel_wire && snap.vessel_model->revision() == snap.vessel_wire->revision);
+        if (!snap.vessel_model) return;
+        s.display->draw(snap, 1);
+        CHECK(!s.display->vessel_model_drawn());  // not allowed: the wireframe (the default without a GPU)
+        CHECK(!s.display->vessel_view_lamp(snap));
+        s.display->set_vessel_3d_allowed(true);
+        s.display->draw(snap, 1);
+        CHECK(s.display->vessel_model_drawn());
+        CHECK(s.display->vessel_view_lamp(snap) == std::optional<bool>(true));
+        CHECK(s.display->vessel_model_frame().indices.size() > 3 * 3000);
+        // The drawing is filled, not a few lines: many lit pixels inside the well.
+        const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
+        int lit = 0;
+        for (int y = l.drawing.y; y < l.drawing.bottom(); y += 4)
+            for (int x = l.drawing.x; x < l.drawing.right(); x += 4) {
+                const uint32_t px = static_cast<const uint32_t*>(s.surface->pixels)[size_t(y) * size_t(s.surface->pitch / 4) + size_t(x)];
+                lit += (px & 0xFFFFFF) != 0;
+            }
+        CHECK(lit > 1500);
+        for (VesselMode m : {VesselMode::Fuel, VesselMode::Heat, VesselMode::Stage, VesselMode::State}) {
+            s.display->set_vessel_mode(m);
+            s.display->draw(snap, 1);
+            CHECK(s.display->vessel_model_drawn());
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+                std::string name = vessel_mode_name(m);
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_3d_" + name + ".png"));
+            }
+        }
+        s.display->set_vessel_mode(VesselMode::Fuel);
+        // The 3D switch: inside the view, clear of the key cap, the mode buttons and the drawing, and hit.
+        CHECK(l.view.contains(l.view3d) && !l.view3d.collides(l.key) && !l.view3d.collides(l.drawing));
+        for (const Rect& r : l.modes) CHECK(!l.view3d.collides(r));
+        const auto hit = s.display->vessel_hit(l.view3d.centerx(), l.view3d.centery());
+        CHECK(hit && hit->kind == VesselHit::View);
+        // WIRE chosen, a model of another revision (the plugin still exporting), or none: the wireframe.
+        s.display->set_vessel_view_3d(false);
+        s.display->draw(snap, 1);
+        CHECK(!s.display->vessel_model_drawn() && s.display->vessel_view_lamp(snap) == std::optional<bool>(false));
+        s.display->set_vessel_view_3d(true);
+        auto other = std::make_shared<VesselModel>(*snap.vessel_model);
+        other->manifest.revision += 1;
+        Snapshot stale = snap;
+        stale.vessel_model = other;
+        s.display->draw(stale, 1);
+        CHECK(!s.display->vessel_model_drawn() && !s.display->vessel_view_lamp(stale));
+        Snapshot none = snap;
+        none.vessel_model = nullptr;
+        s.display->draw(none, 1);
+        CHECK(!s.display->vessel_model_drawn());
+        // The instruments screen's VESSEL panel (the skins that have one) draws it too.
+        s.display->set_flight_scene(FlightScene::Instruments);
+        s.display->draw(snap, 1);
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_panel_3d.png"));
+        if (std::string(skin) == "classic" || std::string(skin) == "apollo") CHECK(s.display->vessel_model_drawn());
+    }
 }
 
 TEST(vessel_scene_fits_every_screen_in_every_skin) {

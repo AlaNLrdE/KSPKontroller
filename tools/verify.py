@@ -1231,17 +1231,20 @@ def check_vessel_view_contract(ctx):
     (hmi-cpp/tests/data/vessel_shape_v1.txt and vessel_state_v1.txt; the wireframe's vessel_wire_v1.txt, its state
     and the Kerbal X demo vessel_wire_kerbal_x_*v1.txt); only KSPSerialIO.Hmi.dll touches kRPC."""
     service = read(os.path.join(HMI_PLUGIN_DIR, "HmiFlightService.cs"))
-    fmt = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewFormat.cs")) + read(os.path.join(HMI_PLUGIN_DIR, "VesselWireFormat.cs"))
-    addon = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewReport.cs"))
+    fmt = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewFormat.cs")) + read(os.path.join(HMI_PLUGIN_DIR, "VesselWireFormat.cs")) + \
+        read(os.path.join(HMI_PLUGIN_DIR, "VesselModelFormat.cs"))
+    addon = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewReport.cs")) + read(os.path.join(HMI_PLUGIN_DIR, "VesselModelExport.cs"))
     project = read(os.path.join(HMI_PLUGIN_DIR, "KSPSerialIO.Hmi.csproj"))
     telemetry = read(os.path.join(HMI_DIR, "src", "telemetry.cpp"))
     hmi_tests = read(os.path.join(HMI_DIR, "tests", "test_core.cpp"))
     server = read(os.path.join(ROOT, "tools", "kspsim", "krpcserver.py"))
     data = os.path.join(HMI_DIR, "tests", "data")
     procedures = ("SetAxes", "SetThrottle", "NudgeThrottle", "Throttle", "VesselShape", "VesselState", "VesselWire",
-                  "VesselWireState")
+                  "VesselWireState", "VesselModel", "VesselModelMesh", "VesselModelTexture")
     wire_fixtures = ("vessel_wire_v1.txt", "vessel_wire_state_v1.txt", "vessel_wire_kerbal_x_v1.txt",
-                     "vessel_wire_kerbal_x_state_v1.txt")
+                     "vessel_wire_kerbal_x_state_v1.txt", "vessel_model_v1.txt", "vessel_model_kerbal_x_v1.txt")
+    model_plugin_tests = read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "VesselModelTests.cs"))
+    model_sim = read(os.path.join(ROOT, "tools", "kspsim", "vesselmodel.py")) + read(os.path.join(ROOT, "tools", "kspsim", "test_kspsim.py"))
     plugin_tests = read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "VesselWireTests.cs"))
     # MechJeb scene (docs/hmi.rst): plugin side first; the HMI and kspsim join this list when they call them.
     mechjeb = {"MechJebRevision": "uint", "MechJebReport": "string", "MechJebSet": "string", "MechJebAction": "string"}
@@ -1263,16 +1266,21 @@ def check_vessel_view_contract(ctx):
             ("wireframe fixtures: plugin tests, HMI tests and kspsim",
              "vessel_wire_v1.txt" in plugin_tests and "vessel_wire_v1.txt" in hmi_tests and
              "vessel_wire_kerbal_x_v1.txt" in server and "vessel_wire_kerbal_x_v1.txt" in read(os.path.join(HMI_DIR, "src", "vesselwire.cpp"))),
+            ("3D model fixtures: plugin tests, HMI tests and kspsim",
+             "vessel_model_v1.txt" in model_plugin_tests and "vessel_model_v1.txt" in hmi_tests and
+             "vessel_model_v1.txt" in model_sim and "vessel_model_kerbal_x_v1.txt" in model_sim and
+             "vessel_model_kerbal_x_v1.txt" in read(os.path.join(HMI_DIR, "src", "vesselmodel.cpp"))),
             ("only HmiFlightService.cs references kRPC", "KRPC" not in addon and "KRPC" not in fmt),
             ("project builds every VESSEL source",
              all('Compile Include="%s"' % f in project for f in ("HmiFlightService.cs", "VesselViewFormat.cs", "VesselWireFormat.cs", "VesselViewReport.cs",
+                                                                  "VesselModelFormat.cs", "VesselModelExport.cs",
                                                                   "MechJebMembers.cs", "MechJebBridge.cs")))):
         if not ok:
             problems.append(what)
     if problems:
         report("FAIL", "vessel view: contract", "; ".join(problems))
     else:
-        report("PASS", "vessel view: contract", "KSPHMIFlight (Flight) keys, VesselShape/VesselState and VesselWire/VesselWireState, format v1 in plugin, HMI and kspsim; plugin MechJeb procedures")
+        report("PASS", "vessel view: contract", "KSPHMIFlight (Flight) keys, VesselShape/VesselState, VesselWire/VesselWireState and VesselModel/Mesh/Texture, format v1 in plugin, HMI and kspsim; plugin MechJeb procedures")
 
 
 def check_ship_report_contract(ctx):
