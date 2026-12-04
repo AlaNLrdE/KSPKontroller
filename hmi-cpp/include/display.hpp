@@ -413,6 +413,8 @@ private:
     SDL_Texture* model_target_ = nullptr;  ///< null when the renderer has no target textures: drawn every frame then
     int model_tw_ = 0, model_th_ = 0;
     bool model_target_failed_ = false;
+    bool map_drawn_ = false, model_target_used_ = false;  ///< used since the last draw(): else release_unused() frees them
+    void release_unused();
     ModelStats model_stats_;
     FlightScene flight_scene_ = FlightScene::Instruments;
     const CockpitInput* cockpit_input_ = nullptr;

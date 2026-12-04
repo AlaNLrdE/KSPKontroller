@@ -1,4 +1,5 @@
 #include "orbitart.hpp"
+#include "gputextures.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -11,9 +12,9 @@
 
 namespace ksphmi {
 OrbitArt::~OrbitArt() {
-    SDL_DestroyTexture(color_);
-    SDL_DestroyTexture(phosphor_);
-    SDL_DestroyTexture(glass_);
+    gpu::destroy(color_);
+    gpu::destroy(phosphor_);
+    gpu::destroy(glass_);
 }
 const std::vector<std::string>& OrbitArt::stock_bodies() {
     static const std::vector<std::string> names = {"Kerbol", "Moho", "Eve", "Gilly", "Kerbin", "Mun",
@@ -81,7 +82,7 @@ SDL_Texture* OrbitArt::planet(Canvas& c, const std::string& name, bool crt) {
         for (const auto& stock : stock_bodies())
             if (material_key(stock) == key) throw std::runtime_error("planet material " + path + ": " + SDL_GetError());
         // Custom systems can provide their own safely named asset; never substitute Kerbin for an unknown body.
-        SDL_DestroyTexture(cached);
+        gpu::destroy(cached);
         cached = nullptr;
         cached_name = cache_key;
         return nullptr;
@@ -103,10 +104,10 @@ SDL_Texture* OrbitArt::planet(Canvas& c, const std::string& name, bool crt) {
             }
         }
     }
-    SDL_Texture* replacement = SDL_CreateTextureFromSurface(c.renderer(), surface);
+    SDL_Texture* replacement = gpu::from_surface(c.renderer(), surface);
     SDL_FreeSurface(surface);
     if (!replacement) throw std::runtime_error(SDL_GetError());
-    SDL_DestroyTexture(cached);
+    gpu::destroy(cached);
     cached = replacement;
     cached_name = cache_key;
     SDL_SetTextureBlendMode(cached, SDL_BLENDMODE_NONE);
@@ -167,11 +168,11 @@ void OrbitArt::glass(Canvas& c, const Rect& viewport) {
                 row[x] = uint32_t(alpha) << 24 | 0x00000301u;
             }
         }
-        SDL_Texture* replacement = SDL_CreateTextureFromSurface(c.renderer(), surface);
+        SDL_Texture* replacement = gpu::from_surface(c.renderer(), surface);
         SDL_FreeSurface(surface);
         if (!replacement) throw std::runtime_error(SDL_GetError());
         SDL_SetTextureBlendMode(replacement, SDL_BLENDMODE_BLEND);
-        SDL_DestroyTexture(glass_);
+        gpu::destroy(glass_);
         glass_ = replacement;
         glass_w_ = viewport.w;
         glass_h_ = viewport.h;

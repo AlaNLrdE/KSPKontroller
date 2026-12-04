@@ -1,4 +1,5 @@
 #include "flightdeck.hpp"
+#include "gputextures.hpp"
 #include "apollo.hpp"
 #include "config.hpp"
 #include "display.hpp"
@@ -26,7 +27,7 @@ SDL_Texture* load(Canvas& c, const char* name) {
     const std::string path = find_app_dir() + "/assets/apollo/" + name;
     SDL_Surface* s = SDL_LoadBMP(path.c_str());
     if (!s) throw std::runtime_error("Apollo asset " + path + ": " + SDL_GetError());
-    SDL_Texture* t = SDL_CreateTextureFromSurface(c.renderer(), s);
+    SDL_Texture* t = gpu::from_surface(c.renderer(), s);
     SDL_FreeSurface(s);
     if (!t) throw std::runtime_error(SDL_GetError());
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
@@ -53,9 +54,9 @@ struct Art {
             module = load(c, "module.bmp");
             ring = load(c, "navball-bezel.bmp");
         } catch (...) {
-            SDL_DestroyTexture(panel);
-            SDL_DestroyTexture(module);
-            SDL_DestroyTexture(ring);
+            gpu::destroy(panel);
+            gpu::destroy(module);
+            gpu::destroy(ring);
             throw;
         }
     }
@@ -63,9 +64,9 @@ struct Art {
     Art& operator=(const Art&) = delete;
     ~Art() {
         c.flush();
-        SDL_DestroyTexture(panel);
-        SDL_DestroyTexture(module);
-        SDL_DestroyTexture(ring);
+        gpu::destroy(panel);
+        gpu::destroy(module);
+        gpu::destroy(ring);
     }
 };
 void text(Canvas& c, const std::string& s, float units, Color ink, double x, double y, Anchor anchor, double room) {

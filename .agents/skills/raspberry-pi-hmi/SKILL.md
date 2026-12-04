@@ -514,6 +514,18 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   texture at screen size (only the part inside the view, copied 1:1) redrawn when a quantised key (view, turn,
   light, screen position) changes. Render targets: save `SDL_GetRenderTarget` and the canvas clip, set the clip to
   the whole canvas before `set_target` (it re-applies the clip on the new target), restore both after.
+- **GPU texture leak (2026-12-04)**: never size a render target by something that changes per frame (zoom, camera,
+  sphere square). SDL 2's GL renderers keep one FBO per target size and never detach; a deleted texture stays
+  attached and allocated. MAP VIEW's sphere caches pinned 4 GB of v3d buffers in 50 min, then Mesa logged
+  `Failed to allocate device memory for BO` and the KSP1 skin kept stale MAP VIEW art under "waiting for game"
+  (SDL hands back a texture without storage: no SDL error). Rules: every texture through `gpu::create` /
+  `gpu::from_surface` / `gpu::destroy` (`gputextures.hpp`: counts, glGetError check, FBO detach); full-screen art
+  builds draw a plain background and retry each second on failure. Watch it on the Pi:
+  `for f in /proc/$(pgrep -x ksphmi)/fdinfo/*; do grep -h drm-total-memory $f; done` (a healthy HMI holds ~85 MB)
+  and the perf line's `textures N, MB M (... target sizes T, failed F)`. v3d buffers are shmem: they show as
+  "shared" RAM in `free`/`/proc/meminfo` Shmem, not in the process RSS; CmaFree is not the limit.
+- Reproduce GL leaks on x86 without the Pi: `LIBGL_ALWAYS_SOFTWARE=1 SDL_RENDER_DRIVER=opengl` (llvmpipe keeps
+  textures in process RAM, so VmRSS shows them); WSLg's default d3d12 driver hides them in Windows GPU memory.
 - Screenshots: `ksphmi --demo --flight-scene map --map-camera free,-120,20,30000,body --size 1920x1080
   --screenshot F` (follow is the default); `--bench 60 --offscreen` for costs. Markers behind a planet are hidden
   (the follow fixture view hides the node: test markers on the FREE transfer view).

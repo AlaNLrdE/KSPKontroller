@@ -47,6 +47,7 @@ set(KSPHMI_UI_SOURCES
   src/apollo.cpp
   src/audioout.cpp
   src/canvas.cpp
+  src/gputextures.cpp
   src/cockpit.cpp
   src/contractpopup.cpp
   src/contractscene.cpp

@@ -1,4 +1,5 @@
 #include "gameskin.hpp"
+#include "gputextures.hpp"
 
 #include <algorithm>
 #include <array>
@@ -14,6 +15,7 @@
 #include "display.hpp"
 #include "events.hpp"
 #include "fmt.hpp"
+#include "log.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "resource_ui.hpp"
@@ -203,7 +205,7 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
     const std::string path = find_app_dir() + "/assets/" + (redux ? "ksp2" : "ksp1") + "/navball-bezel.bmp";
     SDL_Surface* surface = SDL_LoadBMP(path.c_str());
     if (!surface) throw std::runtime_error("game instrument art " + path + ": " + SDL_GetError());
-    SDL_Texture* t = SDL_CreateTextureFromSurface(c.renderer(), surface);
+    SDL_Texture* t = gpu::from_surface(c.renderer(), surface);
     SDL_FreeSurface(surface);
     if (!t) throw std::runtime_error(SDL_GetError());
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
@@ -226,7 +228,7 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
     c.triangles(t, vertices.data(), int(vertices.size()), indices.data(), int(indices.size()));
     c.flush();
     SDL_RenderFlush(c.renderer());
-    SDL_DestroyTexture(t);
+    gpu::destroy(t);
 }
 Rect ball_rect(const Canvas& c, const Rect& r) { return Rect(r.x, r.y, r.w, r.h - int(5 * c.u)); }
 std::string context(const Snapshot& s) {
@@ -302,7 +304,7 @@ private:
 };
 }  // namespace
 GameSkin::GameSkin(Display& d, bool redux) : d_(d), redux_(redux), net_(d.config().krpc.address) {}
-GameSkin::~GameSkin() { SDL_DestroyTexture(panel_); }
+GameSkin::~GameSkin() { gpu::destroy(panel_); }
 void GameSkin::build(const Snapshot& s, const std::string& key) {
     SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, d_.w(), d_.h(), 32, SDL_PIXELFORMAT_ARGB8888);
     if (!surface) throw std::runtime_error(SDL_GetError());
@@ -318,10 +320,10 @@ void GameSkin::build(const Snapshot& s, const std::string& key) {
             art.flush();
         }
         SDL_RenderPresent(renderer);
-        SDL_Texture* t = SDL_CreateTextureFromSurface(d_.canvas().renderer(), surface);
+        SDL_Texture* t = gpu::from_surface(d_.canvas().renderer(), surface);
         if (!t) throw std::runtime_error(SDL_GetError());
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
-        SDL_DestroyTexture(panel_);
+        gpu::destroy(panel_);
         panel_ = t;
         key_ = key;
         ++builds;
@@ -351,8 +353,27 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.vessel_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":vessel" + (s.eva() ? ":eva" : "");
     if (d_.map_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":map";
     if (tracking_shown(s)) key += ":fleet";
-    if (!panel_ || key != key_) build(s, key);
-    c.image(panel_, 0, 0, float(c.w), float(c.h));
+    if ((!panel_ || key != key_) && (now - failed_at_ >= 1.0 || now < failed_at_)) {
+        try {
+            build(s, key);
+        } catch (const std::exception& e) {
+            // Most likely the GPU could not allocate the screen-sized texture: never keep the previous screen's art
+            // under this one; a plain background now, and another try in a second.
+            failed_at_ = now;
+            if (key != failed_key_)
+                log::warning("ksphmi.skin", std::string(redux_ ? "ksp2" : "ksp1") + " art not built (" + e.what() +
+                                                "): plain background, retrying every second");
+            failed_key_ = key;
+            c.flush();
+            gpu::destroy(panel_), panel_ = nullptr, key_.clear();
+        }
+    }
+    if (panel_ && key == key_) {
+        c.image(panel_, 0, 0, float(c.w), float(c.h));
+        if (!failed_key_.empty()) log::info("ksphmi.skin", "art built again"), failed_key_.clear();
+    } else {
+        c.clear(Color{18, 20, 24});
+    }
     paint(c, false, s, now);
     GameCockpitPainter painter(c, redux_);
     d_.contract_popup(c, painter, s, now);  // over any flight scene

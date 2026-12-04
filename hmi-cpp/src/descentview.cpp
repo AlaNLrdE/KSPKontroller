@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "display.hpp"
+#include "gputextures.hpp"
 #include "fmt.hpp"
 #include "orbitart.hpp"
 #include "terrain.hpp"
@@ -239,7 +240,7 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
         fmt::str("#%d#%d#%.9g#%.9g#%.9g#%.9g#%d", mw, mh, w.lon_span, w.lat_span, w.clon, w.clat, int(orbit_crt)) +
         (terrain ? fmt::str("#%08x#%llu", unsigned(terrain->sig), (unsigned long long)terrain->revision) : "#none");
     if (key != descent_map_key_) {
-        if (descent_map_) SDL_DestroyTexture(descent_map_), descent_map_ = nullptr;
+        if (descent_map_) gpu::destroy(descent_map_), descent_map_ = nullptr;
         descent_map_key_ = key;
         descent_map_labels_.clear();
         descent_map_cover_ = 0;
@@ -377,7 +378,7 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
         SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
         SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormatFrom(pixels.data(), mw, mh, 32, mw * 4, SDL_PIXELFORMAT_ARGB8888);
         if (surface) {
-            descent_map_ = SDL_CreateTextureFromSurface(c_.renderer(), surface);
+            descent_map_ = gpu::from_surface(c_.renderer(), surface);
             if (descent_map_) SDL_SetTextureScaleMode(descent_map_, SDL_ScaleModeLinear);
             SDL_FreeSurface(surface);
         }

@@ -1,4 +1,5 @@
 #include "display.hpp"
+#include "gputextures.hpp"
 
 #include "audio.hpp"
 #include "cockpit.hpp"
@@ -288,7 +289,7 @@ bool Display::model_ready(const std::shared_ptr<const VesselModel>& model) {
     model_built_ = model;
     model_failed_ = false;
     c_.flush();  // the batch may still use the previous atlas
-    if (model_atlas_) SDL_DestroyTexture(model_atlas_), model_atlas_ = nullptr;
+    if (model_atlas_) gpu::destroy(model_atlas_), model_atlas_ = nullptr;
     const double t0 = monotonic();
     SDL_RendererInfo info{};
     int max_side = 2048;
@@ -296,10 +297,10 @@ bool Display::model_ready(const std::shared_ptr<const VesselModel>& model) {
         max_side = std::min({4096, info.max_texture_width, info.max_texture_height > 0 ? info.max_texture_height : 4096});
     model_geometry_ = build_model_geometry(*model, max_side);
     const int size = model_geometry_.atlas_size;
-    model_atlas_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
+    model_atlas_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
     if (!model_atlas_ || SDL_UpdateTexture(model_atlas_, nullptr, model_geometry_.atlas.data(), size * 4) != 0) {
         log::warning("ksphmi.display", fmt::str("vessel 3D: atlas %dx%d upload failed (%s): wireframe instead", size, size, SDL_GetError()));
-        if (model_atlas_) SDL_DestroyTexture(model_atlas_), model_atlas_ = nullptr;
+        if (model_atlas_) gpu::destroy(model_atlas_), model_atlas_ = nullptr;
         model_failed_ = true;
         return false;
     }
@@ -315,6 +316,7 @@ bool Display::model_ready(const std::shared_ptr<const VesselModel>& model) {
 }
 
 void Display::draw_model(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker) {
+    model_target_used_ = true;
     const bool changed = model_wire_ != &wire || model_mode_ != vessel_mode_ || !(model_plot_ == plot) ||
                          (spin_hold_ && spin != model_spin_);
     // The model goes into a plot-sized target texture at VESSEL_MODEL_HZ: tens of thousands of triangles are
@@ -322,8 +324,8 @@ void Display::draw_model(const Rect& plot, const VesselWire& wire, double spin, 
     // triangle vessel submitted every frame cost 10 ms of draw and 5 ms of present, 2026-12-04).
     if (!model_target_failed_ && (!model_target_ || model_tw_ != plot.w || model_th_ != plot.h)) {
         c_.flush();  // the batch may still use the old target
-        if (model_target_) SDL_DestroyTexture(model_target_), model_target_ = nullptr;
-        model_target_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, plot.w, plot.h);
+        if (model_target_) gpu::destroy(model_target_), model_target_ = nullptr;
+        model_target_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, plot.w, plot.h);
         if (model_target_) {
             SDL_SetTextureBlendMode(model_target_, SDL_BLENDMODE_NONE);  // opaque: the plot's own black is inside it
         } else {
@@ -408,8 +410,8 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
                 wire_drawn_ = &wire, wire_mode_ = vessel_mode_, wire_at_ = now_, wire_spin_ = spin;
                 c_.flush();  // the batch may still hold last frame's copy of the texture
                 if (!wire_texture_ || wire_tw_ != plot.w || wire_th_ != plot.h) {
-                    if (wire_texture_) SDL_DestroyTexture(wire_texture_);
-                    wire_texture_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                    if (wire_texture_) gpu::destroy(wire_texture_);
+                    wire_texture_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
                                                       plot.w, plot.h);
                     if (wire_texture_) SDL_SetTextureBlendMode(wire_texture_, SDL_BLENDMODE_NONE);
                     wire_tw_ = plot.w, wire_th_ = plot.h;
@@ -651,17 +653,17 @@ Rect Display::orbit_text(const std::string& s, float units, Color color, double 
 }
 
 Display::~Display() {
-    for (auto& [key, texture] : gauge_faces_) SDL_DestroyTexture(texture);
-    if (descent_map_) SDL_DestroyTexture(descent_map_);
-    if (wire_texture_) SDL_DestroyTexture(wire_texture_);
-    if (model_atlas_) SDL_DestroyTexture(model_atlas_);
-    if (model_target_) SDL_DestroyTexture(model_target_);
+    for (auto& [key, texture] : gauge_faces_) gpu::destroy(texture);
+    if (descent_map_) gpu::destroy(descent_map_);
+    if (wire_texture_) gpu::destroy(wire_texture_);
+    if (model_atlas_) gpu::destroy(model_atlas_);
+    if (model_target_) gpu::destroy(model_target_);
     free_layer();
 }
 
 void Display::free_layer() {
-    if (layer_) SDL_DestroyTexture(layer_), layer_ = nullptr;
-    if (under_) SDL_DestroyTexture(under_), under_ = nullptr;
+    if (layer_) gpu::destroy(layer_), layer_ = nullptr;
+    if (under_) gpu::destroy(under_), under_ = nullptr;
     under_w_ = under_h_ = 0;
     layer_valid_ = false;
 }
@@ -672,13 +674,27 @@ bool Display::set_layer_cache(bool on) {
     return layer_cache_;
 }
 
+void Display::release_unused() {
+    // Per-scene GPU textures go with their scene: MAP VIEW's sphere caches (up to a view-sized target per body) and
+    // the VESSEL 3D render target are made again, once, when the scene is shown again.
+    if (!map_drawn_ && map_renderer_) c_.flush(), map_renderer_.reset();
+    if (!model_target_used_ && model_target_) {
+        c_.flush();
+        gpu::destroy(model_target_), model_target_ = nullptr;
+        model_tw_ = model_th_ = 0;
+        model_wire_ = nullptr;  // render it again
+    }
+    map_drawn_ = model_target_used_ = false;
+}
+
 void Display::draw(const Snapshot& snap, double now) {
     now_ = now;
+    release_unused();
     vessel_spinning_ = false;
     if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);  // kept while a sample lacks them
     layer_valid_ = false;
     if (layer_cache_ && !layer_) {
-        layer_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, c_.w, c_.h);
+        layer_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, c_.w, c_.h);
         if (layer_) {
             SDL_SetTextureBlendMode(layer_, SDL_BLENDMODE_NONE);
         } else {
@@ -702,8 +718,8 @@ void Display::capture_under_globe(const Rect& square) {
     const Rect s = Rect(0, 0, c_.w, c_.h).clip(square);
     if (s.w <= 0 || s.h <= 0) return;
     if (!under_ || under_w_ != s.w || under_h_ != s.h) {
-        if (under_) SDL_DestroyTexture(under_);
-        under_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, s.w, s.h);
+        if (under_) gpu::destroy(under_);
+        under_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, s.w, s.h);
         under_w_ = under_ ? s.w : 0, under_h_ = under_ ? s.h : 0;
         if (!under_) return;
         SDL_SetTextureBlendMode(under_, SDL_BLENDMODE_NONE);
@@ -854,6 +870,7 @@ std::optional<MapHit> Display::map_hit(int x, int y) const {
 }
 
 MapFrameInfo Display::map_view(const Rect& area, const Snapshot& s, double now) {
+    map_drawn_ = true;
     if (!map_renderer_) map_renderer_ = std::make_unique<MapRenderer>();
     last_map_ = map_renderer_->draw(c_, area, s, map_control(), now);
     return last_map_;
@@ -1318,7 +1335,7 @@ SDL_Texture* Display::gauge_face(int radius, int state, const std::string& name)
     auto found = gauge_faces_.find(key);
     if (found != gauge_faces_.end()) return found->second;
     if (gauge_faces_.size() > 40) {
-        for (auto& [k, texture] : gauge_faces_) SDL_DestroyTexture(texture);
+        for (auto& [k, texture] : gauge_faces_) gpu::destroy(texture);
         gauge_faces_.clear();
     }
     int side = 2 * radius + 4, big = 2 * side;
@@ -1381,14 +1398,14 @@ SDL_Texture* Display::gauge_face(int radius, int state, const std::string& name)
         }
         SDL_RenderPresent(renderer);
         if (SDL_SoftStretchLinear(hi, nullptr, lo, nullptr) == 0) {
-            texture = SDL_CreateTextureFromSurface(c_.renderer(), lo);
+            texture = gpu::from_surface(c_.renderer(), lo);
             if (texture) SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
         }
     }
     if (renderer) SDL_DestroyRenderer(renderer);
     if (lo) SDL_FreeSurface(lo);
     if (hi) SDL_FreeSurface(hi);
-    gauge_faces_[key] = texture;
+    if (texture) gauge_faces_[key] = texture;  // a failed upload is tried again on a later frame
     return texture;
 }
 

@@ -95,6 +95,8 @@ private:
     NetInfo net_;
     SDL_Texture* panel_ = nullptr;
     Key key_;
+    double failed_at_ = -1e9;  ///< last failed art upload: retried a second later, plain background meanwhile
+    bool failed_ = false;
 };
 
 }  // namespace ksphmi

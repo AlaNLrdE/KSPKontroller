@@ -1,4 +1,5 @@
 #include "canvas.hpp"
+#include "gputextures.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -76,7 +77,7 @@ Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) :
     height_ = TTF_FontHeight(font_);
     // Room for ~160 glyphs; non-power-of-two textures are fine on the Pi's V3D and in software.
     atlas_w_ = atlas_h_ = std::min(4096, static_cast<int>(std::ceil(10.6 * height_)) + 4);
-    atlas_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, atlas_w_, atlas_h_);
+    atlas_ = gpu::create(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, atlas_w_, atlas_h_);
     if (!atlas_) throw std::runtime_error(std::string("cannot create the glyph atlas: ") + SDL_GetError());
     SDL_SetTextureBlendMode(atlas_, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(atlas_, SDL_ScaleModeNearest);
@@ -88,7 +89,7 @@ Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) :
 }
 
 Font::~Font() {
-    if (atlas_) SDL_DestroyTexture(atlas_);
+    if (atlas_) gpu::destroy(atlas_);
     if (font_) TTF_CloseFont(font_);
 }
 
