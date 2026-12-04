@@ -249,6 +249,8 @@ struct RemoteKeys {
     std::optional<int> map, focus;
     /// Numpad "." (0.19.15.0): the VESSEL drawing's REAL mode and back; empty from an older plugin.
     std::optional<int> real;
+    /// Numpad Enter (0.19.17.0): the VESSEL 3D switch (Ctrl+7 outside MAP VIEW); empty from an older plugin.
+    std::optional<int> view;
 };
 
 // ---- the Tracking Station (tracking.cpp draws it, FleetPoller reads it) ----

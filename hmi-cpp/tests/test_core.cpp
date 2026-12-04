@@ -1256,10 +1256,6 @@ TEST(vessel_wire_colours_follow_vessel_viewer) {
     CHECK(vv_heat_color(0) == (Rgb{51, 51, 51}));
     CHECK(vv_heat_color(1000) == (Rgb{255, 51, 0}));
     CHECK(vv_heat_color(500) == (Rgb{77, 51, 45}));  // t^3 = 0.125
-    const auto g = vv_stage_gradient(5);
-    CHECK(g.size() == 5 && g[0] == (Rgb{255, 0, 0}) && g[1] == (Rgb{255, 255, 0}) && g[2] == (Rgb{0, 255, 0}) &&
-          g[3] == (Rgb{0, 255, 255}) && g[4] == (Rgb{0, 0, 255}));
-    CHECK(vv_stage_gradient(1).size() == 1 && vv_stage_gradient(0).empty());
     CHECK(vv_state_color(true, 'a') == (Rgb{255, 0, 255}));
     CHECK(vv_state_color(false, 'a') == (Rgb{0, 0, 255}) && vv_state_color(false, 'd') == (Rgb{255, 0, 0}));
     CHECK(vv_state_color(false, 'x') == (Rgb{128, 128, 128}) && vv_state_color(false, 'i') == (Rgb{0, 255, 0}));
@@ -1268,15 +1264,22 @@ TEST(vessel_wire_colours_follow_vessel_viewer) {
     CHECK(vv_engine_color('A') == (Rgb{230, 179, 204}) && vv_engine_color('X') == (Rgb{0, 128, 255}));
     CHECK(vv_engine_color('M') == (Rgb{230, 230, 230}) && vv_engine_color('?') == (Rgb{255, 0, 255}));
     WirePart p;
-    p.stage = 7;  // beyond the gradient: magenta, as Vessel Viewer
-    CHECK(vv_part_color(p, VesselMode::Stage, g) == (Rgb{255, 0, 255}));
+    p.stage = 7;
+    p.state = 'a';
+    CHECK(vv_part_color(p, VesselMode::State) == (Rgb{0, 0, 255}));
+    CHECK_EQ(VESSEL_MODES, 5);  // the STAGE colours went (user, 2026-12-04): REAL WIRE FUEL HEAT STATE
     CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::State, 1))), "REAL");  // REAL comes first
     CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Real, 1))), "WIRE");
     CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Wire, 1))), "FUEL");
     CHECK_EQ(std::string(vessel_mode_name(step_vessel_mode(VesselMode::Real, -1))), "STATE");
-    CHECK(step_vessel_mode(VesselMode::Heat, 7) == VesselMode::Stage);
-    CHECK(vv_part_color(p, VesselMode::Real, g) == vv_real_color());  // neutral lines in the wireframe
-    CHECK(vv_part_color(p, VesselMode::Wire, g) == vv_real_color());
+    CHECK(step_vessel_mode(VesselMode::Heat, 1) == VesselMode::State);
+    CHECK(step_vessel_mode(VesselMode::Heat, 7) == VesselMode::Real);  // 3 + 7 = 10, mod 5
+    CHECK(vv_part_color(p, VesselMode::Real) == vv_real_color());  // neutral lines in the wireframe
+    CHECK(vv_part_color(p, VesselMode::Wire) == vv_real_color());
+    // --vessel-mode names, any case; the old "stage" is not one (main logs a warning and starts on REAL).
+    CHECK(parse_vessel_mode("heat") == VesselMode::Heat && parse_vessel_mode("STATE") == VesselMode::State);
+    CHECK(parse_vessel_mode("Real") == VesselMode::Real && parse_vessel_mode("wire") == VesselMode::Wire);
+    CHECK(!parse_vessel_mode("stage") && !parse_vessel_mode("") && !parse_vessel_mode("fuelx"));
 }
 
 TEST(vessel_wire_projection_spins_without_changing_size) {
@@ -1355,7 +1358,7 @@ TEST(vessel_wire_raster_cost_for_the_edge_budget) {
         WireRaster big;
         big.resize(1100, 830);
         const auto t1 = std::chrono::steady_clock::now();
-        for (int i = 0; i < runs; ++i) draw_vessel_wire(big, *kx, VesselMode::Stage, i * 10.0, 0, 6);
+        for (int i = 0; i < runs; ++i) draw_vessel_wire(big, *kx, VesselMode::State, i * 10.0, 0, 6);
         const double kms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count() / runs;
         std::printf("VESSEL_WIRE_RASTER_MS %.2f (Kerbal X, %zu edges, 1100x830)\n", kms, kx->edges.size());
         CHECK(kms < 200);
@@ -1628,7 +1631,7 @@ TEST(vessel_model_projection_cost_for_the_triangle_budget) {
         const double build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
         const auto t2 = std::chrono::steady_clock::now();
         for (int i = 0; i < runs; ++i)
-            project_model(kg, *demo_vessel_wire(), VesselMode::Stage, fit_vessel_wire(*demo_vessel_wire(), 0, 0, 1100, 830, i * 10.0), frame);
+            project_model(kg, *demo_vessel_wire(), VesselMode::State, fit_vessel_wire(*demo_vessel_wire(), 0, 0, 1100, 830, i * 10.0), frame);
         const double kms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count() / runs;
         std::printf("VESSEL_MODEL_PROJECT_MS %.2f (Kerbal X, %zu triangles, %zu drawn; built in %.1f ms)\n", kms,
                     kg.tris.size() / 3, frame.indices.size() / 3, build_ms);
@@ -4904,7 +4907,10 @@ TEST(map_keys_and_numpad_counts) {
     CHECK(old && !old->map && !old->focus);
     // Numpad "." (0.19.15.0) / Ctrl+".": the VESSEL drawing's REAL mode and back; "." alone stays warp up.
     auto real = parse_remote_keys("v1 steps=1 side=0 system=0 vessel=0 skin=0 skins=0 map=0 focus=0 real=5");
-    CHECK(real && real->real == 5);
+    CHECK(real && real->real == 5 && !real->view);
+    // Numpad Enter (0.19.17.0): the VESSEL 3D switch, as Ctrl+7 outside MAP VIEW.
+    auto view = parse_remote_keys("v1 steps=1 side=0 system=0 vessel=0 skin=0 skins=0 map=0 focus=0 real=0 view=3");
+    CHECK(view && view->view == 3 && view->real == 0);
     const KeyResult dot = kb.down(KeyEvent{Key::Period, -1, true}, 0);
     CHECK(dot.vessel_real == 1 && dot.commands.empty());
     kb.release_all();

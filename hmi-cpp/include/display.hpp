@@ -78,7 +78,7 @@ public:
     void staging(const Rect& rect, const Snapshot& s);
     /// ORBIT panel; its contents are clipped to the plot area and the caller's clip is restored.
     void orbit(const Rect& rect, const Snapshot& s);
-    /// VESSEL panel (classic skin): frame, title, REAL / WIRE / FUEL / HEAT / STAGE / STATE buttons and the drawing.
+    /// VESSEL panel (classic skin): frame, title, REAL / WIRE / FUEL / HEAT / STATE buttons and the drawing.
     void vessel(const Rect& rect, const Snapshot& s);
     /// The drawing inside `area`, clipped to it (the caller's clip is restored): the spinning wireframe in the
     /// chosen mode with its legend on black (Snapshot::vessel_wire), else the older shaded side view (fuel or heat,
@@ -87,13 +87,15 @@ public:
     /// The wireframe or, with `model` of the same revision, the 3D view chosen and allowed (vessel_3d), and the legend
     /// (vessel_contents with a wireframe).
     void vessel_wire(const Rect& area, const VesselWire& wire, const std::shared_ptr<const VesselModel>& model = nullptr);
-    /// The 3D view: `allowed` (a GPU renderer, or [display] vessel_3d = "on"); `chosen` (3D or WIRE, Ctrl+7 or the
-    /// VESSEL scene's 3D button). The wireframe stays the fallback (older plugin, software renderer, failed upload).
+    /// The 3D view: `allowed` (a GPU renderer, or [display] vessel_3d = "on"); `chosen` (3D or WIRE for the data modes
+    /// FUEL / HEAT / STATE: Ctrl+7, numpad Enter or the VESSEL scene's 3D button; REAL is always 3D, WIRE always
+    /// lines). The wireframe stays the fallback (older plugin, software renderer, failed upload).
     void set_vessel_3d_allowed(bool allowed) { model_allowed_ = allowed; }
     bool vessel_3d_allowed() const { return model_allowed_; }
     void set_vessel_view_3d(bool chosen) { model_chosen_ = chosen; }
     bool vessel_view_3d() const { return model_chosen_; }
-    /// The 3D button's lamp for `s`: nullopt when no 3D view can be shown (no model, not allowed), else the choice.
+    /// The 3D button's lamp for `s`: nullopt (dark) in REAL and WIRE or when no 3D view can be shown (no model, not
+    /// allowed), else the choice (lit: 3D, dark: wireframe).
     std::optional<bool> vessel_view_lamp(const Snapshot& s) const;
     /// Whether the last VESSEL drawing was the 3D model, and its last frame (tests, bench).
     bool vessel_model_drawn() const { return model_drawn_; }

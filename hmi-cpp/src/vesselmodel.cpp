@@ -562,10 +562,9 @@ void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mo
     out.indices.clear();
     out.culled = 0;
     // Per part: the tint of its mode colour (parts the wireframe does not know stay untinted).
-    const std::vector<Rgb> gradient = vv_stage_gradient(wire.stages);
     std::vector<Rgb> tint(wire.parts.size());
     for (size_t i = 0; i < wire.parts.size(); ++i)  // REAL: the model's own colours
-        tint[i] = vessel_mode_plain(mode) ? Rgb{255, 255, 255} : model_tint(vv_part_color(wire.parts[i], mode, gradient));
+        tint[i] = vessel_mode_plain(mode) ? Rgb{255, 255, 255} : model_tint(vv_part_color(wire.parts[i], mode));
     // View space: x right, y up, z away from the viewer (the camera looks from the vessel's -z side, from above).
     const float cs = float(proj.cs), sn = float(proj.sn), ct = float(proj.ct), st = float(proj.st), scale = float(proj.scale);
     const float ox = float(proj.ox), oy = float(proj.oy), cx = float(proj.cx), cy = float(proj.cy), cz = float(proj.cz);

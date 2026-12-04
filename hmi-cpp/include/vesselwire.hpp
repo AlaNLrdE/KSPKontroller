@@ -17,15 +17,19 @@
 
 namespace ksphmi {
 
-/// What the VESSEL drawing shows (user, 2026-12-04): REAL, the 3D model with its own textures and colours, lit, no
-/// tint (the wireframe with a note when there is no model); WIRE, the wireframe only in neutral lines (Vessel
-/// Viewer's "White"); and Vessel Viewer's Resources, Heat, Stage and State colours, solid 3D or wireframe per the
-/// Ctrl+7 choice. REAL and WIRE have no legend. Ctrl+0 / numpad 0 step through them, the buttons pick one, Ctrl+"." /
-/// numpad "." jump to REAL and back. REAL is the first and the default.
-enum class VesselMode { Real, Wire, Fuel, Heat, Stage, State };
-constexpr int VESSEL_MODES = 6;
-const char* vessel_mode_name(VesselMode m);  ///< "REAL", "WIRE", "FUEL", "HEAT", "STAGE", "STATE"
-/// REAL and WIRE: the vessel's look without data colours (neutral wire lines, no tint, no legend).
+/// What the VESSEL drawing shows (user, 2026-12-04): REAL, always the 3D model with its own textures and colours, lit,
+/// no tint (the wireframe with a note when there is no model); WIRE, always the wireframe in neutral lines (Vessel
+/// Viewer's "White"); and Vessel Viewer's Resources, Heat and State colours (the data modes), solid 3D or wireframe
+/// per the 3D switch (Ctrl+7, numpad Enter, the VESSEL scene's 3D button). REAL and WIRE have no legend and ignore the
+/// switch. Ctrl+0 / numpad 0 step through them, the buttons pick one, Ctrl+"." / numpad "." jump to REAL and back.
+/// REAL is the first and the default. Vessel Viewer's Stage colours were dropped (user, 2026-12-04); the wire format
+/// still carries each part's stage.
+enum class VesselMode { Real, Wire, Fuel, Heat, State };
+constexpr int VESSEL_MODES = 5;
+const char* vessel_mode_name(VesselMode m);  ///< "REAL", "WIRE", "FUEL", "HEAT", "STATE"
+/// The mode named `name` in any case ("real", "FUEL", ...); nullopt for anything else, the old "stage" included.
+std::optional<VesselMode> parse_vessel_mode(std::string_view name);
+/// REAL and WIRE: the vessel's look without data colours (neutral wire lines, no tint, no legend, no 3D switch).
 inline bool vessel_mode_plain(VesselMode m) { return m == VesselMode::Real || m == VesselMode::Wire; }
 VesselMode step_vessel_mode(VesselMode m, int steps);
 
@@ -56,7 +60,7 @@ struct WireEngine {
 };
 
 struct WirePart {
-    int stage = 0;  ///< KSP's inverse stage
+    int stage = 0;  ///< KSP's inverse stage (parsed for format stability; no mode colours by it since the STAGE mode went)
     bool root = false;
     uint32_t first_edge = 0, edges = 0;  ///< range in VesselWire::edges
     int fuel = -1;    ///< Vessel Viewer's resources fraction in permille, -1 = grey (none, or all empty)
@@ -66,7 +70,7 @@ struct WirePart {
 
 struct VesselWire {
     uint32_t revision = 0;
-    int stages = 1;                                ///< colours in the stage gradient
+    int stages = 1;                                ///< the format's stage count (unused by the drawing)
     std::vector<Vec3f> points;                     ///< metres, root part's frame (x right, y along the stack, z)
     std::vector<std::array<uint32_t, 2>> edges;   ///< indices into points
     std::vector<WirePart> parts;
@@ -97,15 +101,14 @@ std::shared_ptr<const VesselWire> embedded_vessel_wire();
 /// those files are missing or do not parse. Parsed once and shared.
 std::shared_ptr<const VesselWire> demo_vessel_wire();
 
-// Vessel Viewer's colour rules (getPartColor, genFractColor, genColorGradient, renderEngineThrusts).
+// Vessel Viewer's colour rules (getPartColor, genFractColor, renderEngineThrusts).
 Rgb vv_fraction_color(double fraction);  ///< red (0) -> yellow (0.5) -> green (1)
 Rgb vv_fuel_color(int permille);         ///< -1: grey 0.2
 Rgb vv_heat_color(int permille);
-std::vector<Rgb> vv_stage_gradient(int colours);  ///< red -> yellow -> green -> cyan -> blue
 Rgb vv_state_color(bool root, char state);
 Rgb vv_engine_color(char kind);
 /// A part's colour in `mode`; REAL and WIRE give the wireframe's neutral line grey (vv_real_color()).
-Rgb vv_part_color(const WirePart& part, VesselMode mode, const std::vector<Rgb>& gradient);
+Rgb vv_part_color(const WirePart& part, VesselMode mode);
 Rgb vv_real_color();
 
 /// Orthographic view of a turning vessel: spin about the long (y) axis, then the fixed tilt. The scale fits the

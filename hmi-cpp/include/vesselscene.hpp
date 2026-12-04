@@ -1,7 +1,7 @@
 // The VESSEL flight scene (user, 2026-12-03): the VESSEL panel's side view full size, reached like every flight
 // scene with Ctrl+"+" / Ctrl+"-", its ribbon tab or the game PC's numpad * and / (between ORBIT and CONTRACTS).
 // The spinning Vessel Viewer wireframe (Display::vessel_contents; the older shaded side view with a plugin before
-// 0.19.10.0) with REAL / WIRE / FUEL / HEAT / STAGE / STATE buttons (also Ctrl+0 / numpad 0, which step through them), and a data
+// 0.19.10.0) with REAL / WIRE / FUEL / HEAT / STATE buttons (also Ctrl+0 / numpad 0, which step through them), and a data
 // column: parts, tanks, the hottest part, mass and thrust, every resource with a bar, the current stage and the
 // total delta-v. One layout for every skin, drawn with its CockpitPainter.
 #pragma once
@@ -19,7 +19,7 @@ namespace ksphmi {
 struct VesselSceneLayout {
     RibbonLayout ribbon;
     Rect view, data, key, drawing;
-    std::array<Rect, VESSEL_MODES> modes;  ///< REAL, WIRE, FUEL, HEAT, STAGE, STATE buttons (VesselMode order)
+    std::array<Rect, VESSEL_MODES> modes;  ///< REAL, WIRE, FUEL, HEAT, STATE buttons (VesselMode order)
     Rect view3d;  ///< the 3D / wireframe switch (lit: 3D)
 };
 VesselSceneLayout vessel_scene_layout(const Canvas& c);

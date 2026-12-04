@@ -476,8 +476,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   mode / size change). Spin and cone pulse come from `Display::draw`'s `now`: frames drawn at different times differ,
   so test `Screen` calls `hold_vessel_spin(30)` (the layer-cache pixel tests failed by thousands of pixels without
   it). `c_.flush()` before `SDL_UpdateTexture`: the batch may still hold the previous copy of the texture.
-- Modes: `VesselMode` (FUEL, HEAT, STAGE, STATE); `KeyResult::vessel_mode` is a step count (Ctrl+0 = 1, numpad 0 =
-  presses since the last sample), `vessel_pick` a clicked button. `--vessel-mode M`; `--vessel-heat` still works.
+- Modes: `VesselMode` (REAL, WIRE, FUEL, HEAT, STATE; `VESSEL_MODES` = 5, STAGE removed 2026-12-04, the wire
+  format still carries `p=stage,root` and `stages=`, parsed and unused); `KeyResult::vessel_mode` is a step count
+  (Ctrl+0 = 1, numpad 0 = presses since the last sample), `vessel_pick` a clicked button. `--vessel-mode M`
+  (`parse_vessel_mode`, any case; `stage` logs a warning and starts on REAL); `--vessel-heat` still works. There is no
+  `[display] vessel_mode` config key (only `vessel_3d` and `vessel_view`).
 - Fixtures: `vessel_wire_v1.txt` + state = the contract (synthetic rocket generated in
   tools/plugin-shipreport-tests/VesselWireTests.cs; `KSPHMI_WRITE_FIXTURES=1` rewrites; also embedded in
   src/vesselwire_fixture.cpp, test_core compares). `vessel_wire_kerbal_x_*v1.txt` = the `--demo` vessel and kspsim's,
@@ -586,11 +589,14 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   `ModelVertex` has SDL_Vertex's layout, static_assert in display.cpp), all textures in one atlas so the sort is
   never broken by texture switches. SDL >= 2.0.18 suffices (PC deps 2.30, Pi sysroot 2.32): no raw GL path needed.
 - Gate: `[display] vessel_3d = auto` (GPU renderer only), `on` (software too: render tests and `--screenshot` need
-  `--vessel-3d on`, offscreen frames are software), `off`. Ctrl+7 / the scene's 3D button / `--vessel-view` switch
-  3D and WIRE for the data modes. The model is drawn only when its revision equals the wireframe's (part order for the
-  tints). Modes (user 2026-12-04, `VESSEL_MODES` = 6): REAL (default, always 3D, untinted, no legend; the wireframe
-  with a one-line note without a model), WIRE (wireframe only, neutral lines), FUEL, HEAT, STAGE, STATE (3D or wire
-  per Ctrl+7). Ctrl+"." / numpad "." (plugin `real=N`) jump to REAL and back to the mode before.
+  `--vessel-3d on`, offscreen frames are software), `off`. The 3D switch (Ctrl+7 outside MAP VIEW, numpad Enter through
+  the numpad remote = plugin 0.19.17.0 `view=N`, the scene's 3D button; `--vessel-view` / `[display] vessel_view` the
+  first state, nothing persisted) picks 3D or wire for FUEL / HEAT / STATE only: in REAL / WIRE main.cpp ignores it
+  (INFO log) and `Display::vessel_view_lamp` returns nullopt (lamp dark), the corner `3D`/`WIRE` tag shows only in data
+  modes. KeypadEnter is unbound in KSP 1 (install `settings.cfg`); numpad "." is KSP's NAVBALL_TOGGLE. The model is drawn only when its revision equals the wireframe's (part order for the
+  tints). Modes (user 2026-12-04, `VESSEL_MODES` = 5): REAL (default, always 3D, untinted, no legend; the wireframe
+  with a one-line note without a model), WIRE (wireframe only, neutral lines), FUEL, HEAT, STATE (3D or wire
+  per the 3D switch). Ctrl+"." / numpad "." (plugin `real=N`) jump to REAL and back to the mode before.
 - docs/hmi.rst: subsections under a `^^^` level-3 section use `^` too; a `~~~` title there made Sphinx fail with
   "Inconsistent title style" (fixed 2026-12-04). Bare `:ref:` to those labels also failed: give the link text.
 - Unity front faces are clockwise on screen: with y-down pixels keep `cross > 0`; a negative-determinant instance

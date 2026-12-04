@@ -97,15 +97,16 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
      - :ref:`MAP VIEW <hmi-map-view>`: FOLLOW GAME / FREE camera, next focus (vessel, its body, the target); Ctrl+7
        steps the focus only on MAP VIEW and is the VESSEL 3D / wire switch on every other scene
    * - Ctrl+0
-     - VESSEL drawing: next mode, REAL, WIRE, FUEL, HEAT, STAGE, STATE (``--vessel-mode M`` picks the first one;
+     - VESSEL drawing: next mode, REAL, WIRE, FUEL, HEAT, STATE (``--vessel-mode M`` picks the first one;
        ``--vessel-heat`` = ``--vessel-mode heat``)
    * - Ctrl+"."
      - VESSEL drawing: REAL; pressed again, back to the mode before (numpad ``.`` on the game PC does the same; the
        HMI never sends it to KSP, plain ``.`` stays warp up)
    * - Ctrl+7 (outside MAP VIEW)
-     - VESSEL drawing: the :ref:`3D model <hmi-vessel-model>` or the wireframe for FUEL / HEAT / STAGE / STATE
-       (``--vessel-view 3d|wire`` picks the first one; only when the 3D view is available; REAL is always 3D, WIRE
-       always the wireframe)
+     - VESSEL drawing's 3D switch: the :ref:`3D model <hmi-vessel-model>` or the wireframe for FUEL / HEAT / STATE
+       (``--vessel-view 3d|wire`` picks the first one; only when the 3D view is available). REAL is always 3D and
+       WIRE always the wireframe: there the switch is ignored (logged) and its lamp dark. Numpad Enter on the game
+       PC does the same (plugin 0.19.17.0)
    * - Ctrl+"+" / Ctrl+"-"
      - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
        :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>`,
@@ -128,19 +129,21 @@ connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``
 ``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
 
 **Numpad scene remote.** On the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
-(all unbound in KSP 1; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to
-1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
+(unbound in KSP 1 except numpad ``.``, KSP's default NAVBALL_TOGGLE, so that key also hides or shows the game's
+navball; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
 ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
 Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
 (plugin 0.19.14.0: ``map=N focus=N`` in the report), numpad ``.`` jumps the VESSEL drawing to REAL and back like
-Ctrl+"." (plugin 0.19.15.0: ``real=N``), and
+Ctrl+"." (plugin 0.19.15.0: ``real=N``), numpad Enter flips the VESSEL 3D switch like Ctrl+7 outside MAP VIEW
+(plugin 0.19.17.0: ``view=N``; KSP 1 binds nothing to ``KeypadEnter``, checked in the install's ``settings.cfg``;
+on MAP VIEW it is logged and ignored, as Ctrl+7 is the focus there), and
 numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
 flight; user, 2026-12-03: "Ctrl+1 / Ctrl+2 do not change the skin as with a keyboard on the Pi"). Not
 Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.GetKeyDown`` checks the key code
 only), so those would also fire action groups 8-10. Num Lock must be on (off, Windows reports arrow keys).
 ``KSPSerialIO.Hmi`` (``NumpadRemoteKeys``) counts the presses while KSP has the focus and
 ``KSPHMIFlight.RemoteKeys`` hands the counts out as one stream, format v1 ``v1 steps=N side=N system=N vessel=N
-skin=K skins=N map=N focus=N real=N`` (``skin``: the last numpad 1-5 pressed, ``skins``: how many; the HMI picks skin K when ``skins``
+skin=K skins=N map=N focus=N real=N view=N`` (``skin``: the last numpad 1-5 pressed, ``skins``: how many; the HMI picks skin K when ``skins``
 changes)
 (``SceneSteps``, the scene count alone, for 0.19.8.2). The HMI acts on the change of each count between samples
 (``SceneRemote``; an even number of toggle presses cancels out), so presses between two samples are all applied
@@ -826,19 +829,19 @@ MIT, Copyright (c) 2014 PeteTimesSix; user, 2026-12-04: "it must look like Vesse
 edges as one-pixel coloured lines on black, no fill, turning slowly about the vessel's long axis (12 degrees a
 second, Vessel Viewer's "Medium" spin, with its fixed -15 degree isometric tilt), orthographic. The scale fits the
 bounding cylinder about the spin axis (engine cones at full thrust included), so the size never pumps while it
-turns. Six modes: REAL first (the default since 0.19.15.0: the 3D model's own textures and colours; see
-:ref:`VESSEL 3D model <hmi-vessel-model>`), WIRE (neutral grey lines; neither has a legend) and four with Vessel
+turns. Five modes: REAL first (the default since 0.19.15.0: the 3D model's own textures and colours; see
+:ref:`VESSEL 3D model <hmi-vessel-model>`), WIRE (neutral grey lines; neither has a legend) and three with Vessel
 Viewer's rules (ported in ``src/vesselwire.cpp`` and ``VesselWireFormat.cs``), chosen with the panel's REAL / WIRE /
-FUEL / HEAT / STAGE / STATE buttons (a row under the title) or stepped with Ctrl+0 / numpad 0; each of the four has its own legend under the
-drawing:
+FUEL / HEAT / STATE buttons (a row under the title) or stepped with Ctrl+0 / numpad 0; each of the three has its own legend under the
+drawing (Vessel Viewer's Stage rainbow was a fourth until the user dropped it, 2026-12-04; the format still carries
+each part's inverse stage and the stage count, which the HMI parses and no longer colours by;
+``--vessel-mode stage`` now logs a warning and starts on REAL):
 
 * **FUEL** (Vessel Viewer's *Resources*): over all the part's resources, the sum of amount/max of those holding
   more than 2 units divided by the number of resources; red (empty) to yellow (half) to green (full), grey 0.2
   for a part without resources or with all of them at 2 units or less.
 * **HEAT**: internal temperature over its maximum when it is hotter than the skin, else skin over skin maximum,
   cubed; ``(0.2 + 0.8 t, 0.2, 0.2 (1 - t))``.
-* **STAGE**: a rainbow over the inverse stages (red, yellow, green, cyan, blue; as many colours as the larger of
-  KSP's stage count and the highest inverse stage, plus one); a part beyond it magenta.
 * **STATE**: the root part magenta; ``PartStates`` ACTIVE blue, DEACTIVATED red, DEAD grey, IDLE green, any other
   red.
 
@@ -857,7 +860,7 @@ Without the wireframe (``KSPSerialIO.Hmi.dll`` older than 0.19.10.0, or KSP 2 Re
 older shaded side view, one convex outline per part: **FUEL** fills each tank from the bottom to its propellant
 level (every resource except ElectricCharge, Ablator, IntakeAir and Ore); parts without tanks are outlines only;
 **HEAT** colours each part blue, green, yellow, orange and red by the hotter of its internal and skin
-temperature, as a percentage of its maximum (REAL and WIRE show the fuel view there; STAGE and STATE say they need the new
+temperature, as a percentage of its maximum (REAL and WIRE show the fuel view there; STATE says it needs the new
 plugin). Parts are drawn farthest
 first, shaded like vertical cylinders (``Canvas::gradient_polygon``, ``clip_between_x``), with colours derived from
 the skin's ``VesselStyle``, a faint 1-2-5 metre grid and a scale bar. The panel clips to its well and restores the
@@ -908,8 +911,8 @@ sharp edges first (borders and explicit lines, then by the angle between the edg
 evenly spaced), so a thinned cylinder keeps its rims and ribs. Budgets: at most ``PartEdgeBudget`` = 900 edges per
 part and ``VesselEdgeBudget`` = 16 000 per vessel (every part scaled down together when a vessel exceeds it, never
 below 24 edges): the Kerbal X demo (64 parts, about 110 000 triangle edges before welding) keeps 15 963 edges in
-319 kB of text; a 200-part vessel stays near the same budget, well under 1 MB. Per part also its inverse stage,
-the root flag and its engine (Vessel Viewer's: the first ``ModuleEngines`` and its first thrust transform, with
+319 kB of text; a 200-part vessel stays near the same budget, well under 1 MB. Per part also its inverse stage
+(kept in format v1 although the HMI no longer has a STAGE mode), the root flag and its engine (Vessel Viewer's: the first ``ModuleEngines`` and its first thrust transform, with
 the propellant class). ``KSPHMIFlight.VesselWire`` / ``VesselWireState`` only read ``VesselViewCache``; the plugin
 logs ``vessel view rev N: ... wireframe K parts, E engines, C chars, T ms`` on every rebuild.
 
@@ -919,7 +922,7 @@ state's revision is not the geometry it holds (log ``vessel wireframe: K parts, 
 (``vessel wireframe unavailable (side view instead): ...``), retried after 5 s, and the older ``VesselViewPoller``
 fills the panel meanwhile. Format version 1, integers only::
 
-   v=1 rev=12 parts=18 stages=6             header: revision, parts, stage-gradient colours
+   v=1 rev=12 parts=18 stages=6             header: revision, parts, stage count (unused)
    p=5,0                                    a part: inverse stage, root (1) or not (0)
    x=45:-940:0,36:-905:0,...                its points, x:y:z in cm (root frame: x right, y along the stack)
    e=0:1,1:2,...                            its edges, index pairs into its own points
@@ -955,19 +958,27 @@ VESSEL 3D model
 
 The real vessel, in 3D, rendered by the HMI (user, 2026-12-04: "show the real 3D vessel", hybrid design): the plugin
 exports the meshes as they are in flight once per structure change, the HMI draws them on its GPU in real time with
-the wireframe's spin, tilt and fit, lit and textured. Six modes (user, 2026-12-04), in this order on the buttons of
+the wireframe's spin, tilt and fit, lit and textured. Five modes (user, 2026-12-04; STAGE dropped the same day), in this order on the buttons of
 every skin (VESSEL scene and INSTRUMENTS panel) and for ``Ctrl+0`` / numpad 0: **REAL** (the first and default:
-the 3D model with its textures and material colours, lit, no tint and no legend, whatever Ctrl+7 chose; without a
+the 3D model with its textures and material colours, lit, no tint and no legend, whatever the 3D switch says; without a
 model, an older plugin or a software renderer, the wireframe with a one-line note), **WIRE** (the wireframe only, in
-neutral grey lines, Vessel Viewer's "White"), and **FUEL / HEAT / STAGE / STATE**, Vessel Viewer's colours, drawn as
-the solid 3D model or the wireframe as Ctrl+7 chose (in 3D they tint the real look: 30 % white plus 70 % of the
+neutral grey lines, Vessel Viewer's "White"), and **FUEL / HEAT / STATE**, Vessel Viewer's colours, drawn as
+the solid 3D model or the wireframe as the 3D switch says (in 3D they tint the real look: 30 % white plus 70 % of the
 mode colour, multiplied into texture and material colour). ``Ctrl+"."`` / numpad ``.`` jump to REAL and, pressed
 again, back to the mode before; ``--vessel-mode real|wire|fuel|...``. The engine cones and the centre-of-mass marker are drawn over it. The wireframe stays the alternative
-(``Ctrl+7``, the VESSEL scene's **3D** button, ``[display] vessel_view = "3d" | "wire"``, ``--vessel-view``) and the
+for the data modes (the **3D switch**: ``Ctrl+7`` outside MAP VIEW, numpad Enter on the game PC through the numpad
+remote, the VESSEL scene's **3D** button; ``[display] vessel_view = "3d" | "wire"`` and ``--vessel-view`` pick the
+first state, nothing is saved) and the
 fallback: a plugin before 0.19.13.0, a model not yet exported for the wireframe's revision, SDL's software renderer
 (``[display] vessel_3d = "auto"`` draws 3D only with a GPU renderer; ``"on"`` also in software, as the render tests
 and screenshots do; ``"off"`` never; ``--vessel-3d``) or an atlas the renderer refused. A small ``3D`` / ``WIRE`` tag
-in the drawing's corner says which view is shown whenever there is a choice.
+in the drawing's corner says which view a data mode shows whenever there is a choice (every skin, panel and scene).
+
+**The 3D switch's scope** (user, 2026-12-04; the Pi has no keyboard, so the switch was effectively always on): it
+affects FUEL / HEAT / STATE only. REAL is always the 3D model and WIRE always lines, so the mode names keep their
+meaning whatever the switch says; there the switch is ignored (``VESSEL view: 3D switch ignored in REAL (it applies
+to FUEL / HEAT / STATE)`` in the log) and the VESSEL scene's **3D** lamp stays dark. In a data mode the lamp is lit
+for the 3D model and dark for the wireframe (``Display::vessel_view_lamp``; also dark when no 3D view can be shown).
 
 **Plugin** (``KSPSerialIO.Hmi.dll`` 0.19.13.0, ``VesselModelExport``): every revision the wireframe publishes starts an
 export of the renderers the wireframe kept (same filters: effect shaders, TransparentFX, launch clamps, meshes outside
@@ -1095,17 +1106,18 @@ VESSEL scene
 A flight scene of its own for the VESSEL panel (user, 2026-12-03: "does VESSEL have a dedicated screen with *
 and /? if not, add it"), between ORBIT and CONTRACTS: three numpad ``/`` from INSTRUMENTS, one ``*`` from ORBIT,
 Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The spinning wireframe (``Display::vessel_contents``;
-the shaded side view with an older plugin) fills a VESSEL VIEW frame, with REAL / WIRE / FUEL / HEAT / STAGE / STATE buttons
+the shaded side view with an older plugin) fills a VESSEL VIEW frame, with REAL / WIRE / FUEL / HEAT / STATE buttons
 (a click picks a mode, Ctrl+0 or numpad 0 step through them; the same setting as the panel's). The VESSEL DATA
 column lists the part and tank counts, the hottest part (% of its maximum: amber from 65 %, red from 85 %), the
 engines firing, mass and thrust, every resource the vessel
 carries with amount / capacity, percentage and a bar, the stage KSP fires next (delta-v, TWR, burn time) and the
 total delta-v of every stage. A kerbal on EVA shows its card and name, trait and level instead. Layout
 ``vessel_scene_layout``, hits ``vessel_scene_hit``; test ``vessel_scene_fits_every_screen_in_every_skin``
-(``KSPHMI_SHOTS=DIR`` writes ``SKIN_vessel_scene.png``, ``SKIN_vessel_scene_heat.png``, ``_stage`` and ``_state``).
+(``KSPHMI_SHOTS=DIR`` writes ``SKIN_vessel_scene.png``, ``SKIN_vessel_scene_heat.png`` and ``_state``).
 With plugin 0.19.13.0 the drawing is the real vessel in 3D (:ref:`VESSEL 3D model <hmi-vessel-model>`); the **3D** button left of the
-``Ctrl+0`` key cap (lit while the 3D view is shown, dark when there is none to offer) and Ctrl+7 switch to the
-wireframe and back. Test ``vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe`` (``KSPHMI_SHOTS``:
+``Ctrl+0`` key cap is the 3D switch's lamp (lit while a data mode shows the 3D model; dark for the wireframe, in REAL
+and WIRE, or when there is no 3D view to offer); a click on it, Ctrl+7 or numpad Enter switch FUEL / HEAT / STATE to
+the wireframe and back. Test ``vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe`` (``KSPHMI_SHOTS``:
 ``SKIN_vessel_scene_3d_MODE.png`` and ``SKIN_vessel_panel_3d.png``).
 
 .. _hmi-contracts:

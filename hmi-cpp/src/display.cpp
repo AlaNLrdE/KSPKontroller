@@ -255,7 +255,7 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
                         VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
         return;
     }
-    // REAL / WIRE / FUEL / HEAT / STAGE / STATE: a row of buttons under the title, the chosen one lit.
+    // REAL / WIRE / FUEL / HEAT / STATE: a row of buttons under the title, the chosen one lit.
     const auto cells = vessel_mode_cells(Rect::f(rect.x + 1.2 * u, rect.y + 4.6 * u, rect.w - 2.4 * u, 2.3 * u), .5 * u);
     for (int i = 0; i < VESSEL_MODES; ++i) {
         const bool on = static_cast<int>(vessel_mode_) == i;
@@ -275,7 +275,8 @@ std::array<Rect, VESSEL_MODES> Display::vessel_mode_cells(const Rect& r, double 
 }
 
 std::optional<bool> Display::vessel_view_lamp(const Snapshot& s) const {
-    if (!model_allowed_ || !s.vessel_model || !s.vessel_wire || s.vessel_model->revision() != s.vessel_wire->revision)
+    // REAL is always the model and WIRE always lines: the switch is for the data modes only, dark otherwise.
+    if (vessel_mode_plain(vessel_mode_) || !model_allowed_ || !s.vessel_model || !s.vessel_wire || s.vessel_model->revision() != s.vessel_wire->revision)
         return std::nullopt;
     return model_chosen_;
 }
@@ -395,7 +396,8 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         const double spin = spin_hold_ ? *spin_hold_ : std::fmod(now_ * VESSEL_SPIN_DEG_PER_S, 360.0);
         const double pulse = spin_hold_ ? .25 : now_ / VESSEL_PULSE_SECONDS;  // a held frame holds the pulse
         const double marker = std::clamp(std::min(plot.w, plot.h) * .022, 2.0, std::max(2.0, .75 * u));
-        // REAL is the 3D model whatever Ctrl+7 chose, WIRE always the wireframe, the data modes follow Ctrl+7.
+        // REAL is the 3D model whatever the 3D switch says, WIRE always the wireframe, the data modes follow the switch
+        // (Ctrl+7, numpad Enter, the VESSEL scene's 3D button).
         const bool want_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
         if (offer_3d && want_3d && model_ready(model)) {
             draw_model(plot, wire, spin, pulse, marker);
@@ -420,10 +422,10 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
             }
             if (wire_texture_) c_.image(wire_texture_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
         }
-        if (offer_3d) {  // which view this is, when there is a choice (Ctrl+7 or the VESSEL scene's 3D button)
+        if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
             c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
-        } else if (vessel_mode_ == VesselMode::Real) {  // REAL without a model: the wireframe, and why
+        } else if (vessel_mode_ == VesselMode::Real && !model_drawn_) {  // REAL without a model: the wireframe, and why
             const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
             c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
         }
@@ -464,17 +466,6 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
             c_.text("0", units, dim, lx, label_y);
             c_.text("% OF MAX TEMP", units, ink, (lx + lr) / 2, label_y, Anchor::MidTop);
             c_.text("100", units, dim, lr, label_y, Anchor::TopRight);
-            break;
-        }
-        case VesselMode::Stage: {
-            const auto gradient = vv_stage_gradient(wire.stages);
-            const int n = static_cast<int>(gradient.size());
-            const double cell = (lr - lx) / std::max(1, n);
-            for (int i = 0; i < n; ++i) {
-                const Rgb c = gradient[size_t(i)];
-                c_.fill_rect(float(lx + i * cell + .1 * u), float(ly), float(cell - .2 * u), float(bar_h), Color{c.r, c.g, c.b});
-                if (cell > 1.4 * u) c_.text(std::to_string(i), fit_units(c_, "00", 1.5f, cell), dim, lx + (i + .5) * cell, label_y, Anchor::MidTop);
-            }
             break;
         }
         case VesselMode::State: {
@@ -534,9 +525,9 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
         c_.set_clip(previous_clip);
         return;
     }
-    if (vessel_mode_ == VesselMode::Stage || vessel_mode_ == VesselMode::State) {
+    if (vessel_mode_ == VesselMode::State) {
         // The older side view has fuel and heat only: say so instead of repeating FUEL (user, 2026-12-04).
-        c_.text(vessel_mode_ == VesselMode::Stage ? "STAGE VIEW NEEDS KSPSERIALIO 0.19.11" : "STATE VIEW NEEDS KSPSERIALIO 0.19.11",
+        c_.text("STATE VIEW NEEDS KSPSERIALIO 0.19.11",
                 1.6, style.text, area.centerx(), area.centery() - 1.2 * u, Anchor::Center);
         c_.text("INSTALL THE NEW PLUGIN IN GAMEDATA", 1.2, style.text, area.centerx(), area.centery() + 1.4 * u, Anchor::Center);
         c_.set_clip(previous_clip);

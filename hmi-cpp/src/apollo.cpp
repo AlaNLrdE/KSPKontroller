@@ -1135,7 +1135,7 @@ void ApolloSkin::vessel(Canvas& c, bool art, const Rect& rect, const Snapshot& s
     }
     const double bh = 2.3 * u, by = well.y + 1.0 * u;
     const auto cells = Display::vessel_mode_cells(Rect::f(well.x + 1.0 * u, by, well.w - 2.0 * u, bh), .5 * u);
-    const float units = fit(c, {"FUEL", "HEAT", "STAGE", "STATE"}, 1.2f, cells[0].w - 1.0 * u);
+    const float units = fit(c, {"FUEL", "HEAT", "STATE"}, 1.2f, cells[0].w - 1.0 * u);
     for (int i = 0; i < VESSEL_MODES; ++i) {
         const bool on = static_cast<int>(d_.vessel_mode()) == i;
         lamp(c, cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), units, art,
