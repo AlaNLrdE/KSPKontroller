@@ -591,8 +591,17 @@ void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mo
         v.u = g.uv[i][0], v.v = g.uv[i][1];
     }
     // Back faces go (Unity's front face is clockwise on screen: a positive cross product with y down), the rest is
-    // drawn farthest first.
-    std::vector<std::pair<float, uint32_t>> order;
+    // drawn farthest first by its NEAREST corner (then its centre). Sorted by the centre, a tank's 3 m wall triangle
+    // (centre halfway down) was drawn under the tank's own interior seen through its open top (well floor, dome:
+    // higher, so their centres were nearer from above), a dark band with orange triangles below a live decoupler
+    // (2026-12-04); by the nearest corner the wall's top edge wins, and what lies proud of a hull (pipes, skirts,
+    // panels, whose near corners are nearer than the hull's at the same height) still draws over it. Splitting big
+    // triangles instead fixed the band but interleaved coplanar details (ribs, pipes) into zigzags.
+    struct Order {
+        float nearest, sum;
+        uint32_t t;
+    };
+    std::vector<Order> order;
     order.reserve(g.tris.size() / 3);
     for (size_t t = 0; t + 2 < g.tris.size(); t += 3) {
         const ModelVertex &a = out.verts[g.tris[t]], &b = out.verts[g.tris[t + 1]], &c = out.verts[g.tris[t + 2]];
@@ -601,14 +610,19 @@ void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mo
             ++out.culled;
             continue;
         }
-        order.push_back({depth[g.tris[t]] + depth[g.tris[t + 1]] + depth[g.tris[t + 2]], uint32_t(t)});
+        const float da = depth[g.tris[t]], db = depth[g.tris[t + 1]], dc = depth[g.tris[t + 2]];
+        order.push_back({std::min({da, db, dc}), da + db + dc, uint32_t(t)});
     }
-    std::sort(order.begin(), order.end(), [](const auto& l, const auto& r) { return l.first > r.first || (l.first == r.first && l.second < r.second); });
+    std::sort(order.begin(), order.end(), [](const Order& l, const Order& r) {
+        if (l.nearest != r.nearest) return l.nearest > r.nearest;
+        if (l.sum != r.sum) return l.sum > r.sum;
+        return l.t < r.t;
+    });
     out.indices.reserve(order.size() * 3);
     for (const auto& o : order) {
-        out.indices.push_back(int(g.tris[o.second]));
-        out.indices.push_back(int(g.tris[o.second + 1]));
-        out.indices.push_back(int(g.tris[o.second + 2]));
+        out.indices.push_back(int(g.tris[o.t]));
+        out.indices.push_back(int(g.tris[o.t + 1]));
+        out.indices.push_back(int(g.tris[o.t + 2]));
     }
 }
 

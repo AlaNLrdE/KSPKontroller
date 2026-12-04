@@ -901,12 +901,15 @@ VESSEL wireframe
 triggers, same revision, the 1 s / 4 s settle re-measures included): for every part except launch clamps, every
 enabled ``MeshFilter`` + ``MeshRenderer`` and every ``SkinnedMeshRenderer`` (``BakeMesh``; in Unity 2019.4 the baked
 vertices already carry the transform's scale, so they are placed with an unscaled TRS of the renderer's transform),
-skipping effect renderers, the TransparentFX layer (as Vessel Viewer) and meshes far outside the part's colliders
-as the side view does; an unreadable mesh gives its bounding box's twelve edges. ``VesselWireFormat`` (plain C#)
+skipping effect renderers, depth masks (0.19.19.0, below), the TransparentFX layer (as Vessel Viewer) and meshes far
+outside the part's colliders as the side view does; an unreadable mesh gives its bounding box's twelve edges. ``VesselWireFormat`` (plain C#)
 then works per part in the root part's frame: vertices rounded to centimetres and welded on that grid (split
 normals and UV seams disappear), each unique triangle edge once, and decimation to an edge budget that keeps the
-sharp edges first (borders and explicit lines, then by the angle between the edge's two triangles; the last rank
-evenly spaced), so a thinned cylinder keeps its rims and ribs. Budgets: at most ``PartEdgeBudget`` = 900 edges per
+edges that draw the most line first: the angle between the edge's two triangles (borders and explicit lines count
+as 180 degrees) times its length, on a log scale of four ranks per doubling, the last rank evenly spaced, so a
+thinned cylinder keeps its rims and ribs. The length is there since 0.19.19.0: ranked by angle alone, a live
+Wolfhound's bolts and brackets (short, 90 degrees) took the part's whole budget and its bell (2 m ribs, 15 degrees)
+drew only its rims; the WIRE view showed an engine as an ellipse (user, 2026-12-04). Budgets: at most ``PartEdgeBudget`` = 900 edges per
 part and ``VesselEdgeBudget`` = 16 000 per vessel (every part scaled down together when a vessel exceeds it, never
 below 24 edges): the Kerbal X demo (64 parts, about 110 000 triangle edges before welding) keeps 15 963 edges in
 319 kB of text; a 200-part vessel stays near the same budget, well under 1 MB. Per part also its inverse stage
@@ -979,8 +982,8 @@ to FUEL / HEAT / STATE)`` in the log) and the VESSEL scene's **3D** lamp stays d
 for the 3D model and dark for the wireframe (``Display::vessel_view_lamp``; also dark when no 3D view can be shown).
 
 **Plugin** (``KSPSerialIO.Hmi.dll`` 0.19.13.0, ``VesselModelExport``): every revision the wireframe publishes starts an
-export of the renderers the wireframe kept (same filters: effect shaders, TransparentFX, launch clamps, meshes outside
-the colliders), so variants, B9 switches, TweakScale, animation poses (the 1 s / 4 s settle re-measures) and
+export of the renderers the wireframe kept (same filters: effect shaders, depth masks, TransparentFX, launch clamps,
+meshes outside the colliders), so variants, B9 switches, TweakScale, animation poses (the 1 s / 4 s settle re-measures) and
 procedural meshes (fairings) appear as the game shows them; skinned meshes are baked. Per distinct mesh: vertices,
 normals, UVs and one triangle list per submesh, decimated by vertex clustering (cells over the mesh's bounds, split by
 the normal's octant so hard edges survive, and inside a cell by the 1/8 UV square, ``UvCells``, so UV seams and atlas
@@ -1022,7 +1025,8 @@ along it (Sutherland-Hodgman, up to 8 repeats a side) and each piece samples its
 (``ModelGeometry::cut_triangles``; the live 78-part vessel: 713 triangles, 5 100 pieces). ``project_model`` then, at
 most 15 times a second (``VESSEL_MODEL_HZ``) or when the data, mode or size change, transforms, lights (ambient plus a
 light from the upper left front) and tints every vertex, drops back faces (Unity's front faces are clockwise on
-screen) and sorts the rest farthest first, and that one textured ``SDL_RenderGeometry`` call renders into a
+screen) and sorts the rest farthest first by each triangle's nearest corner (ties by its centre), and that one
+textured ``SDL_RenderGeometry`` call renders into a
 plot-sized target texture (``SDL_TEXTUREACCESS_TARGET``; drawn directly every frame when the renderer has none). Every
 frame copies the texture and draws the engine cones and centre-of-mass marker over it. While the spinning VESSEL
 drawing (3D or wireframe, scene or INSTRUMENTS panel) is on screen the frame loop draws every tick
@@ -1077,6 +1081,26 @@ shared fixtures are *bundles* (the manifest, then every mesh and texture it name
 format's contract (the wireframe fixture's synthetic rocket as placed meshes with two generated 16 px textures, written
 byte for byte by ``tools/plugin-shipreport-tests``, ``KSPHMI_WRITE_FIXTURES=1`` rewrites it; parsed by the HMI tests,
 round-tripped through kspsim's writer ``tools/kspsim/vesselmodel.py``). ``vessel_model_kerbal_x_v1.txt`` is the
+*Artifacts found on a live vessel* (user, 2026-12-04, a Rodan pod on a Bagorah tank, plugin 0.19.16.0; dumped and
+rendered offline as below, ``--vessel-spin DEG`` holds the spin so before/after frames compare):
+
+- A flat **white patch** over the pod's front: the parachute doors' depth masks. KSPCommunityPartModules'
+  ``ModuleDepthMask`` (also on Tundra engine bells; ReStock has its own) gives a mask mesh the ``DepthMask`` shader,
+  which writes only depth so the hull behind it is hidden and draws no colour; it has no ``_MainTex`` nor
+  ``_Color``, so the export sent it as a plain white mesh. Since 0.19.19.0 a renderer whose materials are all depth
+  masks (``VesselViewFormat.IsMaskShader``: the name without spaces contains ``DepthMask``) is skipped like an effect,
+  in the wireframe and the model. A material without ``_Color`` takes ``_TintColor`` when it has one.
+- The tank looked **transparent below the decoupler** (a dark band with orange triangles): the painter's sort. The
+  tank's wall is 48 triangles 3.2 m tall and its open top shows a well floor and an orange dome; sorted by centres, the
+  wall's (halfway down) were farther than those of the interior's near side (higher, so nearer from above), and the
+  interior was drawn over the wall. Sorting by the nearest corner puts the wall's top edge first. Splitting big
+  triangles was tried and dropped: it fixed the band but interleaved coplanar details (an RCS tank's ribs, a pipe on
+  the tank, skirt tabs) into zigzags and dashes.
+- The **engine missing in WIRE**: the edge ranking above.
+
+Both HMI fixes work on the current export; the white patch needs a plugin with the mask rule and a new export (any
+vessel change, or the next scene load).
+
 ``--demo`` model and what kspsim serves: synthetic solids (a lathe per part, an oriented box for flat parts, generated
 textures) fitted to the Kerbal X wireframe fixture by ``python3 tools/vessel_model_fixture.py`` (stdlib;
 ``--check`` compares), so no game mesh or texture enters the repository. Check a live vessel with the plugin's
@@ -1087,7 +1111,7 @@ textures) fitted to the Kerbal X wireframe fixture by ``python3 tools/vessel_mod
 ``vessel_wire_state.txt`` and ``vessel_model.txt`` (the bundle: manifest, then each mesh and texture text), never into
 the repository, and point ``KSPHMI_DEMO_VESSEL`` at it: ``--demo`` then shows that vessel
 (``KSPHMI_DEMO_VESSEL=DIR ksphmi --demo --flight-scene vessel --vessel-3d on --vessel-mode real --size 2520x1680
---seconds 1 --screenshot F``, or ``--bench``).
+--seconds 1 --screenshot F``, or ``--bench``; ``--vessel-spin DEG`` holds the drawing at one angle).
 
 **Scene lettering** (user, 2026-12-03: "the font in COCKPIT PANEL, MECHJEB, ORBIT and CONTRACTS is very small;
 only INSTRUMENTS reads well"). Every scene drawn through a ``CockpitPainter`` (cockpit panel, MechJeb, ORBIT,

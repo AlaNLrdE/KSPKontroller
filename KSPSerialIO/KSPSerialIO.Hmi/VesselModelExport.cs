@@ -238,9 +238,10 @@ namespace KSPSerialIO.Hmi
                 var mm = new ModelMaterial();
                 if (mat != null)
                 {
-                    if (mat.HasProperty("_Color"))
+                    string tint = mat.HasProperty("_Color") ? "_Color" : mat.HasProperty("_TintColor") ? "_TintColor" : null;
+                    if (tint != null)
                     {
-                        Color c = mat.GetColor("_Color");
+                        Color c = mat.GetColor(tint);
                         mm.Color = (Mathf.Clamp(Mathf.RoundToInt(c.r * 255), 0, 255) << 16) | (Mathf.Clamp(Mathf.RoundToInt(c.g * 255), 0, 255) << 8) |
                                    Mathf.Clamp(Mathf.RoundToInt(c.b * 255), 0, 255);
                     }

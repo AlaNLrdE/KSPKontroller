@@ -214,6 +214,21 @@ internal static partial class Program
         bool flat = true;
         foreach (int[] e in rims.Edges) flat &= rims.Points[e[0]][1] == rims.Points[e[1]][1] && rims.Points[e[0]][0] * rims.Points[e[0]][0] + rims.Points[e[0]][2] * rims.Points[e[0]][2] > 9000;
         Check(rims.Edges.Count == 32 && flat, "decimation keeps the rims of a can");
+        // The ink rule (0.19.19.0): an engine's bell (a 24-sided smooth cone, 2 m long ribs, 15 degrees apart) next to
+        // many small sharp details (20 cubes of 4 cm) keeps its ribs; ranked by angle alone the cubes' 90-degree edges
+        // took the whole budget and the bell drew only its rims (a live Wolfhound, 2026-12-04).
+        var engine = new WirePart();
+        engine.Meshes.Add(Lathe(0, 0, 24, false, 0.3, 2.0, 0.45, 1.0, 0.7, 0.0));
+        for (int i = 0; i < 20; ++i)
+            engine.Meshes.Add(Box(new[] { 0.2 + 0.05 * (i % 5), 2.1 + 0.05 * (i / 5), 0.0 }, new[] { 0.24 + 0.05 * (i % 5), 2.14 + 0.05 * (i / 5), 0.04 }, 0));
+        VesselWireFormat.PartEdges bell = VesselWireFormat.Edges(engine, 120);
+        int ribs = 0;
+        foreach (int[] e in bell.Edges)
+        {
+            int[] p = bell.Points[e[0]], q = bell.Points[e[1]];
+            if (Math.Abs(p[1] - q[1]) >= 90 && Math.Max(p[1], q[1]) <= 200 - (int)(PodY * 100)) ++ribs;  // a rib spans a ring
+        }
+        Check(ribs >= 48, "an engine bell keeps its ribs next to sharp small details: " + ribs);
         // An unreadable mesh's bounding box: explicit lines, kept whatever the budget ranks.
         var box = new WireMesh();
         box.Vertices.AddRange(new[] { new[] { 0.0, 0, 0 }, new[] { 1.0, 0, 0 } });

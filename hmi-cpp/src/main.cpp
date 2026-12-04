@@ -14,6 +14,7 @@
 #include <cstring>
 #include <fstream>
 #include <memory>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -69,6 +70,7 @@ struct Args {
     bool demo = false, demo_eva = false, demo_tracking = false, demo_descent = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
     bool no_audio = false;
     std::string vessel_mode, vessel_3d, vessel_view;
+    std::optional<double> vessel_spin;
     bool orbit_side = false, orbit_system = false;
     std::string map_camera;  ///< --map-camera
     std::string map_report;  ///< --map-report
@@ -110,6 +112,7 @@ void usage(FILE* out) {
                  "  --vessel-3d M      the VESSEL 3D view: auto (GPU renderer only), on or off (overrides [display] vessel_3d)\n"
                  "  --vessel-view V    first VESSEL view of FUEL / HEAT / STATE: 3d or wire (Ctrl+7 or numpad Enter switch outside\n"
                  "                     MAP VIEW; overrides [display] vessel_view)\n"
+                 "  --vessel-spin DEG  hold the VESSEL drawing's spin at DEG degrees (offline renders of a dumped vessel)\n"
                  "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
@@ -159,6 +162,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--vessel-mode") value(a.vessel_mode);
         else if (k == "--vessel-3d") value(a.vessel_3d);
         else if (k == "--vessel-view") value(a.vessel_view);
+        else if (k == "--vessel-spin") value(v), a.vessel_spin = std::stod(v);
         else if (k == "--orbit-side") a.orbit_side = true;
         else if (k == "--map-camera") value(a.map_camera);
         else if (k == "--map-report") value(a.map_report);
@@ -646,6 +650,7 @@ int run(int argc, char** argv) {
             display = std::make_unique<Display>(cfg, *canvas);
             display->choose_skin(key_skin);
             display->set_vessel_mode(vessel_mode);
+            display->hold_vessel_spin(args.vessel_spin);
             {
                 const std::string mode3d = args.vessel_3d.empty() ? cfg.display.vessel_3d : args.vessel_3d;
                 const bool allowed = mode3d == "on" || (mode3d != "off" && out.accelerated());

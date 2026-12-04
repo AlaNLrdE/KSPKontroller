@@ -86,7 +86,10 @@ namespace KSPSerialIO.Hmi
         {
             public int A, B, Index, Count;
             public double[] Normal;
-            public double Weight;
+            /// <summary>The largest angle between two of its triangles (radians); Math.PI for a border or a line.</summary>
+            public double Angle;
+            /// <summary>Its length (cm).</summary>
+            public double Length;
         }
 
         /// <summary>Centimetres, rounded half away from zero.</summary>
@@ -104,11 +107,13 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>
-        /// Welds a part's meshes on the centimetre grid and collects each unique edge once, ranked by how sharp it is
-        /// (boundary and explicit lines first, then by the angle between its two triangles), and keeps `budget` of
-        /// them: whole ranks from the sharpest down, the last rank evenly spaced, so a decimated cylinder keeps its
-        /// rims and silhouette ribs instead of losing one side. Kept edges stay in mesh order; points are numbered by
-        /// first use.
+        /// Welds a part's meshes on the centimetre grid and collects each unique edge once, ranked by how much line it
+        /// draws: the angle between its two triangles (a boundary or an explicit line counts as the sharpest, 180
+        /// degrees) times its length, on a log scale; and keeps `budget` of them: whole ranks from the top down, the
+        /// last rank evenly spaced, so a decimated cylinder keeps its rims and silhouette ribs instead of losing one
+        /// side. The length matters (0.19.19.0): ranked by angle alone, the bolts and brackets of an engine's detail
+        /// meshes (short, 90 degrees) took a live Wolfhound's whole budget and its bell (long ribs, 15 degrees) drew
+        /// only its rims. Kept edges stay in mesh order; points are numbered by first use.
         /// </summary>
         public static PartEdges Edges(WirePart part, int budget)
         {
@@ -147,11 +152,16 @@ namespace KSPSerialIO.Hmi
                     int a = Get(index, mesh.Lines[l]), b = Get(index, mesh.Lines[l + 1]);
                     if (a < 0 || b < 0 || a == b) continue;
                     Edge e = Add(edges, list, a, b, null);
-                    e.Weight = 2;
+                    e.Angle = Math.PI;
                 }
             }
             foreach (Edge e in list)
-                if (e.Count == 1) e.Weight = 2;  // a border (open mesh edge) is as important as a line
+            {
+                if (e.Count == 1) e.Angle = Math.PI;  // a border (open mesh edge) is as important as a line
+                int[] p = points[e.A], q = points[e.B];
+                double dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
+                e.Length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+            }
             var result = new PartEdges { Total = list.Count };
             List<Edge> kept = list;
             if (list.Count > budget)
@@ -182,9 +192,14 @@ namespace KSPSerialIO.Hmi
             return i >= 0 && i < index.Length ? index[i] : -1;
         }
 
+        /// <summary>0 for an edge between (nearly, under a degree) coplanar triangles, else 1 + four steps per doubling
+        /// of angle x length (radian-centimetres): equal edges of a symmetric part share a rank, so the cut through a
+        /// rank is even.</summary>
         private static int Rank(Edge e)
         {
-            return (int)Math.Round(e.Weight * 50);
+            double ink = e.Angle * e.Length;
+            if (!(e.Angle >= Math.PI / 180) || !(ink > 0)) return 0;
+            return 1 + Math.Max(0, (int)Math.Round(4 * Math.Log(1 + ink, 2)));
         }
 
         private static int Renumber(Dictionary<int, int> map, List<int[]> outPoints, List<int[]> points, int p)
@@ -224,7 +239,7 @@ namespace KSPSerialIO.Hmi
                 else
                 {
                     double dot = e.Normal[0] * normal[0] + e.Normal[1] * normal[1] + e.Normal[2] * normal[2];
-                    e.Weight = Math.Max(e.Weight, 1 - dot);
+                    e.Angle = Math.Max(e.Angle, Math.Acos(Math.Max(-1.0, Math.Min(1.0, dot))));
                 }
             }
             return e;

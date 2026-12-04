@@ -22,6 +22,20 @@
   east) and wraps the stock illustration from the disc's inner 63 degrees. Not yet tried in the game: a body gets
   its look the first time the game shows it (its map view). `KSPSerialIO.dll` only changes version. No serial
   packet or firmware change.
+* **0.19.19.0**: 20261204
+  VESSEL view artifacts on a live vessel (user, 2026-12-04, plugin 0.19.16.0: a Rodan pod with chutes on a Bagorah
+  tank; docs/hmi.rst "VESSEL 3D model", "VESSEL wireframe"). Plugin: a renderer whose materials all use a depth mask
+  shader (`DepthMask` of KSPCommunityPartModules' `ModuleDepthMask` on the pod's parachute doors and Tundra engine
+  bells, ReStock's `Depth Mask`; `VesselViewFormat.IsMaskShader`) is skipped like an effect in the wireframe and the
+  3D model: it draws nothing in the game, but with no `_MainTex` or `_Color` it was exported as a flat white patch
+  over the pod. A material without `_Color` takes `_TintColor`. The wireframe's edge decimation ranks edges by angle
+  times length (log scale) instead of angle alone: a Wolfhound's bolts and brackets took its whole edge budget and
+  the WIRE view showed its bell as a lone ellipse. HMI (Pi only): the 3D model's painter's sort orders triangles by
+  their nearest corner (then their centre) instead of their centre; a tank's 3 m wall triangles were drawn under its
+  own interior seen through the open top (a dark band with orange triangles below the decoupler). `--vessel-spin
+  DEG` holds the VESSEL drawing at one angle for offline renders. The white patch needs this plugin and a new
+  export; the other two need only the HMI. `KSPSerialIO.dll` only changes version. No serial packet or firmware
+  change.
 * **0.19.18.0**: 20261204
   MAP VIEW colours and orbit lines like KSP's map (user, 2026-12-04, Pi screenshots: every body but Kerbin a grey dot,
   grey orbit lines, the outer planets' orbits crossing the view as long straight lines when zoomed on Kerbin; docs/hmi.rst
