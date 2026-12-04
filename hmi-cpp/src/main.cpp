@@ -630,7 +630,7 @@ int run(int argc, char** argv) {
             log::warning(LOG, "unknown --map-camera '" + args.map_camera + "', following the game");
         bool map_dragging = false;  // a drag that started on the MAP VIEW turns its camera
         int map_drag_x = 0, map_drag_y = 0, touch_fingers = 0;
-        double map_input_at = -1e9, map_drawn_at = -1e9;  // last camera input, last MAP VIEW frame
+        double map_input_at = -1e9;  // last camera input
         if (!parse_flight_scene(scene_name)) log::warning(LOG, "unknown flight scene '" + scene_name + "', using instruments");
         CockpitInput cockpit_input;  // clicks on the cockpit panel: armed STAGE, open guards, sent/rejected lamps
         MechJebInput mechjeb_input;  // the MechJeb scene: page (kept while the HMI runs), ARM, keypad, sent/rejected
@@ -983,11 +983,12 @@ int run(int argc, char** argv) {
             if (source) source->set_mechjeb(scene == FlightScene::MechJeb);
             if (source) source->set_contracts(scene == FlightScene::Contracts);
             if (source) source->set_map(scene == FlightScene::Map);
-            // MAP VIEW moves between samples (the HMI propagates every orbit): a full frame 20 times a second, every
-            // tick while the camera is being turned or zoomed.
+            // MAP VIEW moves between samples (the HMI propagates every orbit): a full frame every tick, like VESSEL
+            // 3D. Its large spheres are cached textures, so a frame costs a few ms; drawing only when 50 ms had passed
+            // skipped every other 33 ms tick and held it at 20 fps (2026-12-04, Pi: 1200 frames a minute).
             const bool map = display->map_scene(*snap);
             if (!map) map_dragging = false;
-            const bool map_due = map && (map_dragging || tick - map_input_at < 1.0 || tick - map_drawn_at >= 1.0 / 20);
+            const bool map_due = map;
             if (mechjeb) mechjeb_input.update(*snap, tick);
             else if (mechjeb_input.busy(tick) || mechjeb_input.keypad().is_open()) mechjeb_input.reset();
             // Redraw on new data; animated or ageing screens (waiting, stale counter) and the spinning VESSEL drawing
@@ -1003,7 +1004,6 @@ int run(int argc, char** argv) {
                 double t0 = monotonic();
                 drawn_at = t0;
                 if (!(anim && display->animate())) display->draw(*snap, t0), anim = false;
-                if (map) map_drawn_at = t0;
                 double t1 = monotonic(), c1 = thread_cpu();
                 if (shot) {  // before present: the back buffer is undefined after a page flip
                     shot_signal = 0;

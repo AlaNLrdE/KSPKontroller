@@ -33,5 +33,12 @@ internal static partial class Program
         Check(MapViewFormat.CameraLine(flight).Contains(" map=0 framing=map fov=60 "), "framing outside the map");
         flight.Map = true;
         Check(!MapViewFormat.CameraLine(flight).Contains("framing"), "no framing word in the map");
+        // fade= only when a renderer's lower/upperCamVsSmaRatio differ from KSP's 0.03 / 25 (the fixture has none).
+        Check(!text.Contains(" fade="), "no fade word at KSP's defaults");
+        MapViewFormat.MapData faded = SampleMap();
+        faded.Bodies[1].FadeLower = 0.001;
+        faded.Bodies[1].FadeUpper = 40;
+        string fadedText = MapViewFormat.Report(faded);
+        Check(fadedText.Contains(" u90=") && fadedText.Contains(" fade=0.001,40 pos="), "fade word before pos");
     }
 }

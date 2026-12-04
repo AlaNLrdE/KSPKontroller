@@ -4703,6 +4703,18 @@ TEST(map_report_rejects_other_versions_and_keeps_unknown_words) {
     CHECK_NEAR(ut, 12.5, 1e-12);
     CHECK(!parse_map_camera("v=1 ut=12.5\ncamera=-\n"));
     CHECK(map_rgb("4dd2ff") == (MapRgb{0x4d, 0xd2, 0xff}) && map_rgb("zz") == MapRgb{});
+    // fade= (OrbitRendererBase lower/upperCamVsSmaRatio, plugin 0.19.18.0): absent or malformed keeps KSP's 0.03 / 25.
+    auto f = parse_map_report("v=1 rev=3 ut=10\nbody name=A parent=- radius=5 mu=7 fade=0.001,40 pos=0,0,0 orbit=0\n"
+                              "body name=B parent=- radius=5 mu=7 fade=9,1 pos=0,0,0 orbit=0\n"
+                              "vessel name=V type=ship situation=orbiting body=A fade=0.5,2 pos=1,0,0\n");
+    CHECK(f && f->bodies.size() == 2 && f->vessels.size() == 1);
+    if (f && f->bodies.size() == 2 && f->vessels.size() == 1) {
+        CHECK_NEAR(f->bodies[0].fade_lower, .001, 1e-12);
+        CHECK_NEAR(f->bodies[0].fade_upper, 40, 1e-12);
+        CHECK_NEAR(f->bodies[1].fade_lower, .03, 1e-12);
+        CHECK_NEAR(f->bodies[1].fade_upper, 25, 1e-12);
+        CHECK_NEAR(f->vessels[0].fade_lower, .5, 1e-12);
+    }
 }
 
 TEST(map_orbit_propagates_like_ksp_elements) {

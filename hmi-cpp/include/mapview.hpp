@@ -61,6 +61,9 @@ struct MapBody {
     std::optional<double> u0, u90;                        ///< texture u at longitude 0 / 90
     Vec3 pos;                  ///< relative to the Sun at the report's UT
     bool orbit_shown = false;
+    /// KSP's OrbitRendererBase lower/upperCamVsSmaRatio: the orbit line shows only while the camera's distance
+    /// from its pivot over |sma| lies between them (the report's fade=, else KSP's defaults).
+    double fade_lower = .03, fade_upper = 25;
     std::optional<MapOrbit> orbit;
     int parent_index = -1;     ///< index in MapReport::bodies (parse fills it)
     /// The surface direction of (latitude, longitude) in radians, `dt` seconds after the report.
@@ -73,6 +76,7 @@ struct MapBody {
 struct MapVessel {
     std::string name, type, situation, body;
     bool active = false, target = false, shown = true, orbit_shown = false, fixed = false;
+    double fade_lower = .03, fade_upper = 25;  ///< as MapBody's
     MapRgb color;
     Vec3 pos;  ///< relative to its body at the report's UT
     std::optional<MapOrbit> orbit;

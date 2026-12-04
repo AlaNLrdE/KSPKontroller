@@ -1224,10 +1224,20 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   towards it), at about 200,000 rays over the view scaled up smoothly: a mesh there folds behind the eye, its flat
   faces stand kilometres above the true surface and its outline leaves the halo's circle. So Kerbin is drawn
   however low the camera is (user, 2026-12-04, on the pad: "no Kerbin at all").
-* **Orbits**: every body's orbit in its orbit colour and the orbits KSP draws for other vessels (the target's in
-  KSP's target colour), each fading away behind its object as KSP's do; lines and markers behind a body are
-  hidden by it (a ray-sphere test per point), and so are points inside it (deeper than 10 % of its radius, or
-  under the surface on its far side).
+* **Orbits**: every body's orbit in its colour (``color`` = the renderer's ``nodeColor``, plugin 0.19.18.0: Duna
+  red, Eve purple...; the line at 75 % of it, KSP's at half) and the orbits KSP draws for other vessels (the
+  target's in KSP's target colour), each fading away behind its object as KSP's do. An orbit line shows only while
+  the camera's distance from its pivot over the orbit's \|sma\| lies between the renderer's
+  ``lowerCamVsSmaRatio`` and ``upperCamVsSmaRatio`` (``fade=``, else KSP's 0.03 and 25;
+  ``OrbitRendererBase.SplineOpacityUpdate``): near Kerbin the outer planets' orbits (long straight lines across the
+  view) go, from the whole system the moons' orbits go. Lines behind a body are hidden by it (a ray-sphere test per
+  point), and so are points inside it (deeper than 10 % of its radius, or under the surface on its far side).
+* **Icons behind a body** (vessels, Ap/Pe, impact, encounter, closest approach, nodes, body dots and names) are
+  drawn at half opacity, not hidden: KSP's ``MapNode.NodeUpdate`` raycasts each icon against the scaled planets
+  and fades it to ``GameSettings.MAPNODE_BEHINDBODY_OPACITY`` (0.5). On the pad KSP's map framing often looks at
+  the vessel through Kerbin (the live camera after pressing M did too): MAP VIEW used to draw no vessel at all
+  (user, 2026-12-04). Points deeper than 10 % inside a body stay hidden. The overlay line (FOLLOW GAME / FREE
+  CAMERA) has a dark backing and its box is reserved before any label is placed.
 * **The active vessel's patched conics** in the colours KSP's renderer uses: the current patch whole when it is
   closed, the next patches up to their end or the sphere of influence, the flight plan after the maneuver nodes
   dashed where KSP uses its dotted material. A patch whose periapsis is under the surface ends where it meets the
@@ -1279,9 +1289,9 @@ percent-encoded, ``-`` for none, unknown words and lines ignored::
           fwd=X,Y,Z up=X,Y,Z                                   pivot from the Sun, eye from the pivot; map=0
                                                                framing=map: the pose the map opens with
    body name=Kerbin parent=Kerbol radius= mu= soi= atmo= color=RRGGBB spin=RAD/S north= lon0= lon90= u0= u90=
-        pos=X,Y,Z orbit=1 body=Kerbol sma= ecc= inc= lan= argpe= mna= epoch= p=X,Y,Z q=X,Y,Z
-   vessel name= type=ship situation=orbiting body=Kerbin active=1 target=0 shown=1 orbit=1 fixed=0 color= pos=
-          [ORBIT]                                              pos from its body; fixed: on the ground
+        [fade=LOW,HIGH] pos=X,Y,Z orbit=1 body=Kerbol sma= ecc= inc= lan= argpe= mna= epoch= p=X,Y,Z q=X,Y,Z
+   vessel name= type=ship situation=orbiting body=Kerbin active=1 target=0 shown=1 orbit=1 fixed=0 color=
+          [fade=LOW,HIGH] pos= [ORBIT]                         pos from its body; fixed: on the ground
    patch plan=0|1 i=N start=UT end=UT|- from=initial|maneuver|encounter|escape to=final|encounter|escape|
          maneuver|impact color= dashed=0|1 approach=UT|- ORBIT
    node i=0 ut=UT dv=PROGRADE,NORMAL,RADIAL
@@ -1310,8 +1320,9 @@ sphere is rasterised every frame), 1920x1080 2.3 to 5 ms; INSTRUMENTS at 2520x16
 sphere larger than 240 px is drawn once into a texture at screen size (the part inside the view) and copied 1:1
 until the view, its turn or the light moved a visible step (``MapRenderer::SphereCache``: a view-sized target,
 at most three, freed when the body is not drawn from it or the scene changes); textures for the colour maps are
-made once per look. The scene redraws 20 times a second, every frame while the camera is being
-dragged or zoomed. Pi frame rate: not yet measured on the Pi (expected about four times the PC's cost).
+made once per look. The scene redraws every tick (30 fps, as VESSEL 3D): until 2026-12-04 it redrew only when
+50 ms had passed, which skipped every other 33 ms tick and held the Pi at 20 fps (1200 frames a minute, draw 3 ms,
+present 3.4 ms) although a frame costs far less than a tick.
 
 Needs the game (not yet tried): the frame check line in KSP.log, KSP's real patch colours and dotted plan,
 the texture longitude mapping (``u0`` / ``u90``), FOLLOW GAME against KSP's camera (heading, pitch, field of

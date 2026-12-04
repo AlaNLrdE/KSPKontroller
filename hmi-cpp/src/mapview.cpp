@@ -186,6 +186,16 @@ std::vector<MapRgb> colors_of(const std::string& list) {
     return out;
 }
 
+/// fade=LOWER,UPPER (OrbitRendererBase lower/upperCamVsSmaRatio); absent or malformed: the defaults stay.
+void fade_of(const Words& w, double* lower, double* upper) {
+    const std::string* v = w.get("fade");
+    if (!v) return;
+    const size_t comma = v->find(',');
+    if (comma == std::string::npos) return;
+    const auto lo = number(v->substr(0, comma)), hi = number(v->substr(comma + 1));
+    if (lo && hi && *lo >= 0 && *hi > *lo) *lower = *lo, *upper = *hi;
+}
+
 }  // namespace
 
 MapRgb map_rgb(const std::string& hex) {
@@ -388,6 +398,7 @@ std::optional<MapReport> parse_map_report(const std::string& text, std::string* 
             b.u90 = w.num("u90");
             b.pos = w.vec("pos", {}, &ok);
             b.orbit_shown = w.flag("orbit");
+            fade_of(w, &b.fade_lower, &b.fade_upper);
             b.orbit = orbit_of(w, 0, &ok);
             if (b.name.empty()) ok = false;
             r.bodies.push_back(std::move(b));
@@ -403,6 +414,7 @@ std::optional<MapReport> parse_map_report(const std::string& text, std::string* 
             v.orbit_shown = w.flag("orbit");
             v.fixed = w.flag("fixed");
             if (const auto* c = w.get("color")) v.color = map_rgb(*c);
+            fade_of(w, &v.fade_lower, &v.fade_upper);
             v.pos = w.vec("pos", {}, &ok);
             v.orbit = orbit_of(w, 1, &ok);
             r.vessels.push_back(std::move(v));

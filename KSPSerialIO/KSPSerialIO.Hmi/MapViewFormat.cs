@@ -23,9 +23,14 @@ namespace KSPSerialIO.Hmi
     ///   camera focus=NAME kind=body|vessel|node|other map=0|1 [framing=map] fov=DEG distance=SCALED hdg=DEG pitch=DEG
     ///          pivot=X,Y,Z eye=X,Y,Z fwd=X,Y,Z up=X,Y,Z           PlanetariumCamera; pivot relative to the Sun
     ///   body name= parent=NAME|- radius= mu= soi= atmo= color=RRGGBB spin=RAD/S north= lon0= lon90= u0= u90=
-    ///        pos= orbit=0|1 [ORBIT]                                 lon0 / lon90: surface directions of longitude 0 /
-    ///                                                               90 at the equator; u0 / u90: texture u there
-    ///   vessel name= type= situation= body= active=0|1 target=0|1 shown=0|1 orbit=0|1 fixed=0|1 color= pos= [ORBIT]
+    ///        [fade=LOW,HIGH] pos= orbit=0|1 [ORBIT]                 lon0 / lon90: surface directions of longitude 0 /
+    ///                                                               90 at the equator; u0 / u90: texture u there;
+    ///                                                               color: OrbitRendererBase.nodeColor (the line
+    ///                                                               is half of it); fade: lower/upperCamVsSmaRatio
+    ///                                                               when not KSP's 0.03,25 (the line shows while
+    ///                                                               camera distance / |sma| lies between them)
+    ///   vessel name= type= situation= body= active=0|1 target=0|1 shown=0|1 orbit=0|1 fixed=0|1 color= [fade=LOW,HIGH]
+    ///          pos= [ORBIT]
     ///                                                               shown: KSP's map filter; fixed: on the ground,
     ///                                                               turning with the body
     ///   patch plan=0|1 i=N start=UT end=UT|- from=WORD to=WORD color= dashed=0|1 approach=UT|- ORBIT
@@ -91,6 +96,8 @@ namespace KSPSerialIO.Hmi
             public V3 Pos;
             /// <summary>KSP draws its orbit.</summary>
             public bool OrbitShown;
+            /// <summary>OrbitRendererBase lower/upperCamVsSmaRatio.</summary>
+            public double FadeLower = DefaultFadeLower, FadeUpper = DefaultFadeUpper;
             /// <summary>Its orbit (null for the Sun).</summary>
             public OrbitData Orbit;
         }
@@ -104,6 +111,8 @@ namespace KSPSerialIO.Hmi
             public bool Active, Target, Shown, OrbitShown, Fixed;
             /// <summary>Its orbit colour, RRGGBB.</summary>
             public string Color = "ffffff";
+            /// <summary>OrbitRendererBase lower/upperCamVsSmaRatio.</summary>
+            public double FadeLower = DefaultFadeLower, FadeUpper = DefaultFadeUpper;
             /// <summary>Position relative to its body at the report's UT.</summary>
             public V3 Pos;
             /// <summary>Its orbit (null on the ground).</summary>
@@ -219,6 +228,15 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>A colour channel set (0..1 each) as RRGGBB.</summary>
+        /// <summary>KSP's OrbitRendererBase defaults for lower/upperCamVsSmaRatio.</summary>
+        public const double DefaultFadeLower = 0.03, DefaultFadeUpper = 25;
+
+        private static void Fade(StringBuilder sb, double lower, double upper)
+        {
+            if (Math.Abs(lower - DefaultFadeLower) < 1e-6 && Math.Abs(upper - DefaultFadeUpper) < 1e-4) return;
+            sb.Append(" fade=").Append(Num(lower, 6)).Append(',').Append(Num(upper, 4));
+        }
+
         public static string Color(double r, double g, double b)
         {
             Func<double, int> c = x => (int)Math.Round(Math.Max(0, Math.Min(1, double.IsNaN(x) ? 0 : x)) * 255);
@@ -313,8 +331,9 @@ namespace KSPSerialIO.Hmi
                   .Append(" lon0=").Append(Vec(b.Lon0, 9))
                   .Append(" lon90=").Append(Vec(b.Lon90, 9))
                   .Append(" u0=").Append(Num(b.U0, 6))
-                  .Append(" u90=").Append(Num(b.U90, 6))
-                  .Append(" pos=").Append(Vec(b.Pos, 1))
+                  .Append(" u90=").Append(Num(b.U90, 6));
+                Fade(sb, b.FadeLower, b.FadeUpper);
+                sb.Append(" pos=").Append(Vec(b.Pos, 1))
                   .Append(" orbit=").Append(Flag(b.OrbitShown));
                 if (b.Orbit != null) Orbit(sb, b.Orbit);
                 sb.Append('\n');
@@ -330,8 +349,9 @@ namespace KSPSerialIO.Hmi
                   .Append(" shown=").Append(Flag(v.Shown))
                   .Append(" orbit=").Append(Flag(v.OrbitShown))
                   .Append(" fixed=").Append(Flag(v.Fixed))
-                  .Append(" color=").Append(Hex(v.Color))
-                  .Append(" pos=").Append(Vec(v.Pos, 1));
+                  .Append(" color=").Append(Hex(v.Color));
+                Fade(sb, v.FadeLower, v.FadeUpper);
+                sb.Append(" pos=").Append(Vec(v.Pos, 1));
                 if (v.Orbit != null) Orbit(sb, v.Orbit);
                 sb.Append('\n');
             }

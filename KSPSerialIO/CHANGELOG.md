@@ -1,5 +1,17 @@
 # Changelog
 
+* **0.19.18.0**: 20261204
+  MAP VIEW colours and orbit lines like KSP's map (user, 2026-12-04, Pi screenshots: every body but Kerbin a grey dot,
+  grey orbit lines, the outer planets' orbits crossing the view as long straight lines when zoomed on Kerbin; docs/hmi.rst
+  "MAP VIEW scene"). `KSPHMIFlight.MapView` body lines: `color` is now the body's `OrbitRendererBase.nodeColor`
+  (`OrbitRenderer.Start` sets it from `PSystemManager.OrbitRendererDataCache`; `OrbitDriver.orbitColor`, sent until
+  now, is always grey), and bodies and vessels send `fade=LOWER,UPPER` (the renderer's `lowerCamVsSmaRatio` /
+  `upperCamVsSmaRatio`) when they differ from KSP's 0.03 / 25. The HMI draws an orbit line only while camera distance
+  / |sma| lies between them (`OrbitRendererBase.SplineOpacityUpdate` / `getCamVsSmaRatio`, read from the IL). HMI-only
+  in the same change: icons behind a body (vessels, Ap/Pe, impact, nodes, bodies) are faded to 50 % instead of hidden
+  (`MapNode.NodeUpdate`, `GameSettings.MAPNODE_BEHINDBODY_OPACITY`: the "no vessel on the pad" report: KSP's map
+  framing looked at the pad through Kerbin), the overlay line gets a backing, and MAP VIEW draws every tick (30 fps,
+  was 20). Not yet tried in the game. `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.16.0**: 20261204
   MAP VIEW on the pad and in low flight (user, 2026-12-04, just launched: "looks weird", black space, a V of two
   straight lines, no Kerbin; docs/hmi.rst "MAP VIEW scene"). `KSPHMIFlight.MapView` / `MapCamera` outside the map
