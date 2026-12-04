@@ -2431,7 +2431,10 @@ TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
         s.display->set_vessel_3d_allowed(true);
         s.display->draw(snap, 1);
         CHECK(s.display->vessel_model_drawn());
+        CHECK(!s.display->vessel_view_lamp(snap));  // REAL (the default) is always 3D: the switch stays dark
+        s.display->set_vessel_mode(VesselMode::Fuel);  // a data mode: the switch lit for 3D
         CHECK(s.display->vessel_view_lamp(snap) == std::optional<bool>(true));
+        s.display->set_vessel_mode(VesselMode::Real);
         CHECK(s.display->vessel_model_frame().indices.size() > 3 * 3000);
         // The drawing is filled, not a few lines: many lit pixels inside the well.
         const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
@@ -2459,6 +2462,7 @@ TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
             s.display->set_vessel_mode(m);
             s.display->draw(snap, 1);
             CHECK(s.display->vessel_model_drawn() == (m != VesselMode::Wire));  // WIRE: the wireframe only
+            CHECK(s.display->vessel_view_lamp(snap).has_value() == !vessel_mode_plain(m));  // lit only for data modes
             if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
                 std::string name = vessel_mode_name(m);
                 std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
@@ -2475,9 +2479,13 @@ TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
         s.display->set_vessel_view_3d(false);
         s.display->draw(snap, 1);
         CHECK(!s.display->vessel_model_drawn() && s.display->vessel_view_lamp(snap) == std::optional<bool>(false));
-        s.display->set_vessel_mode(VesselMode::Real);  // REAL is the 3D model whatever Ctrl+7 chose
+        s.display->set_vessel_mode(VesselMode::Real);  // REAL is the 3D model whatever the switch says
         s.display->draw(snap, 1);
-        CHECK(s.display->vessel_model_drawn());
+        CHECK(s.display->vessel_model_drawn() && !s.display->vessel_view_lamp(snap));
+        s.display->set_vessel_mode(VesselMode::Wire);  // WIRE is lines whatever the switch says
+        s.display->set_vessel_view_3d(true);
+        s.display->draw(snap, 1);
+        CHECK(!s.display->vessel_model_drawn() && !s.display->vessel_view_lamp(snap));
         s.display->set_vessel_mode(VesselMode::Fuel);
         s.display->set_vessel_view_3d(true);
         auto other = std::make_shared<VesselModel>(*snap.vessel_model);
@@ -2529,16 +2537,12 @@ TEST(vessel_scene_fits_every_screen_in_every_skin) {
             CHECK(lettered || has("% OF MAX TEMP"));
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
                 if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_heat.png"));
-            for (VesselMode m : {VesselMode::Stage, VesselMode::State}) {  // every mode has its own legend
-                s.display->set_vessel_mode(m);
-                seen.clear();
-                s.display->draw(snap, 1);
-                CHECK(lettered || has(m == VesselMode::Stage ? "5" : "ACTIVE"));
-                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
-                    if (w == 1920)
-                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_" +
-                                                      (m == VesselMode::Stage ? "stage" : "state") + ".png"));
-            }
+            s.display->set_vessel_mode(VesselMode::State);  // every data mode has its own legend
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("ACTIVE"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_state.png"));
             s.display->set_vessel_mode(VesselMode::Fuel);
             const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
             const Rect screen(0, 0, w, h);

@@ -136,7 +136,7 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>Every numpad remote count (NumpadRemoteKeys), format v1: "v1 steps=N side=N system=N vessel=N"
-        /// (* minus /, numpad 8, 9, 0), then skin, skins, map, focus and real (NumpadRemoteKeys.Report). Stream it and act on the change of each count between samples.</summary>
+        /// (* minus /, numpad 8, 9, 0), then skin, skins, map, focus, real and view (NumpadRemoteKeys.Report). Stream it and act on the change of each count between samples.</summary>
         [KRPCProcedure]
         public static string RemoteKeys()
         {

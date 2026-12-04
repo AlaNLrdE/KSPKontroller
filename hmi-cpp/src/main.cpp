@@ -105,10 +105,11 @@ void usage(FILE* out) {
                  "                     frames over the cached layer; full frames when the layer cache is off)\n"
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
                  "  --vessel-heat      start the VESSEL drawing on HEAT (= --vessel-mode heat)\n"
-                 "  --vessel-mode M    first VESSEL mode: real (default), wire, fuel, heat, stage or state (Ctrl+0 steps\n"
+                 "  --vessel-mode M    first VESSEL mode: real (default), wire, fuel, heat or state (Ctrl+0 steps\n"
                  "                     through them, Ctrl+\".\" jumps to real and back)\n"
                  "  --vessel-3d M      the VESSEL 3D view: auto (GPU renderer only), on or off (overrides [display] vessel_3d)\n"
-                 "  --vessel-view V    first VESSEL view: 3d or wire (Ctrl+7 switches outside MAP VIEW; overrides [display] vessel_view)\n"
+                 "  --vessel-view V    first VESSEL view of FUEL / HEAT / STATE: 3d or wire (Ctrl+7 or numpad Enter switch outside\n"
+                 "                     MAP VIEW; overrides [display] vessel_view)\n"
                  "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
@@ -606,18 +607,17 @@ int run(int argc, char** argv) {
         AudioOut audio(audio_cfg);
         AudioDirector director;
         Keyboard keyboard;     // the HMI keyboard as a remote KSP keyboard (keyboard.hpp)
-        // Ctrl+0 / numpad 0 step the VESSEL drawing's modes: REAL, WIRE, FUEL, HEAT, STAGE, STATE (kept across rebuilds).
+        // Ctrl+0 / numpad 0 step the VESSEL drawing's modes: REAL, WIRE, FUEL, HEAT, STATE (kept across rebuilds).
         VesselMode vessel_mode = VesselMode::Real;
         VesselMode vessel_before_real = VesselMode::Wire;  // where Ctrl+"." / numpad "." return from REAL
-        bool vessel_mode_known = args.vessel_mode.empty();
-        for (int i = 0; i < VESSEL_MODES; ++i) {
-            std::string name = vessel_mode_name(static_cast<VesselMode>(i));
-            std::transform(name.begin(), name.end(), name.begin(), [](unsigned char ch) { return char(std::tolower(ch)); });
-            if (args.vessel_mode == name) vessel_mode = static_cast<VesselMode>(i), vessel_mode_known = true;
+        if (!args.vessel_mode.empty()) {
+            if (const auto m = parse_vessel_mode(args.vessel_mode)) vessel_mode = *m;
+            else if (args.vessel_mode == "stage" || args.vessel_mode == "STAGE")  // the STAGE colours went 2026-12-04
+                log::warning(LOG, "VESSEL mode 'stage' no longer exists (REAL, WIRE, FUEL, HEAT, STATE), using real");
+            else log::warning(LOG, "unknown VESSEL mode '" + args.vessel_mode + "', using real");
         }
-        if (!vessel_mode_known) log::warning(LOG, "unknown VESSEL mode '" + args.vessel_mode + "', using real");
         bool orbit_side = args.orbit_side, orbit_system = args.orbit_system;  // Ctrl+8 / Ctrl+9: ORBIT views
-        // Ctrl+7: the VESSEL drawing's 3D view or the wireframe (kept across rebuilds).
+        // Ctrl+7 / numpad Enter: FUEL / HEAT / STATE as the 3D model or the wireframe (kept across rebuilds).
         bool vessel_view_3d = (args.vessel_view.empty() ? cfg.display.vessel_view : args.vessel_view) != "wire";
         // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin.
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
@@ -625,6 +625,7 @@ int run(int argc, char** argv) {
         SceneRemote scene_remote, side_remote, system_remote, vessel_remote, skin_remote;  // the numpad remote's counts
         SceneRemote map_remote, focus_remote;  // numpad 6 / 7: MAP VIEW's FOLLOW GAME / FREE and focus
         SceneRemote real_remote;               // numpad ".": the VESSEL drawing's REAL mode and back
+        SceneRemote view_remote;               // numpad Enter: the VESSEL 3D switch (Ctrl+7 outside MAP VIEW)
         MapControl map_control;  // the MAP VIEW camera (kept across screen rebuilds, like the skin)
         if (!args.map_camera.empty() && !map_control.configure(args.map_camera))
             log::warning(LOG, "unknown --map-camera '" + args.map_camera + "', following the game");
@@ -735,7 +736,11 @@ int run(int argc, char** argv) {
                 log::info(LOG, std::string("VESSEL mode: ") + vessel_mode_name(vessel_mode));
                 last = nullptr;  // redraw now
             }
-            if (vessel_view) {
+            if (vessel_view && vessel_mode_plain(vessel_mode)) {
+                // REAL is always the 3D model and WIRE always lines: the switch (its lamp dark) waits for a data mode.
+                log::info(LOG, std::string("VESSEL view: 3D switch ignored in ") + vessel_mode_name(vessel_mode) +
+                                   " (it applies to FUEL / HEAT / STATE)");
+            } else if (vessel_view) {
                 vessel_view_3d = !vessel_view_3d;
                 display->set_vessel_view_3d(vessel_view_3d);
                 log::info(LOG, std::string("VESSEL view: ") + (vessel_view_3d ? "3D" : "wireframe"));
@@ -929,7 +934,7 @@ int run(int argc, char** argv) {
             // KSP's numpad * and / step the flight scene (SceneRemote), as Ctrl+"+" / Ctrl+"-" do here.
             // KSP's numpad remote (NumpadRemoteKeys): * and / step the flight scene as Ctrl+"+" / Ctrl+"-" do here,
             // numpad 8 / 9 toggle like Ctrl+8 / Ctrl+9 (an even number of presses cancels out), numpad 0 steps the
-            // VESSEL mode once per press like Ctrl+0.
+            // VESSEL mode once per press like Ctrl+0, numpad Enter flips the VESSEL 3D switch like Ctrl+7.
             if (snap->remote_keys) {
                 const RemoteKeys& k = *snap->remote_keys;
                 if (const int steps = scene_remote.step(k.steps, tick)) {
@@ -968,8 +973,15 @@ int run(int argc, char** argv) {
                     log::info(LOG, fmt::str("numpad remote: MAP VIEW focus x%d", n));
                     toggles.map_focus = n;
                 }
+                // Numpad Enter: the VESSEL 3D switch like Ctrl+7 (an even number of presses cancels out); not on MAP
+                // VIEW, where Ctrl+7 is the focus (apply_keys drops it there).
+                if (const int n = view_remote.step(k.view, tick)) {
+                    log::info(LOG, fmt::str("numpad remote: VESSEL 3D switch x%d%s", n,
+                                            scene == FlightScene::Map ? " (ignored on MAP VIEW)" : ""));
+                    toggles.vessel_view = n % 2 != 0;
+                }
                 if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode || toggles.vessel_real || !toggles.skin.empty() ||
-                    toggles.map_follow || toggles.map_focus)
+                    toggles.map_follow || toggles.map_focus || toggles.vessel_view)
                     apply_keys(toggles);
             }
             // The cockpit panel's own kRPC streams exist only while it is on screen. Clicks are compared with the

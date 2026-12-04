@@ -86,10 +86,10 @@ struct Held {
 struct KeyResult {
     std::vector<Command> commands;
     std::string skin;
-    int vessel_mode = 0;               ///< Ctrl+0 / numpad 0: steps through REAL, WIRE, FUEL, HEAT, STAGE, STATE
+    int vessel_mode = 0;               ///< Ctrl+0 / numpad 0: steps through REAL, WIRE, FUEL, HEAT, STATE
     int vessel_real = 0;               ///< Ctrl+"." / numpad ".": presses of "REAL, again: the mode before"
     std::optional<int> vessel_pick;    ///< a click on a VESSEL mode button: that VesselMode
-    bool vessel_view = false;          ///< Ctrl+7 or the VESSEL scene's 3D button: 3D view <-> wireframe
+    bool vessel_view = false;          ///< Ctrl+7, numpad Enter or the VESSEL scene's 3D button: 3D <-> wireframe (data modes)
     bool orbit_side = false, orbit_system = false;  ///< Ctrl+8 / Ctrl+9: toggle ORBIT's side view / system zoom
     bool map_follow = false;  ///< Ctrl+6: MAP VIEW's FOLLOW GAME / FREE camera
     int map_focus = 0;        ///< Ctrl+7: steps MAP VIEW's focus (vessel, body, target)

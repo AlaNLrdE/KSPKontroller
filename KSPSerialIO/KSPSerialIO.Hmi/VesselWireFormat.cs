@@ -375,7 +375,8 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>Colours in Vessel Viewer's stage gradient: the larger of the stage count and the highest inverse
-        /// stage, plus one.</summary>
+        /// stage, plus one. The HMI dropped its STAGE mode (0.19.17.0); this and each part's stage stay in format v1
+        /// for its stability.</summary>
         public static int Stages(int stageCount, int maxInverseStage)
         {
             return Math.Max(stageCount, maxInverseStage) + 1;

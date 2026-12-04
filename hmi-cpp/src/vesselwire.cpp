@@ -10,6 +10,7 @@
 #include "vesselwire.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -25,10 +26,20 @@ const char* vessel_mode_name(VesselMode m) {
         case VesselMode::Wire: return "WIRE";
         case VesselMode::Fuel: return "FUEL";
         case VesselMode::Heat: return "HEAT";
-        case VesselMode::Stage: return "STAGE";
         case VesselMode::State: return "STATE";
     }
     return "REAL";
+}
+
+std::optional<VesselMode> parse_vessel_mode(std::string_view name) {
+    for (int i = 0; i < VESSEL_MODES; ++i) {
+        const std::string_view want = vessel_mode_name(static_cast<VesselMode>(i));
+        if (name.size() == want.size() &&
+            std::equal(name.begin(), name.end(), want.begin(),
+                       [](char a, char b) { return std::toupper(static_cast<unsigned char>(a)) == b; }))
+            return static_cast<VesselMode>(i);
+    }
+    return std::nullopt;
 }
 
 VesselMode step_vessel_mode(VesselMode m, int steps) {
@@ -288,21 +299,6 @@ Rgb vv_heat_color(int permille) {
     return rgb(.2 + t3 * .8, .2, .2 * (1 - t3));
 }
 
-std::vector<Rgb> vv_stage_gradient(int colours) {
-    std::vector<Rgb> out;
-    if (colours <= 0) return out;
-    if (colours == 1) return {rgb(1, 0, 0)};
-    const double per_step = 4.0 / (colours - 1);
-    for (int i = 0; i < colours; ++i) {
-        const double pos = i * per_step;
-        if (pos <= 1) out.push_back(rgb(1, pos, 0));
-        else if (pos <= 2) out.push_back(rgb(2 - pos, 1, 0));
-        else if (pos <= 3) out.push_back(rgb(0, 1, pos - 2));
-        else out.push_back(rgb(0, std::max(0.0, 4 - pos), 1));
-    }
-    return out;
-}
-
 Rgb vv_state_color(bool root, char state) {
     if (root) return rgb(1, 0, 1);
     switch (state) {
@@ -327,15 +323,12 @@ Rgb vv_engine_color(char kind) {
 
 Rgb vv_real_color() { return {200, 204, 208}; }
 
-Rgb vv_part_color(const WirePart& part, VesselMode mode, const std::vector<Rgb>& gradient) {
+Rgb vv_part_color(const WirePart& part, VesselMode mode) {
     switch (mode) {
         case VesselMode::Real:
         case VesselMode::Wire: return vv_real_color();
         case VesselMode::Fuel: return vv_fuel_color(part.fuel);
         case VesselMode::Heat: return vv_heat_color(part.heat);
-        case VesselMode::Stage:
-            if (part.stage < 0 || size_t(part.stage) >= gradient.size()) return rgb(1, 0, 1);
-            return gradient[size_t(part.stage)];
         case VesselMode::State: return vv_state_color(part.root, part.state);
     }
     return rgb(1, 1, 1);
@@ -461,10 +454,9 @@ size_t draw_vessel_wire(WireRaster& raster, const VesselWire& wire, VesselMode m
     std::vector<Point2> screen(wire.points.size());
     for (size_t i = 0; i < wire.points.size(); ++i)
         screen[i] = proj(wire.points[i][0], wire.points[i][1], wire.points[i][2]);
-    const std::vector<Rgb> gradient = vv_stage_gradient(wire.stages);
     size_t drawn = 0;
     for (const WirePart& part : wire.parts) {
-        const uint32_t c = argb(vv_part_color(part, mode, gradient));
+        const uint32_t c = argb(vv_part_color(part, mode));
         for (uint32_t e = part.first_edge; e < part.first_edge + part.edges && e < wire.edges.size(); ++e) {
             const Point2& a = screen[wire.edges[e][0]];
             const Point2& b = screen[wire.edges[e][1]];
