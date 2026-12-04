@@ -2751,6 +2751,60 @@ TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
     }
 }
 
+TEST(map_scene_draws_the_encounter_patch_where_ksp_does) {
+    // The user, 2026-12-04: planning Kerbin -> Minmus with the game's map focused on Minmus, the Pi drew the Minmus
+    // hyperbola far away at the moon's ghost. KSP's PatchRendering (CONIC_PATCH_DRAW_MODE 3, RELATIVE) draws a patch
+    // around its body's CURRENT position when the camera focus is that body (or inside its system), and otherwise
+    // where it really runs relative to the body's parent, point by point, with the body's ghost at the encounter.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    std::string base = text.str();
+    const size_t cam = base.find("\ncamera ") + 1, cam_end = base.find('\n', cam);
+    CHECK(cam > 0 && cam_end != std::string::npos);
+    auto with_camera = [&](const std::string& line) {
+        std::string t = base;
+        t.replace(cam, cam_end - cam, line);
+        auto r = parse_map_report(t);
+        return r ? std::make_shared<const MapReport>(std::move(*r)) : std::shared_ptr<const MapReport>();
+    };
+    // 40,000 km from the Mun (or Kerbin), 60 degrees above its orbit plane.
+    const std::string view = " map=1 fov=60 distance=6667 hdg=0 pitch=60 eye=0,-20000000,34641016 fwd=0,0.5,-0.866025404 "
+                             "up=0,0.866025404,0.5";
+    const auto mun = with_camera("camera focus=Mun kind=body" + view + " pivot=-10574292925.8,-8571224687.7,0");
+    const auto kerbin = with_camera("camera focus=Kerbin kind=body" + view + " pivot=-10565458224.3,-8563103847.3,0");
+    CHECK(mun && kerbin);
+    if (!mun || !kerbin) return;
+    Screen s(1920, 1080, "ksp1");
+    MapControl control;
+    s.display->set_map_control(&control);
+    s.display->set_flight_scene(FlightScene::Map);
+    // Nearest "Pe" pin to the Mun's own mark (pixels), or a large number.
+    auto pe_near_mun = [&](const std::shared_ptr<const MapReport>& report) {
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = report;
+        snap.map_at = 1;
+        s.display->draw(snap, 1);
+        const MapFrameInfo& f = s.display->last_map();
+        std::optional<Pt> body;
+        for (const auto& [n, p] : f.marks)
+            if (n == "body:Mun") body = p;
+        double best = 1e9;
+        if (body)
+            for (const auto& [n, p] : f.marks)
+                if (n == "Pe") best = std::min(best, double(std::hypot(p.x - body->x, p.y - body->y)));
+        return best;
+    };
+    CHECK(pe_near_mun(mun) < 40);     // focused on the Mun: the flyby drawn around it
+    CHECK(pe_near_mun(kerbin) > 100);  // focused on Kerbin: the flyby where the Mun will be (its ghost)
+    if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+        pe_near_mun(mun);
+        CHECK(save_png(s.surface, std::string(dir) + "/ksp1_map_flyby_mun_focus.png"));
+    }
+    s.display->set_map_control(nullptr);
+}
+
 TEST(texture_memory_stays_flat_across_scenes_and_map_cameras) {
     // The Pi, 2026-12-04: 4 GB of GPU buffers after 50 minutes of MAP VIEW and VESSEL 3D, then failed allocations.
     // MAP VIEW's sphere caches were render targets sized to the sphere's square, so every zoom or camera step made a

@@ -1253,9 +1253,15 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   dashed where KSP uses its dotted material. A patch whose periapsis is under the surface ends where it meets the
   surface going down (``surface_crossing``), as KSP's line disappears into the planet: a sub-orbital hop is an
   arc from the vessel over its apoapsis to an ``IMPACT`` ring (and the event's countdown), its periapsis not
-  shown. Landed, splashed or on the pad there is no orbit line (KSP draws none), only the vessel on the surface. Patches around the body the vessel is in move with it; the others
-  are drawn where their body will be at their start relative to it (KSP's relative drawing), with the encountered
-  body's ghost ring and name there.
+  shown. Landed, splashed or on the pad there is no orbit line (KSP draws none), only the vessel on the surface.
+  Patches are placed as KSP's ``PatchRendering`` does with its default ``CONIC_PATCH_DRAW_MODE = 3`` (RELATIVE,
+  read from ``UpdatePR`` / ``GetScaledSpacePointFromTA``): a patch around the vessel's body, one of its ancestors,
+  the camera focus's body (a focused body itself, a focused vessel's body) or a body holding it is drawn around
+  that body's current position (focused on Minmus, the Minmus flyby hyperbola and its ``Pe`` sit around Minmus:
+  user, 2026-12-04, the Pi drew it far away at the ghost); a patch that ends the plan is fixed where its body is at
+  the patch start; any other patch is drawn point by point where it really runs relative to its body's parent
+  (``point + B(ut) - parent(ut) + parent(now)``), with the encountered body's ghost ring and name at the
+  encounter. Patches are never hidden by the zoom fade of other orbits.
 * **Markers**: ``Ap`` / ``Pe`` pins on every patch that reaches them, with altitude and countdown (an impact
   periapsis in red); ``AN`` / ``DN`` of the current patch against the target's plane with the relative
   inclination; closest approach on each patch (an orange chevron on the vessel's path, a magenta one on the
@@ -1344,6 +1350,7 @@ redrawn only when the eye moved about a pixel's worth at the surface or the view
 measure (expect about four times that). Layout ``map_scene_layout``, hits ``map_scene_hit``. Tests:
 ``map_report_rejects_other_versions_and_keeps_unknown_words``, ``map_orbit_propagates_like_ksp_elements``,
 ``map_control_follows_the_game_and_takes_over_on_a_drag``, ``map_projector_projects_and_hides_behind_spheres``,
+``map_scene_draws_the_encounter_patch_where_ksp_does``,
 ``map_from_snapshot_is_what_krpc_gives``, ``map_poller_reads_the_report_and_the_camera``,
 ``map_keys_and_numpad_counts``, ``map_follow_outside_the_game_map_uses_ksp_map_framing`` (core),
 ``map_scene_fits_every_screen_in_every_skin`` (render: every skin and size, FOLLOW GAME, the transfer and Kerbin

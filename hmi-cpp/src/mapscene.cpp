@@ -914,15 +914,44 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                float(std::max(1.0, (v.target ? .14 : .1) * u)), false, .75);
     }
 
-    // The active vessel's patches and flight plan.
+    // The active vessel's patches and flight plan, placed as KSP's PatchRendering does with its default
+    // CONIC_PATCH_DRAW_MODE 3 (RELATIVE; PatchRendering.UpdatePR / GetScaledSpacePointFromTA, read from the IL):
+    //  - LOCAL_TO_BODIES (around the patch body's position now) for a patch around the vessel's body, one of its
+    //    ancestors, the camera focus's reference body (a body itself, a vessel's body) or a body holding it;
+    //  - else LOCAL_AT_SOI_ENTRY_UT for a patch that ends the plan (FINAL): fixed where its body is at its start,
+    //    relative to its body's parent;
+    //  - else RELATIVE: each point where it really is relative to the body's parent at that point's UT
+    //    (point + B(ut) - parent(ut) + parent(now)), with a ghost of the body at the encounter.
+    enum class PatchFrame { Local, AtEntry, Relative };
     struct Placed {
         const MapPatch* patch;
-        Vec3 anchor;
         double mu;
         Span span;
+        PatchFrame frame;
+        std::string body, parent;
+        const MapReport* r;
+        double now;
+        /// Where the patch body's centre is drawn for a point of the patch at `ut`.
+        Vec3 at(double ut) const {
+            if (frame == PatchFrame::Local || parent.empty()) return r->body_position(body, now);
+            const double when = frame == PatchFrame::AtEntry ? patch->start : ut;
+            return r->body_position(parent, now) + (r->body_position(body, when) - r->body_position(parent, when));
+        }
     };
     std::vector<Placed> placed;
     const std::string here = active ? active->body : "";
+    // The camera focus's reference body (MapObject.GetReferenceBody): a body itself, a vessel's main body.
+    std::string focus_body = here;
+    if (r.body(info.focus)) focus_body = info.focus;
+    else
+        for (const MapVessel& v : r.vessels)
+            if (v.name == info.focus) focus_body = v.body;
+    // a is b or one of b's ancestors.
+    auto holds = [&](const std::string& a, const std::string& b) {
+        for (int i = r.body_index(b), guard = 0; i >= 0 && guard < 64; i = r.bodies[size_t(i)].parent_index, ++guard)
+            if (r.bodies[size_t(i)].name == a) return true;
+        return false;
+    };
     // Landed, splashed or on the pad KSP draws no orbit, only the vessel on the surface.
     const bool grounded = active && (active->fixed || active->situation == "landed" || active->situation == "splashed" ||
                                      active->situation == "prelaunch");
@@ -930,20 +959,32 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (grounded) break;
         const MapBody* b = r.body(p.orbit.body);
         if (!b) continue;
-        // Patches around the body we are in move with it; the others are drawn where their body will be at their
-        // start relative to the body we are in now (KSP's relative drawing, with the encountered body's ghost there).
-        const bool local = p.orbit.body == here || here.empty();
-        const Vec3 anchor = local ? r.body_position(p.orbit.body, t)
-                                  : r.body_position(here, t) + (r.body_position(p.orbit.body, p.start) - r.body_position(here, p.start));
+        const bool local = here.empty() || b->parent_index < 0 || holds(p.orbit.body, here) ||
+                           holds(p.orbit.body, focus_body);
+        const PatchFrame frame = local ? PatchFrame::Local : p.to == "final" || !p.end ? PatchFrame::AtEntry : PatchFrame::Relative;
         const bool current = !p.plan && p.index == 0;
         auto span = patch_span(p, b->mu, b->soi, b->radius, t, current);
         if (!span) continue;
         if (p.end && *p.end < t) continue;  // already flown
-        placed.push_back({&p, anchor, b->mu, *span});
+        const Placed pl{&p, b->mu, *span, frame, p.orbit.body, local ? "" : r.bodies[size_t(b->parent_index)].name, &r, t};
+        placed.push_back(pl);
         (p.plan ? info.plan : info.patches) += 1;
         const int samples = span->whole ? 200 : 140;
-        line3d(f, conic_points(p.orbit, *span, anchor, samples), rgb(p.color), float(std::max(1.5, .17 * u)),
-               p.dashed, current && span->whole ? .7 : 0);
+        std::vector<Vec3> pts;
+        if (frame == PatchFrame::Relative) {
+            // Each point at its own time: the path as it really runs relative to the parent.
+            const double after = current ? std::max(p.start, t) : p.start;
+            for (int i = 0; i <= samples; ++i) {
+                const double nu = span->from + (span->to - span->from) * i / samples;
+                auto v = p.orbit.at(nu);
+                auto when = p.orbit.time_of(b->mu, nu, after - 1);
+                if (v) pts.push_back(pl.at(when.value_or(p.start)) + *v);
+            }
+        } else {
+            pts = conic_points(p.orbit, *span, pl.at(p.start), samples);
+        }
+        line3d(f, pts, rgb(p.color), float(std::max(1.5, .17 * u)), p.dashed, current && span->whole ? .7 : 0);
+        const Vec3 anchor = pl.at(p.start);
         if (!local && p.from == "encounter") {  // the encountered body's ghost at the encounter
             const double gr = std::max(3.0, P.sphere_radius(anchor, b->radius));
             if (auto q = f.visible(anchor)) {
@@ -971,7 +1012,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (!when || *when > hi) return;
             auto rel = o.at(nu);
             if (!rel) return;
-            auto q = f.marker(pl.anchor + *rel);
+            auto q = f.marker(pl.at(*when) + *rel);
             if (!q) return;
             const Rect box = pin(f, *q, name, fill);
             f.mark(name, *q);
@@ -984,7 +1025,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         // Where the patch ends: an encounter, an escape, an impact (the plugin's, or where it meets the surface).
         if (impact_ut) {
             if (auto rel = o.at(*pl.span.impact))
-                if (auto q = f.marker(pl.anchor + *rel)) {
+                if (auto q = f.marker(pl.at(*impact_ut) + *rel)) {
                     c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
                     c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(IMPACT));
                     f.label("IMPACT", 1.5f, IMPACT, q->x + 1.2 * u, q->y, Anchor::MidLeft);
@@ -996,7 +1037,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             auto nu = o.anomaly_at(pl.mu, *p.end);
             auto rel = nu ? o.at(*nu) : std::nullopt;
             if (rel)
-                if (auto q = f.marker(pl.anchor + *rel)) {
+                if (auto q = f.marker(pl.at(*p.end) + *rel)) {
                     const Color ink = p.to == "impact" ? IMPACT : SOI;
                     c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
                     c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(ink));
@@ -1025,7 +1066,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 known = true;
             }
             if (me && known) {
-                const Vec3 a = pl.anchor + *me, b = pl.anchor + them;
+                const Vec3 a = pl.at(*p.approach) + *me, b = pl.at(*p.approach) + them;
                 const Vec3 gap = them - *me;
                 const double sep = std::sqrt(dot(gap, gap));
                 auto chevron = [&](const Vec3& at, Color ink, const char* name) -> std::optional<Pt> {
@@ -1063,7 +1104,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     auto rel = o.at(nu);
                     auto when = o.time_of(cur.mu, nu, t);
                     if (!rel || !when || (cur.patch->end && *when > *cur.patch->end)) continue;
-                    auto q = f.marker(cur.anchor + *rel);
+                    auto q = f.marker(cur.at(*when) + *rel);
                     if (!q) continue;
                     const char* name = k == 0 ? "AN" : "DN";
                     const Rect box = pin(f, *q, name, NODES);
@@ -1081,7 +1122,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (p.plan || n.ut < p.start - 1 || (p.end && n.ut > *p.end + 1)) continue;
             auto rel = p.orbit.position(pl.mu, n.ut);
             if (!rel) break;
-            if (auto q = f.marker(pl.anchor + *rel)) {
+            if (auto q = f.marker(pl.at(n.ut) + *rel)) {
                 const float k = float(1.0 * u);
                 c.circle(q->x, q->y, k * 1.15f, f.k(Color{0, 0, 0, 220}));
                 c.ring(q->x, q->y, k, std::max(1.5f, float(.25 * u)), f.k(NODE_ICON));
