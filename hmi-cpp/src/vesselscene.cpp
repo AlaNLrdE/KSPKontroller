@@ -41,12 +41,12 @@ VesselSceneLayout vessel_scene_layout(const Canvas& c) {
     const double data_w = std::max(44.0 * u, W * .34);
     l.view = Rect::f(m, top, W - 2 * m - 1.8 * u - data_w, bottom - top);
     l.data = Rect::f(l.view.right() + 1.8 * u, top, data_w, bottom - top);
-    const double bw = 9.0 * u, bh = 3.6 * u, by = l.view.y + 5.4 * u;
-    l.heat = Rect::f(l.view.right() - 1.6 * u - bw, by, bw, bh);
-    l.fuel = Rect::f(l.heat.x - 1.0 * u - bw, by, bw, bh);
-    l.key = Rect::f(l.fuel.x - 1.2 * u - 7.0 * u, by + (bh - 2.2 * u) / 2, 7.0 * u, 2.2 * u);
-    l.drawing = Rect::f(l.view.x + 1.4 * u, l.fuel.bottom() + 1.0 * u, l.view.w - 2.8 * u,
-                        l.view.bottom() - 1.4 * u - (l.fuel.bottom() + 1.0 * u));
+    const double bw = std::min(9.0 * u, (l.view.w - 13.0 * u) / VESSEL_MODES), bh = 3.6 * u, by = l.view.y + 5.4 * u;
+    for (int i = VESSEL_MODES - 1; i >= 0; --i)
+        l.modes[size_t(i)] = Rect::f(l.view.right() - 1.6 * u - bw - (VESSEL_MODES - 1 - i) * (bw + .8 * u), by, bw, bh);
+    l.key = Rect::f(l.modes[0].x - 1.2 * u - 7.0 * u, by + (bh - 2.2 * u) / 2, 7.0 * u, 2.2 * u);
+    l.drawing = Rect::f(l.view.x + 1.4 * u, by + bh + 1.0 * u, l.view.w - 2.8 * u,
+                        l.view.bottom() - 1.4 * u - (by + bh + 1.0 * u));
     return l;
 }
 
@@ -54,31 +54,34 @@ std::optional<VesselHit> vessel_scene_hit(const VesselSceneLayout& l, int x, int
     auto in = [&](const Rect& r) { return r.w > 0 && x >= r.x && x < r.right() && y >= r.y && y < r.bottom(); };
     for (int i = 0; i < FLIGHT_SCENES; ++i)
         if (in(l.ribbon.tabs[size_t(i)])) return VesselHit{VesselHit::Tab, i};
-    if (in(l.fuel)) return VesselHit{VesselHit::Fuel, 0};
-    if (in(l.heat)) return VesselHit{VesselHit::Heat, 0};
+    for (int i = 0; i < VESSEL_MODES; ++i)
+        if (in(l.modes[size_t(i)])) return VesselHit{VesselHit::Mode, i};
     return std::nullopt;
 }
 
-void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, bool heat,
+void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, VesselMode mode,
                         const std::function<void(const Rect&)>& draw_vessel) {
     const VesselSceneLayout l = vessel_scene_layout(c);
     const double u = c.u;
     paint_ribbon(c, art, FlightScene::Vessel, p);
     const bool eva = s.eva();
     if (art) {
-        p.frame(c, l.view, eva ? "KERBAL" : "SIDE VIEW");
+        p.frame(c, l.view, eva ? "KERBAL" : "VESSEL VIEW");
         p.frame(c, l.data, eva ? "KERBAL DATA" : "VESSEL DATA");
         if (!eva) {
-            p.lamp(c, l.fuel, "FUEL", Lamp::Off, true);
-            p.lamp(c, l.heat, "HEAT", Lamp::Off, true);
+            for (int i = 0; i < VESSEL_MODES; ++i)
+                p.lamp(c, l.modes[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), Lamp::Off, true);
             p.keycap(c, l.key, "Ctrl+0");
             c.rounded_rect(l.drawing, float(.6 * u), p.well());  // the view's dark well, as the VESSEL panel's
         }
         return;
     }
     if (!eva) {
-        p.lamp(c, l.fuel, "FUEL", heat ? Lamp::Off : Lamp::Green, false);
-        p.lamp(c, l.heat, "HEAT", heat ? Lamp::Amber : Lamp::Off, false);
+        for (int i = 0; i < VESSEL_MODES; ++i) {
+            const auto m = static_cast<VesselMode>(i);
+            p.lamp(c, l.modes[size_t(i)], vessel_mode_name(m), m != mode ? Lamp::Off : m == VesselMode::Heat ? Lamp::Amber : Lamp::Green,
+                   false);
+        }
     }
     draw_vessel(eva ? Rect::f(l.view.x + 1.4 * u, l.view.y + 5.4 * u, l.view.w - 2.8 * u, l.view.h - 6.8 * u)
                     : l.drawing);
@@ -102,8 +105,18 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
         y += 3.3 * u;
     };
     const VesselView* view = s.vessel_view.get();
+    const VesselWire* wire = s.vessel_wire.get();
     if (!eva && section("VESSEL")) {
-        if (view && !view->parts.empty()) {
+        if (wire && !wire->parts.empty()) {
+            int tanks = 0, hottest = 0, firing = 0;
+            for (const WirePart& part : wire->parts) tanks += part.fuel >= 0, hottest = std::max(hottest, part.heat);
+            for (const WireEngine& g : wire->engines) firing += g.thrust > 10;
+            hottest = (hottest + 5) / 10;
+            row("PARTS", std::to_string(wire->parts.size()), k.value);
+            row("TANKS", std::to_string(tanks), k.value);
+            row("HOTTEST PART", fmt::str("%d%% of max", hottest), hottest >= 85 ? k.bad : hottest >= 65 ? k.warn : k.value);
+            row("ENGINES FIRING", fmt::str("%d of %zu", firing, wire->engines.size()), firing ? k.good : k.value);
+        } else if (view && !view->parts.empty()) {
             int tanks = 0, hottest = 0;
             for (const VesselPart& part : view->parts) tanks += part.fuel >= 0, hottest = std::max(hottest, part.heat);
             row("PARTS", std::to_string(view->parts.size()), k.value);

@@ -3,6 +3,7 @@
 // ramp). No SDL here: main.cpp maps SDL key codes to Key, so the mapping is unit tested without a display.
 #pragma once
 
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -80,12 +81,13 @@ struct Held {
     bool operator!=(const Held& o) const { return !(*this == o); }
 };
 
-/// What a key event asks for: game commands, a skin ("classic" / "apollo"), the VESSEL view switch (Ctrl+0),
+/// What a key event asks for: game commands, a skin ("classic" / "apollo"), the VESSEL mode step (Ctrl+0),
 /// a flight scene step (Ctrl+"+" = +1, Ctrl+"-" = -1), muting (Ctrl+M) and/or quitting.
 struct KeyResult {
     std::vector<Command> commands;
     std::string skin;
-    bool vessel_mode = false;
+    int vessel_mode = 0;               ///< Ctrl+0 / numpad 0: steps through FUEL, HEAT, STAGE, STATE
+    std::optional<int> vessel_pick;    ///< a click on a VESSEL mode button: that VesselMode
     bool orbit_side = false, orbit_system = false;  ///< Ctrl+8 / Ctrl+9: toggle ORBIT's side view / system zoom
     int flight_scene = 0;
     bool toggle_mute = false;  ///< Ctrl+M: the HMI's cockpit sounds on / off (consumed, never sent to KSP)

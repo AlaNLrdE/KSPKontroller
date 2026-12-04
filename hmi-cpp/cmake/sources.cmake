@@ -34,7 +34,9 @@ set(KSPHMI_CORE_SOURCES
   src/shipreport.cpp
   src/telemetry.cpp
   src/vec.cpp
-  src/vesselview.cpp)
+  src/vesselview.cpp
+  src/vesselwire.cpp
+  src/vesselwire_fixture.cpp)
 
 # Drawing: SDL2 renderer (GPU when available, software for /dev/fb0 and off-screen frames) and SDL2_ttf text.
 set(KSPHMI_UI_SOURCES

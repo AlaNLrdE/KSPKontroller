@@ -93,6 +93,7 @@
     <Compile Include="BodyLooks.cs" />
     <Compile Include="HmiBodiesService.cs" />
     <Compile Include="VesselViewFormat.cs" />
+    <Compile Include="VesselWireFormat.cs" />
     <Compile Include="MechJebFormat.cs" />
     <Compile Include="VesselViewReport.cs" />
     <Compile Include="MechJebMembers.cs" />

@@ -76,18 +76,30 @@ public:
     void staging(const Rect& rect, const Snapshot& s);
     /// ORBIT panel; its contents are clipped to the plot area and the caller's clip is restored.
     void orbit(const Rect& rect, const Snapshot& s);
-    /// VESSEL panel (classic skin): frame, title, FUEL / HEAT lamps and the schematic.
+    /// VESSEL panel (classic skin): frame, title, FUEL / HEAT / STAGE / STATE buttons and the drawing.
     void vessel(const Rect& rect, const Snapshot& s);
-    /// The side view inside `area` (fuel levels or heat colours) and its legend, clipped to `area`; the caller's
-    /// clip is restored. Parts are drawn farthest first.
+    /// The drawing inside `area`, clipped to it (the caller's clip is restored): the spinning wireframe in the
+    /// chosen mode with its legend on black (Snapshot::vessel_wire), else the older shaded side view (fuel or heat,
+    /// parts farthest first; plugins before 0.19.10.0 and KSP 2 Redux), or a kerbal's card on EVA.
     void vessel_contents(const Rect& area, const Snapshot& s, const VesselStyle& style);
+    /// The wireframe and its legend (vessel_contents with a wireframe).
+    void vessel_wire(const Rect& area, const VesselWire& wire);
+    /// Lines in the last wireframe raster and how many times it was drawn (tests, bench).
+    size_t vessel_wire_lines() const { return wire_lines_; }
+    int vessel_wire_rasters() const { return wire_rasters_; }
+    /// Rows of the four mode buttons inside `r` (equal cells, `gap` apart): the panels' button layout.
+    static std::array<Rect, VESSEL_MODES> vessel_mode_cells(const Rect& r, double gap);
     /// A kerbal on EVA (vessel_contents draws it instead of the side view): name, trait and experience level.
     /// A convex part outline (screen pixels) filled with `base` shaded like a vertical cylinder, `dim` < 1 farther.
     void shaded(const std::vector<Point2>& polygon, Color base, double dim);
     void kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle& style);
-    /// What the VESSEL panel shows; Ctrl+0 switches.
-    bool vessel_heat() const { return vessel_heat_; }
-    void set_vessel_heat(bool heat) { vessel_heat_ = heat; }
+    /// What the VESSEL drawing colours parts by; Ctrl+0 / numpad 0 step through the modes.
+    VesselMode vessel_mode() const { return vessel_mode_; }
+    void set_vessel_mode(VesselMode m) { vessel_mode_ = m; }
+    bool vessel_heat() const { return vessel_mode_ == VesselMode::Heat; }
+    /// Spin angle for the wireframe (degrees, the engine cones' pulse held too); unset = VESSEL_SPIN_DEG_PER_S times
+    /// the frame's time (tests hold it).
+    void hold_vessel_spin(std::optional<double> degrees) { spin_hold_ = degrees; }
 
     /// The flight scene: the instruments or the cockpit panel (Ctrl+"+" / Ctrl+"-", or a click on its tab).
     FlightScene flight_scene() const { return flight_scene_; }
@@ -306,7 +318,18 @@ private:
     Navball navball_;
     Config cfg_;
     std::string config_skin_, skin_, chosen_skin_;
-    bool vessel_heat_ = false;
+    VesselMode vessel_mode_ = VesselMode::Fuel;
+    std::optional<double> spin_hold_;
+    double now_ = 0;  ///< the time of the frame being drawn (Display::draw)
+    // The wireframe raster, redrawn at most VESSEL_WIRE_HZ times a second (or when its input changes).
+    WireRaster wire_raster_;
+    SDL_Texture* wire_texture_ = nullptr;
+    int wire_tw_ = 0, wire_th_ = 0;
+    const VesselWire* wire_drawn_ = nullptr;
+    VesselMode wire_mode_ = VesselMode::Fuel;
+    double wire_at_ = -1e9, wire_spin_ = 0;
+    size_t wire_lines_ = 0;
+    int wire_rasters_ = 0;
     FlightScene flight_scene_ = FlightScene::Instruments;
     const CockpitInput* cockpit_input_ = nullptr;
     bool cockpit_shown_ = false;

@@ -1,5 +1,19 @@
 # Changelog
 
+* **0.19.10.0**: 20261204
+  VESSEL wireframe (docs/hmi.rst, "VESSEL wireframe"; user, 2026-12-04: the HMI's vessel drawing must look like
+  the mod Vessel Viewer): new procedures `KSPHMIFlight.VesselWire` and `VesselWireState` (format v1,
+  `VesselWireFormat`, plain C#). `VesselViewReport` measures, with the side view's triggers, revision and 1 s / 4 s
+  settle re-measures, every enabled mesh's triangle edges in the root part's frame (`SkinnedMeshRenderer` through
+  `BakeMesh` with an unscaled TRS; unreadable meshes as their bounding box; effect renderers, the TransparentFX layer,
+  launch clamps and meshes outside the colliders skipped), welded on a centimetre grid, deduplicated and decimated
+  sharpest-first to 900 edges per part and 16 000 per vessel, with each part's inverse stage, root flag and engine
+  (first `ModuleEngines`, first thrust transform, propellant class). The state, twice a second: Vessel Viewer's
+  fuel and heat inputs (its rules ported, MIT, Copyright (c) 2014 PeteTimesSix), `PartState`, engine thrust and
+  sqrt(mass), centre of mass. Fixtures `hmi-cpp/tests/data/vessel_wire_v1.txt` / `vessel_wire_state_v1.txt`
+  (synthetic rocket, plugin tests) and `vessel_wire_kerbal_x_*v1.txt` (stock Kerbal X through `tools/craft_wire.py`
+  and the formatter, the Pi's `--demo` vessel and kspsim's). `VesselShape` / `VesselState` stay for older HMIs. Not
+  yet tried in the game. `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.9.0**: 20261203
   CONTRACTS scene (docs/hmi.rst, "CONTRACTS scene"; user, 2026-12-03): new procedure `KSPHMIFlight.Contracts`
   (format v1, `ContractsReport` + plain `ContractsFormat`): the career's active contracts with their parameter tree

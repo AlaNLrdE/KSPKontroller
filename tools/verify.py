@@ -1228,16 +1228,21 @@ def check_sim(ctx):
 def check_vessel_view_contract(ctx):
     """The VESSEL panel and HMI keyboard in flight (kRPC service KSPHMIFlight, docs/hmi.rst): plugin, Pi HMI and kspsim
     agree on the service, its Flight scene and procedures, and all three use the shared format-v1 fixtures
-    (hmi-cpp/tests/data/vessel_shape_v1.txt and vessel_state_v1.txt); only KSPSerialIO.Hmi.dll touches kRPC."""
+    (hmi-cpp/tests/data/vessel_shape_v1.txt and vessel_state_v1.txt; the wireframe's vessel_wire_v1.txt, its state
+    and the Kerbal X demo vessel_wire_kerbal_x_*v1.txt); only KSPSerialIO.Hmi.dll touches kRPC."""
     service = read(os.path.join(HMI_PLUGIN_DIR, "HmiFlightService.cs"))
-    fmt = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewFormat.cs"))
+    fmt = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewFormat.cs")) + read(os.path.join(HMI_PLUGIN_DIR, "VesselWireFormat.cs"))
     addon = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewReport.cs"))
     project = read(os.path.join(HMI_PLUGIN_DIR, "KSPSerialIO.Hmi.csproj"))
     telemetry = read(os.path.join(HMI_DIR, "src", "telemetry.cpp"))
     hmi_tests = read(os.path.join(HMI_DIR, "tests", "test_core.cpp"))
     server = read(os.path.join(ROOT, "tools", "kspsim", "krpcserver.py"))
     data = os.path.join(HMI_DIR, "tests", "data")
-    procedures = ("SetAxes", "SetThrottle", "NudgeThrottle", "Throttle", "VesselShape", "VesselState")
+    procedures = ("SetAxes", "SetThrottle", "NudgeThrottle", "Throttle", "VesselShape", "VesselState", "VesselWire",
+                  "VesselWireState")
+    wire_fixtures = ("vessel_wire_v1.txt", "vessel_wire_state_v1.txt", "vessel_wire_kerbal_x_v1.txt",
+                     "vessel_wire_kerbal_x_state_v1.txt")
+    plugin_tests = read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "VesselWireTests.cs"))
     # MechJeb scene (docs/hmi.rst): plugin side first; the HMI and kspsim join this list when they call them.
     mechjeb = {"MechJebRevision": "uint", "MechJebReport": "string", "MechJebSet": "string", "MechJebAction": "string"}
     bridge = read(os.path.join(HMI_PLUGIN_DIR, "MechJebBridge.cs"))
@@ -1253,18 +1258,21 @@ def check_vessel_view_contract(ctx):
              "MechJeb2" not in project and '"MuMech.MechJebCore"' in bridge and "KRPC" not in bridge and "KRPC" not in members),
             ("HMI calls every KSPHMIFlight procedure", '"KSPHMIFlight"' in telemetry and all('"%s"' % n in telemetry for n in procedures)),
             ("kspsim serves every KSPHMIFlight procedure", 'name="KSPHMIFlight"' in server and all('"%s"' % n in server for n in procedures)),
-            ("shared fixtures exist", all(os.path.isfile(os.path.join(data, f)) for f in ("vessel_shape_v1.txt", "vessel_state_v1.txt"))),
+            ("shared fixtures exist", all(os.path.isfile(os.path.join(data, f)) for f in ("vessel_shape_v1.txt", "vessel_state_v1.txt") + wire_fixtures)),
             ("HMI tests and kspsim read the fixtures", "vessel_shape_v1.txt" in hmi_tests and "vessel_shape_v1.txt" in server),
+            ("wireframe fixtures: plugin tests, HMI tests and kspsim",
+             "vessel_wire_v1.txt" in plugin_tests and "vessel_wire_v1.txt" in hmi_tests and
+             "vessel_wire_kerbal_x_v1.txt" in server and "vessel_wire_kerbal_x_v1.txt" in read(os.path.join(HMI_DIR, "src", "vesselwire.cpp"))),
             ("only HmiFlightService.cs references kRPC", "KRPC" not in addon and "KRPC" not in fmt),
             ("project builds every VESSEL source",
-             all('Compile Include="%s"' % f in project for f in ("HmiFlightService.cs", "VesselViewFormat.cs", "VesselViewReport.cs",
+             all('Compile Include="%s"' % f in project for f in ("HmiFlightService.cs", "VesselViewFormat.cs", "VesselWireFormat.cs", "VesselViewReport.cs",
                                                                   "MechJebMembers.cs", "MechJebBridge.cs")))):
         if not ok:
             problems.append(what)
     if problems:
         report("FAIL", "vessel view: contract", "; ".join(problems))
     else:
-        report("PASS", "vessel view: contract", "KSPHMIFlight (Flight) keys and VesselShape/VesselState, format v1 in plugin, HMI and kspsim; plugin MechJeb procedures")
+        report("PASS", "vessel view: contract", "KSPHMIFlight (Flight) keys, VesselShape/VesselState and VesselWire/VesselWireState, format v1 in plugin, HMI and kspsim; plugin MechJeb procedures")
 
 
 def check_ship_report_contract(ctx):

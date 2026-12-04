@@ -1139,6 +1139,53 @@ std::shared_ptr<const VesselView> VesselViewPoller::poll(Client& c, double now) 
     return view_;
 }
 
+// ================================================================================================ VesselWirePoller
+void VesselWirePoller::reset() {
+    geometry_.reset();
+    wire_.reset();
+    next_ = -1e9;
+}
+
+void VesselWirePoller::fail(const std::string& why, double now) {
+    if (why != problem_) log::warning(LOG, "vessel wireframe unavailable (side view instead): " + why);
+    problem_ = why;
+    geometry_.reset();
+    wire_.reset();
+    next_ = now + retry_seconds_;
+}
+
+std::shared_ptr<const VesselWire> VesselWirePoller::poll(Client& c, double now) {
+    if (now < next_) return wire_;
+    next_ = now + period_;
+    try {
+        const std::string state = get_string(c, Call{"KSPHMIFlight", "VesselWireState", {}});
+        VesselWire wire = geometry_ ? *geometry_ : VesselWire{};
+        if (!geometry_ || !apply_vessel_wire_state(wire, state)) {
+            ++geometry_fetches;
+            const std::string text = get_string(c, Call{"KSPHMIFlight", "VesselWire", {}});
+            auto geometry = parse_vessel_wire(text);
+            if (!geometry) {
+                fail("the vessel wireframe does not parse (KSPHMIFlight.VesselWire, format v1)", now);
+                return wire_;
+            }
+            if (!geometry_ || geometry_->revision != geometry->revision)
+                log::info(LOG, fmt::str("vessel wireframe: %zu parts, %zu edges, %zu engines, %zu chars (revision %u)",
+                                        geometry->parts.size(), geometry->edges.size(), geometry->engines.size(),
+                                        text.size(), geometry->revision));
+            geometry_ = *geometry;
+            wire = std::move(*geometry);
+            // A state for another revision: the vessel changed between the two calls; ask again next tick.
+            if (!apply_vessel_wire_state(wire, state)) next_ = now;
+        }
+        if (!problem_.empty()) log::info(LOG, "vessel wireframe available again");
+        problem_.clear();
+        wire_ = std::make_shared<const VesselWire>(std::move(wire));
+    } catch (const RpcError& e) {  // no such procedure (older KSPSerialIO.Hmi.dll), scene changing
+        fail(short_error(e), now);
+    }
+    return wire_;
+}
+
 // ================================================================================================ MechJebPoller
 std::string send_mechjeb(Client& c, const Command& cmd) {
     if (cmd.kind == Command::MechJebSet)
@@ -1910,6 +1957,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     } stop_guard{*this, stop_sender, sender};
     log::info(LOG, "following " + name + " around " + body_name);
     vessel_view_.reset();
+    vessel_wire_.reset();
     mechjeb_poller_.reset();
     contracts_poller_.reset();
     auto d = [&](const std::string& key) { return pb::dec_double(c.stream(streams.id(key)).data); };
@@ -1971,7 +2019,11 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
                 },
                 [] {});
         // A kerbal has no side view to draw (the VESSEL panel shows its kerbal card): no KSPHMIFlight calls for it.
-        if (!eva) s.vessel_view = vessel_view_.poll(c, monotonic());
+        // The wireframe first; an older plugin without it gets the side view (one cheap retry every 5 s).
+        if (!eva) {
+            s.vessel_wire = vessel_wire_.poll(c, monotonic());
+            if (!s.vessel_wire) s.vessel_view = vessel_view_.poll(c, monotonic());
+        }
         {  // the ground path, only while the vessel may come down
             const auto d = descent_.poll(c, monotonic(), !s.on_ground() && s.periapsis < 25000);
             s.descent = d.report, s.descent_known = d.known, s.descent_at = d.at;
@@ -2152,6 +2204,7 @@ Snapshot DemoSource::sample(double ut) const {
     s.vessel_type = "ship";
     s.received = monotonic();
     s.vessel_view = std::make_shared<const VesselView>(demo_vessel_view(ut));
+    s.vessel_wire = demo_vessel_wire();  // the shared fixture, spinning (--flight-scene vessel)
     return s;
 }
 

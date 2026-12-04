@@ -137,12 +137,15 @@ namespace KSPSerialIO.Hmi
         }
     }
 
-    /// <summary>What KSPHMIFlight serves; written on Unity's main thread by VesselViewReport, read by kRPC (also the
+    /// <summary>What KSPHMIFlight serves (side view and wireframe); written on Unity's main thread by VesselViewReport, read by kRPC (also the
     /// main thread). Empty vessel until the first report.</summary>
     public static class VesselViewCache
     {
         public static uint Revision;
         public static string Shape = "v=1 rev=0 parts=0\n";
         public static string State = "v=1 rev=0\ns=\n";
+        /// <summary>The wireframe (VesselWireFormat.Wire) and its live state (VesselWireFormat.State), same revision.</summary>
+        public static string Wire = "v=1 rev=0 parts=0 stages=1\n";
+        public static string WireState = "v=1 rev=0 parts=0 engines=0\ns=\ng=\nc=0:0:0\n";
     }
 }

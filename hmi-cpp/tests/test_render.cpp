@@ -59,6 +59,7 @@ struct Screen {
         canvas = std::make_unique<Canvas>(renderer, w, h, false);
         cfg.display.skin = skin;
         display = std::make_unique<Display>(cfg, *canvas);
+        display->hold_vessel_spin(30);  // frames drawn at different times stay comparable
     }
     ~Screen() {
         display.reset();
@@ -239,14 +240,23 @@ TEST(vessel_panel_draws_both_views_inside_its_panel) {
         Screen s(size.first, size.second);
         const Rect panel = flight_layout(*s.canvas).vessel;
         Snapshot snap = demo();
-        for (bool heat : {false, true}) {
-            s.display->set_vessel_heat(heat);
-            for (int variant = 0; variant < 3; ++variant) {
-                if (variant == 1) snap.vessel_view.reset();  // no KSPHMIFlight: "NO VESSEL DATA"
-                if (variant == 2) {                          // one huge part far from the origin still fits
+        for (int mode = 0; mode < VESSEL_MODES; ++mode) {
+            s.display->set_vessel_mode(static_cast<VesselMode>(mode));
+            for (int variant = 0; variant < 5; ++variant) {
+                if (variant == 1) snap.vessel_wire.reset();  // plugin before 0.19.10.0: the side view
+                if (variant == 2) snap.vessel_view.reset();  // no KSPHMIFlight: "NO VESSEL DATA"
+                if (variant == 3) {                          // one huge part far from the origin still fits
                     VesselView v;
                     v.parts.push_back(VesselPart{{{1e5, 1e5}, {1e5 + 300, 1e5}, {1e5 + 150, 1e5 + 900}}, 0, 50, 99});
                     snap.vessel_view = std::make_shared<const VesselView>(v);
+                }
+                if (variant == 4) {  // a wireframe 100 km away with a firing engine still fits
+                    auto w = parse_vessel_wire("v=1 rev=1 parts=1 stages=1\np=0,1\nx=10000000:10000000:0,"
+                                               "10030000:10000000:0,10015000:10090000:5000\ne=0:1,1:2,2:0\n"
+                                               "g=10015000:10000000:0:0:-1000:0:L\n");
+                    CHECK(w && apply_vessel_wire_state(*w, "v=1 rev=1 parts=1 engines=1\ns=500:900:a\ng=1000:300\n"
+                                                           "c=10015000:10040000:0\n"));
+                    if (w) snap.vessel_wire = std::make_shared<const VesselWire>(*w);
                 }
                 s.fill(FILL);
                 const Rect before = s.canvas->clip();
@@ -2334,27 +2344,39 @@ TEST(vessel_scene_fits_every_screen_in_every_skin) {
             CHECK(lettered || (has("PARTS") && has("HOTTEST PART") && has("TOTAL DELTA-V") && has("LIQUID FUEL")));
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
                 if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene.png"));
-            s.display->set_vessel_heat(true);
+            s.display->set_vessel_mode(VesselMode::Heat);
             seen.clear();
             s.display->draw(snap, 1);
             CHECK(lettered || has("% OF MAX TEMP"));
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
                 if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_heat.png"));
-            s.display->set_vessel_heat(false);
+            for (VesselMode m : {VesselMode::Stage, VesselMode::State}) {  // every mode has its own legend
+                s.display->set_vessel_mode(m);
+                seen.clear();
+                s.display->draw(snap, 1);
+                CHECK(lettered || has(m == VesselMode::Stage ? "5" : "ACTIVE"));
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (w == 1920)
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_" +
+                                                      (m == VesselMode::Stage ? "stage" : "state") + ".png"));
+            }
+            s.display->set_vessel_mode(VesselMode::Fuel);
             const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
             const Rect screen(0, 0, w, h);
-            for (const Rect& r : {l.view, l.data, l.fuel, l.heat, l.key, l.drawing}) CHECK(screen.contains(r));
-            CHECK(!l.view.collides(l.data) && l.view.contains(l.drawing) && l.view.contains(l.fuel) && l.view.contains(l.key));
-            CHECK(!l.drawing.collides(l.fuel) && !l.key.collides(l.fuel) && !l.fuel.collides(l.heat));
+            for (const Rect& r : {l.view, l.data, l.key, l.drawing}) CHECK(screen.contains(r));
+            CHECK(!l.view.collides(l.data) && l.view.contains(l.drawing) && l.view.contains(l.key));
+            for (size_t i = 0; i < l.modes.size(); ++i) {
+                CHECK(screen.contains(l.modes[i]) && l.view.contains(l.modes[i]) && !l.drawing.collides(l.modes[i]));
+                CHECK(!l.key.collides(l.modes[i]) && (i == 0 || !l.modes[i - 1].collides(l.modes[i])));
+                const auto mode = vessel_scene_hit(l, l.modes[i].centerx(), l.modes[i].centery());
+                CHECK(mode && mode->kind == VesselHit::Mode && mode->index == int(i));
+            }
             for (int i = 0; i < FLIGHT_SCENES; ++i) {
                 const Rect& t = l.ribbon.tabs[size_t(i)];
                 CHECK(screen.contains(t));
                 const auto hit = s.display->vessel_hit(t.centerx(), t.centery());
                 CHECK(hit && hit->kind == VesselHit::Tab && hit->index == i);
             }
-            const auto fuel = vessel_scene_hit(l, l.fuel.centerx(), l.fuel.centery());
-            const auto heat = vessel_scene_hit(l, l.heat.centerx(), l.heat.centery());
-            CHECK(fuel && fuel->kind == VesselHit::Fuel && heat && heat->kind == VesselHit::Heat);
             Snapshot eva = demo(0);
             eva.vessel_type = "eva";
             seen.clear();
