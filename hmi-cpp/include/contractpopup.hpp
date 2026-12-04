@@ -1,0 +1,49 @@
+// Contract popups (user, 2026-12-04): like KSP's own messages, the Pi announces a finished contract ("CONTRACT
+// COMPLETED" with the title and the rewards, "CONTRACT FAILED" with the penalties, ...) for 10 s and a parameter
+// of an active contract that completed ("REQUIREMENT MET") or failed for 5 s, over whatever flight scene is shown.
+// Events come from ContractWatcher (contracts.hpp) through Snapshot::contract_events and queue one after another.
+// A click on the popup dismisses it (and goes no further); a click elsewhere reaches the scene as usual, and once
+// the popup is gone it blocks nothing. Drawn with the skin's CockpitPainter, lettered like the scenes.
+#pragma once
+
+#include <deque>
+#include <optional>
+#include <vector>
+
+#include "canvas.hpp"
+#include "cockpit.hpp"
+#include "contracts.hpp"
+
+namespace ksphmi {
+
+class ContractPopups {
+public:
+    static constexpr double CONTRACT_SECONDS = 10, PARAM_SECONDS = 5;
+    static constexpr size_t MAX_QUEUE = 12;  ///< beyond it the oldest waiting parameter notices are dropped
+    static double seconds(const ContractEvent& e) { return e.contract_event() ? CONTRACT_SECONDS : PARAM_SECONDS; }
+
+    /// Queue the events newer than any fed before (by sequence number); null or empty changes nothing.
+    void feed(const std::vector<ContractEvent>* events, double now);
+    /// The popup to show at `now` (expired ones leave the queue; the next starts then). Null when none.
+    const ContractEvent* current(double now);
+    /// Seconds the current popup has been shown (0 when none).
+    double age(double now) const { return queue_.empty() ? 0 : now - since_; }
+    /// Events waiting after the current one.
+    size_t waiting() const { return queue_.empty() ? 0 : queue_.size() - 1; }
+    /// Drop the current popup (a click on it); the next one starts at `now`.
+    void dismiss(double now);
+    bool empty() const { return queue_.empty(); }
+
+private:
+    std::deque<ContractEvent> queue_;
+    double since_ = 0;
+    uint64_t last_seq_ = 0;
+};
+
+/// The popup's rectangle on this canvas: below the ribbon, centred, its height by kind.
+Rect contract_popup_rect(const Canvas& c, const ContractEvent& e);
+
+/// Draw `e` (shown for `age` seconds, `waiting` more queued) with the skin's materials. Returns its rectangle.
+Rect paint_contract_popup(Canvas& c, CockpitPainter& p, const ContractEvent& e, double age, size_t waiting);
+
+}  // namespace ksphmi

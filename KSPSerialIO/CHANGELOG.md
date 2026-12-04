@@ -1,5 +1,16 @@
 # Changelog
 
+* **0.19.11.0**: 20261204
+  Contract popups and finished contracts (docs/hmi.rst, "CONTRACTS scene"; user, 2026-12-04): `KSPHMIFlight.Contracts`
+  now also lists the contracts finished since the player was last at the Space Center, as KSP's own list does
+  (`ContractSystem.ContractsFinished` plus just-finished ones still in `Contracts`, `DateFinished` at or after
+  `ContractsSpaceCenterClock.Since`: the UT when the Space Center scene loaded or was left; before any visit this
+  session, the UT of the first scene loaded with a game; NaN at the main menu). Contract lines gain `id=` (ContractID),
+  `state=active|completed|failed|cancelled|expired|...` and `finished=UT` (format v1 kept: readers ignore unknown
+  words, a line without `state=` is active). The shared fixture gains a completed and a failed contract. The Pi
+  polls the report in every flight scene and announces changes in a popup (contract completed / failed with rewards
+  or penalties, requirement met); finished cards are marked COMPLETED / FAILED. Not yet tried in the game.
+  `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.9.0**: 20261203
   CONTRACTS scene (docs/hmi.rst, "CONTRACTS scene"; user, 2026-12-03): new procedure `KSPHMIFlight.Contracts`
   (format v1, `ContractsReport` + plain `ContractsFormat`): the career's active contracts with their parameter tree

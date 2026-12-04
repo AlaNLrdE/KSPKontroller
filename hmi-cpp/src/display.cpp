@@ -476,7 +476,7 @@ void Display::capture_under_globe(const Rect& square) {
 }
 
 bool Display::animate() {
-    if (!layer_cache_ || !layer_valid_) return false;
+    if (!layer_cache_ || !layer_valid_ || popup_rect_.w > 0) return false;
     c_.blit(layer_, Rect(0, 0, c_.w, c_.h), Rect(0, 0, c_.w, c_.h));
     c_.blit(under_, Rect(0, 0, under_rect_.w, under_rect_.h), under_rect_);
     const Rect keep = c_.clip();
@@ -496,6 +496,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
     else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
     else set_skin(config_skin_, "config");
+    popup_rect_ = Rect();
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
@@ -532,7 +533,21 @@ void Display::draw_screen(const Snapshot& snap, double now) {
         paint_tracking_station(c_, false, snap, painter, now, 12.0 * c_.u);
     } else if (snap.state == State::NoVessel && find_view(snap.scene)) facility(snap);
     else waiting(snap, now);
+    ClassicCockpitPainter painter;
+    contract_popup(c_, painter, snap, now);
     c_.flush();
+}
+
+void Display::contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, double now) {
+    popups_.feed(s.contract_events.get(), now);
+    const ContractEvent* e = popups_.current(now);
+    if (!e || s.state != State::Flight) return;
+    popup_rect_ = paint_contract_popup(c, p, *e, popups_.age(now), popups_.waiting());
+}
+
+bool Display::popup_hit(int x, int y) const {
+    const Rect& r = popup_rect_;
+    return r.w > 0 && x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
 }
 
 std::optional<Ctl> Display::cockpit_hit(int x, int y) const {

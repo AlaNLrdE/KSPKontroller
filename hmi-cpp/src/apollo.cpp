@@ -797,6 +797,8 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
         vab(c, false, s);
     else
         waiting(c, false, s, now, key.screen == NO_VESSEL);
+    InstrumentCockpitPainter painter;
+    d_.contract_popup(c, painter, s, now);  // over any flight scene
     c.flush();
 }
 

@@ -583,7 +583,16 @@ class KrpcTest(unittest.TestCase):
                 fixture = f.read().replace("\r\n", "\n")
             self.assertEqual(call("MechJebReport"), fixture)  # byte for byte at start
             with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "contracts_report_v1.txt"), encoding="utf-8") as f:
-                self.assertEqual(conn.ksphmi_flight.contracts(), f.read().replace("\r\n", "\n"))  # CONTRACTS scene
+                fixture_contracts = f.read().replace("\r\n", "\n")
+            self.assertEqual(conn.ksphmi_flight.contracts(), fixture_contracts)  # CONTRACTS scene
+            server.finish_contract("2104", "completed")  # Explore Duna: the Pi's CONTRACT COMPLETED popup
+            done = conn.ksphmi_flight.contracts()
+            self.assertIn(" id=2104 state=completed finished=5012346.67\n", done)
+            self.assertIn("\nut=5012346.67\n", done)
+            self.assertEqual(done.count("state=active"), 3)
+            server.contracts_finished.clear()
+            server.contracts_ut_shift = 0.0
+            self.assertEqual(conn.ksphmi_flight.contracts(), fixture_contracts)
             self.assertNotIn("ascent.t_minus", fixture)  # idle vessel: no timed launch armed
             self.assertEqual(fixture_values()[1]["ascent.status"], "Awaiting liftoff")
             rev = call("MechJebRevision")

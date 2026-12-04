@@ -7,8 +7,9 @@ namespace KSPSerialIO.Hmi
 {
     /// <summary>
     /// The contracts report format v1 (docs/hmi.rst "CONTRACTS scene"; user, 2026-12-03): the career's active
-    /// contracts with their parameter tree, rewards and deadlines, and the space program's funds, reputation and
-    /// science. Plain C# without game types, so tools/plugin-shipreport-tests checks it against
+    /// contracts, then those finished since the player was last at the Space Center (user, 2026-12-04: KSP's own
+    /// list keeps them, marked, until then), with their parameter tree, rewards and deadlines, and the space
+    /// program's funds, reputation and science. Plain C# without game types, so tools/plugin-shipreport-tests checks it against
     /// hmi-cpp/tests/data/contracts_report_v1.txt, the fixture the Pi parser and kspsim share. ContractsReport fills
     /// it from KSP's ContractSystem.
     ///
@@ -17,7 +18,9 @@ namespace KSPSerialIO.Hmi
     ///   ut=SECONDS                        the game's universal time when the report was built
     ///   funds= / reputation= / science=  each only when the game keeps it
     ///   contract title= agent= prestige=0..2 accepted=UT [deadline=UT] advance= completion= failure= science=
-    ///            reputation= reputation_failure=          (deadline absent: none)
+    ///            reputation= reputation_failure= id=N state=WORD [finished=UT]   (deadline absent: none)
+    ///            state: active, completed, failed, cancelled, expired (deadline missed), withdrawn, ...;
+    ///            finished: when it left the active state (absent while active)
     ///   param depth=0.. state=incomplete|complete|failed optional=0|1 title=     the contract's tree, depth first
     /// Readers ignore unknown words and lines, so later additions keep version 1.
     /// </summary>
@@ -53,8 +56,33 @@ namespace KSPSerialIO.Hmi
             public double FundsAdvance, FundsCompletion, FundsFailure;
             /// <summary>Science and reputation on completion, reputation lost on failure.</summary>
             public double Science, Reputation, ReputationFailure;
+            /// <summary>KSP's ContractID: the Pi matches a contract across reports with it.</summary>
+            public long Id;
+            /// <summary>The state word (StateWord): active, completed, failed, ...</summary>
+            public string State = "active";
+            /// <summary>Universal time it was completed, failed, ...; &lt;= 0 while active.</summary>
+            public double Finished;
             /// <summary>The parameter tree, depth first.</summary>
             public List<Parameter> Parameters = new List<Parameter>();
+        }
+
+        /// <summary>KSP's Contract.State name as the report's state word.</summary>
+        public static string StateWord(string kspState)
+        {
+            if (string.IsNullOrEmpty(kspState)) return "active";
+            switch (kspState)
+            {
+                case "DeadlineExpired": return "expired";
+                case "OfferExpired": return "offer_expired";
+                default: return kspState.ToLowerInvariant();
+            }
+        }
+
+        /// <summary>Whether a finished contract is still listed: finished after `since`, the universal time of the
+        /// player's last Space Center visit (NaN: no game loaded yet, nothing finished is listed).</summary>
+        public static bool ShowFinished(double finished, double since)
+        {
+            return !double.IsNaN(since) && finished > 0 && finished >= since;
         }
 
         /// <summary>KSP's Game.Modes name as the report's mode word.</summary>
@@ -137,7 +165,11 @@ namespace KSPSerialIO.Hmi
                   .Append(" failure=").Append(Number(c.FundsFailure))
                   .Append(" science=").Append(Number(c.Science))
                   .Append(" reputation=").Append(Number(c.Reputation))
-                  .Append(" reputation_failure=").Append(Number(c.ReputationFailure)).Append('\n');
+                  .Append(" reputation_failure=").Append(Number(c.ReputationFailure))
+                  .Append(" id=").Append(c.Id.ToString(CultureInfo.InvariantCulture))
+                  .Append(" state=").Append(ShipReportFormat.Escape(string.IsNullOrEmpty(c.State) ? "active" : c.State));
+                if (c.Finished > 0) sb.Append(" finished=").Append(Number(c.Finished));
+                sb.Append('\n');
                 foreach (Parameter p in c.Parameters)
                     sb.Append("param depth=").Append(p.Depth.ToString(CultureInfo.InvariantCulture))
                       .Append(" state=").Append(p.State)

@@ -1209,9 +1209,10 @@ void ShipReportPoller::fail(const std::string& why, bool log_warning) {
     report_.reset();
 }
 
-std::shared_ptr<const ContractsReport> ContractsPoller::poll(Client& c, double now) {
-    if (now < next_) return report_;
+std::shared_ptr<const ContractsReport> ContractsPoller::poll(Client& c, double now, bool fast) {
+    if (now < next_ && !(problem_.empty() && fast && now >= last_call_ + fast_period_)) return report_;
     next_ = now + period_;
+    last_call_ = now;
     std::string why;
     try {
         ++fetches;
@@ -1220,6 +1221,7 @@ std::shared_ptr<const ContractsReport> ContractsPoller::poll(Client& c, double n
         else if (auto parsed = parse_contracts(text, &why)) {
             report_ = std::make_shared<const ContractsReport>(std::move(*parsed));
             text_ = std::move(text);
+            watcher_.feed(report_);
             why.clear();
         } else {
             why = "report does not parse: " + why;
@@ -1239,6 +1241,8 @@ std::shared_ptr<const ContractsReport> ContractsPoller::poll(Client& c, double n
 }
 
 void ContractsPoller::reset() {
+    watcher_.reset();
+    last_call_ = -1e9;
     report_.reset();
     text_.clear();
     next_ = -1e9;
@@ -1747,6 +1751,7 @@ void KrpcSource::run() {
 
 void KrpcSource::session(Client& conn) {
     ship_.reset();
+    contracts_poller_.reset();  // a new connection: the first contracts report is no popup
     std::string lost;  // the last "vessel lost" reason, logged once
     while (!stopping()) {
         uint64_t vessel = 0;
@@ -1773,6 +1778,7 @@ void KrpcSource::session(Client& conn) {
             }
         }
         if (!vessel) {  // kRPC 0.7 at the Space Center / Tracking Station returns null instead of raising
+            contracts_poller_.reset();  // out of flight: back in flight, the first contracts report is no popup
             Snapshot s;
             s.state = State::NoVessel;
             Context ctx = read_context_reply(target(), options_.context_port);
@@ -1910,8 +1916,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     } stop_guard{*this, stop_sender, sender};
     log::info(LOG, "following " + name + " around " + body_name);
     vessel_view_.reset();
-    mechjeb_poller_.reset();
-    contracts_poller_.reset();
+    mechjeb_poller_.reset();  // the contracts poller is not: a vessel or SOI change must not hide a popup
     auto d = [&](const std::string& key) { return pb::dec_double(c.stream(streams.id(key)).data); };
     while (!stopping()) {
         // Also a liveness probe: throws when the socket is gone (0 = left flight).
@@ -2000,12 +2005,10 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         } else {
             mechjeb_poller_.reset();
         }
-        if (contracts_.load()) {  // once a second; read only
-            s.contracts = contracts_poller_.poll(c, monotonic());
-            s.contracts_problem = contracts_poller_.problem();
-        } else {
-            contracts_poller_.reset();
-        }
+        // Every flight scene (the popups); every second while CONTRACTS is shown, else every two. Read only.
+        s.contracts = contracts_poller_.poll(c, monotonic(), contracts_.load());
+        s.contracts_problem = contracts_poller_.problem();
+        s.contract_events = contracts_poller_.events();
         s.received = monotonic();
         publish(std::move(s));
         wait(period_);
@@ -2339,6 +2342,7 @@ Snapshot demo_tracking(double ut) {
 
 void DemoSource::run() {
     double start = monotonic();
+    ContractWatcher contracts;
     while (!stopping()) {
         if (tracking) {
             publish(demo_tracking(monotonic() - start));
@@ -2355,7 +2359,13 @@ void DemoSource::run() {
             wait(period_s_);
             continue;
         }
-        publish(sample((monotonic() - start) * speed_));
+        const double elapsed = monotonic() - start;
+        Snapshot s = sample(elapsed * speed_);
+        // A popup a few seconds in: a requirement met, then the contract completed (contracts.hpp DEMO_*_AT).
+        s.contracts = demo_contracts_report(s.ut, elapsed);
+        contracts.feed(s.contracts);
+        s.contract_events = contracts.recent();
+        publish(std::move(s));
         wait(period_s_);
     }
 }

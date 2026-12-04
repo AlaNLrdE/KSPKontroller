@@ -284,13 +284,21 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   through ``.Val``) and the cache, tested by ``tools/plugin-shipreport-tests`` against the v1 fixture. The log says
   ``mechjeb: <state> (MechJeb X)`` on each state change and ``mechjeb: <key>: ... has no <member>`` once per
   member the installed MechJeb lacks.
-* ``ContractsReport`` (0.19.9.0) serves the HMI's CONTRACTS scene (:doc:`hmi`, *CONTRACTS scene*):
-  ``KSPHMIFlight.Contracts`` walks ``ContractSystem.Instance.Contracts`` on Unity's thread inside the call, at most
-  once a second, keeping the ``Active`` ones with their parameter tree (untitled hidden parameters skipped, their
-  children kept), rewards, agency, prestige and dates, plus ``Funding`` / ``Reputation`` /
-  ``ResearchAndDevelopment`` and the game mode. Read only: it never accepts, cancels or changes a contract. A
-  failure is logged once per message and keeps the last report. ``ContractsFormat`` (plain C#) writes text format
-  v1, removes KSP's rich-text tags and line breaks, and is tested by ``tools/plugin-shipreport-tests`` against
+* ``ContractsReport`` (0.19.9.0) serves the HMI's CONTRACTS scene and its contract popups (:doc:`hmi`,
+  *CONTRACTS scene*): ``KSPHMIFlight.Contracts`` walks ``ContractSystem.Instance.Contracts`` on Unity's thread
+  inside the call, at most once a second, keeping the ``Active`` ones with their parameter tree (untitled hidden
+  parameters skipped, their children kept), rewards, agency, prestige and dates, plus ``Funding`` / ``Reputation``
+  / ``ResearchAndDevelopment`` and the game mode. From 0.19.11.0 (user, 2026-12-04) it adds, like KSP's own list,
+  the contracts finished since the player was last at the Space Center: ``ContractsFinished`` and any not yet
+  moved there, whose ``DateFinished`` is at or after ``ContractsSpaceCenterClock.Since``, each once (by
+  ``ContractID``), with ``id=``, ``state=`` and ``finished=``. ``ContractsSpaceCenterClock`` (a
+  ``KSPAddon.Startup.Instantly`` object kept across scenes) records that UT on ``GameEvents.onLevelWasLoaded``
+  for ``SPACECENTER`` and on ``onGameSceneLoadRequested`` while leaving it; before any Space Center visit in the
+  session, the UT of the first scene loaded with a game; NaN (nothing finished listed) at the main menu. It logs
+  ``KSPSerialIO[HMI] contracts: finished ones listed from UT ...`` each time it is set by a scene load. Read only:
+  it never accepts, cancels or changes a contract. A failure is logged once per message and keeps the last report.
+  ``ContractsFormat`` (plain C#: ``StateWord``, ``ShowFinished``) writes text format v1, removes KSP's rich-text
+  tags and line breaks, and is tested by ``tools/plugin-shipreport-tests`` against
   ``hmi-cpp/tests/data/contracts_report_v1.txt``.
 * ``ShipReportFormat`` writes the text (format version 1, documented in :doc:`hmi`) and has no game types, so
   ``tools/plugin-shipreport-tests`` tests it against ``hmi-cpp/tests/data/ship_report_v1.txt``.

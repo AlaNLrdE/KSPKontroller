@@ -22,6 +22,7 @@
 #include "config.hpp"
 #include "display.hpp"
 #include "keyboard.hpp"
+#include "contractpopup.hpp"
 #include "contractscene.hpp"
 #include "vesselscene.hpp"
 #include "orbitscene.hpp"
@@ -2210,12 +2211,12 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
 }
 
 TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
-    // The CONTRACTS flight scene (user, 2026-12-03): the demo's four contracts (the shared fixture), then twenty
-    // to force pages, the reasons for an empty list, every skin and size. Text stays on screen, every card is
-    // inside the list on exactly one page, the cards never overlap, tabs and NEXT PAGE are hit.
+    // The CONTRACTS flight scene (user, 2026-12-03): the demo's four active and two finished contracts (the shared
+    // fixture), then thirty to force pages, the reasons for an empty list, every skin and size. Text stays on screen,
+    // every card is inside the list on exactly one page, the cards never overlap, tabs and NEXT PAGE are hit.
     ContractsReport many = *demo_contracts_report(0);
     for (int i = 0; i < 4; ++i)
-        for (size_t k = 0; k < 4; ++k) many.contracts.push_back(many.contracts[k]);
+        for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
@@ -2233,10 +2234,11 @@ TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
             const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
             s.display->set_flight_scene(FlightScene::Contracts);
             Snapshot snap = demo(0);
-            CHECK(snap.contracts && snap.contracts->contracts.size() == 4);
+            CHECK(snap.contracts && snap.contracts->contracts.size() == 6);
             s.display->draw(snap, 1);
             CHECK(s.display->contracts_shown());
             CHECK(lettered || (has("Explore Duna.") && has("NO DEADLINE") && has("Zaltonic Electronics") && has("152,340")));
+            if (w >= 1920) CHECK(lettered || (has("COMPLETED") && has("FAILED") && has("FUNDS -4,400")));  // finished cards
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
                 if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contracts.png"));
 
@@ -2306,6 +2308,81 @@ TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
             seen.clear();
             s.display->draw(none, 1);
             CHECK(lettered || has("NO CONTRACTS IN KSP 2"));
+        }
+}
+
+TEST(contract_popups_queue_one_after_another) {
+    ContractPopups q;
+    std::vector<ContractEvent> ev(3);
+    for (size_t i = 0; i < ev.size(); ++i) ev[i].seq = i + 1;
+    ev[1].kind = ContractEvent::Kind::ParamComplete;
+    CHECK(!q.current(0));
+    q.feed(&ev, 10);
+    CHECK(q.current(10) && q.current(10)->seq == 1 && q.waiting() == 2);
+    CHECK(q.current(19.9)->seq == 1);
+    CHECK(q.current(20)->seq == 2 && q.age(21) == 1);  // a requirement: 5 s
+    CHECK(q.current(25)->seq == 3);
+    q.feed(&ev, 26);  // already queued once: ignored
+    CHECK(q.waiting() == 0);
+    q.dismiss(27);
+    CHECK(!q.current(27) && q.empty());
+    std::vector<ContractEvent> burst(20);
+    for (size_t i = 0; i < burst.size(); ++i) burst[i].seq = 10 + i, burst[i].kind = i % 2 ? ContractEvent::Kind::ParamComplete : ContractEvent::Kind::Failed;
+    q.feed(&burst, 30);
+    CHECK(q.waiting() + 1 == ContractPopups::MAX_QUEUE && q.current(30)->seq == 10);
+}
+
+TEST(contract_popups_show_over_every_flight_scene_and_go) {
+    // Contract popups (user, 2026-12-04): a completed contract with its rewards, then a met requirement, over each
+    // flight scene in every skin and size. The popup stays on screen and clear of the header, a click on it
+    // dismisses it, the queue moves on after 10 s, and nothing is drawn or hit once it is gone.
+    ContractEvent done;
+    done.seq = 1, done.kind = ContractEvent::Kind::Completed;
+    done.contract = "Position satellite in a specific highly elliptical, polar orbit of the Mun with a long title.";
+    done.funds = 73002, done.reputation = 18, done.science = 4.5;
+    ContractEvent met;
+    met.seq = 2, met.kind = ContractEvent::Kind::ParamComplete;
+    met.contract = "Rescue Jebdorf Kerman from orbit of Kerbin.", met.param = "Recover Jebdorf Kerman on Kerbin";
+    const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done, met});
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Contracts}) {
+                Screen s(w, h, skin);
+                std::set<std::string> seen;
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    seen.insert(t);
+                    if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+                };
+                auto has = [&](const std::string& part) {
+                    for (const std::string& t : seen)
+                        if (t.find(part) != std::string::npos) return true;
+                    return false;
+                };
+                const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+                s.display->set_flight_scene(scene);
+                Snapshot snap = demo(0);
+                snap.contract_events = events;
+                s.display->draw(snap, 100);
+                const Rect r = contract_popup_rect(*s.canvas, done);
+                CHECK(Rect(0, 0, w, h).contains(r) && r.y >= int(17 * s.canvas->u));
+                CHECK(s.display->popup_busy() && s.display->popup_hit(r.centerx(), r.centery()));
+                CHECK(!s.display->popup_hit(r.x - 2, r.bottom() + 2));
+                CHECK(lettered || (has("CONTRACT COMPLETED") && has("FUNDS +73,002") && has("REPUTATION +18")));
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (w == 1920 && scene == FlightScene::Instruments)
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup.png"));
+                seen.clear();
+                s.display->draw(snap, 110.5);  // 10 s on: the requirement's notice
+                CHECK(lettered || (has("REQUIREMENT MET") && has("Recover Jebdorf")));
+                s.display->dismiss_popup(111);  // a click on it
+                seen.clear();
+                s.display->draw(snap, 111);
+                CHECK(!has("REQUIREMENT MET") && !has("CONTRACT COMPLETED"));
+                CHECK(!s.display->popup_busy() && !s.display->popup_hit(r.centerx(), r.centery()));
+                s.display->draw(snap, 200);  // the same events again: never shown twice
+                CHECK(!s.display->popup_busy());
+            }
         }
 }
 

@@ -12,6 +12,7 @@
 
 #include "canvas.hpp"
 #include "cockpitinput.hpp"
+#include "contractpopup.hpp"
 #include "contractscene.hpp"
 #include "orbitscene.hpp"
 #include "vesselscene.hpp"
@@ -145,6 +146,16 @@ public:
     int contracts_page() const { return contracts_page_; }
     /// Classic skin's CONTRACTS scene.
     void contracts_classic(const Snapshot& s, double now);
+    /// Contract popups (contractpopup.hpp; user, 2026-12-04): queue the snapshot's new contract events, then draw
+    /// the current popup over any flight scene. Every skin calls it last in its frame, with its own painter.
+    void contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, double now);
+    /// Whether canvas pixel (x, y) is on the popup the last frame showed (a click there dismisses it).
+    bool popup_hit(int x, int y) const;
+    /// Drop the shown popup (the next queued one starts at `now`).
+    void dismiss_popup(double now) { popups_.dismiss(now); }
+    /// A popup is waiting or the last frame showed one: draw every frame in full (a NavBall-only frame would
+    /// draw the globe over it, and the frame after the last popup must erase it).
+    bool popup_busy() const { return !popups_.empty() || popup_rect_.w > 0; }
     /// The art cache key part of the MechJeb scene: page and ascent path.
     std::string mechjeb_key(const Snapshot& s) const;
 
@@ -316,6 +327,8 @@ private:
     bool contracts_shown_ = false;
     bool vessel_scene_shown_ = false;
     int contracts_page_ = 0;  ///< pages turned by hand in the CONTRACTS scene
+    ContractPopups popups_;
+    Rect popup_rect_;  ///< where the last frame drew a popup (w = 0: none)
     int mechjeb_path_ = -1;  ///< ascent path of the last MechJeb frame (its layout)
     std::unique_ptr<OrbitArt> orbit_art_;
     std::unique_ptr<OrbitArt> target_art_;  ///< the target body's own cached material
