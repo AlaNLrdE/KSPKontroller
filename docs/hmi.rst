@@ -2483,10 +2483,14 @@ to ``~/.local/lib/ksphmi-web``, and restarts ``ksphmi-web.service`` when it is e
 enables the user unit the first time (``hmi-cpp/systemd/ksphmi-web.service``, like ``lgtv-web.service``; port
 8443, the TV app keeps 8080 and the mailbox 50380). Then open ``https://<pi>.local:8443/``.
 
+Real Chrome (2026-12-04): Windows Chrome, headless, driven over the DevTools protocol by the Windows Python (its
+``--remote-debugging-port`` listens on Windows' own 127.0.0.1, which WSL cannot reach) shows the page's console,
+exceptions, ``Module.ksphmiFrames`` and a screenshot; ``--screenshot`` alone with ``--virtual-time-budget`` showed
+only the loading text. Errors (the HMI's ERROR lines, exceptions, an abort) appear in a red box on the page; the
+loading text goes at the first frame.
+
 Not covered yet: the GPU path (WebGL from a pthread needs OffscreenCanvas; frames are software), sound, touch
-pinch zoom, resizing without a reload, and a test in a real browser (none on the build PC: open the page on the
-LAN after the first deploy and check the READ-ONLY badge, the PIN and a refused command in
-``journalctl _SYSTEMD_USER_UNIT=ksphmi-web.service``).
+pinch zoom and resizing without a reload.
 
 Interactive HMI and test app without the Pi
 -------------------------------------------

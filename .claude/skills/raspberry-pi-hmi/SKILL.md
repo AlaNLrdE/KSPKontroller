@@ -793,7 +793,11 @@ the cockpit layout render test): update them.
   its own copy, so the page's settings paths are imported with `setenv` (`web::import_environment`); in Node,
   `require('ksphmi.js')` ignores a global `Module` (the script declares its own `var Module`): evaluate it with
   `vm.runInThisContext` (`web/node_run.js`) and Node reads the HMI's arguments from that Module only then.
-- Node 24's built-in WebSocket (undici) aborted every upgrade in WSL ("The operation was aborted" before the 101)
-  against any server, even a 10-line one; `web/node_run.js` uses its own small `net`-based client instead.
+- The RFC 6455 GUID is `258EAFA5-E914-47DA-95CA-C5AB0DC85B11`: a mistyped one (2026-12-04) passed our own Python
+  tests but Chrome ("Incorrect 'Sec-WebSocket-Accept' header value") and Node ("The operation was aborted") refused
+  every upgrade. `test_websocket_accept_matches_rfc6455` checks the RFC's own example.
+- Real Chrome from WSL: headless `--screenshot` shows nothing useful (no console). Drive Windows Chrome over CDP with
+  the Windows Python (`--remote-debugging-port` listens on Windows' 127.0.0.1 only, not reachable from WSL):
+  console lines, exceptions, `Module.ksphmiFrames` and a `Page.captureScreenshot` (see the hmi.rst section).
 - Frames: software renderer, 6-24 ms per 1280x800-2560x1600 frame in wasm on the PC; no browser on the PC to test
   the page itself (no Chromium/Firefox installed): check the page on the LAN after a deploy.

@@ -71,6 +71,10 @@ class PolicyTest(unittest.TestCase):
         self.assertTrue(self.ro("KRPC", "AddStream", {0: call("SpaceCenter", "get_UT")}))
         self.assertFalse(self.ro("KRPC", "AddStream", {0: call("SpaceCenter", "Control_ActivateNextStage")}))
 
+    def test_websocket_accept_matches_rfc6455(self):
+        # RFC 6455 section 1.3's example: a wrong GUID (2026-12-04) made every browser refuse the handshake.
+        self.assertEqual(kw.ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
+
     def test_calls_by_id_are_refused(self):
         by_id = kw.varint(4 << 3) + kw.varint(3) + kw.varint(5 << 3) + kw.varint(7)
         self.assertFalse(kw.read_only(kw.Call(by_id)))
