@@ -351,6 +351,10 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   forward axis when wider, and skips meshes far outside their part's colliders: struts and fuel lines are
   skipped that way by design (`vessel view: skipped mesh` in KSP.log names each one with its shader).
   Render a dumped shape with a stdlib PNG rasterizer to look at it before asking the user.
+- `deploy_hmi` from WSL hung once (2026-12-04, 15+ min) on its last step, the Windows `ssh.exe ... journalctl -n 15`
+  print, after the install and restart had worked. Check the Pi directly (`systemctl --user status ksphmi`, the
+  binary's mtime, the perf line in the journal); if the new HMI is running, kill only that ssh process and send
+  the INFO by hand (the script exits 143 and skips it). Run long deploys with `run_in_background`.
 - Resources on kRPC (2026-12-04): `SystemsStreams` streams the six fixed slots (RESOURCE_NAMES) plus every other
   name from `Resources_get_Names` read at each topology change (LqdMethane and mod propellants were invisible
   before); `hmi_resource_names` appends them after the six, `hmi_resource_label` splits CamelCase
