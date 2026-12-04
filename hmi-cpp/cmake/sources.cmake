@@ -41,7 +41,8 @@ set(KSPHMI_CORE_SOURCES
   src/vesselmodel.cpp
   src/vesselview.cpp
   src/vesselwire.cpp
-  src/vesselwire_fixture.cpp)
+  src/vesselwire_fixture.cpp
+  src/webnet.cpp)
 
 # Drawing: SDL2 renderer (GPU when available, software for /dev/fb0 and off-screen frames) and SDL2_ttf text.
 set(KSPHMI_UI_SOURCES
@@ -69,4 +70,5 @@ set(KSPHMI_UI_SOURCES
   src/segments.cpp
   src/steampunk.cpp
   src/steamdials.cpp
-  src/splash.cpp)
+  src/splash.cpp
+  src/webout.cpp)

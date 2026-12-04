@@ -41,6 +41,7 @@
 #include "intro.hpp"
 #include "splash.hpp"
 #include "telemetry.hpp"
+#include "webout.hpp"
 
 using namespace ksphmi;
 
@@ -222,6 +223,22 @@ public:
             output = "sdl";
 #endif
         }
+#if defined(__EMSCRIPTEN__)
+        // A web page (docs/hmi.rst "HMI in the browser"): software frames copied to the page's canvas, page input
+        // as SDL events. Node tests have no page: they draw off-screen.
+        if (!offscreen && web::page()) {
+            if (SDL_InitSubSystem(SDL_INIT_EVENTS) != 0) throw std::runtime_error(std::string("SDL events: ") + SDL_GetError());
+            if (want_w <= 0 || want_h <= 0) want_w = 1280, want_h = 800;
+            surface_ = SDL_CreateRGBSurfaceWithFormat(0, want_w, want_h, 32, SDL_PIXELFORMAT_ARGB8888);
+            if (!surface_) throw std::runtime_error(std::string("SDL surface: ") + SDL_GetError());
+            renderer_ = SDL_CreateSoftwareRenderer(surface_);
+            if (!renderer_) throw std::runtime_error(std::string("software renderer: ") + SDL_GetError());
+            w_ = want_w, h_ = want_h, web_ = true;
+            kind_ = "web canvas";
+            return;
+        }
+        offscreen = true;
+#endif
         if (offscreen || (output == "fbdev" && !args.windowed)) {
             if (!offscreen) {
                 fb_ = std::make_unique<Framebuffer>(cfg.display.fbdev);
@@ -261,6 +278,7 @@ public:
             if (SDL_RenderFlush(renderer_) != 0)
                 throw std::runtime_error(std::string("software renderer flush: ") + SDL_GetError());
             if (fb_) fb_->write(surface_);
+            if (web_) web::blit(surface_);
         }
     }
 
@@ -306,6 +324,8 @@ public:
 
     SDL_Renderer* renderer() const { return renderer_; }
     bool video() const { return video_; }
+    /// A web page's canvas: no SDL video, but page input arrives as SDL events.
+    bool web() const { return web_; }
     bool accelerated() const { return accelerated_; }
     int w() const { return w_; }
     int h() const { return h_; }
@@ -439,7 +459,7 @@ private:
     SDL_Surface* surface_ = nullptr;
     SDL_Window* window_ = nullptr;
     SDL_Renderer* renderer_ = nullptr;
-    bool video_ = false, accelerated_ = false;
+    bool video_ = false, accelerated_ = false, web_ = false;
     bool hide_cursor_ = false, cursor_shown_ = false;
     double cursor_at_ = -1e9;
     int w_ = 0, h_ = 0;    // the canvas: the drawable minus the safe-area insets
@@ -609,6 +629,9 @@ int run(int argc, char** argv) {
         // turns each frame into cues; the frame loop only queues them, the SDL audio callback mixes.
         AudioConfig audio_cfg = cfg.audio;
         if (args.no_audio || args.bench || !args.screenshot.empty() || args.offscreen) audio_cfg.enabled = false;
+#if defined(__EMSCRIPTEN__)
+        audio_cfg.enabled = false;  // the browser build has no cockpit sounds (SDL audio from a pthread)
+#endif
         AudioOut audio(audio_cfg);
         AudioDirector director;
         Keyboard keyboard;     // the HMI keyboard as a remote KSP keyboard (keyboard.hpp)
@@ -708,7 +731,9 @@ int run(int argc, char** argv) {
         };
         // Apply what a key asked for: game commands to the source (its own thread sends them), skin, quit.
         auto apply_keys = [&](const KeyResult& r) {
-            if (r.quit) quit_signal = 1;
+#if !defined(__EMSCRIPTEN__)
+            if (r.quit) quit_signal = 1;  // a web page has nothing to quit to: Esc only closes what is open
+#endif
             send(r.commands);
             if (r.toggle_mute) log::info(LOG, audio.toggle_mute() ? "audio: muted (Ctrl+M)" : "audio: unmuted (Ctrl+M)");
             if (r.flight_scene) set_scene(step_scene(scene, r.flight_scene));
@@ -764,7 +789,8 @@ int run(int argc, char** argv) {
         bool background = false;
         for (int i = 0; !quit_signal; ++i) {
             double tick = monotonic();
-            if (out.video()) {
+            if (out.video() || out.web()) {
+                if (out.web()) web::pump_input();
                 SDL_Event ev;
                 bool resized = false, reset = false;
                 while (SDL_PollEvent(&ev)) {
@@ -1111,6 +1137,7 @@ int main(int argc, char** argv) {
     SDL_SetMainReady();  // SDL_MAIN_HANDLED (CMake): this main() is the entry point, console logging included
 #endif
     try {
+        web::import_environment();  // the browser build's settings paths (a no-op elsewhere)
         return run(argc, argv);
     } catch (const std::exception& e) {
         log::error(LOG, e.what());

@@ -283,6 +283,9 @@ int monitor_index(const std::string& setting, int displays) {
 
 std::string find_app_dir() {
     if (const char* env = std::getenv("KSPHMI_APP_DIR")) return env;
+#if defined(__EMSCRIPTEN__)
+    return "/app";  // the web bundle's preloaded files (CMakeLists.txt, --preload-file)
+#endif
     std::vector<std::string> candidates;
     char exe[4096];
 #if defined(_WIN32)

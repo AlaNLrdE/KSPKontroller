@@ -2,10 +2,14 @@
 
 #if defined(_WIN32)
 #include <climits>
+#elif defined(__EMSCRIPTEN__)
+#include <arpa/inet.h>
+#include <netdb.h>
 #else
 #include <arpa/inet.h>
 #include <fcntl.h>
 #include <netdb.h>
+#include <netinet/tcp.h>
 #include <poll.h>
 #include <sys/time.h>
 
@@ -100,6 +104,13 @@ void set_timeout(socket_t fd, double seconds) {
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&ms), sizeof ms);
 }
 
+#elif defined(__EMSCRIPTEN__)
+
+// The socket calls themselves are WebSockets to the web service: src/webnet.cpp.
+namespace {
+void start() {}
+}  // namespace
+
 #else
 
 namespace {
@@ -141,6 +152,48 @@ void set_timeout(socket_t fd, double seconds) {
     if (tv.tv_sec == 0 && tv.tv_usec == 0) tv.tv_usec = 1000;
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+}
+
+#endif
+
+#if !defined(__EMSCRIPTEN__)
+
+int connect_to(socket_t fd, const sockaddr_in& to) {
+    return connect(fd, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+}
+
+long send_to(socket_t fd, const char* data, size_t size, const sockaddr_in& to) {
+    return sendto(fd, data, static_cast<int>(size), 0, reinterpret_cast<const sockaddr*>(&to), sizeof to);
+}
+
+long recv_from(socket_t fd, char* data, size_t size, sockaddr_in* from) {
+    sockaddr_in peer{};
+    socklen_t len = sizeof peer;
+    long n = recvfrom(fd, data, static_cast<int>(size), 0, reinterpret_cast<sockaddr*>(&peer), &len);
+    if (from) *from = peer;
+    return n;
+}
+
+int pending_error(socket_t fd) {
+    int err = 0;
+    socklen_t len = sizeof err;
+    getsockopt(fd, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
+    return err;
+}
+
+void set_no_delay(socket_t fd) {
+    int yes = 1;
+    setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&yes), sizeof yes);
+}
+
+void set_broadcast(socket_t fd) {
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&yes), sizeof yes);
+}
+
+bool local_address(socket_t fd, sockaddr_in& out) {
+    socklen_t len = sizeof out;
+    return getsockname(fd, reinterpret_cast<sockaddr*>(&out), &len) == 0;
 }
 
 #endif

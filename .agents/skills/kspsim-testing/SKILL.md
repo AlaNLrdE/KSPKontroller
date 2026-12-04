@@ -113,3 +113,6 @@ want COM5 and port 50000 (it checks).
 - 2026-12-04: the HMI's `Resources_get_Names` (a87412f) crashed kspsim's RPC thread (KeyError on args[1]), so every
   HMI session against the simulator ended after ~3 s ("connection closed by the server"); kspsim now answers it.
   A repeating "kRPC session ended" against kspsim: read the Traceback in kspsim's log first.
+- Browser HMI (2026-12-04): `./ci test_hmi_web` drives kspsim (KrpcServer on ephemeral ports) through
+  `hmi-cpp/web/ksphmi_web.py --no-tls` with the wasm HMI in Node; the service maps the HMI's fixed context port 50002
+  to `--context-port`. Set `KSPSIM_PYTHON` to a python with krpc (a worktree has no build/venv of its own).
