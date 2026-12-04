@@ -94,6 +94,7 @@ if (Module.ksphmiCanvas) {
     }
     ctx.putImageData(img, 0, 0);
     Module.ksphmiFrames = (Module.ksphmiFrames || 0) + 1;
+    if (Module.ksphmiFrames === 1 && Module.ksphmiFirstFrame) Module.ksphmiFirstFrame();
   };
 }
 
@@ -120,7 +121,7 @@ Module.preRun = [].concat(Module.preRun || [], [function () {
   var idbfs = typeof IDBFS !== 'undefined' ? IDBFS : (FS.filesystems && FS.filesystems.IDBFS);
   if (typeof indexedDB !== 'undefined' && idbfs) {
     try {
-      FS.mount(idbfs, {}, '/cache');
+      FS.mount(idbfs, { autoPersist: true }, '/cache');  // saved when a cache file is closed
       addRunDependency('ksphmi-idbfs');
       FS.syncfs(true, function (err) {
         if (err) console.warn('ksphmi: cache not loaded from IndexedDB', err);

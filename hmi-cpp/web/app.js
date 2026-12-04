@@ -14,6 +14,18 @@
     status.textContent = text;
     status.style.display = text ? 'flex' : 'none';
   }
+  // Errors go on the page, not only to the console: the HMI's ERROR lines, exceptions, aborts (last 6 kept).
+  var errorBox = document.getElementById('error'), errors = [];
+  function fail(text) {
+    errors.push(String(text));
+    if (errors.length > 6) errors.shift();
+    errorBox.textContent = errors.join('\n');
+    errorBox.style.display = 'block';
+  }
+  errorBox.addEventListener('click', function () { errorBox.style.display = 'none'; errors = []; });
+  window.addEventListener('error', function (e) { fail('error: ' + (e.message || e.error)); });
+  window.addEventListener('unhandledrejection', function (e) { fail('error: ' + (e.reason && e.reason.message || e.reason)); });
+  function mb(n) { return (n / 1048576).toFixed(1) + ' MB'; }
 
   // --- READ-ONLY / CONTROL ---------------------------------------------------------------------------------
   function badge(info) {
@@ -155,12 +167,18 @@
     window.Module = {
       ksphmiCanvas: canvas,
       ksphmiLocalConfig: config,
-      ksphmiResized: function () { place(); show(''); },
+      ksphmiResized: place,
+      ksphmiFirstFrame: function () { place(); show(''); },
       arguments: ['--size', size[0] + 'x' + size[1]],
-      print: function (t) { console.log(t); },
-      printErr: function (t) { console.log(t); },
-      setStatus: function (t) { if (t) show('Loading the KSP HMI...\n' + t); },
-      onAbort: function (what) { show('The HMI stopped: ' + what + '\nReload the page.'); },
+      print: function (t) { console.log(t); if (/ ERROR /.test(t)) fail(t); },
+      printErr: function (t) { console.log(t); if (/ ERROR /.test(t)) fail(t); },
+      setStatus: function (t) {
+        if (!t || Module.ksphmiFrames) return;
+        // The packager counts unpacked bytes against the gzip size: show the bytes only.
+        var m = /Downloading data\.\.\. \((\d+)\/\d+\)/.exec(t);
+        show('Loading the KSP HMI...\n' + (m ? 'Downloading data... ' + mb(+m[1]) + ' of about 63 MB' : t));
+      },
+      onAbort: function (what) { show(''); fail('The HMI stopped: ' + what + ' (reload the page)'); },
     };
     var script = document.createElement('script');
     script.src = 'ksphmi.js';

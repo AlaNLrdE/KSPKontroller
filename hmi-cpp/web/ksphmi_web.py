@@ -39,7 +39,7 @@ from pathlib import Path
 
 LOG = logging.getLogger("ksphmi-web")
 HOME = Path.home()
-WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC11B65"
+WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENT_MESSAGE = 1 << 20  # kRPC requests are small; the replies (server -> page) are not limited
 MAX_WEBSOCKETS = 48
 UNLOCK_FAILURES = 5            # wrong PINs per address before a lockout
@@ -337,6 +337,11 @@ class Sessions:
 
 # ---------------------------------------------------------------------------------------------------------------
 # WebSocket (RFC 6455, server side)
+
+
+def ws_accept(key: str) -> str:
+    """Sec-WebSocket-Accept for a Sec-WebSocket-Key (RFC 6455 section 4.2.2)."""
+    return base64.b64encode(hashlib.sha1(key.encode() + WS_GUID).digest()).decode()
 
 
 class WebSocket:
@@ -666,10 +671,10 @@ class Service:
             try:
                 game = await self.connect_game(port)
             except (OSError, asyncio.TimeoutError) as e:
-                LOG.info("game %s:%d unreachable for %s: %s", self.game()[0], port, peer, e or "timed out")
+                LOG.info("game %s:%d unreachable for %s: %s", self.game()[0], port, peer, str(e) or "timed out")
                 await self.respond(writer, 502, b"game unreachable\n")
                 return
-        accept = base64.b64encode(hashlib.sha1(key.encode() + WS_GUID).digest()).decode()
+        accept = ws_accept(key)
         writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                       f"Sec-WebSocket-Accept: {accept}\r\n\r\n").encode())
         await writer.drain()
