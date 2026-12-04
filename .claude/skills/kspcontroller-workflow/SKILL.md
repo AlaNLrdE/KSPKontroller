@@ -159,6 +159,8 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
 - After each merge run, from the main checkout: plugin build, plugin tests, kspsim tests (venv), `./ci test_hmi`,
   `verify.py --docs-only`; then `deploy_hmi` (Pi-only, no OK needed). `merge_agent.py`'s full verify FAILs on
   `ship report: installed` until the new plugin is installed with KSP closed: expected, not a merge problem.
+- Never edit `ci` while a `./ci` run (deploy_hmi, test_hmi) is still going: bash reads the script as it runs, so the
+  running copy hit `syntax error near unexpected token` after its work was done (2026-12-04) and skipped its INFO.
 - An HMI feature that needs a newer plugin must say so on screen when the procedure is missing (2026-12-04: STAGE /
   STATE silently drew the FUEL side view on plugin 0.19.9 and the user thought it was broken).
 - kRPC from WSL: the game PC is the default gateway (`ip route | awk '/default/{print $3}'`); kRPC 0.7's Python
