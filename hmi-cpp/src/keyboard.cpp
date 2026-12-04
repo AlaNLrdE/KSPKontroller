@@ -60,7 +60,8 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
         case Key::Quit: r.quit = true; break;
         case Key::Digit:
             if (e.digit < 0 || e.digit > 9) break;
-            if (e.ctrl) {  // Ctrl+1..5: skins, Ctrl+0 / 7: VESSEL mode / 3D, Ctrl+8 / 9: ORBIT views; never a throttle ramp
+            if (e.ctrl) {  // Ctrl+1..5: skins, Ctrl+0: VESSEL mode, Ctrl+6: MAP VIEW follow / free, Ctrl+7: MAP VIEW focus on that
+            // scene, else VESSEL 3D / wire (main picks by scene), Ctrl+8 / 9: ORBIT views; never a throttle ramp
                 ctrl_used_ = true;
                 if (e.digit == 1) r.skin = "classic";
                 else if (e.digit == 2) r.skin = "apollo";
@@ -68,9 +69,10 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
                 else if (e.digit == 4) r.skin = "ksp1";
                 else if (e.digit == 5) r.skin = "ksp2";
                 else if (e.digit == 0) r.vessel_mode = 1;
-                else if (e.digit == 7) r.vessel_view = true;
+                else if (e.digit == 7) r.vessel_view = true, r.map_focus = 1;  // main keeps the one for the scene shown
                 else if (e.digit == 8) r.orbit_side = true;
                 else if (e.digit == 9) r.orbit_system = true;
+                else if (e.digit == 6) r.map_follow = true;
             } else if (e.alt) {
                 r.commands.push_back({Command::SasMode, SAS_MODE_BY_DIGIT[e.digit]});
             } else {

@@ -66,6 +66,7 @@ struct Args {
     bool no_audio = false;
     std::string vessel_mode, vessel_3d, vessel_view;
     bool orbit_side = false, orbit_system = false;
+    std::string map_camera;  ///< --map-camera
     double seconds = 1.5;
     int fps = 0, bench = 0;
 };
@@ -101,9 +102,11 @@ void usage(FILE* out) {
                  "  --vessel-heat      start the VESSEL drawing on HEAT (= --vessel-mode heat)\n"
                  "  --vessel-mode M    first VESSEL mode: fuel, heat, stage or state (Ctrl+0 steps through them)\n"
                  "  --vessel-3d M      the VESSEL 3D view: auto (GPU renderer only), on or off (overrides [display] vessel_3d)\n"
-                 "  --vessel-view V    first VESSEL view: 3d or wire (Ctrl+7 switches; overrides [display] vessel_view)\n"
-                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel or contracts (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --vessel-view V    first VESSEL view: 3d or wire (Ctrl+7 switches outside MAP VIEW; overrides [display] vessel_view)\n"
+                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
+                 "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
+                 "                     (degrees; FOCUS vessel, body or target), e.g. free,-40,25,30000,body\n"
                  "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
                  "  --mechjeb-page P   first MechJeb page: menu, ascent, maneuver, node, landing, rendezvous,\n"
                  "                     docking, translatron, spaceplane or smartass\n"
@@ -149,6 +152,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--vessel-3d") value(a.vessel_3d);
         else if (k == "--vessel-view") value(a.vessel_view);
         else if (k == "--orbit-side") a.orbit_side = true;
+        else if (k == "--map-camera") value(a.map_camera);
         else if (k == "--orbit-system") a.orbit_system = true;
         else if (k == "--no-audio") a.no_audio = true;
         else if (k == "--bench-anim") a.bench_anim = true;
@@ -602,6 +606,13 @@ int run(int argc, char** argv) {
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
         FlightScene scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
         SceneRemote scene_remote, side_remote, system_remote, vessel_remote, skin_remote;  // the numpad remote's counts
+        SceneRemote map_remote, focus_remote;  // numpad 6 / 7: MAP VIEW's FOLLOW GAME / FREE and focus
+        MapControl map_control;  // the MAP VIEW camera (kept across screen rebuilds, like the skin)
+        if (!args.map_camera.empty() && !map_control.configure(args.map_camera))
+            log::warning(LOG, "unknown --map-camera '" + args.map_camera + "', following the game");
+        bool map_dragging = false;  // a drag that started on the MAP VIEW turns its camera
+        int map_drag_x = 0, map_drag_y = 0, touch_fingers = 0;
+        double map_input_at = -1e9, map_drawn_at = -1e9;  // last camera input, last MAP VIEW frame
         if (!parse_flight_scene(scene_name)) log::warning(LOG, "unknown flight scene '" + scene_name + "', using instruments");
         CockpitInput cockpit_input;  // clicks on the cockpit panel: armed STAGE, open guards, sent/rejected lamps
         MechJebInput mechjeb_input;  // the MechJeb scene: page (kept while the HMI runs), ARM, keypad, sent/rejected
@@ -628,6 +639,7 @@ int run(int argc, char** argv) {
             display->set_flight_scene(scene);
             display->set_cockpit_input(&cockpit_input);
             display->set_mechjeb_input(&mechjeb_input);
+            display->set_map_control(&map_control);
             log::info(LOG, fmt::str("screen %dx%d (%s)", out.w(), out.h(), out.kind().c_str()));
             const std::string mode = args.layer_cache.empty() ? cfg.display.layer_cache : args.layer_cache;
             const bool want = mode == "on" || (mode != "off" && out.accelerated());
@@ -683,6 +695,17 @@ int run(int argc, char** argv) {
             };
             if (r.orbit_side) toggle_orbit(orbit_side, true);
             if (r.orbit_system) toggle_orbit(orbit_system, false);
+            // Ctrl+7 is MAP VIEW's focus on that scene and the VESSEL 3D / wire switch everywhere else.
+            const bool vessel_view = r.vessel_view && scene != FlightScene::Map;
+            const int map_focus = scene == FlightScene::Map ? r.map_focus : 0;
+            if (r.map_follow || map_focus) {
+                if (r.map_follow) map_control.toggle_mode();
+                for (int i = 0; i < map_focus; ++i) map_control.next_focus();
+                log::info(LOG, std::string("MAP VIEW camera: ") +
+                                   (map_control.mode() == MapControl::Mode::Follow ? "follow game" : "free"));
+                map_input_at = monotonic();
+                last = nullptr;  // redraw now
+            }
             if (r.vessel_mode || r.vessel_pick) {
                 vessel_mode = r.vessel_pick ? static_cast<VesselMode>(std::clamp(*r.vessel_pick, 0, VESSEL_MODES - 1))
                                             : step_vessel_mode(vessel_mode, r.vessel_mode);
@@ -690,7 +713,7 @@ int run(int argc, char** argv) {
                 log::info(LOG, std::string("VESSEL mode: ") + vessel_mode_name(vessel_mode));
                 last = nullptr;  // redraw now
             }
-            if (r.vessel_view) {
+            if (vessel_view) {
                 vessel_view_3d = !vessel_view_3d;
                 display->set_vessel_view_3d(vessel_view_3d);
                 log::info(LOG, std::string("VESSEL view: ") + (vessel_view_3d ? "3D" : "wireframe"));
@@ -735,6 +758,25 @@ int run(int argc, char** argv) {
                         send(cockpit_input.release(tick));
                     } else if (ev.type == SDL_MOUSEMOTION) {
                         out.cursor_moved(tick);
+                        if (map_dragging && display->map_shown() && touch_fingers < 2) {
+                            // Drag on the MAP VIEW: turn its camera (a touch screen's finger drags arrive here too).
+                            const auto [x, y] = out.to_canvas(ev.motion.x, ev.motion.y);
+                            map_control.drag(x - map_drag_x, y - map_drag_y, map_scene_layout(display->canvas()).viewport.h);
+                            map_drag_x = x, map_drag_y = y;
+                            map_input_at = tick;
+                        }
+                    } else if (ev.type == SDL_MOUSEWHEEL) {
+                        if (display->map_shown() && ev.wheel.y) {
+                            map_control.zoom(std::pow(1.15, ev.wheel.y));
+                            map_input_at = tick;
+                        }
+                    } else if (ev.type == SDL_FINGERDOWN || ev.type == SDL_FINGERUP) {
+                        touch_fingers = SDL_GetNumTouchFingers(ev.tfinger.touchId);
+                    } else if (ev.type == SDL_MULTIGESTURE) {
+                        if (display->map_shown() && ev.mgesture.numFingers >= 2 && ev.mgesture.dDist != 0) {
+                            map_control.zoom(std::exp(ev.mgesture.dDist * 4.0));  // pinch: spread to zoom in
+                            map_input_at = tick;
+                        }
                     } else if (ev.type == SDL_MOUSEBUTTONDOWN &&
                                (ev.button.button == SDL_BUTTON_LEFT || ev.button.button == SDL_BUTTON_RIGHT)) {
                         // A click on the cockpit panel (a touch screen's synthesized mouse events too) acts like
@@ -786,6 +828,25 @@ int run(int argc, char** argv) {
                             }
                             last = nullptr;
                         }
+                        if (const auto mh = right ? std::nullopt : display->map_hit(x, y)) {
+                            switch (mh->kind) {
+                                case MapHit::Tab:
+                                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(mh->index)));
+                                    set_scene(static_cast<FlightScene>(mh->index));
+                                    break;
+                                case MapHit::View: map_dragging = true, map_drag_x = x, map_drag_y = y; break;
+                                case MapHit::Follow: map_control.set_mode(MapControl::Mode::Follow); break;
+                                case MapHit::Free: map_control.set_mode(MapControl::Mode::Free); break;
+                                case MapHit::Focus: map_control.next_focus(); break;
+                                case MapHit::Reset: map_control.reset(); break;
+                                case MapHit::ZoomIn: map_control.zoom(1.5); break;
+                                case MapHit::ZoomOut: map_control.zoom(1 / 1.5); break;
+                            }
+                            if (mh->kind != MapHit::View && mh->kind != MapHit::Tab)
+                                log::info(LOG, std::string("click: map ") + (map_control.mode() == MapControl::Mode::Follow ? "follow game" : "free"));
+                            map_input_at = tick;
+                            last = nullptr;
+                        }
                         if (const auto ch = right ? std::nullopt : display->contracts_hit(x, y)) {
                             if (ch->kind == ContractsHit::Tab) {
                                 log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch->index)));
@@ -804,6 +865,7 @@ int run(int argc, char** argv) {
                             last = nullptr;  // show the pressed state now
                         }
                     } else if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
+                        map_dragging = false;
                         const auto released = cockpit_input.release(tick);
                         if (!released.empty()) send(released), last = nullptr;
                     }
@@ -871,7 +933,17 @@ int run(int argc, char** argv) {
                     toggles.skin = skins[*k.skin - 1];
                     log::info(LOG, std::string("numpad remote: skin ") + toggles.skin);
                 }
-                if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode || !toggles.skin.empty())
+                // Numpad 6 / 7: MAP VIEW's FOLLOW GAME / FREE (an even number of presses cancels out) and focus.
+                if (const int n = map_remote.step(k.map, tick)) {
+                    log::info(LOG, fmt::str("numpad remote: MAP VIEW follow / free x%d", n));
+                    toggles.map_follow = n % 2 != 0;
+                }
+                if (const int n = focus_remote.step(k.focus, tick)) {
+                    log::info(LOG, fmt::str("numpad remote: MAP VIEW focus x%d", n));
+                    toggles.map_focus = n;
+                }
+                if (toggles.orbit_side || toggles.orbit_system || toggles.vessel_mode || !toggles.skin.empty() ||
+                    toggles.map_follow || toggles.map_focus)
                     apply_keys(toggles);
             }
             // The cockpit panel's own kRPC streams exist only while it is on screen. Clicks are compared with the
@@ -884,6 +956,12 @@ int run(int argc, char** argv) {
             const bool mechjeb = display->mechjeb_scene(*snap);
             if (source) source->set_mechjeb(scene == FlightScene::MechJeb);
             if (source) source->set_contracts(scene == FlightScene::Contracts);
+            if (source) source->set_map(scene == FlightScene::Map);
+            // MAP VIEW moves between samples (the HMI propagates every orbit): a full frame 20 times a second, every
+            // tick while the camera is being turned or zoomed.
+            const bool map = display->map_scene(*snap);
+            if (!map) map_dragging = false;
+            const bool map_due = map && (map_dragging || tick - map_input_at < 1.0 || tick - map_drawn_at >= 1.0 / 20);
             if (mechjeb) mechjeb_input.update(*snap, tick);
             else if (mechjeb_input.busy(tick) || mechjeb_input.keypad().is_open()) mechjeb_input.reset();
             // Redraw on new data; animated or ageing screens (waiting, stale counter) every tick. Between samples
@@ -891,13 +969,14 @@ int run(int argc, char** argv) {
             const bool shot = shot_signal != 0;
             bool full = shot || snap != last || snap->state != State::Flight || stale(*snap, tick) ||
                         (panel && cockpit_input.busy(tick)) || (mechjeb && mechjeb_input.busy(tick)) ||
-                        display->popup_busy();
+                        display->popup_busy() || map_due;
             bool anim = !full && snap->state == State::Flight && display->navball().animating();
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
             if (full || anim) {
                 double t0 = monotonic();
                 drawn_at = t0;
                 if (!(anim && display->animate())) display->draw(*snap, t0), anim = false;
+                if (map) map_drawn_at = t0;
                 double t1 = monotonic(), c1 = thread_cpu();
                 if (shot) {  // before present: the back buffer is undefined after a page flip
                     shot_signal = 0;

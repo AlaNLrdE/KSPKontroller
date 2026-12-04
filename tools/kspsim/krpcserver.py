@@ -156,6 +156,21 @@ def contracts_fixture() -> str:
         return f.read().replace("\r\n", "\n")
 
 
+def map_view_fixture() -> str:
+    """The MAP VIEW scene's text KSPSerialIO.Hmi writes (hmi-cpp/tests/data/map_view_v1.txt, shared): Kerbol, Kerbin,
+    the Mun and Minmus, the vessel with a maneuver node sending it past the Mun, a target station, other vessels."""
+    with open(os.path.join(FIXTURES, "map_view_v1.txt"), encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def map_camera_report() -> str:
+    """KSPHMIFlight.MapCamera for the fixture: its UT and its camera line (MapViewFormat.CameraReport)."""
+    lines = map_view_fixture().split("\n")
+    ut = next(w[3:] for w in lines[0].split() if w.startswith("ut="))
+    camera = next((line for line in lines if line.startswith("camera ")), "camera=-")
+    return "v=1 ut=%s\n%s\n" % (ut, camera)
+
+
 def contracts_report(finished: dict[str, tuple[str, float]], ut_shift: float = 0.0) -> str:
     """The fixture with some of its active contracts finished: {id: (state word, UT)}, and its UT moved on by
     ``ut_shift`` (the Pi's popups, hmi-cpp ContractWatcher: a contract active in one report and completed or failed in
@@ -269,7 +284,8 @@ def services_message(ksphmi: bool = True) -> K.Services:
         throttle = flight.procedures.add(name="Throttle")  # float Throttle(): the throttle KSP applies
         throttle.return_type.code = K.Type.FLOAT
         throttle.game_scenes.append(K.Procedure.FLIGHT)
-        for name in ("VesselShape", "VesselState", "VesselWire", "VesselWireState", "Contracts", "Descent"):  # VESSEL, CONTRACTS, DESCENT
+        for name in ("VesselShape", "VesselState", "VesselWire", "VesselWireState", "Contracts", "Descent", "MapView",
+                     "MapCamera"):  # VESSEL, CONTRACTS, DESCENT, MAP VIEW (shared fixtures)
             proc = flight.procedures.add(name=name)
             proc.return_type.code = K.Type.STRING
             proc.game_scenes.append(K.Procedure.FLIGHT)
@@ -567,6 +583,10 @@ class KrpcServer:
             key = read_string(args.get(0, b"\x00"))
             store = model.meshes if proc == "VesselModelMesh" else model.textures
             return enc_string(store.get(key, ""))  # the plugin answers "" for a key it does not hold
+        if proc == "MapView":  # the fixture's game (read only); the HMI propagates it from its UT
+            return enc_string(map_view_fixture())
+        if proc == "MapCamera":
+            return enc_string(map_camera_report())
         if proc == "Contracts":  # the fixture, with finish_contract()'s changes (read only)
             return enc_string(contracts_report(self.contracts_finished, self.contracts_ut_shift))
         if proc == "Descent":

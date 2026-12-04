@@ -22,6 +22,8 @@ set(KSPHMI_CORE_SOURCES
   src/keyboard.cpp
   src/krpc.cpp
   src/log.cpp
+  src/mapview.cpp
+  src/mapview_fixture.cpp
   src/mechjeb.cpp
   src/mechjebinput.cpp
   src/navmath.cpp
@@ -53,6 +55,7 @@ set(KSPHMI_UI_SOURCES
   src/fbdev.cpp
   src/flightdeck.cpp
   src/gameskin.cpp
+  src/mapscene.cpp
   src/mechjebpage.cpp
   src/navball.cpp
   src/orbitart.cpp

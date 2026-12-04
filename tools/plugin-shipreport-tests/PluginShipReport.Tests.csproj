@@ -14,5 +14,6 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MechJebMembers.cs" Link="MechJebMembers.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\ContractsFormat.cs" Link="ContractsFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\TerrainFormat.cs" Link="TerrainFormat.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MapViewFormat.cs" Link="MapViewFormat.cs" />
   </ItemGroup>
 </Project>

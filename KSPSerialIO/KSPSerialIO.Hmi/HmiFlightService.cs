@@ -169,6 +169,23 @@ namespace KSPSerialIO.Hmi
             return ContractsReport.Report();
         }
 
+        /// <summary>What KSP's map view shows (MapViewReport, format v1, docs/hmi.rst "MAP VIEW scene"): bodies, the
+        /// active vessel's patched conics and flight plan in KSP's colours, maneuver nodes, the target, other vessels
+        /// and the map camera. Rebuilt at most twice a second; read only.</summary>
+        [KRPCProcedure]
+        public static string MapView()
+        {
+            return MapViewReport.Report();
+        }
+
+        /// <summary>KSP's map camera alone (format v1, the MapView report's camera line): cheap, for following the
+        /// game's camera between MapView reports. Read only.</summary>
+        [KRPCProcedure]
+        public static string MapCamera()
+        {
+            return MapViewReport.CameraReport();
+        }
+
         /// <summary>Move the main throttle by `delta` (clamped to 0..1), like a frame of held Shift / Ctrl.</summary>
         [KRPCProcedure]
         public static void NudgeThrottle(float delta)

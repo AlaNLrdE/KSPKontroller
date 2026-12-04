@@ -1,5 +1,21 @@
 # Changelog
 
+* **0.19.14.0**: 20261204
+  MAP VIEW on the Pi (docs/hmi.rst, "MAP VIEW scene"; user, 2026-12-04: "a scene that can rotate and shows exactly
+  what the game's map view shows"): new procedures `KSPHMIFlight.MapView` and `MapCamera` (format v1,
+  `MapViewFormat`, plain C#; `MapViewReport` fills it on Unity's thread inside the call, at most twice a second, at
+  most 40 vessels and two body texture mappings per build). The report holds every body (radius, mu, SOI,
+  atmosphere, orbit colour and draw flag, spin, the surface directions of longitude 0 / 90 and the colour map's
+  texture u there from the scaled-space mesh, elements and orbit plane), the vessels (KSP's map filter, type,
+  situation, orbit colour and draw mode, landed ones as a surface position), the active vessel's patches from its
+  `PatchedConicSolver` and each maneuver node's flight plan (elements, start / end UT and transitions, closest
+  approach, the renderer's colour and dotted material), the nodes, the target, `MapView.PatchColors` /
+  `TargetPatchColors`, warp, pause and `PlanetariumCamera` (focus, distance, heading, pitch, field of view, eye,
+  forward, up), every vector in KSP's inertial frame (`Planetarium.Zup.LocalToWorld(world.xzy)`). The first
+  orbit of a session logs a frame check (`map view frame check: |kspPos - planePos| = N m`), and every 120 builds
+  `map view perf: ...`. `NumpadRemoteKeys` adds numpad 6 / 7 (`map=` / `focus=`, FOLLOW GAME / FREE and focus).
+  Shared fixture `hmi-cpp/tests/data/map_view_v1.txt` (a synthetic Kerbin-Mun transfer with a maneuver node). Read
+  only. Not yet tried in the game. `KSPSerialIO.dll` only changes version. No serial packet or firmware change.
 * **0.19.13.0**: 20261204
   VESSEL 3D model (docs/hmi.rst, "VESSEL 3D model"; user, 2026-12-04: show the real vessel in 3D, rendered by the
   HMI): new procedures `KSPHMIFlight.VesselModel` (manifest), `VesselModelMesh(key)` and `VesselModelTexture(key)`

@@ -89,6 +89,8 @@
     <Compile Include="TerrainTiles.cs" />
     <Compile Include="ContractsFormat.cs" />
     <Compile Include="ContractsReport.cs" />
+    <Compile Include="MapViewFormat.cs" />
+    <Compile Include="MapViewReport.cs" />
     <Compile Include="HmiService.cs" />
     <Compile Include="HmiFlightService.cs" />
     <Compile Include="NumpadRemoteKeys.cs" />

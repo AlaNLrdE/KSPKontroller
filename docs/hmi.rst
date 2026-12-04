@@ -93,16 +93,19 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
    * - Ctrl+M
      - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
        KSP's map view) and never ramps the throttle
+   * - Ctrl+6 / Ctrl+7
+     - :ref:`MAP VIEW <hmi-map-view>`: FOLLOW GAME / FREE camera, next focus (vessel, its body, the target); Ctrl+7
+       steps the focus only on MAP VIEW and is the VESSEL 3D / wire switch on every other scene
    * - Ctrl+0
      - VESSEL drawing: next colour mode, FUEL, HEAT, STAGE, STATE (``--vessel-mode M`` picks the first one;
        ``--vessel-heat`` = ``--vessel-mode heat``)
-   * - Ctrl+7
+   * - Ctrl+7 (outside MAP VIEW)
      - VESSEL drawing: the :ref:`3D model <hmi-vessel-model>` or the wireframe (``--vessel-view 3d|wire`` picks the
        first one; only when the 3D view is available)
    * - Ctrl+"+" / Ctrl+"-"
      - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
-       :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>` or
-       :ref:`CONTRACTS <hmi-contracts>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
+       :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>`,
+       :ref:`CONTRACTS <hmi-contracts>` or :ref:`MAP VIEW <hmi-map-view>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
        the chord never ramps the throttle
    * - 0-9, ``.``, ``-``, Backspace, Enter, Esc
      - while the MechJeb scene's numeric keypad is open: type into it, delete, SET, CANCEL (Esc then only closes the
@@ -124,7 +127,8 @@ connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``
 (all unbound in KSP 1; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to
 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
 ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
-Ctrl+0, and
+Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
+(plugin 0.19.14.0: ``map=N focus=N`` in the report), and
 numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
 flight; user, 2026-12-03: "Ctrl+1 / Ctrl+2 do not change the skin as with a keyboard on the Pi"). Not
 Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.GetKeyDown`` checks the key code
@@ -1009,7 +1013,7 @@ VESSEL scene
 ------------
 
 A flight scene of its own for the VESSEL panel (user, 2026-12-03: "does VESSEL have a dedicated screen with *
-and /? if not, add it"), between ORBIT and CONTRACTS: two numpad ``/`` from INSTRUMENTS, one ``*`` from ORBIT,
+and /? if not, add it"), between ORBIT and CONTRACTS: three numpad ``/`` from INSTRUMENTS, one ``*`` from ORBIT,
 Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The spinning wireframe (``Display::vessel_contents``;
 the shaded side view with an older plugin) fills a VESSEL VIEW frame, with FUEL / HEAT / STAGE / STATE buttons
 (a click picks a mode, Ctrl+0 or numpad 0 step through them; the same setting as the panel's). The VESSEL DATA
@@ -1030,8 +1034,8 @@ CONTRACTS scene
 ---------------
 
 The sixth flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
-with * or /"): last in the cycle (after VESSEL), so from INSTRUMENTS one numpad ``/`` on the game PC (or Ctrl+"-", or its
-ribbon tab) reaches it, and ``*`` / Ctrl+"+" from VESSEL. ``--flight-scene contracts`` / ``[display]
+with * or /"): after VESSEL and before MAP VIEW (the last since 2026-12-04), so from INSTRUMENTS two numpad ``/``
+on the game PC (or Ctrl+"-", or its ribbon tab) reach it, and ``*`` / Ctrl+"+" from VESSEL. ``--flight-scene contracts`` / ``[display]
 flight_scene`` start on it. It is read only.
 
 * **SPACE PROGRAM** strip: funds, reputation, science (``--`` where the game keeps none), the number of active
@@ -1117,6 +1121,105 @@ contracts, every empty-list reason; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_contracts
 ``SKIN_contracts_page2.png``), ``contract_popups_queue_one_after_another`` and
 ``contract_popups_show_over_every_flight_scene_and_go`` (render: INSTRUMENTS, COCKPIT PANEL and CONTRACTS in every
 skin and size; ``SKIN_contract_popup.png``).
+
+.. _hmi-map-view:
+
+MAP VIEW scene
+--------------
+
+The seventh flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
+map view shows"): last in the cycle, after CONTRACTS, so one numpad ``/`` from INSTRUMENTS (or Ctrl+"-", or its
+ribbon tab); ``--flight-scene map``. A perspective 3D view like KSP's map, drawn with the same colours and markers
+in every skin (the skin only frames it and letters the MAP CAMERA column):
+
+* **Bodies** as spheres lit by the Sun (``MapRenderer``: a UV sphere through ``SDL_RenderGeometry``, back faces
+  culled, a soft terminator and a dark night side), textured with the game's own colour map (KSPHMIBodies, the
+  looks the ORBIT art uses; without them the stock illustration of ``assets/bodies`` wrapped round the sphere, or
+  a plain sphere in the orbit colour) and turned as the game turns them (spin rate and the surface directions of
+  longitude 0 / 90 from the report, the texture ``u`` there measured by the plugin), with an atmosphere halo
+  fading on the night side, the Sun as a glowing disc, a star field fixed in space, and bodies too small to see
+  as KSP's small round icons. Every body carries its name (hidden ones do not).
+* **Orbits**: every body's orbit in its orbit colour and the orbits KSP draws for other vessels (the target's in
+  KSP's target colour), each fading away behind its object as KSP's do; lines and markers behind a body are
+  hidden by it (a ray-sphere test per point).
+* **The active vessel's patched conics** in the colours KSP's renderer uses: the current patch whole when it is
+  closed, the next patches up to their end or the sphere of influence, the flight plan after the maneuver nodes
+  dashed where KSP uses its dotted material. Patches around the body the vessel is in move with it; the others
+  are drawn where their body will be at their start relative to it (KSP's relative drawing), with the encountered
+  body's ghost ring and name there.
+* **Markers**: ``Ap`` / ``Pe`` pins on every patch that reaches them, with altitude and countdown (an impact
+  periapsis in red); ``AN`` / ``DN`` of the current patch against the target's plane with the relative
+  inclination; closest approach on each patch (an orange chevron on the vessel's path, a magenta one on the
+  target's, separation and countdown); maneuver nodes on their patch with delta-v and countdown; SOI
+  ``ENCOUNTER <BODY>``, ``ESCAPE`` and ``IMPACT`` rings where patches end; the vessels by type (``vessel_glyph``)
+  as KSP's map filter shows them, the target and the active vessel on top and named.
+* **Camera** (``MapControl``): FOLLOW GAME mirrors KSP's map camera (``KSPHMIFlight.MapCamera`` every sample: its
+  focus, eye, forward, up and field of view), moved with its focus and smoothed between samples (0.12 s), so the Pi
+  shows the view the player sees; ``(GAME IN FLIGHT VIEW)`` when the game is not in its map, where the camera
+  keeps its last map pose. FREE orbits the focus (VESSEL, its BODY or the TARGET: FOCUS / Ctrl+7 / numpad 7)
+  from 35 degrees above the equator at a distance that fits its orbit: drag (mouse or finger; half the view's
+  height turns 90 degrees), wheel or pinch (``SDL_MULTIGESTURE``) to zoom, ZOOM IN / ZOOM OUT, RESET VIEW.
+  Dragging or zooming in FOLLOW GAME takes over from the game's view; FOLLOW GAME (Ctrl+6 / numpad 6) goes back.
+  The camera survives screen rebuilds and skin changes. ``--map-camera free,YAW,PITCH,KM,FOCUS`` starts FREE
+  (screenshots); the Pi has no keyboard, so its keys are the numpad remote and touch or a USB mouse.
+* **MAP CAMERA** column: mode, focus, distance, pitch and heading, whether the game is in its map; the source
+  (``KSP MAP (PLUGIN)`` or ``kRPC ONLY`` with why), patches and planned patches, vessels shown of all, the target
+  and the next events (node, closest approach, encounter, escape) soonest first.
+
+**Data.** While the scene is shown the telemetry thread asks ``KSPHMIFlight.MapView`` twice a second and
+``KSPHMIFlight.MapCamera`` every sample (``Source::set_map``, ``MapPoller``; the Redux source passes the scene to
+its kRPC fallback). A report whose text did not change keeps its arrival time. The HMI propagates every conic
+itself between reports (``MapOrbit``: mean anomaly ``mna + n (t - epoch)``, Kepler's equation for ellipses and
+hyperbolas, the plane from ``p`` / ``q``), at game time ``report UT + (now - arrival) x warp`` (paused: frozen),
+so motion stays smooth at the frame rate. A server error (an older plugin) keeps the last report, says why
+(``map view unavailable: ...``, once per reason) and retries after 10 s. **Older plugin**: the scene draws
+``map_from_snapshot`` instead, what kRPC gives: the current body, its moons, the vessel's orbit, the maneuver
+node's orbit and the target (kRPC's left-handed body frame turned into the map's: y and z swapped), without KSP's
+camera, colours or other vessels, and says ``kRPC ONLY: UPDATE KSPSerialIO.Hmi FOR KSP'S MAP DATA``.
+Text format v1 (``MapViewFormat`` in the plugin, ``mapview.hpp`` here), one record per line, names
+percent-encoded, ``-`` for none, unknown words and lines ignored::
+
+   v=1 rev=7 ut=1000000 warp=1 paused=0 scene=flight sun=Kerbol filter=-1 build_ms=0.8
+   colors patch=4dd2ff,ffa13a,... target=ff5ad7,...           MapView.PatchColors / TargetPatchColors
+   camera focus=Kerbal%20X kind=vessel map=1 fov=60 distance=1500 hdg=-60 pitch=35 pivot=X,Y,Z eye=X,Y,Z
+          fwd=X,Y,Z up=X,Y,Z                                   pivot from the Sun, eye from the pivot
+   body name=Kerbin parent=Kerbol radius= mu= soi= atmo= color=RRGGBB spin=RAD/S north= lon0= lon90= u0= u90=
+        pos=X,Y,Z orbit=1 body=Kerbol sma= ecc= inc= lan= argpe= mna= epoch= p=X,Y,Z q=X,Y,Z
+   vessel name= type=ship situation=orbiting body=Kerbin active=1 target=0 shown=1 orbit=1 fixed=0 color= pos=
+          [ORBIT]                                              pos from its body; fixed: on the ground
+   patch plan=0|1 i=N start=UT end=UT|- from=initial|maneuver|encounter|escape to=final|encounter|escape|
+         maneuver|impact color= dashed=0|1 approach=UT|- ORBIT
+   node i=0 ut=UT dv=PROGRADE,NORMAL,RADIAL
+   target kind=vessel|body|other name=Kerbin%20Station
+
+Every vector is in KSP's inertial frame (right-handed, z towards the north poles), metres or unit vectors;
+``position(nu) = p (1 - e^2) / (1 + e cos nu) (cos nu p + sin nu q)``, hyperbolas with a negative ``sma``.
+``hmi-cpp/tests/data/map_view_v1.txt`` is the shared fixture: a synthetic game computed once by
+``tools/plugin-shipreport-tests/map_scenario.py`` (Kerbol, Kerbin, the Mun and Minmus on their stock orbits; the
+vessel in a 100 km orbit with a prograde node ten minutes ahead, a transfer to the Mun, a 179 km flyby and the
+orbit after it; a target station, debris, a Mun probe and a landed flag), written by the plugin's formatter
+(``MapViewSample.cs`` + ``MapViewTests.cs``), parsed by the HMI (``map_view_v1_parses_the_shared_fixture``:
+every propagated position meets the reported one, the flight plan is continuous, the encounter sits on the Mun's
+sphere of influence), shown by ``--demo`` (``mapview_fixture.cpp`` embeds it; it moves on from its UT) and served
+by kspsim with its camera (``KSPHMIFlight.MapView`` / ``MapCamera``, ``KrpcTest``).
+
+**Cost** (PC, WSL x86-64, software renderer, ``ksphmi --bench 60 --offscreen --flight-scene map``): at 2520x1680
+the transfer seen from 30,000 km 4.4 ms per frame, Kerbin filling the view from 1,400 km 6.6 ms (20 ms when its
+sphere is rasterised every frame), 1920x1080 2.3 to 5 ms; INSTRUMENTS at 2520x1680 7.7 ms for comparison. A
+sphere larger than 240 px is drawn once into a texture at screen size (the part inside the view) and copied 1:1
+until the view, its turn or the light moved a visible step (``MapRenderer::SphereCache``); textures for the
+colour maps are made once per look. The scene redraws 20 times a second, every frame while the camera is being
+dragged or zoomed. Pi frame rate: not yet measured on the Pi (expected about four times the PC's cost).
+
+Needs the game (not yet tried): the frame check line in KSP.log, KSP's real patch colours and dotted plan,
+the texture longitude mapping (``u0`` / ``u90``), FOLLOW GAME against KSP's camera (heading, pitch, field of
+view, focus switching with Tab) and the filter. Layout ``map_scene_layout``, hits ``map_scene_hit``. Tests:
+``map_report_rejects_other_versions_and_keeps_unknown_words``, ``map_orbit_propagates_like_ksp_elements``,
+``map_control_follows_the_game_and_takes_over_on_a_drag``, ``map_projector_projects_and_hides_behind_spheres``,
+``map_from_snapshot_is_what_krpc_gives``, ``map_poller_reads_the_report_and_the_camera``,
+``map_keys_and_numpad_counts`` (core) and ``map_scene_fits_every_screen_in_every_skin`` (render: every skin and
+size, FOLLOW GAME, the transfer and Kerbin close up FREE, the kRPC fallback; ``KSPHMI_SHOTS=DIR`` writes
+``SKIN_map_follow.png``, ``SKIN_map_transfer.png``, ``SKIN_map_kerbin.png`` and ``SKIN_map_krpc.png``).
 
 .. _hmi-descent:
 

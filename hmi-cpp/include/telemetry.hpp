@@ -61,6 +61,8 @@ public:
     virtual void set_mechjeb(bool) {}
     /// Whether the CONTRACTS scene is on screen (display thread): the contracts are polled faster then.
     virtual void set_contracts(bool) {}
+    /// Whether the MAP VIEW scene is on screen (display thread): the map report and camera are polled only then.
+    virtual void set_map(bool) {}
 
 protected:
     explicit Source(const char* name);
@@ -326,6 +328,30 @@ private:
     std::string problem_;
 };
 
+/// KSPHMIFlight.MapView (KSPSerialIO.Hmi 0.19.14.0) every `period` seconds and KSPHMIFlight.MapCamera on every
+/// call while the MAP VIEW scene is shown. A report whose text did not change keeps its arrival time, so the HMI
+/// propagates from it smoothly. A server error (an older plugin, a scene change) or a report that does not parse
+/// keeps the last report, says why in problem() and retries after `retry_seconds`, logged once per reason. Link
+/// errors propagate.
+class MapPoller {
+public:
+    explicit MapPoller(double period = 0.5, double retry_seconds = 10.0) : period_(period), retry_seconds_(retry_seconds) {}
+    /// Fill s.map, s.map_at, s.map_camera, s.map_camera_at and s.map_problem.
+    void poll(krpc::Client& c, double now, Snapshot& s);
+    void reset();
+    const std::string& problem() const { return problem_; }
+    int fetches = 0, camera_fetches = 0;  ///< calls made (tests)
+
+private:
+    double period_, retry_seconds_;
+    std::shared_ptr<const MapReport> report_;
+    std::string text_;
+    double at_ = 0, next_ = -1e9;
+    std::optional<MapCamera> camera_;
+    double camera_at_ = 0;
+    std::string problem_;
+};
+
 /// KSPHMIFlight.MechJebSet(key, text) or MechJebAction(key) for a MechJeb command: the plugin's reply ("ok",
 /// "unknown key", "read only", "invalid value", "unavailable"). Errors propagate.
 std::string send_mechjeb(krpc::Client& c, const Command& cmd);
@@ -353,6 +379,7 @@ public:
     void set_cockpit(bool shown) override;
     void set_mechjeb(bool shown) override;
     void set_contracts(bool shown) override;
+    void set_map(bool shown) override;
 
 protected:
     void run() override;
@@ -409,6 +436,8 @@ private:
     std::atomic<bool> cockpit_{false};  ///< the cockpit panel scene is shown: follow() keeps CockpitStreams
     std::atomic<bool> mechjeb_{false};  ///< the MechJeb scene is shown: follow() polls MechJeb
     MechJebPoller mechjeb_poller_;
+    std::atomic<bool> map_{false};  ///< the MAP VIEW scene is shown: follow() polls the map report and camera
+    MapPoller map_poller_;
     std::atomic<bool> contracts_{false};  ///< the CONTRACTS scene is shown: follow() polls the contracts faster
     ContractsPoller contracts_poller_;
     std::optional<MechJebReply> mechjeb_reply_;  ///< the plugin's last MechJeb reply (input_mutex_)

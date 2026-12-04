@@ -58,6 +58,7 @@ const char* flight_scene_name(FlightScene s) {
            : s == FlightScene::Orbit   ? "orbit"
            : s == FlightScene::Vessel  ? "vessel"
            : s == FlightScene::Contracts ? "contracts"
+           : s == FlightScene::Map     ? "map"
                                        : "instruments";
 }
 
@@ -68,6 +69,7 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "orbit") return FlightScene::Orbit;
     if (name == "vessel") return FlightScene::Vessel;
     if (name == "contracts") return FlightScene::Contracts;
+    if (name == "map" || name == "mapview") return FlightScene::Map;
     return std::nullopt;
 }
 
@@ -91,6 +93,8 @@ std::optional<RemoteKeys> parse_remote_keys(const std::string& text) {
         else if (key == "vessel") k.vessel = v;
         else if (key == "skin") k.skin = v;
         else if (key == "skins") k.skins = v;
+        else if (key == "map") k.map = v;
+        else if (key == "focus") k.focus = v;
     }
     if (!steps) return std::nullopt;
     return k;
@@ -154,6 +158,7 @@ const char* ctl_legend(Ctl c) {
         case Ctl::TabOrbit: return "ORBIT";
         case Ctl::TabVessel: return "VESSEL";
         case Ctl::TabContracts: return "CONTRACTS";
+        case Ctl::TabMap: return "MAP VIEW";
         default: return "?";
     }
 }
@@ -227,6 +232,7 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
     if (c == Ctl::TabOrbit) return r.scene = FlightScene::Orbit, r;
     if (c == Ctl::TabVessel) return r.scene = FlightScene::Vessel, r;
     if (c == Ctl::TabContracts) return r.scene = FlightScene::Contracts, r;
+    if (c == Ctl::TabMap) return r.scene = FlightScene::Map, r;
     if (between(c, Ctl::Mode0, Ctl::Mode9)) {
         send({Command::SasMode, SAS_MODES_HMI[ctl_offset(c, Ctl::Mode0)].krpc});
         return r;
