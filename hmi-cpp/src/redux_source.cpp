@@ -551,7 +551,7 @@ void ReduxSource::run() {
         const std::string ip = net::to_string(remote->sin_addr);
         if (socket && ip == endpoint) return;  // same address: keep the socket
         net::Fd fresh(net::open_socket(SOCK_DGRAM));
-        if (!fresh || ::connect(fresh.get(), reinterpret_cast<const sockaddr*>(&*remote), sizeof(*remote)) != 0) {
+        if (!fresh || net::connect_to(fresh.get(), *remote) != 0) {
             if (resolve_problem != "socket")
                 log::warning(LOG, "cannot open the Redux UDP socket: " + net::error_text(net::last_error()));
             resolve_problem = "socket";

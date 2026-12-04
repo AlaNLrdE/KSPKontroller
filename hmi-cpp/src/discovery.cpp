@@ -66,13 +66,11 @@ bool is_local(const std::string& address) {
 std::string discover(int port, double timeout, const std::vector<std::string>& targets) {
     net::Fd sock(net::open_socket(SOCK_DGRAM));
     if (!sock) return "";
-    int yes = 1;
-    setsockopt(sock.get(), SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&yes), sizeof yes);
+    net::set_broadcast(sock.get());
     static const char request[] = "KSPHMI/1";
     for (const auto& target : targets) {
         auto addr = net::resolve_ipv4(target, port);
-        if (!addr || sendto(sock.get(), request, sizeof request - 1, 0, reinterpret_cast<const sockaddr*>(&*addr),
-                            sizeof *addr) < 0)
+        if (!addr || net::send_to(sock.get(), request, sizeof request - 1, *addr) < 0)
             return "";
     }
     double deadline = monotonic() + timeout;
@@ -82,8 +80,7 @@ std::string discover(int port, double timeout, const std::vector<std::string>& t
         if (net::wait(sock.get(), false, std::max(1, static_cast<int>(left * 1000))) <= 0) continue;
         char buf[256];
         sockaddr_in peer{};
-        socklen_t len = sizeof peer;
-        long n = recvfrom(sock.get(), buf, sizeof buf, 0, reinterpret_cast<sockaddr*>(&peer), &len);
+        long n = net::recv_from(sock.get(), buf, sizeof buf, &peer);
         if (n < 0) return "";
         std::string data(buf, static_cast<size_t>(n));
         std::string host = net::to_string(peer.sin_addr);

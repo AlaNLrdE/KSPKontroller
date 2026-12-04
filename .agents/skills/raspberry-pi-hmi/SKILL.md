@@ -755,3 +755,26 @@ the cockpit layout render test): update them.
   it goes through the hook. Capture: `--demo-descent --skin S --flight-scene orbit --size 1260x840 --seconds 3`.
 - `TerrainPoller` tests need a temp cache dir; on the Pi the cache is `~/.cache/ksphmi/terrain` (or
   `$KSPHMI_TERRAIN_CACHE`). Measure the tile cost in the game from KSP.log (`terrain tile ... us per cell`).
+
+## HMI in the browser (2026-12-04, docs/hmi.rst "HMI in the browser")
+
+- WebAssembly build of hmi-cpp (Emscripten, SDL2/SDL2_ttf ports) served by the Pi's `ksphmi-web.service`
+  (`hmi-cpp/web/ksphmi_web.py`, stdlib only, HTTPS 8443, self-signed cert in `~/dev/run/ksphmi/web`), which bridges
+  WebSockets to kRPC TCP 50000/50001 and UDP 50002. Read-only unless the page unlocks with `[web] pin` from
+  `~/dev/run/ksphmi/config.local.toml`; refused calls are logged in `journalctl _SYSTEMD_USER_UNIT=ksphmi-web.service`.
+- emsdk lives in `build/emsdk` (in a worktree: symlink it from the main checkout's build/). `./ci build_hmi_web`,
+  `./ci test_hmi_web` (service tests + kspsim -> service -> ksphmi.js in Node -> `build/hmi-web-test/web-e2e.png`),
+  `./ci deploy_hmi_web [--install]` (interactive only, deploy lock).
+- A new kRPC procedure the HMI calls must be added to the service's read-only allowlist (`READ_ONLY_METHODS` in
+  ksphmi_web.py) when it only reads, or the browser HMI shows it missing; `test_web_service.py` lists both kinds.
+- All socket calls go through `net.hpp` (`connect_to`, `send_to`, `recv_from`, `pending_error`, ...): a raw
+  `connect()`/`sendto()` elsewhere compiles but bypasses `src/webnet.cpp` in the browser.
+- Gotchas found: exceptions need `-fwasm-exceptions` (else `Aborted` at the first throw); `target_link_options`
+  dedups repeated `--preload-file`: use `"SHELL:--preload-file A@B"`; with PROXY_TO_PTHREAD the pthread's JS `ENV` is
+  its own copy, so the page's settings paths are imported with `setenv` (`web::import_environment`); in Node,
+  `require('ksphmi.js')` ignores a global `Module` (the script declares its own `var Module`): evaluate it with
+  `vm.runInThisContext` (`web/node_run.js`) and Node reads the HMI's arguments from that Module only then.
+- Node 24's built-in WebSocket (undici) aborted every upgrade in WSL ("The operation was aborted" before the 101)
+  against any server, even a 10-line one; `web/node_run.js` uses its own small `net`-based client instead.
+- Frames: software renderer, 6-24 ms per 1280x800-2560x1600 frame in wasm on the PC; no browser on the PC to test
+  the page itself (no Chromium/Firefox installed): check the page on the LAN after a deploy.

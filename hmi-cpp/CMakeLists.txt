@@ -21,10 +21,22 @@ if(NOT CMAKE_BUILD_TYPE)
 endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
 
+if(EMSCRIPTEN)
+  # The HMI in a web browser (./ci build_hmi_web, docs/hmi.rst "HMI in the browser"): wasm32 with Emscripten's own
+  # SDL2 / SDL2_ttf / zlib ports and pthreads; sockets go through hmi-cpp/web/ksphmi_web.py (src/webnet.cpp).
+  # C++ exceptions are part of the control flow (kRPC errors, config): native wasm exception handling.
+  add_compile_options(-pthread -fwasm-exceptions -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sUSE_ZLIB=1)
+  add_link_options(-pthread -fwasm-exceptions -sUSE_SDL=2 -sUSE_SDL_TTF=2 -sUSE_ZLIB=1)
+  add_library(ksphmi_web_sdl INTERFACE)
+  add_library(PkgConfig::SDL2 ALIAS ksphmi_web_sdl)
+  add_library(PkgConfig::SDL2TTF ALIAS ksphmi_web_sdl)
+  add_library(Threads::Threads INTERFACE IMPORTED)
+else()
 find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SDL2 REQUIRED IMPORTED_TARGET sdl2)
 pkg_check_modules(SDL2TTF REQUIRED IMPORTED_TARGET SDL2_ttf)
+endif()
 
 if(WIN32)
   # Winsock and windows.h without the min/max macros and GDI names (ERROR, ...) that clash with our code.
@@ -59,8 +71,13 @@ if(WIN32)
   target_link_libraries(ksphmi_core PUBLIC ws2_32 iphlpapi)
 endif()
 # zlib inflates the game's detail body looks (PNG, KSPHMIBodies.DetailPart); without it the HMI keeps the small looks.
+if(EMSCRIPTEN)
+  target_compile_definitions(ksphmi_core PUBLIC KSPHMI_HAVE_ZLIB=1)
+else()
 pkg_check_modules(ZLIB QUIET IMPORTED_TARGET zlib)
-if(ZLIB_FOUND)
+endif()
+if(EMSCRIPTEN)
+elseif(ZLIB_FOUND)
   target_link_libraries(ksphmi_core PUBLIC PkgConfig::ZLIB)
   target_compile_definitions(ksphmi_core PUBLIC KSPHMI_HAVE_ZLIB=1)
 else()
@@ -75,6 +92,37 @@ endif()
 
 add_executable(ksphmi src/main.cpp)
 target_link_libraries(ksphmi PRIVATE ksphmi_ui)
+
+if(EMSCRIPTEN)
+  # ksphmi.js + ksphmi.wasm + ksphmi.data (config.toml, the fonts and the BMP assets under /app). main() runs in a
+  # pthread (PROXY_TO_PTHREAD) so the frame loop and the blocking kRPC client stay as they are; the browser thread
+  # only blits frames, forwards input and runs the WebSockets (web/shell.html, src/webout.cpp, src/webnet.cpp).
+  set(KSPHMI_WEB_ASSETS "${CMAKE_CURRENT_BINARY_DIR}/web-assets")
+  file(GLOB_RECURSE web_assets RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}"
+       "${CMAKE_CURRENT_SOURCE_DIR}/assets/*.bmp" "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/*.ttf")
+  file(REMOVE_RECURSE "${KSPHMI_WEB_ASSETS}")
+  foreach(f config.toml ${web_assets})
+    configure_file("${CMAKE_CURRENT_SOURCE_DIR}/${f}" "${KSPHMI_WEB_ASSETS}/${f}" COPYONLY)
+  endforeach()
+  set_target_properties(ksphmi PROPERTIES SUFFIX ".js" LINK_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/web/ksphmi_pre.js")
+  target_link_options(ksphmi PRIVATE
+    -sPROXY_TO_PTHREAD=1 -sPTHREAD_POOL_SIZE=8 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=268435456
+    -sMAXIMUM_MEMORY=2147483648 -sSTACK_SIZE=4194304 -sDEFAULT_PTHREAD_STACK_SIZE=2097152 -sEXIT_RUNTIME=1
+    -sENVIRONMENT=web,worker,node -sFORCE_FILESYSTEM=1 -lidbfs.js
+    "-sEXPORTED_FUNCTIONS=_main,_malloc,_free"
+    "-sEXPORTED_RUNTIME_METHODS=FS,ENV,addRunDependency,removeRunDependency"
+    "SHELL:--pre-js ${CMAKE_CURRENT_SOURCE_DIR}/web/ksphmi_pre.js"
+    "SHELL:--preload-file ${KSPHMI_WEB_ASSETS}@/app")
+  # The Pi's default font (fonts-freefont-ttf, GPL with the font exception) at its Linux path, when the build has it.
+  set(KSPHMI_WEB_FONT "" CACHE FILEPATH "FreeSansBold.ttf for the web bundle (empty: RobotoCondensed instead)")
+  if(KSPHMI_WEB_FONT AND EXISTS "${KSPHMI_WEB_FONT}")
+    target_link_options(ksphmi PRIVATE "SHELL:--preload-file ${KSPHMI_WEB_FONT}@/usr/share/fonts/truetype/freefont/FreeSansBold.ttf")
+  endif()
+endif()
+
+if(EMSCRIPTEN)
+  return()  # the test programs run natively (./ci test_hmi); the web build makes only ksphmi
+endif()
 
 enable_testing()
 # Where the test programs read config.toml and tests/data: this source tree, or "." for binaries that run from a
@@ -118,4 +166,8 @@ if(Python3_Interpreter_FOUND)
   add_test(NAME kiosk COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_setup_kiosk.py)
   add_test(NAME screenshots COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_screenshots.py $<TARGET_FILE:ksphmi>)
   set_tests_properties(screenshots PROPERTIES TIMEOUT 90)
+  # The browser HMI's web service (web/ksphmi_web.py): read-only filter, PIN, bridges (./ci test_hmi_web adds the
+  # wasm end-to-end run).
+  add_test(NAME web_service COMMAND ${Python3_EXECUTABLE} -B -W ignore ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_web_service.py)
+  set_tests_properties(web_service PROPERTIES TIMEOUT 60)
 endif()

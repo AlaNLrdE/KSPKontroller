@@ -2377,6 +2377,92 @@ test programs natively from that checkout into ``build/hmi-cpp-pi``, then takes 
 test, install, restart and kiosk steps with local commands instead of SSH (``HMI_HOST=local``). The kRPC endpoint
 comes from ``HMI_KRPC_ADDRESS`` or the name already in ``~/dev/run/ksphmi/env``; without either it stops.
 
+HMI in the browser
+------------------
+
+User decision (2026-12-04): the HMI also runs in any HTML5 browser on the LAN (a PC, a tablet, a phone), served
+by the Pi like its LG TV web app. It is the same C++ HMI compiled to WebAssembly with Emscripten (SDL2 and
+SDL2_ttf ports), not a stream of the Pi's screen: every page draws its own frames and can show another scene.
+Access is **read-only** by default; control of the game needs a PIN set on the Pi, enforced by the Pi's service.
+
+.. code-block:: text
+
+   browser (ksphmi.wasm, pthreads)                 Pi: ksphmi-web.service (ksphmi_web.py, HTTPS 8443)        game PC
+   main() -> software frames -> <canvas>  <--- page, ksphmi.js/.wasm/.data (gzip), COOP/COEP headers
+   kRPC client (krpc.cpp) --- wss /ws/tcp/50000 --> kRPC request filter (read-only unless unlocked) --> TCP 50000
+                          --- wss /ws/tcp/50001 --> stream bytes as they are                           --> TCP 50001
+   scene context          --- wss /ws/udp/50002 --> "KSPHMI/1" datagrams only                          --> UDP 50002
+   PIN overlay (app.js)   --- POST /api/unlock  --> [web] pin in ~/dev/run/ksphmi/config.local.toml
+
+**The page** (``hmi-cpp/web/index.html``, ``app.js``) asks ``/api/session`` for the game's ports and the session
+state, writes the HMI's ``config.local.toml`` into its in-memory file system (``[krpc]`` ports, ``discovery =
+false``, no audio) and starts ``ksphmi.js`` at the page's pixel size (device pixels, at most 2560x1600; reload the
+page after resizing the window). ``main()`` runs in a pthread (``PROXY_TO_PTHREAD``), so the frame loop and the
+blocking kRPC client are unchanged; frames are drawn by SDL's software renderer (the framebuffer path) and copied to
+the canvas each frame (``src/webout.cpp``), and pointer, wheel and keys reach the HMI as SDL events (clicks on tabs,
+the cockpit panel, MAP VIEW drag and zoom, the KSP keys; the browser keeps Ctrl+1..5 for its tabs). Esc never quits.
+The disk caches (vessel models, body looks, terrain) persist in the browser's IndexedDB. Browsers cannot reach UDP
+or the game PC, and the page never learns where the game is beyond what the Pi tells it.
+
+**Sockets** (``src/webnet.cpp``): every call of ``net.hpp`` (the only socket layer of the HMI) becomes a WebSocket
+to the page's own origin: one per TCP connection (``/ws/tcp/<port>``) and one per UDP port (``/ws/udp/<port>``,
+kept open across the context socket the HMI opens each second). The WebSockets live on the browser's main thread
+(``web/ksphmi_pre.js``); the HMI's threads block on a condition variable as they would on a socket.
+
+**The service** (``hmi-cpp/web/ksphmi_web.py``, Python 3.11+ standard library only: asyncio, ssl and a minimal RFC
+6455 WebSocket) serves the bundle with ``Cross-Origin-Opener-Policy: same-origin`` and
+``Cross-Origin-Embedder-Policy: require-corp`` (SharedArrayBuffer, needed by pthreads, exists only in such a
+cross-origin isolated page, and only over HTTPS or on localhost) and bridges only the game's kRPC ports and the
+context port, always to the game PC it chose itself (``KSPHMI_KRPC_ADDRESS`` from ``~/dev/run/ksphmi/env``, else
+``[krpc] address`` of the HMI's settings; when that fails it broadcasts the context request on UDP 50002 like the
+HMI). The game's kRPC settings stay as they are (TCP): its own "Protobuf over WebSockets" server is not used. A
+self-signed certificate is made on first start in ``~/dev/run/ksphmi/web`` (``openssl``, 10 years, the Pi's names
+and address): the browser asks once to accept it.
+
+**Security model.** Every page gets a session cookie (``HttpOnly``, ``SameSite=Strict``, ``Secure``). On the RPC
+connection the service decodes every kRPC ``Request`` and forwards it only when all its calls are read-only:
+getters (``get_*`` / ``Class_get_*``), a fixed list of side-effect-free methods (orbit maths, positions,
+``Vessel_Flight``, resources, ``Transform*``), the KSPHMI reports (``ShipReport``, ``MapView``, ``VesselWire``,
+``VesselModel*``, ``Contracts``, ``Descent``, ``TerrainTile``, ``RemoteKeys``, ``MechJebReport``...) and
+``KRPC.AddStream`` of such a call. Anything else (setters, staging, action groups, ``KSPHMI.Press``,
+``KSPHMIFlight.SetThrottle`` / ``SetAxes`` / ``NudgeThrottle`` / ``MechJebAction`` / ``MechJebSet``, quicksave,
+calls by numeric id, unknown services) is answered with a kRPC error ("read-only web session: ... refused") in
+request order, never reaches the game and is logged (``refused KSPHMIFlight.SetThrottle from ADDRESS session
+TAG``). The stream connection forwards nothing after its handshake; the context bridge forwards only the
+``KSPHMI/1`` query. The READ-ONLY badge (top right) opens a PIN box; ``POST /api/unlock`` (same-origin JSON only)
+compares the PIN with ``[web] pin`` (at least 4 characters) from ``~/dev/run/ksphmi/config.local.toml``, read at
+every attempt; five wrong PINs from one address lock it out for 5 minutes. Control is then unlocked for that
+page's session only, for 120 minutes (``--unlock-minutes``) or until its badge is clicked again. Without a PIN on
+the Pi, control can never be unlocked. Plain HTTP (``--no-tls``) is for tests on localhost only.
+
+.. code-block:: toml
+
+   # ~/dev/run/ksphmi/config.local.toml on the Pi
+   [web]
+   pin = "4711"
+
+**Build, test, deploy.** The Emscripten SDK lives in ``build/emsdk`` (or ``$EMSDK``), installed once without root
+(``git clone --depth 1 https://github.com/emscripten-core/emsdk.git build/emsdk && build/emsdk/emsdk install
+latest && build/emsdk/emsdk activate latest``; about 1 GB). ``./ci build_hmi_web`` builds
+``build/hmi-cpp-web`` (CMake with ``emcmake``, ``-fwasm-exceptions``, pthreads, ``--preload-file`` of
+``config.toml``, the fonts and the BMP assets) and assembles ``build/hmi-web``. Measured 2026-12-04: ``ksphmi.wasm``
+3.9 MB (1.4 MB gzip), ``ksphmi.data`` 63 MB (29 MB gzip; the service sends the ``.gz`` copies), ``ksphmi.js``
+0.25 MB. A full 1280x800 frame takes 6 to 24 ms in wasm on the PC (Node, ``ksphmi.js --demo --bench``), 13 to 16 ms
+at 1920x1080 to 2560x1600, plus the canvas copy: the configured 30 fps hold on a desktop browser; phones are slower.
+``./ci test_hmi_web`` runs the service's tests (``tests/test_web_service.py``, also in ``ctest``: read-only
+filter, refusal order, PIN, origin checks, bridged ports, static headers) and the whole chain without a browser:
+kspsim, the service with ``--no-tls``, and ``ksphmi.js`` in Node (``web/node_run.js``) until it saves a screenshot
+of the live flight (``build/hmi-web-test/web-e2e.png``). ``./ci deploy_hmi_web`` (interactive only, under the Pi's
+deploy lock) copies the bundle to ``~/.local/share/ksphmi-web`` (previous one in ``ksphmi-web.prev``) and the service
+to ``~/.local/lib/ksphmi-web``, and restarts ``ksphmi-web.service`` when it is enabled; ``--install`` installs and
+enables the user unit the first time (``hmi-cpp/systemd/ksphmi-web.service``, like ``lgtv-web.service``; port
+8443, the TV app keeps 8080 and the mailbox 50380). Then open ``https://<pi>.local:8443/``.
+
+Not covered yet: the GPU path (WebGL from a pthread needs OffscreenCanvas; frames are software), sound, touch
+pinch zoom, resizing without a reload, and a test in a real browser (none on the build PC: open the page on the
+LAN after the first deploy and check the READ-ONLY badge, the PIN and a refused command in
+``journalctl _SYSTEMD_USER_UNIT=ksphmi-web.service``).
+
 Interactive HMI and test app without the Pi
 -------------------------------------------
 
@@ -2531,6 +2617,9 @@ Commands
                             them (``~/.local/bin/ksphmi``), restart the ``ksphmi`` user service, print its log
 ``./ci install_hmi``        On the Pi itself: native build from its checkout, then the same steps as
                             ``deploy_hmi`` with local commands
+``./ci build_hmi_web``      The HMI as WebAssembly into ``build/hmi-cpp-web``, the page bundle into ``build/hmi-web``
+``./ci test_hmi_web``       The web service's tests and kspsim -> service -> wasm HMI in Node (a screenshot)
+``./ci deploy_hmi_web``     Copy the web bundle and service to the Pi, restart ``ksphmi-web`` (``--install`` once)
 ``./ci hmi_logs [N]``       Last N lines of the service log on the Pi
 ``./ci hmi_audio_dump``     The Pi HMI's last 60 s of sound (SIGUSR2) as WAV into ``build/audio-dumps/``
 ``./ci verify``             ``hmi:`` lines: views and resources, local test build current, service state and

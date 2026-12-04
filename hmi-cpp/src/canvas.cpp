@@ -59,6 +59,10 @@ std::string find_font() {
                           "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                           "/System/Library/Fonts/Supplemental/Arial Bold.ttf"})
         if (file_exists(p)) return p;
+#if defined(__EMSCRIPTEN__)
+    // The web bundle preloads FreeSansBold at its Linux path when the build had it (./ci build_hmi_web), else this.
+    if (file_exists("/app/assets/fonts/RobotoCondensed-SemiBold.ttf")) return "/app/assets/fonts/RobotoCondensed-SemiBold.ttf";
+#endif
 #if defined(_WIN32)
     // MSYS2 ships no FreeSans: Windows' own Arial Bold (./ci points KSPHMI_FONT at FreeSansBold when it has one).
     for (const char* p : {"C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf"})

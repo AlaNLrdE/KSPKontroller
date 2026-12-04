@@ -129,7 +129,7 @@ void poke_neighbour(const std::string& ip) {
     if (!addr) return;
     net::Fd s(net::open_socket(SOCK_DGRAM));
     if (!s) return;
-    sendto(s.get(), "", 0, 0, reinterpret_cast<const sockaddr*>(&*addr), sizeof *addr);
+    net::send_to(s.get(), "", 0, *addr);
 }
 
 EndpointChoice EndpointResolver::resolve(bool current_ok) {

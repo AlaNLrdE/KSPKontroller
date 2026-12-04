@@ -36,6 +36,11 @@
 #                            the sudo password) when it changed
 #   ./ci install_hmi         On the Pi itself: build the HMI natively from this checkout into build/hmi-cpp-pi, then
 #                            the same tests, install, restart and kiosk steps as deploy_hmi, with local commands
+#   ./ci build_hmi_web       Build the HMI as WebAssembly for web browsers (Emscripten SDK in build/emsdk) into
+#                            build/hmi-cpp-web, and the page bundle into build/hmi-web (docs/hmi.rst "HMI in the browser")
+#   ./ci test_hmi_web        build_hmi_web, then the web service's tests and kspsim -> service -> wasm HMI in Node
+#   ./ci deploy_hmi_web [--install]  Copy the web bundle and ksphmi_web.py to the Pi and restart ksphmi-web.service
+#                            (HTTPS 8443) when enabled; --install installs and enables the unit. Interactive only
 #   ./ci hmi_logs [N]        Last N lines (default 60) of the HMI service log on the Pi
 #                            (build_hmi_cpp and test_hmi_cpp are old names of build_hmi and test_hmi)
 #   ./ci hmi_audio_dump      The Pi HMI's last 60 s of sound (SIGUSR2 to ksphmi) as WAV into build/audio-dumps/
@@ -1538,6 +1543,108 @@ hmi_audio_previews() {
   log "Audio previews: $out"
 }
 
+# ------------------------------------------------------------------ The HMI in a web browser (docs/hmi.rst)
+# WebAssembly build of ksphmi (Emscripten SDK in build/emsdk or $EMSDK), the page and the Pi's web service
+# (hmi-cpp/web/ksphmi_web.py, user unit ksphmi-web.service, HTTPS 8443, read-only unless unlocked with the PIN).
+HMI_WEB_BUILD="$BUILD/hmi-cpp-web"
+HMI_WEB_OUT="$BUILD/hmi-web"
+HMI_WEB_EMSDK_INSTALL="git clone --depth 1 https://github.com/emscripten-core/emsdk.git build/emsdk && build/emsdk/emsdk install latest && build/emsdk/emsdk activate latest"
+
+hmi_web_env() {
+  local emsdk="${EMSDK:-$BUILD/emsdk}"
+  [ -f "$emsdk/emsdk_env.sh" ] || die "no Emscripten SDK in $emsdk; install it (about 1 GB, no root): $HMI_WEB_EMSDK_INSTALL"
+  # shellcheck disable=SC1091
+  EMSDK_QUIET=1 . "$emsdk/emsdk_env.sh" >/dev/null 2>&1 || die "cannot load $emsdk/emsdk_env.sh"
+  command -v emcmake >/dev/null || die "emcmake missing after loading $emsdk/emsdk_env.sh: $HMI_WEB_EMSDK_INSTALL"
+}
+
+build_hmi_web() {
+  if is_windows; then hmi_in_wsl build_hmi_web; return; fi
+  hmi_web_env
+  local gen=() ninja font f
+  ninja="$(command -v ninja || true)"
+  [ -n "$ninja" ] || [ ! -x "$BUILD/ninja/root/usr/bin/ninja" ] || ninja="$BUILD/ninja/root/usr/bin/ninja"
+  [ -z "$ninja" ] || gen=(-G Ninja -DCMAKE_MAKE_PROGRAM="$ninja")
+  # The Pi's default font (FreeSansBold) when the Linux build unpacked it, else the bundled RobotoCondensed.
+  font="$BUILD/hmi-cpp-deps/root/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"
+  [ -f "$font" ] || font=/usr/share/fonts/truetype/freefont/FreeSansBold.ttf
+  [ -f "$font" ] || font=""
+  log "Building the browser HMI (WebAssembly) into build/hmi-cpp-web"
+  [ -f "$HMI_WEB_BUILD/CMakeCache.txt" ] ||
+    emcmake cmake -S "$HMI_DIR" -B "$HMI_WEB_BUILD" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Release >/dev/null
+  cmake -S "$HMI_DIR" -B "$HMI_WEB_BUILD" -DKSPHMI_WEB_FONT="$font" >/dev/null
+  cmake --build "$HMI_WEB_BUILD" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+  rm -rf "$HMI_WEB_OUT"
+  mkdir -p "$HMI_WEB_OUT"
+  cp "$HMI_DIR/web/index.html" "$HMI_DIR/web/app.js" "$HMI_WEB_BUILD"/ksphmi.js "$HMI_WEB_BUILD"/ksphmi.wasm \
+    "$HMI_WEB_BUILD"/ksphmi.data "$HMI_WEB_OUT/"
+  # The service sends the .gz copy to browsers that accept gzip (the BMP assets halve).
+  for f in ksphmi.js ksphmi.wasm ksphmi.data; do gzip -9 -n -c "$HMI_WEB_OUT/$f" > "$HMI_WEB_OUT/$f.gz"; done
+  log "Web bundle in build/hmi-web (sent gzip-compressed):"
+  (cd "$HMI_WEB_OUT" && ls -l ksphmi.wasm ksphmi.data ksphmi.js ./*.gz | awk '{printf "    %-18s %6.1f MB\n", $NF, $5 / 1048576}')
+}
+
+# The service's unit tests, then kspsim -> ksphmi_web.py -> ksphmi.js in Node -> a screenshot in build/hmi-web-test.
+test_hmi_web() {
+  if is_windows; then hmi_in_wsl test_hmi_web; return; fi
+  build_hmi_web
+  local py node
+  py="$(find_python)"
+  node="$(command -v node || true)"
+  [ -n "$node" ] || node="${EMSDK_NODE:-}"
+  [ -n "$node" ] || die "no node (the Emscripten SDK brings one: EMSDK_NODE)"
+  log "Web service and browser HMI end to end (kspsim, Node $("$node" --version))"
+  mkdir -p "$BUILD/hmi-web-test"
+  (cd "$HMI_DIR/tests" && PATH="$(dirname "$node"):$PATH" KSPHMI_WEB_BUNDLE="$HMI_WEB_OUT" \
+    KSPSIM_PYTHON="${KSPSIM_PYTHON:-$(ensure_venv "$ROOT/tools/requirements.txt")/python}" \
+    KSPHMI_WEB_E2E_OUT="$BUILD/hmi-web-test" "$py" -B -W ignore test_web_service.py -v)
+  log "Screenshot and logs: build/hmi-web-test/web-e2e.png, web-e2e.log, web-e2e-service.log"
+}
+
+# Copies build/hmi-web and the service to the Pi (~/.local/share/ksphmi-web, ~/.local/lib/ksphmi-web) under the deploy
+# lock and restarts ksphmi-web.service when it is enabled; --install also installs and enables the unit (first time).
+# Interactive only: never from a headless run (CLAUDE.md, deploys).
+deploy_hmi_web() {
+  local install=0
+  [ "${1:-}" = "--install" ] && install=1
+  [ -t 0 ] && [ -t 1 ] || die "deploy_hmi_web runs only from an interactive terminal (never headless)"
+  [ -f "$HMI_WEB_OUT/ksphmi.wasm" ] || die "no web bundle: ./ci build_hmi_web first"
+  hmi_ssh true || die "cannot reach '$HMI_HOST' over SSH (docs/hmi.rst)"
+  hmi_ssh 'python3 -c "import sys; sys.exit(sys.version_info < (3, 11))" && command -v openssl >/dev/null' ||
+    die "the Pi needs python3 >= 3.11 and openssl for ksphmi_web.py"
+  hmi_deploy_lock
+  log "Copying the web bundle and ksphmi_web.py to $HMI_HOST"
+  (cd "$HMI_WEB_OUT" && COPYFILE_DISABLE=1 tar -cf - .) |
+    hmi_ssh 'set -e; rm -rf ~/.local/share/ksphmi-web.next; mkdir -p ~/.local/share/ksphmi-web.next
+      tar -xf - -C ~/.local/share/ksphmi-web.next
+      rm -rf ~/.local/share/ksphmi-web.prev
+      if [ -d ~/.local/share/ksphmi-web ]; then mv ~/.local/share/ksphmi-web ~/.local/share/ksphmi-web.prev; fi
+      mv ~/.local/share/ksphmi-web.next ~/.local/share/ksphmi-web'
+  (cd "$HMI_DIR" && COPYFILE_DISABLE=1 tar -cf - web/ksphmi_web.py systemd/ksphmi-web.service) |
+    hmi_ssh 'set -e; mkdir -p ~/.local/lib/ksphmi-web ~/.config/systemd/user; d=$(mktemp -d); tar -xf - -C $d
+      cp $d/web/ksphmi_web.py ~/.local/lib/ksphmi-web/; cp $d/systemd/ksphmi-web.service ~/.local/lib/ksphmi-web/
+      rm -rf $d'
+  if [ "$install" = 1 ]; then
+    log "Installing and enabling ksphmi-web.service (HTTPS on port 8443)"
+    hmi_ssh 'set -e; cp ~/.local/lib/ksphmi-web/ksphmi-web.service ~/.config/systemd/user/
+      systemctl --user daemon-reload; systemctl --user enable ksphmi-web.service 2>/dev/null'
+  fi
+  if hmi_ssh 'systemctl --user is-enabled ksphmi-web.service >/dev/null 2>&1'; then
+    hmi_ssh 'cmp -s ~/.local/lib/ksphmi-web/ksphmi-web.service ~/.config/systemd/user/ksphmi-web.service ||
+      { cp ~/.local/lib/ksphmi-web/ksphmi-web.service ~/.config/systemd/user/; systemctl --user daemon-reload; }
+      systemctl --user restart ksphmi-web.service'
+    sleep 4
+    local state
+    state="$(hmi_ssh 'echo "$(systemctl --user is-active ksphmi-web.service)/$(systemctl --user show ksphmi-web.service -p NRestarts --value)"' || true)"
+    hmi_ssh 'journalctl _SYSTEMD_USER_UNIT=ksphmi-web.service -n 8 --no-pager -o short' || true
+    [ "$state" = "active/0" ] || die "ksphmi-web.service is not running cleanly on $HMI_HOST (state/restarts: $state)"
+    log "Done: open https://$(hmi_ssh hostname).local:8443/ (or the Pi's address) and accept its self-signed certificate"
+  else
+    log "Copied; ksphmi-web.service is not installed: ./ci deploy_hmi_web --install (once)"
+  fi
+  hmi_deploy_unlock
+}
+
 clean() {
   log "Removing build outputs"
   rm -rf "$BUILD" "$PLUGIN_OUT" "$ROOT/KSPSerialIO/KSPSerialIO/obj"
@@ -1583,6 +1690,9 @@ case "${1:-help}" in
   hmi_sysroot_unpack) hmi_sysroot_unpack ;;
   hmi_cross_check)   hmi_cross_env ;;
   hmi_logs)          shift; hmi_logs "$@" ;;
+  build_hmi_web)     build_hmi_web ;;
+  test_hmi_web)      test_hmi_web ;;
+  deploy_hmi_web)    shift; deploy_hmi_web "$@" ;;
   hmi_audio_dump)    hmi_audio_dump ;;
   hmi_audio_previews) hmi_audio_previews ;;
   sim)               shift; sim "$@" ;;

@@ -17,13 +17,15 @@
 namespace ksphmi {
 
 std::string route_address(const std::string& target) {
+#if defined(__EMSCRIPTEN__)
+    return "";  // a browser has no local address to show (and no UDP: webnet.cpp would open a WebSocket)
+#endif
     auto addr = net::resolve_ipv4(target, 9);
     if (!addr) return "";
     net::Fd s(net::open_socket(SOCK_DGRAM));
-    if (!s || connect(s.get(), reinterpret_cast<const sockaddr*>(&*addr), sizeof *addr) != 0) return "";
+    if (!s || net::connect_to(s.get(), *addr) != 0) return "";
     sockaddr_in local{};
-    socklen_t len = sizeof local;
-    if (getsockname(s.get(), reinterpret_cast<sockaddr*>(&local), &len) != 0) return "";
+    if (!net::local_address(s.get(), local)) return "";
     return net::to_string(local.sin_addr);
 }
 
