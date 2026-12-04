@@ -395,6 +395,28 @@ void halo(Frame& f, Pt centre, double r, double outer, Color tint, const std::op
     }
 }
 
+/// The halo of a sphere whose outline on screen is `limb` (a closed polygon round `mid`): from just inside the
+/// outline out to `grow` times it, fading on the side away from the Sun. In perspective an off-centre sphere's
+/// outline is an ellipse larger than its angular radius (Minmus near the view's edge, 60 degree field: 8 % wider),
+/// so the halo, the rim and the cached square follow the projected limb, not a circle.
+void halo_limb(Frame& f, const std::vector<Pt>& limb, Pt mid, double grow, Color tint, const Vec3& light) {
+    const size_t n = limb.size();
+    auto alpha = [&](const Pt& p) {
+        const double a = std::atan2(p.y - mid.y, p.x - mid.x);
+        const Vec3 dir = f.P.right * std::cos(a) - f.P.up * std::sin(a);  // screen y grows downwards
+        return uint8_t(170.0 * std::clamp(.15 + .85 * (dot(dir, light) + .35), .08, 1.0));
+    };
+    auto scale = [&](const Pt& p, double k) { return Pt{float(mid.x + (p.x - mid.x) * k), float(mid.y + (p.y - mid.y) * k)}; };
+    for (size_t i = 0; i < n; ++i) {
+        const Pt& a = limb[i];
+        const Pt& b = limb[(i + 1) % n];
+        const uint8_t k0 = alpha(a), k1 = alpha(b);
+        f.c.gradient_polygon({scale(a, .98), scale(b, .98), scale(b, grow), scale(a, grow)},
+                             {Color{tint.r, tint.g, tint.b, k0}, Color{tint.r, tint.g, tint.b, k1},
+                              Color{tint.r, tint.g, tint.b, 0}, Color{tint.r, tint.g, tint.b, 0}});
+    }
+}
+
 /// What a ray-cast sphere needs: the body, its frame now, the light and its colour map.
 struct RaySphere {
     const MapBody* body = nullptr;
@@ -857,22 +879,60 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             continue;
         }
         info.triangles += idx.size() / 3;
+        // The outline on screen: the limb circle (where the eye's tangents touch the sphere) projected, an ellipse
+        // when the body is off the view's axis. The mesh fills exactly this; a circle of the angular radius
+        // round the projected centre is smaller (the Pi, 2026-12-04, Minmus: a dark rim inside the disc and the
+        // disc cut by the cached square's edges).
+        std::vector<Pt> limb;
+        {
+            const Vec3 rel = pose.eye - v.center;
+            const Vec3 axis = rel * (1 / D);
+            const Vec3 helper = std::fabs(axis.z) < .9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+            const Vec3 e1 = *unit(cross(axis, helper)), e2 = cross(axis, e1);
+            const Vec3 at = v.center + axis * (b.radius * b.radius / D);
+            const double lr = b.radius * std::sqrt(std::max(0.0, 1 - b.radius * b.radius / (D * D)));
+            constexpr int N = 96;
+            for (int i = 0; i < N; ++i) {
+                const double a = TWO_PI * i / N;
+                if (auto q = P.project(at + (e1 * std::cos(a) + e2 * std::sin(a)) * lr)) limb.push_back(Pt{float(q->first), float(q->second)});
+            }
+            if (limb.size() < size_t(N)) limb.clear();
+        }
+        Pt mid = centre;
+        if (!limb.empty()) {
+            double sx = 0, sy = 0;
+            for (const Pt& p : limb) sx += p.x, sy += p.y;
+            mid = Pt{float(sx / limb.size()), float(sy / limb.size())};
+        }
+        const double grow = outer / rs;
         // Halo, sphere and rim, drawn at `k` times their size around `origin` (k = 1, origin = centre: in place).
         auto paint = [&](Pt origin, double k) {
-            if (b.atmosphere > 0)
-                halo(f, origin, rs * .98 * k, outer * k, scaled(OrbitArt::atmosphere_color(b.name), 2.6), light);
+            auto move = [&](Pt q) {
+                return Pt{float(origin.x + (q.x - centre.x) * k), float(origin.y + (q.y - centre.y) * k)};
+            };
+            std::vector<Pt> outline;
+            for (const Pt& q : limb) outline.push_back(move(q));
+            if (b.atmosphere > 0) {
+                if (!outline.empty())
+                    halo_limb(f, outline, move(mid), grow, scaled(OrbitArt::atmosphere_color(b.name), 2.6), light);
+                else
+                    halo(f, origin, rs * .98 * k, outer * k, scaled(OrbitArt::atmosphere_color(b.name), 2.6), light);
+            }
             std::vector<SDL_Vertex> moved = verts;
             if (k != 1 || origin.x != centre.x || origin.y != centre.y)
-                for (SDL_Vertex& q : moved)
-                    q.position = {float(origin.x + (q.position.x - centre.x) * k), float(origin.y + (q.position.y - centre.y) * k)};
+                for (SDL_Vertex& q : moved) {
+                    const Pt m = move(Pt{q.position.x, q.position.y});
+                    q.position = {m.x, m.y};
+                }
             if (!idx.empty()) c.triangles(texture, moved.data(), int(moved.size()), idx.data(), int(idx.size()));
             if (any_glint && !idx.empty()) {
                 std::vector<SDL_Vertex> shine = glints;
                 for (size_t i = 0; i < shine.size(); ++i) shine[i].position = moved[i].position;
                 c.triangles(map.gloss, shine.data(), int(shine.size()), idx.data(), int(idx.size()));
             }
-            // A thin rim keeps the limb crisp on the night side, as KSP's scaled-space shader does.
-            c.ring(origin.x, origin.y, float(rs * k), std::max(1.f, float(.08 * u * k)), scaled(base, .45, 140));
+            // A thin rim on the outline keeps the limb crisp on the night side, as KSP's scaled-space shader does.
+            if (!outline.empty()) c.polyline(outline, true, std::max(1.f, float(.08 * u * k)), scaled(base, .45, 140));
+            else c.ring(origin.x, origin.y, float(rs * k), std::max(1.f, float(.08 * u * k)), scaled(base, .45, 140));
         };
         // A large sphere goes through a cached texture, redrawn only when the view, the body's turn or the light
         // moved a visible step (or it moved a pixel on screen): the software renderer then copies it 1:1 instead
@@ -880,8 +940,16 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         // The sphere's square inside the view, at screen size (copied 1:1). The texture itself is the size of the
         // whole view and only `region` of it is used: a target sized to the region would change size with every zoom
         // and camera step, and on the Pi's GL renderer each new target size pinned its old texture (gputextures.hpp).
-        const Rect region = Rect::f(std::floor(centre.x - outer), std::floor(centre.y - outer), std::ceil(2 * outer) + 2,
-                                    std::ceil(2 * outer) + 2).clip(area);
+        double x0 = centre.x - outer, x1 = centre.x + outer, y0 = centre.y - outer, y1 = centre.y + outer;
+        if (!limb.empty()) {  // the halo's bounds round the projected outline
+            x0 = y0 = 1e9, x1 = y1 = -1e9;
+            for (const Pt& q : limb) {
+                const double gx = mid.x + (q.x - mid.x) * grow, gy = mid.y + (q.y - mid.y) * grow;
+                x0 = std::min({x0, gx, double(q.x)}), x1 = std::max({x1, gx, double(q.x)});
+                y0 = std::min({y0, gy, double(q.y)}), y1 = std::max({y1, gy, double(q.y)});
+            }
+        }
+        const Rect region = Rect::f(std::floor(x0) - 2, std::floor(y0) - 2, std::ceil(x1 - x0) + 5, std::ceil(y1 - y0) + 5).clip(area);
         if (region.w <= 0 || region.h <= 0) continue;
         if (2 * outer < 240 || !SDL_RenderTargetSupported(c.renderer()) ||
             (!spheres_.count(b.name) && spheres_.size() >= MAX_SPHERE_CACHES)) {

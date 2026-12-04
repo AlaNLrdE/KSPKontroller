@@ -1266,7 +1266,10 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   added through a half-size gloss texture (``SDL_BLENDMODE_ADD``) on the mesh, per pixel (no ``pow``) when
   ray-cast. Large spheres are finer meshes (40 x 80 above 320 px radius). The cached sphere textures are keyed
   by the map they used, so a detail look arriving redraws them once; the detail looks of bodies no longer drawn
-  large are dropped (at most two held, about 10 MB each). Without the game's look Kerbin uses the stock
+  large are dropped (at most two held, about 10 MB each). The halo, the rim and the cached square follow the
+  sphere's projected limb (the circle where the eye's tangents touch it, projected): off the view's axis a sphere
+  is an ellipse larger than its angular radius, and a circle of that radius left a dark ring inside Minmus and
+  cut the disc at the square's edges (the Pi, 2026-12-04; fixture ``tests/data/map_view_minmus_v1.txt``). Without the game's look Kerbin uses the stock
   illustration wrapped as a map: its longitudes now come from the disc's inner 63 degrees (the foreshortened limb
   stretched into horizontal bands: the Pi's screenshot of 2026-12-04) and the default texture mapping is KSP's
   (``u`` 0.25 at longitude 0, 1.0 at 90 east, as the live game reports).

@@ -2953,6 +2953,66 @@ TEST(map_view_draws_the_games_detail_look_with_lit_oceans) {
     OrbitArt::set_looks(saved_looks);
 }
 
+TEST(map_view_sphere_off_axis_is_whole_and_has_no_inner_rim) {
+    // The Pi, 2026-12-04, orbiting Minmus (tests/data/map_view_minmus_v1.txt, FOLLOW GAME 308 km, 60 degree field):
+    // the textured disc was cut by straight vertical edges and a dark circle sat inside it. Off the view's axis a
+    // sphere projects to an ellipse larger than its angular radius; the rim, the halo and the cached square were a
+    // circle of the angular radius. Now they follow the projected limb: no column where many rows stop at once.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_minmus_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);  // the Pi's size: the sphere goes through its cached texture
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        s.display->draw(snap, 1);
+        const MapFrameInfo& f = s.display->last_map();
+        std::optional<Pt> at;
+        for (const auto& [n, p] : f.marks)
+            if (n == "body:Minmus") at = p;
+        CHECK(at.has_value() && f.spheres >= 1);
+        if (!at) continue;
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_minmus.png"));
+        auto lit = [&](int x, int y) {
+            const uint32_t p = s.pixel(x, y);
+            return (p >> 16 & 255) + (p >> 8 & 255) + (p & 255) > 150;
+        };
+        // Rays from the centre: where the disc ends (dark sky), and any thin dark ring well inside it.
+        auto luma = [&](double x, double y) {
+            const uint32_t p = s.pixel(int(x), int(y));
+            return .3 * (p >> 16 & 255) + .59 * (p >> 8 & 255) + .11 * (p & 255);
+        };
+        int rings = 0;
+        double shortest = 1e9, longest = 0;
+        for (int k = 0; k < 24; ++k) {
+            const double a = 6.283185307179586 * k / 24, dx = std::cos(a), dy = std::sin(a);
+            std::vector<double> b;
+            for (int r = 0; r < 260; ++r) b.push_back(luma(at->x + dx * r, at->y + dy * r));
+            int edge = 0;
+            while (edge + 3 < int(b.size()) && !(b[size_t(edge)] < 25 && b[size_t(edge) + 1] < 25 && b[size_t(edge) + 2] < 25)) ++edge;
+            shortest = std::min(shortest, double(edge)), longest = std::max(longest, double(edge));
+            for (int r = 10; r + 6 < edge; ++r)
+                if (b[size_t(r)] < .7 * std::min(b[size_t(r - 3)], b[size_t(r + 3)]) && b[size_t(r)] < .7 * std::min(b[size_t(r - 4)], b[size_t(r + 4)])) {
+                    ++rings;
+                    break;
+                }
+        }
+        CHECK(shortest > 60);  // the disc is there all round
+        if (rings > 3) check::fail(__FILE__, __LINE__, std::string(skin) + ": a dark circle inside the disc on " + std::to_string(rings) + " of 24 rays");
+        s.display->set_map_control(nullptr);
+    }
+}
+
 TEST(texture_memory_stays_flat_across_scenes_and_map_cameras) {
     // The Pi, 2026-12-04: 4 GB of GPU buffers after 50 minutes of MAP VIEW and VESSEL 3D, then failed allocations.
     // MAP VIEW's sphere caches were render targets sized to the sphere's square, so every zoom or camera step made a
