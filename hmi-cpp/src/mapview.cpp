@@ -164,6 +164,7 @@ MapCamera camera_of(const Words& w, bool* ok) {
     c.focus = w.text("focus", ok);
     if (const std::string* k = w.get("kind")) c.kind = *k;
     c.map = w.flag("map");
+    if (const std::string* f = w.get("framing")) c.framing = *f == "map";
     c.fov = w.num_or("fov", 60, ok);
     c.distance = w.num_or("distance", 0, ok);
     c.heading = w.num_or("hdg", 0, ok);
@@ -275,10 +276,16 @@ std::optional<MapOrbit> MapOrbit::from_state(const std::string& body, double mu,
 
 // ------------------------------------------------------------------------------------------------ report
 Vec3 MapBody::surface(double lat, double lon, double dt) const {
+    Vec3 a, b;
+    axes(dt, &a, &b);
+    return (a * std::cos(lon) + b * std::sin(lon)) * std::cos(lat) + north * std::sin(lat);
+}
+
+void MapBody::axes(double dt, Vec3* a, Vec3* b) const {
     const Vec3 axis = normalized(cross(lon0, lon90), north);
     const double turn = spin * dt;
-    const Vec3 a = rotate_about(lon0, axis, turn), b = rotate_about(lon90, axis, turn);
-    return (a * std::cos(lon) + b * std::sin(lon)) * std::cos(lat) + north * std::sin(lat);
+    *a = rotate_about(lon0, axis, turn);
+    *b = rotate_about(lon90, axis, turn);
 }
 
 const MapBody* MapReport::body(const std::string& name) const {
@@ -450,12 +457,23 @@ std::optional<MapCamera> parse_map_camera(const std::string& text, double* ut) {
     return c;
 }
 
-std::shared_ptr<const MapReport> demo_map_report() {
-    static const std::shared_ptr<const MapReport> report = [] {
+namespace {
+std::shared_ptr<const MapReport>& demo_map_slot() {
+    static std::shared_ptr<const MapReport> report = [] {
         auto r = parse_map_report(std::string(demo_map_text()));
         return r ? std::make_shared<const MapReport>(std::move(*r)) : std::make_shared<const MapReport>();
     }();
     return report;
+}
+}  // namespace
+
+std::shared_ptr<const MapReport> demo_map_report() { return demo_map_slot(); }
+
+bool set_demo_map_text(const std::string& text, std::string* why) {
+    auto r = parse_map_report(text, why);
+    if (!r) return false;
+    demo_map_slot() = std::make_shared<const MapReport>(std::move(*r));
+    return true;
 }
 
 // ------------------------------------------------------------------------------------------------ kRPC fallback
@@ -692,10 +710,33 @@ MapPose MapControl::pose(const MapReport& r, double t, const MapCamera* game, do
                 }
         if (game->kind == "body" && r.body(game->focus)) pivot = r.body_position(game->focus, t);
         target.pivot = pivot;
-        target.eye = pivot + game->eye;
-        target.forward = normalized(game->forward, {1, 0, 0});
-        target.up = normalized(game->up, {0, 0, 1});
         target.fov = game->fov;
+        if (game->map || game->framing) {
+            // KSP's map camera, or outside the map the framing its map view would open with (plugin 0.19.16.0).
+            target.eye = pivot + game->eye;
+            target.forward = normalized(game->forward, {1, 0, 0});
+            target.up = normalized(game->up, {0, 0, 1});
+        } else {
+            // An older plugin sends the flight camera outside the map (tens of metres behind the rocket, nothing
+            // a map can show): KSP's map distance (scaled space, 6000 m per unit in the stock game) and pitch
+            // around the focus instead, from above the vessel's longitude (its heading frame is not reported).
+            double d = game->distance > 0 ? game->distance * STOCK_SCALED_SPACE : 0;
+            if (!(d > 0)) d = map_fit_distance(r, game->kind == "body" ? "body" : "vessel", pivot, t, game->fov);
+            d = std::clamp(d, 1e3, 1e13);
+            const double pitch = std::clamp(game->pitch * PI / 180, -1.53, 1.53);
+            double yaw = yaw_;
+            for (const MapVessel& v : r.vessels)
+                if (v.name == game->focus && r.body(v.body)) {
+                    const Vec3 rel = r.vessel_position(v, t) - r.body_position(v.body, t);
+                    if (std::hypot(rel.x, rel.y) > 0) yaw = std::atan2(rel.y, rel.x);
+                    break;
+                }
+            const Vec3 dir{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+            target.eye = pivot + dir * d;
+            target.forward = dir * -1.0;
+            const Vec3 right = normalized(cross(target.forward, {0, 0, 1}), {1, 0, 0});
+            target.up = cross(right, target.forward);
+        }
     } else {
         const auto [focus, name] = focus_point(r, t);
         if (!fitted_ || fitted_for_ != name) {

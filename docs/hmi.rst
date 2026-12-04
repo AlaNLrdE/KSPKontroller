@@ -1138,13 +1138,22 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   a plain sphere in the orbit colour) and turned as the game turns them (spin rate and the surface directions of
   longitude 0 / 90 from the report, the texture ``u`` there measured by the plugin), with an atmosphere halo
   fading on the night side, the Sun as a glowing disc, a star field fixed in space, and bodies too small to see
-  as KSP's small round icons. Every body carries its name (hidden ones do not).
+  as KSP's small round icons. Every body carries its name (hidden ones do not). A body the eye is close to
+  (within two radii) or whose centre is behind the eye is **ray-cast** per pixel instead (``ray_cast_sphere``:
+  the same light, colour map with bilinear sampling and mapping, an atmosphere glow past the limb and a haze
+  towards it), at about 200,000 rays over the view scaled up smoothly: a mesh there folds behind the eye, its flat
+  faces stand kilometres above the true surface and its outline leaves the halo's circle. So Kerbin is drawn
+  however low the camera is (user, 2026-12-04, on the pad: "no Kerbin at all").
 * **Orbits**: every body's orbit in its orbit colour and the orbits KSP draws for other vessels (the target's in
   KSP's target colour), each fading away behind its object as KSP's do; lines and markers behind a body are
-  hidden by it (a ray-sphere test per point).
+  hidden by it (a ray-sphere test per point), and so are points inside it (deeper than 10 % of its radius, or
+  under the surface on its far side).
 * **The active vessel's patched conics** in the colours KSP's renderer uses: the current patch whole when it is
   closed, the next patches up to their end or the sphere of influence, the flight plan after the maneuver nodes
-  dashed where KSP uses its dotted material. Patches around the body the vessel is in move with it; the others
+  dashed where KSP uses its dotted material. A patch whose periapsis is under the surface ends where it meets the
+  surface going down (``surface_crossing``), as KSP's line disappears into the planet: a sub-orbital hop is an
+  arc from the vessel over its apoapsis to an ``IMPACT`` ring (and the event's countdown), its periapsis not
+  shown. Landed, splashed or on the pad there is no orbit line (KSP draws none), only the vessel on the surface. Patches around the body the vessel is in move with it; the others
   are drawn where their body will be at their start relative to it (KSP's relative drawing), with the encountered
   body's ghost ring and name there.
 * **Markers**: ``Ap`` / ``Pe`` pins on every patch that reaches them, with altitude and countdown (an impact
@@ -1155,16 +1164,21 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   as KSP's map filter shows them, the target and the active vessel on top and named.
 * **Camera** (``MapControl``): FOLLOW GAME mirrors KSP's map camera (``KSPHMIFlight.MapCamera`` every sample: its
   focus, eye, forward, up and field of view), moved with its focus and smoothed between samples (0.12 s), so the Pi
-  shows the view the player sees; ``(GAME IN FLIGHT VIEW)`` when the game is not in its map, where the camera
-  keeps its last map pose. FREE orbits the focus (VESSEL, its BODY or the TARGET: FOCUS / Ctrl+7 / numpad 7)
+  shows the view the player sees. When the game is in its flight view it shows what KSP's map view would show if
+  opened now, ``FOLLOW GAME (GAME IN FLIGHT VIEW: MAP FRAMING)`` and GAME VIEW ``FLIGHT: MAP FRAMING``: the plugin
+  (0.19.16.0, ``framing=map``) sends the pose the map opens with (the heading, pitch, distance and focus KSP saved
+  when the map was left; 200 scaled units, 1,200 km, after a launch); with an older plugin, which sends the
+  flight camera there (79 m behind the rocket on the pad, black space), the HMI uses KSP's map distance
+  (``distance`` x 6000 m, ``MapControl::STOCK_SCALED_SPACE``) and pitch from above the vessel's longitude. FREE orbits the focus (VESSEL, its BODY or the TARGET: FOCUS / Ctrl+7 / numpad 7)
   from 35 degrees above the equator at a distance that fits its orbit: drag (mouse or finger; half the view's
   height turns 90 degrees), wheel or pinch (``SDL_MULTIGESTURE``) to zoom, ZOOM IN / ZOOM OUT, RESET VIEW.
   Dragging or zooming in FOLLOW GAME takes over from the game's view; FOLLOW GAME (Ctrl+6 / numpad 6) goes back.
   The camera survives screen rebuilds and skin changes. ``--map-camera free,YAW,PITCH,KM,FOCUS`` starts FREE
   (screenshots); the Pi has no keyboard, so its keys are the numpad remote and touch or a USB mouse.
 * **MAP CAMERA** column: mode, focus, distance, pitch and heading, whether the game is in its map; the source
-  (``KSP MAP (PLUGIN)`` or ``kRPC ONLY`` with why), patches and planned patches, vessels shown of all, the target
-  and the next events (node, closest approach, encounter, escape) soonest first.
+  (``KSP MAP (PLUGIN)`` or ``kRPC ONLY`` with why), patches and planned patches, vessels shown by KSP's map
+  filter of all reported (not only those inside the view), the target and the next events (node, closest
+  approach, encounter, escape, impact) soonest first.
 
 **Data.** While the scene is shown the telemetry thread asks ``KSPHMIFlight.MapView`` twice a second and
 ``KSPHMIFlight.MapCamera`` every sample (``Source::set_map``, ``MapPoller``; the Redux source passes the scene to
@@ -1182,7 +1196,8 @@ percent-encoded, ``-`` for none, unknown words and lines ignored::
    v=1 rev=7 ut=1000000 warp=1 paused=0 scene=flight sun=Kerbol filter=-1 build_ms=0.8
    colors patch=4dd2ff,ffa13a,... target=ff5ad7,...           MapView.PatchColors / TargetPatchColors
    camera focus=Kerbal%20X kind=vessel map=1 fov=60 distance=1500 hdg=-60 pitch=35 pivot=X,Y,Z eye=X,Y,Z
-          fwd=X,Y,Z up=X,Y,Z                                   pivot from the Sun, eye from the pivot
+          fwd=X,Y,Z up=X,Y,Z                                   pivot from the Sun, eye from the pivot; map=0
+                                                               framing=map: the pose the map opens with
    body name=Kerbin parent=Kerbol radius= mu= soi= atmo= color=RRGGBB spin=RAD/S north= lon0= lon90= u0= u90=
         pos=X,Y,Z orbit=1 body=Kerbol sma= ecc= inc= lan= argpe= mna= epoch= p=X,Y,Z q=X,Y,Z
    vessel name= type=ship situation=orbiting body=Kerbin active=1 target=0 shown=1 orbit=1 fixed=0 color= pos=
@@ -1202,6 +1217,12 @@ orbit after it; a target station, debris, a Mun probe and a landed flag), writte
 every propagated position meets the reported one, the flight plan is continuous, the encounter sits on the Mun's
 sphere of influence), shown by ``--demo`` (``mapview_fixture.cpp`` embeds it; it moves on from its UT) and served
 by kspsim with its camera (``KSPHMIFlight.MapView`` / ``MapCamera``, ``KrpcTest``).
+``map_view_suborbital_v1.txt`` and ``map_view_pad_v1.txt`` come from a live report of the user's game
+(2026-12-04, a rocket 1.3 km above the KSC pad on a sub-orbital arc; stock Sun, Kerbin and its moons kept,
+Kerbin moved along its orbit so the Sun lights the pad, vessels renamed, the camera replaced by the map framing,
+``framing=map``); the pad one is the same vessel landed as an older plugin reports it (its patch still listed,
+the flight camera). ``ksphmi --demo --flight-scene map --map-report FILE`` shows any saved report (dump one with
+the venv's krpc client: ``conn.ksphmi_flight.map_view()``).
 
 **Cost** (PC, WSL x86-64, software renderer, ``ksphmi --bench 60 --offscreen --flight-scene map``): at 2520x1680
 the transfer seen from 30,000 km 4.4 ms per frame, Kerbin filling the view from 1,400 km 6.6 ms (20 ms when its
@@ -1213,13 +1234,22 @@ dragged or zoomed. Pi frame rate: not yet measured on the Pi (expected about fou
 
 Needs the game (not yet tried): the frame check line in KSP.log, KSP's real patch colours and dotted plan,
 the texture longitude mapping (``u0`` / ``u90``), FOLLOW GAME against KSP's camera (heading, pitch, field of
-view, focus switching with Tab) and the filter. Layout ``map_scene_layout``, hits ``map_scene_hit``. Tests:
+view, focus switching with Tab), the map framing against the view the map really opens with (``framing=map``:
+same heading and distance as KSP's map right after pressing M) and the filter. KSP's KSC and launch-site markers
+(``MapView.CreateKSCNode`` / ``CreateLaunchSiteNodes``) are not drawn yet. Ray-cast cost on the PC: 8 ms per redraw at
+2520x1680 (140,000 rays, one per 4x4 pixels; the frame 10 ms with the smooth scaled copy), 7 ms at 1920x1080,
+redrawn only when the eye moved about a pixel's worth at the surface or the view turned a pixel; Pi still to
+measure (expect about four times that). Layout ``map_scene_layout``, hits ``map_scene_hit``. Tests:
 ``map_report_rejects_other_versions_and_keeps_unknown_words``, ``map_orbit_propagates_like_ksp_elements``,
 ``map_control_follows_the_game_and_takes_over_on_a_drag``, ``map_projector_projects_and_hides_behind_spheres``,
 ``map_from_snapshot_is_what_krpc_gives``, ``map_poller_reads_the_report_and_the_camera``,
-``map_keys_and_numpad_counts`` (core) and ``map_scene_fits_every_screen_in_every_skin`` (render: every skin and
-size, FOLLOW GAME, the transfer and Kerbin close up FREE, the kRPC fallback; ``KSPHMI_SHOTS=DIR`` writes
-``SKIN_map_follow.png``, ``SKIN_map_transfer.png``, ``SKIN_map_kerbin.png`` and ``SKIN_map_krpc.png``).
+``map_keys_and_numpad_counts``, ``map_follow_outside_the_game_map_uses_ksp_map_framing`` (core),
+``map_scene_fits_every_screen_in_every_skin`` (render: every skin and size, FOLLOW GAME, the transfer and Kerbin
+close up FREE, the kRPC fallback; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_map_follow.png``, ``SKIN_map_transfer.png``,
+``SKIN_map_kerbin.png`` and ``SKIN_map_krpc.png``) and ``map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface``
+(render: the map framing on the pad fixtures, Kerbin ray-cast 60 km above the vessel filling the view's bottom,
+the arc's IMPACT and no periapsis, no orbit line on the pad; ``SKIN_map_suborbital_follow.png``,
+``SKIN_map_suborbital_close.png``, ``SKIN_map_pad_follow.png``).
 
 .. _hmi-descent:
 

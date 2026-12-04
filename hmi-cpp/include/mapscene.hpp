@@ -52,9 +52,13 @@ struct MapFrameInfo {
     bool game_camera = false;
     std::string focus;
     double distance = 0, yaw = 0, pitch = 0, t = 0;
-    int bodies = 0, spheres = 0, vessels = 0, vessels_total = 0, patches = 0, plan = 0, nodes = 0, markers = 0;
+    /// vessels: drawn in the view; vessels_listed: passing KSP's map filter (shown=1) of vessels_total reported.
+    int bodies = 0, spheres = 0, vessels = 0, vessels_listed = 0, vessels_total = 0, patches = 0, plan = 0, nodes = 0,
+        markers = 0;
+    int ray_spheres = 0;     ///< spheres ray-cast this frame (the eye close to them or a face behind it)
     size_t triangles = 0, line_points = 0;
-    int sphere_renders = 0;  ///< cached sphere textures redrawn this frame
+    int sphere_renders = 0;  ///< cached sphere textures redrawn this frame (meshes and ray-cast ones)
+    bool framing = false;    ///< FOLLOW GAME outside the game's map: the framing KSP's map view opens with
     double ms = 0;           ///< time spent drawing the view
     struct Event {
         std::string label;
@@ -83,6 +87,8 @@ private:
     struct Texture {
         SDL_Texture* texture = nullptr;
         std::string key;
+        std::vector<uint32_t> pixels;  ///< the same colour map (ARGB) for the ray-cast spheres
+        int w = 0, h = 0;
     };
     std::map<std::string, Texture> textures_;
     /// Large spheres (with their halo) drawn once into a texture and copied while nothing visible changed.
@@ -92,6 +98,15 @@ private:
         std::string key;
     };
     std::map<std::string, SphereCache> spheres_;
+    /// Spheres the eye is close to, ray-cast per pixel at a reduced resolution into a streaming texture (a mesh
+    /// would fold behind the eye and its flat faces would rise above a vessel near the surface).
+    struct RayCache {
+        SDL_Texture* texture = nullptr;
+        int w = 0, h = 0;
+        std::string key;
+        std::vector<uint32_t> pixels;
+    };
+    std::map<std::string, RayCache> rays_;
     SDL_Renderer* renderer_ = nullptr;
     SDL_Texture* body_texture(Canvas& c, const std::string& name);
     std::vector<Vec3> stars_;

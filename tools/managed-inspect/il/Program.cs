@@ -1,6 +1,7 @@
 // Prints what a managed method touches, without loading the assembly (System.Reflection.Metadata only).
 // Usage: il <assembly.dll> Type.Method [Type.* ...]
-// Only call/callvirt/newobj/ldfld/stfld/ldsfld/stsfld/ldstr/ldc.i4 are printed, operands resolved to Type::Member.
+// Only call/callvirt/newobj/ldfld/stfld/ldsfld/stsfld/ldstr/ldc.i4 are printed, operands resolved to Type::Member
+// (IL_ALL=1: every instruction, float constants too).
 // Type is the full name (Namespace.Type, Outer/Nested) or the simple name.
 using System.Reflection;
 using System.Reflection.Emit;
@@ -23,6 +24,8 @@ foreach (var f in typeof(OpCodes).GetFields(BindingFlags.Public | BindingFlags.S
 }
 var shown = new HashSet<string> { "call", "callvirt", "newobj", "ldfld", "stfld", "ldsfld", "stsfld", "ldstr" };
 
+// IL_ALL=1 prints every instruction (arithmetic and float constants too), for reading a formula.
+var all = Environment.GetEnvironmentVariable("IL_ALL") == "1";
 using var stream = File.OpenRead(args[0]);
 using var pe = new PEReader(stream);
 var md = pe.GetMetadataReader();
@@ -146,12 +149,22 @@ foreach (var spec in args.Skip(1))
                         if (op.Name == "ldc.i4") text = v.ToString();
                         break;
                     }
-                    case OperandType.InlineBrTarget:
                     case OperandType.ShortInlineR:
+                    {
+                        var v = il.ReadSingle();
+                        if (all) text = v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+                        break;
+                    }
+                    case OperandType.InlineR:
+                    {
+                        var v = il.ReadDouble();
+                        if (all) text = v.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+                        break;
+                    }
+                    case OperandType.InlineBrTarget:
                     case OperandType.InlineSig:
                         il.ReadInt32(); break;
                     case OperandType.InlineI8:
-                    case OperandType.InlineR:
                         il.ReadInt64(); break;
                     case OperandType.InlineSwitch:
                     {
@@ -169,12 +182,13 @@ foreach (var spec in args.Skip(1))
                     default: // InlineMethod, InlineField, InlineType, InlineTok
                     {
                         var token = il.ReadInt32();
-                        if (shown.Contains(op.Name)) text = Member(MetadataTokens.EntityHandle(token));
+                        if (shown.Contains(op.Name) || all) text = Member(MetadataTokens.EntityHandle(token));
                         break;
                     }
                 }
                 if (op.Name.StartsWith("ldc.i4.") && op.Name != "ldc.i4.s")
                     text = op.Name == "ldc.i4.m1" ? "-1" : op.Name[7..];
+                if (text == null && all) text = "";
                 if (text != null)
                     Console.WriteLine("   IL_" + offset.ToString("x4") + " " + (op.Name.StartsWith("ldc.i4") ? "ldc.i4" : op.Name) + " " + text);
             }

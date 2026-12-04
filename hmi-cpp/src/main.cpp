@@ -12,7 +12,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <time.h>
@@ -30,6 +32,7 @@
 #include "keyboard.hpp"
 #include "redux_source.hpp"
 #include "log.hpp"
+#include "mapview.hpp"
 #include "png.hpp"
 #include "safearea.hpp"
 #include "intro.hpp"
@@ -67,6 +70,7 @@ struct Args {
     std::string vessel_mode, vessel_3d, vessel_view;
     bool orbit_side = false, orbit_system = false;
     std::string map_camera;  ///< --map-camera
+    std::string map_report;  ///< --map-report
     double seconds = 1.5;
     int fps = 0, bench = 0;
 };
@@ -107,6 +111,7 @@ void usage(FILE* out) {
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
                  "                     (degrees; FOCUS vessel, body or target), e.g. free,-40,25,30000,body\n"
+                 "  --map-report FILE  --demo's MAP VIEW from a saved KSPHMIFlight.MapView text instead of the fixture\n"
                  "  --orbit-system     start ORBIT zoomed out to the moons or planets (Ctrl+9 switches)\n"
                  "  --mechjeb-page P   first MechJeb page: menu, ascent, maneuver, node, landing, rendezvous,\n"
                  "                     docking, translatron, spaceplane or smartass\n"
@@ -153,6 +158,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--vessel-view") value(a.vessel_view);
         else if (k == "--orbit-side") a.orbit_side = true;
         else if (k == "--map-camera") value(a.map_camera);
+        else if (k == "--map-report") value(a.map_report);
         else if (k == "--orbit-system") a.orbit_system = true;
         else if (k == "--no-audio") a.no_audio = true;
         else if (k == "--bench-anim") a.bench_anim = true;
@@ -467,6 +473,14 @@ KeyEvent key_event(const SDL_KeyboardEvent& k) {
 
 std::unique_ptr<Source> make_source(const Config& cfg, const Args& args) {
     if (args.demo || cfg.source == "demo") {
+        if (!args.map_report.empty()) {
+            std::ifstream in(args.map_report, std::ios::binary);
+            std::stringstream text;
+            text << in.rdbuf();
+            std::string why = in ? "" : "cannot read it";
+            if (why.empty() && !set_demo_map_text(text.str(), &why)) why = why.empty() ? "does not parse" : why;
+            if (!why.empty()) log::warning(LOG, "--map-report " + args.map_report + ": " + why + ", using the fixture");
+        }
         auto demo = std::make_unique<DemoSource>(cfg.demo.speed, cfg.krpc.rate_hz);
         demo->eva = args.demo_eva;
         demo->tracking = args.demo_tracking;

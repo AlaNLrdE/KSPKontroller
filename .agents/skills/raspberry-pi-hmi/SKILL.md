@@ -493,7 +493,7 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Cost (PC, WSL): 0.6-0.8 ms per raster for 16 000 edges; the 1920x1080 VESSEL scene 2.7 ms per frame (old shaded
   side view 4.9 ms). Pi frame rate with a full-budget live vessel not yet measured.
 
-## MAP VIEW scene (2026-12-04, plugin 0.19.14.0, docs/hmi.rst "MAP VIEW scene")
+## MAP VIEW scene (2026-12-04, plugin 0.19.14.0 / 0.19.16.0, docs/hmi.rst "MAP VIEW scene")
 
 - Files: `mapview.hpp/.cpp` (core: report parser, `MapOrbit` Kepler propagation, `map_from_snapshot` kRPC
   fallback, `MapControl` FOLLOW GAME / FREE camera, `MapProjector` perspective + ray-sphere occlusion),
@@ -517,6 +517,26 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Screenshots: `ksphmi --demo --flight-scene map --map-camera free,-120,20,30000,body --size 1920x1080
   --screenshot F` (follow is the default); `--bench 60 --offscreen` for costs. Markers behind a planet are hidden
   (the follow fixture view hides the node: test markers on the FREE transfer view).
+- Live game report into a file and onto the demo (2026-12-04, plugin 0.19.16.0): `build/venv/bin/python` with
+  `krpc.connect(address=<WSL default gateway>)`, `conn.ksphmi_flight.map_view()` / `.map_camera()`; then
+  `ksphmi --demo --flight-scene map --map-report FILE --map-camera ...`. Never commit the user's vessel names:
+  fixtures `map_view_suborbital_v1.txt` / `map_view_pad_v1.txt` were made from such a dump (stock bodies only,
+  vessels renamed, Kerbin moved along its orbit so the Sun lights the pad).
+- Outside KSP's map, `PlanetariumCamera`'s transform follows the flight camera (|eye| ~ 50 m) while its
+  `Distance` / `camHdg` / `camPitch` keep the map's values: the plugin rebuilds the pose the map opens with from
+  `MapView`'s saved private `camHdg/camPitch/camDistance/camFocusTarget` (`enterMapView` restores them) and
+  `LateUpdate`'s rotation (`AngleAxis(hdg + Planetarium.InverseRotAngle, up) * AngleAxis(pitch, right)`, from
+  `tools/managed-inspect` il with `IL_ALL=1`). `framing=map` on the camera line says so; without it (older plugin)
+  the HMI uses `distance x 6000` and the pitch from above the vessel's longitude. Not yet checked against the map
+  KSP really opens (press M right after reading `map_camera()` and compare).
+- FREE yaw/pitch are inertial (z north), not local: `free,-60,10,50,vessel` on a KSC vessel put the eye inside
+  Kerbin (nothing drawn). Pick the yaw near the vessel's own longitude (`atan2(pos.y, pos.x)`) for close views.
+- Bodies within two radii of the eye (or centre behind it) are ray-cast (`ray_cast_sphere`, streaming texture,
+  `MapRenderer::RayCache`, key quantised to about a pixel at the surface): a UV mesh skipped the whole sphere when
+  any vertex was behind the eye (the "no Kerbin" bug), its faces sag 1.3 km at 24x48 and an off-axis limb is an
+  ellipse, not the halo's circle (black ring). 8 ms per redraw on the PC at 2520x1680. A conic with periapsis
+  under the surface ends at `surface_crossing` (IMPACT ring); `Frame::hidden` hides points inside a body.
+  KSP's map draws no orbit for landed/splashed/prelaunch vessels.
 
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 

@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <random>
 #include <string>
 #include <utility>
@@ -80,7 +81,15 @@ struct Frame {
     bool hidden(const Vec3& p) const {
         for (const Occluder& o : occluders) {
             const Vec3 d = p - o.center;
-            if (dot(d, d) <= o.radius * o.radius * 1.000001) continue;  // its own centre or surface: not behind it
+            const double d2 = dot(d, d), r2 = o.radius * o.radius;
+            if (d2 < 1) continue;  // its own centre: a body's icon and name
+            if (d2 < r2) {
+                // Inside the body: deep points (a periapsis under the surface, the part of an orbit through it)
+                // are hidden as the opaque planet hides them in KSP; a point just under the sea-level radius (a
+                // landed vessel in a low place) only on the far side.
+                if (d2 < r2 * .81 || dot(d, P.eye - p) < 0) return true;
+                continue;
+            }
             if (P.hidden_by(p, o.center, o.radius)) return true;
         }
         return false;
@@ -129,18 +138,39 @@ struct Frame {
 struct Span {
     double from = 0, to = 0;
     bool whole = false;
+    std::optional<double> impact;  ///< the patch meets the surface there (to = that anomaly)
 };
 
-std::optional<Span> patch_span(const MapPatch& p, double mu, double soi, double t, bool current) {
+/// Where a conic whose periapsis is under the surface (`radius`) next meets it on the way down after true anomaly
+/// `nu0`: KSP's line ends there (the planet hides the rest). Nothing when it never does.
+std::optional<double> surface_crossing(const MapOrbit& o, double radius, double nu0) {
+    if (!(radius > 0) || !(o.ecc > 1e-9) || !(o.periapsis() < radius)) return std::nullopt;
+    const double k = (o.semi_latus() / radius - 1) / o.ecc;
+    if (!(k > -1 && k < 1)) return std::nullopt;  // wholly inside the body
+    const double c = std::acos(k);                // above the surface where |nu| > c
+    double impact = -c;
+    if (o.ecc < 1) {
+        while (impact <= nu0) impact += TWO_PI;
+        while (impact - TWO_PI > nu0) impact -= TWO_PI;
+    } else if (impact <= nu0) {
+        return std::nullopt;  // an open conic already past its way down
+    }
+    return impact;
+}
+
+std::optional<Span> patch_span(const MapPatch& p, double mu, double soi, double radius, double t, bool current) {
     const MapOrbit& o = p.orbit;
     if (!o.usable()) return std::nullopt;
     const double start_t = current ? std::max(p.start, t) : p.start;
     auto a0 = o.anomaly_at(mu, start_t);
     if (!a0) return std::nullopt;
     const auto period = o.period(mu);
+    const auto impact = surface_crossing(o, radius, *a0);
     if (o.ecc < 1 && (!p.end || (period && *p.end - start_t >= *period) || (current && p.to == "maneuver"))) {
-        // A closed patch drawn whole: from the vessel (or the patch start) once around, as KSP draws an orbit.
-        if (!(soi > 0) || o.apoapsis().value_or(0) <= soi) return Span{*a0, *a0 + TWO_PI, true};
+        // A closed patch drawn whole: from the vessel (or the patch start) once around, as KSP draws an orbit; a
+        // sub-orbital one up to where it meets the surface.
+        if (impact) return Span{*a0, *impact, false, impact};
+        if (!(soi > 0) || o.apoapsis().value_or(0) <= soi) return Span{*a0, *a0 + TWO_PI, true, std::nullopt};
     }
     double limit;
     if (p.end) {
@@ -161,8 +191,9 @@ std::optional<Span> patch_span(const MapPatch& p, double mu, double soi, double 
             }
         }
     }
+    if (impact && *impact < limit) return Span{*a0, *impact, false, impact};
     if (!(limit > *a0)) return std::nullopt;
-    return Span{*a0, limit, false};
+    return Span{*a0, limit, false, std::nullopt};
 }
 
 /// Points of a conic (relative to `anchor`) from span.from to span.to.
@@ -339,6 +370,90 @@ void halo(Frame& f, Pt centre, double r, double outer, Color tint, const std::op
     }
 }
 
+/// What a ray-cast sphere needs: the body, its frame now, the light and its colour map.
+struct RaySphere {
+    const MapBody* body = nullptr;
+    Vec3 eye;                 ///< the eye relative to the body's centre
+    Vec3 a, b;                ///< longitude 0 / 90 on the equator, turned with the body
+    Vec3 light{1, 0, 0};      ///< unit vector towards the Sun
+    double u0 = .25, du = .25;
+    const uint32_t* texture = nullptr;  ///< ARGB colour map, top row north (null: the body's colour)
+    int tw = 0, th = 0;
+    Color base, air;          ///< the body's colour, the atmosphere's
+};
+
+/// Ray-cast sphere `s` into `out` (w x h ARGB samples, sample (i, j) at screen (x0 + (i + .5) step, y0 + (j + .5)
+/// step)): the lit surface with its colour map (bilinear), an atmosphere glow past the limb fading on the night side
+/// and a haze towards the limb, transparent elsewhere. Exact however close the eye is, unlike a mesh.
+void ray_cast_sphere(std::vector<uint32_t>& out, int w, int h, double x0, double y0, double step, const MapProjector& P,
+                     const RaySphere& s) {
+    const MapBody& b = *s.body;
+    const double R = b.radius, R2 = R * R, mm = dot(s.eye, s.eye), c = mm - R2;
+    const double glow = b.atmosphere > 0 ? R * std::clamp(1.4 * b.atmosphere / R, .05, .4) : 0;
+    const double G2 = (R + glow) * (R + glow);
+    out.assign(size_t(w) * size_t(h), 0u);
+    auto sample = [&](double tu, double tv, double* rgb) {
+        const double fx = (tu - std::floor(tu)) * s.tw - .5, fy = std::clamp(tv * s.th - .5, 0.0, s.th - 1.0);
+        const int x0i = int(std::floor(fx)), y0i = std::min(int(fy), s.th - 1), y1i = std::min(y0i + 1, s.th - 1);
+        const double ax = fx - x0i, ay = fy - y0i;
+        const int xa = ((x0i % s.tw) + s.tw) % s.tw, xb = (xa + 1) % s.tw;
+        const uint32_t p00 = s.texture[size_t(y0i) * size_t(s.tw) + size_t(xa)], p01 = s.texture[size_t(y0i) * size_t(s.tw) + size_t(xb)];
+        const uint32_t p10 = s.texture[size_t(y1i) * size_t(s.tw) + size_t(xa)], p11 = s.texture[size_t(y1i) * size_t(s.tw) + size_t(xb)];
+        for (int k = 0; k < 3; ++k) {
+            const int shift = 16 - 8 * k;
+            auto ch = [&](uint32_t p) { return double((p >> shift) & 255u); };
+            rgb[k] = (ch(p00) * (1 - ax) + ch(p01) * ax) * (1 - ay) + (ch(p10) * (1 - ax) + ch(p11) * ax) * ay;
+        }
+    };
+    for (int j = 0; j < h; ++j) {
+        const double sy = y0 + (j + .5) * step;
+        const Vec3 row = P.forward - P.up * ((sy - P.cy) / P.f);
+        uint32_t* line = &out[size_t(j) * size_t(w)];
+        for (int i = 0; i < w; ++i) {
+            const double sx = x0 + (i + .5) * step;
+            Vec3 d = row + P.right * ((sx - P.cx) / P.f);
+            d = d * (1 / std::sqrt(dot(d, d)));
+            const double bb = dot(s.eye, d);
+            if (bb >= 0) continue;  // looking away from the body
+            const double closest2 = mm - bb * bb;
+            if (closest2 > G2 && glow > 0) continue;
+            if (closest2 <= R2 && c > 0) {
+                const double tt = -bb - std::sqrt(std::max(0.0, bb * bb - c));
+                const Vec3 n = (s.eye + d * tt) * (1 / R);
+                const double lambert = dot(n, s.light);
+                const double shade = .07 + .93 * std::pow(std::clamp(lambert * 1.15 + .08, 0.0, 1.0), .75);
+                double rgb[3] = {double(s.base.r), double(s.base.g), double(s.base.b)};
+                if (s.texture) {
+                    const double lat = std::asin(std::clamp(dot(n, b.north), -1.0, 1.0));
+                    const double lon = std::atan2(dot(n, s.b), dot(n, s.a));
+                    sample(s.u0 + lon / (PI / 2) * s.du, (PI / 2 - lat) / PI, rgb);
+                }
+                // Haze towards the limb on the day side, as the atmosphere seen from above.
+                double haze = 0;
+                if (glow > 0) {
+                    const double edge = 1 + dot(n, d);  // 0 facing the eye, 1 at the limb
+                    haze = .55 * std::pow(std::clamp(edge, 0.0, 1.0), 3) * std::clamp(lambert + .3, 0.0, 1.0);
+                }
+                const double air[3] = {double(s.air.r), double(s.air.g), double(s.air.b)};
+                uint32_t px = 0xff000000u;
+                for (int k = 0; k < 3; ++k) {
+                    const double v = rgb[k] * shade * (1 - haze) + air[k] * haze;
+                    px |= uint32_t(std::clamp(v, 0.0, 255.0)) << (16 - 8 * k);
+                }
+                line[i] = px;
+            } else if (glow > 0) {
+                const double dist = std::sqrt(closest2);
+                const double k = std::clamp(1 - (dist - R) / glow, 0.0, 1.0);
+                const Vec3 n = (s.eye + d * -bb) * (1 / dist);
+                const double lit = std::clamp(.15 + .85 * (dot(n, s.light) + .35), .08, 1.0);
+                const uint32_t alpha = uint32_t(std::clamp(170 * k * k * lit, 0.0, 255.0));
+                if (alpha)
+                    line[i] = alpha << 24 | uint32_t(s.air.r) << 16 | uint32_t(s.air.g) << 8 | uint32_t(s.air.b);
+            }
+        }
+    }
+}
+
 }  // namespace
 
 // ================================================================================================ layout
@@ -385,6 +500,8 @@ MapRenderer::~MapRenderer() {
         if (t.texture) SDL_DestroyTexture(t.texture);
     for (auto& [name, t] : spheres_)
         if (t.texture) SDL_DestroyTexture(t.texture);
+    for (auto& [name, t] : rays_)
+        if (t.texture) SDL_DestroyTexture(t.texture);
 }
 
 SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
@@ -395,6 +512,9 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
         for (auto& [n, t] : spheres_)
             if (t.texture) SDL_DestroyTexture(t.texture);
         spheres_.clear();
+        for (auto& [n, t] : rays_)
+            if (t.texture) SDL_DestroyTexture(t.texture);
+        rays_.clear();
         renderer_ = c.renderer();
     }
     const auto look = OrbitArt::look(name);
@@ -403,7 +523,8 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
     Texture& slot = textures_[name];
     if (slot.key == key) return slot.texture;
     if (slot.texture) SDL_DestroyTexture(slot.texture);
-    slot = Texture{nullptr, key};
+    slot = Texture{};
+    slot.key = key;
     SDL_Surface* surface = nullptr;
     if (look && look->rgb.size() == size_t(look->width) * size_t(look->height) * 3) {
         surface = SDL_CreateRGBSurfaceWithFormat(0, look->width, look->height, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -423,6 +544,14 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const std::string& name) {
         }
     }
     if (!surface) return nullptr;  // a plain lit sphere in the body's colour
+    if (SDL_Surface* argb = SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_ARGB8888, 0)) {
+        slot.w = argb->w, slot.h = argb->h;
+        slot.pixels.resize(size_t(slot.w) * size_t(slot.h));
+        for (int y = 0; y < slot.h; ++y)
+            std::memcpy(&slot.pixels[size_t(y) * size_t(slot.w)], static_cast<uint8_t*>(argb->pixels) + y * argb->pitch,
+                        size_t(slot.w) * 4);
+        SDL_FreeSurface(argb);
+    }
     slot.texture = SDL_CreateTextureFromSurface(c.renderer(), surface);
     SDL_FreeSurface(surface);
     if (slot.texture) SDL_SetTextureBlendMode(slot.texture, SDL_BLENDMODE_NONE);
@@ -461,6 +590,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     info.game_map = game && game->map;
     const MapPose pose = control.pose(r, t, game, now);
     info.following = control.following();
+    info.framing = info.following && !info.game_map;
     info.yaw = control.yaw(), info.pitch = control.pitch();
     {
         const Vec3 d = pose.eye - pose.pivot;
@@ -489,7 +619,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         }
     }
 
-    // Bodies: positions, screen sizes, occluders.
+    // Bodies: positions, screen sizes (from their angle, also when the centre is behind the eye), occluders.
     const int sun = r.body_index(r.sun);
     const Vec3 sun_pos = sun >= 0 ? r.body_position(sun, t) : Vec3{};
     std::vector<BodyView> views;
@@ -497,73 +627,135 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         BodyView v;
         v.index = int(i);
         v.center = r.body_position(int(i), t);
-        v.at = P.project(v.center, &v.depth);
-        v.screen = P.sphere_radius(v.center, r.bodies[i].radius);
-        if (v.screen > 1.5) f.occluders.push_back({v.center, r.bodies[i].radius});
+        v.at = P.project(v.center);
+        const Vec3 rel = v.center - pose.eye;
+        const double D2 = dot(rel, rel), R = r.bodies[i].radius;
+        v.depth = std::sqrt(D2);  // drawn farthest first
+        v.screen = D2 > R * R ? P.f * R / std::sqrt(D2 - R * R) : 0;
+        if (v.screen > 1.5) f.occluders.push_back({v.center, R});
         views.push_back(v);
     }
     std::sort(views.begin(), views.end(), [](const BodyView& a, const BodyView& b) { return a.depth > b.depth; });
     info.bodies = int(r.bodies.size());
+    const double half_diagonal = std::atan(std::hypot(area.w, area.h) / 2 / P.f);
     for (const BodyView& v : views) {
         const MapBody& b = r.bodies[size_t(v.index)];
-        if (!v.at || v.screen <= 0) continue;
-        const Pt centre{float(v.at->first), float(v.at->second)};
-        const double rs = v.screen;
-        if (centre.x + rs < area.x || centre.x - rs > area.right() || centre.y + rs < area.y || centre.y - rs > area.bottom())
-            continue;
-        if (rs < 3) continue;  // an icon later
-        ++info.spheres;
+        const double rs = v.screen, D = v.depth;
+        if (rs < 3 || !(D > b.radius)) continue;  // an icon later (or the eye inside it: nothing to see)
+        // Anything of it in the view? The angle off the view axis less its angular radius against the corners'.
+        const double off = std::acos(std::clamp(dot(P.forward, (v.center - pose.eye) * (1 / D)), -1.0, 1.0));
+        if (off - std::asin(std::clamp(b.radius / D, 0.0, 1.0)) > half_diagonal) continue;
         const bool star = v.index == sun;
         if (star) {
+            if (!v.at) continue;
+            ++info.spheres;
+            const Pt centre{float(v.at->first), float(v.at->second)};
             halo(f, centre, rs, rs * 2.4, Color{255, 214, 120});
             c.circle(centre.x, centre.y, float(rs), Color{255, 246, 214});
             continue;
         }
-        // A UV sphere lit by the Sun, textured with the body's colour map turned as the game turns it.
+        // Lit by the Sun, textured with the body's colour map turned as the game turns it.
         Vec3 light = r.sun_direction.value_or(Vec3{1, 0, 0});
         if (sun >= 0 && sun != v.index)
             if (auto l = unit(sun_pos - v.center)) light = *l;
-        const double outer = b.atmosphere > 0 ? rs * (1 + std::clamp(1.4 * b.atmosphere / b.radius, .05, .4)) : rs * 1.02;
         SDL_Texture* texture = body_texture(c, b.name);
-        const int LAT = rs > 120 ? 24 : 14, LON = rs > 120 ? 48 : 28;
         double u0 = b.u0.value_or(.25), du = b.u90 && b.u0 ? std::remainder(*b.u90 - *b.u0, 1.0) : .25;
         if (std::fabs(du) < 1e-3) u0 = .25, du = .25;
         const double dt = t - r.ut;
-        std::vector<SDL_Vertex> verts;
-        std::vector<Vec3> dirs;
-        verts.reserve(size_t((LAT + 1) * (LON + 1)));
         const Color base = rgb(b.color);
-        bool ok = true;
-        for (int i = 0; i <= LAT && ok; ++i) {
-            const double lat = PI / 2 - PI * i / LAT;
-            for (int j = 0; j <= LON; ++j) {
-                const double tu = double(j) / LON, lon = (tu - u0) / du * (PI / 2);
-                const Vec3 dir = b.surface(lat, lon, dt);
-                const Vec3 p = v.center + dir * b.radius;
-                auto q = P.project(p);
-                if (!q) {
-                    ok = false;
-                    break;
-                }
-                const double lambert = dot(dir, light);
-                const double shade = .07 + .93 * std::pow(std::clamp(lambert * 1.15 + .08, 0.0, 1.0), .75);
-                const Color tint = texture ? scaled(Color{255, 255, 255}, shade) : scaled(base, shade);
-                verts.push_back({{float(q->first), float(q->second)}, {tint.r, tint.g, tint.b, 255},
-                                 {float(tu), float(double(i) / LAT)}});
-                dirs.push_back(dir);
-            }
-        }
-        if (!ok) continue;  // the eye is too close: skip the sphere rather than draw it folded
+        // Close to it (or its centre behind the eye) a mesh folds behind the eye, its flat faces stand kilometres
+        // above the true surface (a vessel near the ground would sink in) and its outline leaves the halo's
+        // circle (wider than 30 degrees the projected limb is an ellipse): ray-cast it instead.
+        bool ray = !v.at || D < 2.0 * b.radius;
+        std::vector<SDL_Vertex> verts;
         std::vector<int> idx;
-        for (int i = 0; i < LAT; ++i)
-            for (int j = 0; j < LON; ++j) {
-                const int a = i * (LON + 1) + j, bb = a + 1, cc = a + LON + 1, d = cc + 1;
-                // Back-face culling on the quad's centre: a quad whose middle faces away is on the far side.
-                const Vec3 mid = dirs[size_t(a)] + dirs[size_t(bb)] + dirs[size_t(cc)] + dirs[size_t(d)];
-                const auto n = unit(mid);
-                if (!n || dot(*n, pose.eye - (v.center + *n * b.radius)) <= 0) continue;
-                idx.insert(idx.end(), {a, cc, bb, bb, cc, d});
+        Pt centre{0, 0};
+        const double outer = b.atmosphere > 0 ? rs * (1 + std::clamp(1.4 * b.atmosphere / b.radius, .05, .4)) : rs * 1.02;
+        if (!ray) {
+            centre = Pt{float(v.at->first), float(v.at->second)};
+            if (centre.x + outer < area.x || centre.x - outer > area.right() || centre.y + outer < area.y ||
+                centre.y - outer > area.bottom())
+                continue;
+            // A UV sphere, back faces culled.
+            const int LAT = rs > 120 ? 24 : 14, LON = rs > 120 ? 48 : 28;
+            std::vector<Vec3> dirs;
+            std::vector<char> behind;
+            verts.reserve(size_t((LAT + 1) * (LON + 1)));
+            for (int i = 0; i <= LAT; ++i) {
+                const double lat = PI / 2 - PI * i / LAT;
+                for (int j = 0; j <= LON; ++j) {
+                    const double tu = double(j) / LON, lon = (tu - u0) / du * (PI / 2);
+                    const Vec3 dir = b.surface(lat, lon, dt);
+                    auto q = P.project(v.center + dir * b.radius);
+                    const double lambert = dot(dir, light);
+                    const double shade = .07 + .93 * std::pow(std::clamp(lambert * 1.15 + .08, 0.0, 1.0), .75);
+                    const Color tint = texture ? scaled(Color{255, 255, 255}, shade) : scaled(base, shade);
+                    verts.push_back({{q ? float(q->first) : 0.f, q ? float(q->second) : 0.f}, {tint.r, tint.g, tint.b, 255},
+                                     {float(tu), float(double(i) / LAT)}});
+                    dirs.push_back(dir);
+                    behind.push_back(!q);
+                }
             }
+            for (int i = 0; i < LAT && !ray; ++i)
+                for (int j = 0; j < LON; ++j) {
+                    const int a = i * (LON + 1) + j, bb = a + 1, cc = a + LON + 1, d = cc + 1;
+                    // Back-face culling on the quad's centre: a quad whose middle faces away is on the far side.
+                    const Vec3 mid = dirs[size_t(a)] + dirs[size_t(bb)] + dirs[size_t(cc)] + dirs[size_t(d)];
+                    const auto n = unit(mid);
+                    if (!n || dot(*n, pose.eye - (v.center + *n * b.radius)) <= 0) continue;
+                    if (behind[size_t(a)] || behind[size_t(bb)] || behind[size_t(cc)] || behind[size_t(d)]) {
+                        ray = true;  // a face we see crosses the eye's plane
+                        break;
+                    }
+                    idx.insert(idx.end(), {a, cc, bb, bb, cc, d});
+                }
+        }
+        ++info.spheres;
+        if (ray) {
+            // Per pixel at a reduced resolution (at most about 200,000 rays over the view: 8 ms on the PC), into a
+            // streaming texture scaled up smoothly, redrawn only when the eye moved about a pixel's worth at the
+            // surface, the view turned a pixel, or the light or the body's turn moved a step.
+            ++info.ray_spheres;
+            const int step = std::max(1, int(std::ceil(std::sqrt(area.w * double(area.h) / 200000.0))));
+            const int w = std::max(1, (area.w + step - 1) / step), h = std::max(1, (area.h + step - 1) / step);
+            RaySphere s;
+            s.body = &b;
+            s.eye = pose.eye - v.center;
+            b.axes(dt, &s.a, &s.b);
+            s.light = light;
+            s.u0 = u0, s.du = du;
+            const Texture& tex = textures_[b.name];
+            if (texture && !tex.pixels.empty()) s.texture = tex.pixels.data(), s.tw = tex.w, s.th = tex.h;
+            s.base = base;
+            s.air = b.atmosphere > 0 ? scaled(OrbitArt::atmosphere_color(b.name), 2.6) : base;
+            auto qz = [](double x, double steps) { return std::to_string(long(std::lround(x * steps))); };
+            std::string key = (s.texture ? "t" : "c") + std::to_string(w) + "x" + std::to_string(h) + ":" + std::to_string(step);
+            const double grain = std::max(1.0, (D - b.radius) / P.f * .7), turn_steps = std::max(300.0, P.f * 1.5);
+            const Vec3 e = s.eye * (1 / grain);
+            key += ":" + qz(e.x, 1) + "," + qz(e.y, 1) + "," + qz(e.z, 1);
+            for (const Vec3& q : {pose.forward, pose.up})
+                key += ":" + qz(q.x, turn_steps) + "," + qz(q.y, turn_steps) + "," + qz(q.z, turn_steps);
+            key += ":" + qz(light.x, 300) + "," + qz(light.y, 300) + "," + qz(light.z, 300) + ":" +
+                   qz(std::remainder(b.spin * dt, TWO_PI), 3000) + ":" + qz(P.f, 10);
+            RayCache& cache = rays_[b.name];
+            if (!cache.texture || cache.w != w || cache.h != h) {
+                if (cache.texture) SDL_DestroyTexture(cache.texture);
+                cache = RayCache{};
+                cache.texture = SDL_CreateTexture(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, w, h);
+                if (!cache.texture) continue;
+                SDL_SetTextureBlendMode(cache.texture, SDL_BLENDMODE_BLEND);
+                SDL_SetTextureScaleMode(cache.texture, SDL_ScaleModeLinear);
+                cache.w = w, cache.h = h;
+            }
+            if (cache.key != key) {
+                ++info.sphere_renders;
+                ray_cast_sphere(cache.pixels, w, h, area.x, area.y, step, P, s);
+                SDL_UpdateTexture(cache.texture, nullptr, cache.pixels.data(), w * 4);
+                cache.key = key;
+            }
+            c.image(cache.texture, float(area.x), float(area.y), float(w * step), float(h * step));
+            continue;
+        }
         info.triangles += idx.size() / 3;
         // Halo, sphere and rim, drawn at `k` times their size around `origin` (k = 1, origin = centre: in place).
         auto paint = [&](Pt origin, double k) {
@@ -639,7 +831,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         auto nu = b.orbit->anomaly_at(parent.mu, t);
         if (!nu || b.orbit->ecc >= 1) continue;
         const Vec3 anchor = r.body_position(b.parent_index, t);
-        line3d(f, conic_points(*b.orbit, Span{*nu, *nu + TWO_PI, true}, anchor, 128), rgb(b.color, 200),
+        line3d(f, conic_points(*b.orbit, Span{*nu, *nu + TWO_PI, true, std::nullopt}, anchor, 128), rgb(b.color, 200),
                float(std::max(1.0, .11 * u)), false, .8);
     }
     // Other vessels' orbits KSP draws (the target's in the target colour).
@@ -652,8 +844,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         auto nu = v.orbit->anomaly_at(b->mu, t);
         if (!nu) continue;
         const Vec3 anchor = r.body_position(v.body, t);
-        Span span{*nu, *nu + TWO_PI, true};
-        if (v.orbit->ecc >= 1) span = Span{*nu, std::acos(-1 / v.orbit->ecc) * .97, false};
+        Span span{*nu, *nu + TWO_PI, true, std::nullopt};
+        if (v.orbit->ecc >= 1) span = Span{*nu, std::acos(-1 / v.orbit->ecc) * .97, false, std::nullopt};
         if (span.to <= span.from) continue;
         line3d(f, conic_points(*v.orbit, span, anchor, 128), v.target ? target_color : rgb(v.color, 190),
                float(std::max(1.0, (v.target ? .14 : .1) * u)), false, .75);
@@ -664,10 +856,15 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         const MapPatch* patch;
         Vec3 anchor;
         double mu;
+        Span span;
     };
     std::vector<Placed> placed;
     const std::string here = active ? active->body : "";
+    // Landed, splashed or on the pad KSP draws no orbit, only the vessel on the surface.
+    const bool grounded = active && (active->fixed || active->situation == "landed" || active->situation == "splashed" ||
+                                     active->situation == "prelaunch");
     for (const MapPatch& p : r.patches) {
+        if (grounded) break;
         const MapBody* b = r.body(p.orbit.body);
         if (!b) continue;
         // Patches around the body we are in move with it; the others are drawn where their body will be at their
@@ -676,10 +873,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         const Vec3 anchor = local ? r.body_position(p.orbit.body, t)
                                   : r.body_position(here, t) + (r.body_position(p.orbit.body, p.start) - r.body_position(here, p.start));
         const bool current = !p.plan && p.index == 0;
-        auto span = patch_span(p, b->mu, b->soi, t, current);
+        auto span = patch_span(p, b->mu, b->soi, b->radius, t, current);
         if (!span) continue;
         if (p.end && *p.end < t) continue;  // already flown
-        placed.push_back({&p, anchor, b->mu});
+        placed.push_back({&p, anchor, b->mu, *span});
         (p.plan ? info.plan : info.patches) += 1;
         const int samples = span->whole ? 200 : 140;
         line3d(f, conic_points(p.orbit, *span, anchor, samples), rgb(p.color), float(std::max(1.5, .17 * u)),
@@ -699,7 +896,12 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     for (const Placed& pl : placed) {
         const MapPatch& p = *pl.patch;
         const MapOrbit& o = p.orbit;
-        const double lo = std::max(p.start, t), hi = p.end.value_or(1e300);
+        const double lo = std::max(p.start, t);
+        double hi = p.end.value_or(1e300);
+        // A sub-orbital patch ends where it meets the surface (KSP: the planet hides the rest, its periapsis too).
+        std::optional<double> impact_ut;
+        if (pl.span.impact) impact_ut = o.time_of(pl.mu, *pl.span.impact, lo);
+        if (impact_ut) hi = std::min(hi, *impact_ut);
         auto place = [&](double nu, const char* name, Color fill, bool show_alt) {
             auto when = o.time_of(pl.mu, nu, lo);
             if (!when || *when > hi) return;
@@ -715,8 +917,18 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         };
         if (o.ecc < 1) place(PI, "Ap", AP_PE, true);
         place(0, "Pe", AP_PE, true);
-        // Where the patch ends: an encounter, an escape, an impact.
-        if (p.end && (p.to == "encounter" || p.to == "escape" || p.to == "impact")) {
+        // Where the patch ends: an encounter, an escape, an impact (the plugin's, or where it meets the surface).
+        if (impact_ut) {
+            if (auto rel = o.at(*pl.span.impact))
+                if (auto q = f.marker(pl.anchor + *rel)) {
+                    c.circle(q->x, q->y, float(.75 * u), Color{0, 0, 0, 200});
+                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), IMPACT);
+                    f.label("IMPACT", 1.5f, IMPACT, q->x + 1.2 * u, q->y, Anchor::MidLeft);
+                    f.mark("impact", *q);
+                    ++info.markers;
+                }
+            events.push_back({"IMPACT", *impact_ut - t, p.plan});
+        } else if (p.end && (p.to == "encounter" || p.to == "escape" || p.to == "impact")) {
             auto nu = o.anomaly_at(pl.mu, *p.end);
             auto rel = nu ? o.at(*nu) : std::nullopt;
             if (rel)
@@ -844,6 +1056,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     if (active) order.push_back(active);
     for (const MapVessel* v : order) {
         if (!v->shown) continue;
+        ++info.vessels_listed;
         auto q = f.marker(r.vessel_position(*v, t));
         if (!q) continue;
         ++info.vessels;
@@ -857,7 +1070,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     // Overlay: what this view follows.
     {
         std::string mode = info.following ? "FOLLOW GAME" : "FREE CAMERA";
-        if (info.following && !info.game_map) mode += "  (GAME IN FLIGHT VIEW)";
+        if (info.following && !info.game_map) mode += "  (GAME IN FLIGHT VIEW: MAP FRAMING)";
         c.text(mode, 1.7f, SHADOW, area.x + 1.2 * u + 1, area.y + 1.0 * u + 1);
         c.text(mode, 1.7f, info.following ? Color{120, 220, 255} : LABEL_INK, area.x + 1.2 * u, area.y + 1.0 * u);
         if (r.source != "plugin") {
@@ -928,14 +1141,14 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         row("DISTANCE", info.drawn ? fmt::distance(info.distance) : "--", value);
         if (!info.following && info.drawn)
             row("PITCH / HDG", fmt::str("%.0f°  %.0f°", info.pitch * 180 / PI, std::fmod(info.yaw * 180 / PI + 720, 360.0)), value);
-        row("GAME VIEW", !info.game_camera ? "--" : info.game_map ? "MAP" : "FLIGHT", value);
+        row("GAME VIEW", !info.game_camera ? "--" : info.game_map ? "MAP" : info.following ? "FLIGHT: MAP FRAMING" : "FLIGHT", value);
     }
     if (section("MAP DATA")) {
         row("SOURCE", info.source == "plugin" ? "KSP MAP (PLUGIN)" : info.source == "krpc" ? "kRPC ONLY" : "--",
             info.source == "plugin" ? value : warn);
         if (info.source != "plugin" && !info.problem.empty()) row("WHY", info.problem, warn);
         row("PATCHES", fmt::str("%d  +%d PLANNED", info.patches, info.plan), value);
-        row("VESSELS", fmt::str("%d SHOWN OF %d", info.vessels, info.vessels_total), value);
+        row("VESSELS", fmt::str("%d SHOWN OF %d", info.vessels_listed, info.vessels_total), value);
         if (!info.target.empty()) row("TARGET", info.target, value);
     }
     if (!info.events.empty() && section("NEXT EVENTS"))

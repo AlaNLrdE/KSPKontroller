@@ -25,5 +25,13 @@ internal static partial class Program
         string camera = MapViewFormat.CameraReport(SampleMap().Camera, 1000000);
         Check(camera.StartsWith("v=1 ut=1000000\ncamera focus=Kerbal%20X kind=vessel map=1 fov=60 ") && text.Contains(camera.Substring(15)),
               "the camera report repeats the report's camera line");
+        // Outside the map the camera line carries the framing the map view opens with (framing=map); in the map
+        // the word is left out (the fixture's line is unchanged).
+        MapViewFormat.CameraData flight = SampleMap().Camera;
+        flight.Map = false;
+        flight.Framing = true;
+        Check(MapViewFormat.CameraLine(flight).Contains(" map=0 framing=map fov=60 "), "framing outside the map");
+        flight.Map = true;
+        Check(!MapViewFormat.CameraLine(flight).Contains("framing"), "no framing word in the map");
     }
 }

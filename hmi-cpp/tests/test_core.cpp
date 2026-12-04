@@ -4726,6 +4726,43 @@ TEST(map_control_follows_the_game_and_takes_over_on_a_drag) {
     CHECK(m.focus() == MapControl::Focus::Target && m.focus_point(*r, r->ut).second == "Kerbin Station");
 }
 
+TEST(map_follow_outside_the_game_map_uses_ksp_map_framing) {
+    // The user, 2026-12-04, on the pad: FOLLOW GAME copied the flight camera (79 m behind the rocket, no Kerbin).
+    // Outside the map the plugin (0.19.16.0) sends the framing KSP's map view opens with (framing=map); an older
+    // plugin's flight camera gives way to KSP's map distance (200 scaled units = 1200 km) and pitch around the vessel.
+    const auto flight = parse_map_report(read_data("map_view_suborbital_v1.txt"));
+    const auto pad = parse_map_report(read_data("map_view_pad_v1.txt"));
+    CHECK(flight && pad && flight->camera && pad->camera);
+    if (!flight || !pad || !flight->camera || !pad->camera) return;
+    CHECK(!flight->camera->map && flight->camera->framing);
+    CHECK(!pad->camera->map && !pad->camera->framing);
+    MapControl m;
+    MapPose p = m.pose(*flight, flight->ut, &*flight->camera, 0);
+    CHECK(m.following());
+    CHECK(gap(p.eye - p.pivot, flight->camera->eye) < 1e-6);
+    CHECK_NEAR(std::sqrt(dot(p.eye - p.pivot, p.eye - p.pivot)), 1.2e6, 1);
+    MapControl old;
+    p = old.pose(*pad, pad->ut, &*pad->camera, 0);
+    CHECK(old.following());
+    const Vec3 off = p.eye - p.pivot;
+    CHECK_NEAR(std::sqrt(dot(off, off)), 200 * MapControl::STOCK_SCALED_SPACE, 1e-3);  // not the flight camera's 50 m
+    CHECK_NEAR(off.z / std::sqrt(dot(off, off)), std::sin(28.6479 * PI / 180), 1e-6);
+    // From above the vessel's longitude: the vessel is on the near side of Kerbin.
+    const MapVessel* v = pad->active();
+    CHECK(v && v->fixed && v->situation == "prelaunch");
+    if (v) {
+        const Vec3 kerbin = pad->body_position("Kerbin", pad->ut), at = pad->vessel_position(*v, pad->ut);
+        CHECK(dot(p.eye - kerbin, at - kerbin) > 0);
+        const MapProjector P(p, 1000, 800);
+        CHECK(!P.hidden_by(at, kerbin, 600000));
+    }
+    // A camera line without the word parses as before; MapCamera alone carries it too.
+    double ut = 0;
+    const auto cam = parse_map_camera("v=1 ut=5\ncamera focus=X kind=vessel map=0 framing=map fov=60 distance=200 hdg=0 "
+                                      "pitch=28 pivot=0,0,0 eye=1,2,3 fwd=1,0,0 up=0,0,1\n", &ut);
+    CHECK(cam && cam->framing && !cam->map && ut == 5);
+}
+
 TEST(map_projector_projects_and_hides_behind_spheres) {
     MapPose pose;
     pose.eye = {0, 0, 0};
