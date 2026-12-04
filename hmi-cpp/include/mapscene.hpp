@@ -86,9 +86,13 @@ public:
 private:
     struct Texture {
         SDL_Texture* texture = nullptr;
+        /// The oceans' gloss (white where water, half the map's size, drawn added): KSP's soft sun glint.
+        SDL_Texture* gloss = nullptr;
         std::string key;
-        std::vector<uint32_t> pixels;  ///< the same colour map (ARGB) for the ray-cast spheres
+        std::vector<uint32_t> pixels;  ///< the same colour map (ARGB) for the ray-cast spheres (empty: `detail`'s)
+        std::shared_ptr<const BodyDetail> detail;  ///< the detail look this map comes from (its pixels, its gloss)
         int w = 0, h = 0;
+        const uint32_t* argb() const { return detail ? detail->argb.data() : pixels.empty() ? nullptr : pixels.data(); }
     };
     std::map<std::string, Texture> textures_;
     /// Large spheres (with their halo) drawn once into a texture and copied while nothing visible changed.

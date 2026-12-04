@@ -333,7 +333,18 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
 * ``BodyLooks`` reads the colour map from the scaled-space material's ``_MainTex`` and, since 0.19.12.0, from
   ``_ColorMap``: Parallax Continued's scaled shader keeps it there and replaces every stock body's material
   (Parallax_StockPlanetTextures), so Kerbin and the other stock bodies never had a look (only OPM's planets, on
-  Kopernicus' ``_MainTex``). A material with neither is logged once per body (``no colour map on shader ...``).
+  Kopernicus' ``_MainTex``). Since 0.19.20.0 a material with neither falls back to its largest wide texture whose
+  name is not a normal, height, detail or similar map; with none the log lists the shader's texture properties
+  (``no colour map on shader ... (textures: ...)``), and a placeholder (Parallax / Kopernicus load the real map
+  only while the body is in view) is logged once and skipped. A watch looks once a second for a body whose colour
+  map changed (texture instance or size) and captures it then: one ``Graphics.Blit`` into a RenderTexture of the
+  detail size (largest power of two up to 2048 x 1024), read back with ``ReadPixels`` in strips over the following
+  frames (strip height adapted so a frame spends at most about 3 ms; the log line gives frames, busiest and total
+  ms), then on a pool thread the 512 x 256 v1 look (box average), the PNG (``BodyLookFormat``: Sub filter,
+  ``DeflateStream``, stored blocks if Mono lacks zlib; RGBA only when the alpha is a mask) and both files
+  (``<name>.rgb``, ``<name>-<hash>.png``). Every body is read again every 10 minutes (a theme may repaint a texture
+  in place); unchanged hashes change nothing. ``KSPHMIBodies.Details`` / ``DetailPart`` serve the PNGs from disk a
+  part at a time (:doc:`hmi`, *The game's own looks*).
 * ``MapViewReport`` (0.19.14.0) serves the HMI's MAP VIEW scene (:doc:`hmi`, *MAP VIEW scene*; user, 2026-12-04:
   "show exactly what the game's map view shows"): ``KSPHMIFlight.MapView`` builds, on Unity's thread inside the
   call and at most twice a second, every ``FlightGlobals.Bodies`` entry (radius, ``gravParameter``, sphere of

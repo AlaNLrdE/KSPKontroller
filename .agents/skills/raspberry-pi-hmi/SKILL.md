@@ -571,6 +571,18 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   33 ms tick and held the Pi at 20 fps.
 - `build/managed-inspect/il` may predate `IL_ALL`: rebuild it into the scratchpad
   (`dotnet build -c Release -o $SCRATCH/il tools/managed-inspect/il`) when IL_ALL prints no arithmetic.
+- **Body looks in MAP VIEW (2026-12-04, plugin 0.19.20.0)**. A blurry Kerbin smeared into mirrored horizontal bands is
+  NOT a UV bug: it is the stock-illustration fallback (`equirect_from_disc`, the disc's limb stretched) because the
+  game sent no Kerbin look. Check what the game serves with the venv krpc client (address = WSL default gateway):
+  `c.ksphmi_bodies.list()`, `.look(name)` (v1 RGB, save it as a PNG to look at it), `.details()`,
+  `.detail_part(name, hash, offset)`; KSP.log `body look of X` lines (captured, placeholder, no colour map + the
+  shader's texture properties). Parallax Continued / Kopernicus load a scaled colour map only while the body is in
+  view (`ScaledSpaceOnDemand`; a 4x4 `white.dds` otherwise): a body gets its look the first time the game's own map
+  view shows it, then PluginData keeps it. Live mapping: Kerbin `u0=0.25 u90=1` (KSP's column 1 - (lon - 90)/360);
+  the map fixture's `u90=0.5` is synthetic. Pi: journal `body detail look of X: WxH ... from the game|the disk cache`,
+  cache `~/.cache/ksphmi/looks/<name>-<hash>.png`. Offscreen renders use SDL's software renderer, which samples
+  geometry textures nearest (blocky); the Pi's GL renderer filters them linearly (blurry at 512 px). Before/after
+  frames: `KSPHMI_SHOTS=DIR ksphmi_render_tests map_view_draws` (synthetic planet, never game textures).
 
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 

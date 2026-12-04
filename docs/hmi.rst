@@ -1234,6 +1234,18 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   towards it), at about 200,000 rays over the view scaled up smoothly: a mesh there folds behind the eye, its flat
   faces stand kilometres above the true surface and its outline leaves the halo's circle. So Kerbin is drawn
   however low the camera is (user, 2026-12-04, on the pad: "no Kerbin at all").
+  A body drawn 40 px or more in radius gets the game's **detail look** (plugin 0.19.20.0, see
+  :ref:`hmi-body-looks`; user, 2026-12-04: "in MAP VIEW Kerbin looks horrible, in the game it looks perfect"):
+  ``want_body_detail`` asks the telemetry thread for it, ``BodyDetailPoller`` serves it from the disk cache or
+  downloads it, and the sphere is textured from it (up to 2048 x 1024 instead of the 512 x 256 look). When its
+  colour map carries the oceans' mask the water gets KSP's soft sun glint: a Blinn-Phong highlight per vertex
+  added through a half-size gloss texture (``SDL_BLENDMODE_ADD``) on the mesh, per pixel (no ``pow``) when
+  ray-cast. Large spheres are finer meshes (40 x 80 above 320 px radius). The cached sphere textures are keyed
+  by the map they used, so a detail look arriving redraws them once; the detail looks of bodies no longer drawn
+  large are dropped (at most two held, about 10 MB each). Without the game's look Kerbin uses the stock
+  illustration wrapped as a map: its longitudes now come from the disc's inner 63 degrees (the foreshortened limb
+  stretched into horizontal bands: the Pi's screenshot of 2026-12-04) and the default texture mapping is KSP's
+  (``u`` 0.25 at longitude 0, 1.0 at 90 east, as the live game reports).
 * **Orbits**: every body's orbit in its colour (``color`` = the renderer's ``nodeColor``, plugin 0.19.18.0: Duna
   red, Eve purple...; the line at 75 % of it, KSP's at half) and the orbits KSP draws for other vessels (the
   target's in KSP's target colour), each fading away behind its object as KSP's do. An orbit line shows only while
@@ -2072,11 +2084,26 @@ callbacks, the CRT palette and clipping restore the caller's state on every exit
 **The game's own looks** (KSPSerialIO.Hmi 0.19.8.4) replace those illustrations whenever the game has one, so
 themes and visual mods show on the Pi (user, 2026-12-02: Duna stayed red with BodyThemes' "Duna is alive"). The
 plugin's ``BodyLooks`` reads the colour map each body's map-view sphere is painted with (scaled-space material
-``_MainTex``, or ``_ColorMap`` for Parallax Continued's scaled shader since 0.19.12.0, after every theme and mod) as a 256 x 128 equirectangular RGB map, saved under
-``GameData/KSPSerialIO/PluginData/BodyLooks`` because Kopernicus loads far bodies' textures on demand. The
+``_MainTex``, or ``_ColorMap`` for Parallax Continued's scaled shader since 0.19.12.0, else the largest wide
+texture whose name is not a normal, height or detail map, after every theme and mod) as a 512 x 256 (256 x 128
+before 0.19.20.0) equirectangular RGB map, saved under ``GameData/KSPSerialIO/PluginData/BodyLooks``: Parallax and
+Kopernicus load a body's scaled colour map only while it is in view (a 4 x 4 placeholder otherwise, logged once),
+so a body gets its look the first time the game's own map view (or the flight camera) shows it, and keeps it. The
 ``KSPHMIBodies`` service (flight and Tracking Station) serves ``Revision()``, ``List()`` (``v1 W H name=hash ...``)
 and ``Look(name)`` (``v1 W H hash base64``); ``BodyLookPoller`` polls the revision every 2 s and fetches changed
-looks three at a time, the current body first. ``render_body_disc`` (``src/bodylooks.cpp``) turns a look into a
+looks three at a time, the current body first.
+
+The **detail looks** (0.19.20.0) are the same capture at up to 2048 x 1024 (the largest power of two the source
+has): ``Details()`` lists them (``v2 name=WxH:hash:bytes ...``) and ``DetailPart(name, hash, offset)`` serves the
+PNG 192 KiB at a time (``v2 hash total offset base64``, ``""`` once the hash changed). The PNG is RGBA when the
+colour map's alpha is a mask (2-98 % of the texels above half: KSP's scaled maps keep the oceans' gloss there); the
+HMI takes the bluer side of the mask as water, whichever way round a mod stores it. ``BodyDetailPoller`` fetches
+only what MAP VIEW asks for (the two bodies drawn largest within 20 s), one part per telemetry poll, checks the
+FNV-1a hash, keeps the file in ``~/.cache/ksphmi/looks/<name>-<hash>.png`` (``$KSPHMI_LOOK_CACHE``; one file per
+body, older ones deleted) and decodes it with zlib (an HMI built without zlib keeps the small looks). A 2048 x 1024
+Kerbin is about 3 MB of PNG (some 16 parts, a few seconds once; later sessions read the disk) and 10 MB in
+memory plus 10 MB of GPU texture while shown. Format fixture: ``tests/data/body_look_detail_v2.txt`` (synthetic,
+written by the plugin tests). ``render_body_disc`` (``src/bodylooks.cpp``) turns a look into a
 lit sphere seen from the equator (light from the upper left, darkened limbs) that ``OrbitArt`` draws in place of
 the illustration, in every skin (Apollo still converts it to green phosphor); the atmosphere haze and the Tracking
 Station scope's planet dots take the look's average colour. Without the service (older DLL, KSP 2) the

@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <array>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
@@ -1560,6 +1562,121 @@ std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, con
     return set_;
 }
 
+std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now, const std::vector<std::string>& asked) {
+    std::vector<std::string> wanted(asked.begin(), asked.begin() + std::min<size_t>(asked.size(), 2));
+    if (details_) {  // drop the looks no longer drawn large
+        bool stale = false;
+        for (const auto& [name, d] : *details_) stale = stale || std::find(wanted.begin(), wanted.end(), name) == wanted.end();
+        if (stale) {
+            auto kept = std::make_shared<BodyDetails>();
+            for (const auto& [name, d] : *details_)
+                if (std::find(wanted.begin(), wanted.end(), name) != wanted.end()) (*kept)[name] = d;
+            details_ = kept;  // empty rather than null: the display then lets go of them too
+        }
+    }
+    if (wanted.empty() || !png_supported() || now < retry_) return details_;
+    try {
+        if (now >= next_list_) {
+            next_list_ = now + 5;
+            ++lists;
+            auto list = parse_body_detail_list(get_string(c, Call{"KSPHMIBodies", "Details", {}}));
+            if (!list) throw pb::DecodeError("KSPHMIBodies.Details is not format v2");
+            listed_ = std::move(*list);
+            if (!problem_.empty()) log::info(LOG, "body detail looks: KSPHMIBodies answers again");
+            problem_.clear();
+        }
+        for (const std::string& name : wanted) {
+            const auto info = listed_.find(name);
+            if (info == listed_.end()) continue;
+            const std::string& hash = info->second.hash;
+            if (details_) {
+                const auto held = details_->find(name);
+                if (held != details_->end() && held->second->hash == hash) continue;
+            }
+            if (bad_.count(name + "#" + hash)) continue;
+            const std::string file = dir_.empty() ? "" : body_detail_file(dir_, name, hash);
+            auto finish = [&](const std::vector<uint8_t>& png, const char* from) {
+                auto detail = fnv1a_hex(png) == hash ? make_body_detail(png, hash) : std::nullopt;
+                if (!detail) {
+                    bad_.insert(name + "#" + hash);
+                    log::warning(LOG, "body detail look of " + name + " (" + from + ") is not a valid PNG " + hash);
+                    return;
+                }
+                ++decoded;
+                log::info(LOG, fmt::str("body detail look of %s: %dx%d%s from %s", name.c_str(), detail->width, detail->height,
+                                        detail->gloss.empty() ? "" : " with oceans", from));
+                publish(name, std::move(*detail), wanted);
+            };
+            if (!file.empty()) {
+                std::ifstream in(file, std::ios::binary);
+                if (in) {
+                    std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                    ++disk_reads;
+                    if (fnv1a_hex(png) == hash) {
+                        finish(png, "the disk cache");
+                        return details_;  // one decode per poll
+                    }
+                }
+            }
+            if (!download_ || download_->name != name || download_->hash != hash)
+                download_ = Download{name, hash, info->second.bytes, {}};
+            ++parts;
+            const auto part = parse_body_detail_part(get_string(
+                c, Call{"KSPHMIBodies", "DetailPart",
+                        {pb::enc_string(name), pb::enc_string(hash), pb::enc_sint32(int32_t(download_->bytes.size()))}}));
+            if (!part || part->hash != hash || part->offset != download_->bytes.size() || part->total != download_->total) {
+                download_.reset();  // restyled meanwhile: list again
+                next_list_ = now;
+                return details_;
+            }
+            download_->bytes.insert(download_->bytes.end(), part->bytes.begin(), part->bytes.end());
+            if (download_->bytes.size() < download_->total) return details_;
+            const std::vector<uint8_t> png = std::move(download_->bytes);
+            download_.reset();
+            if (!file.empty() && fnv1a_hex(png) == hash) {
+                std::error_code ec;
+                std::filesystem::create_directories(dir_, ec);
+                // Older looks of this body go: the cache holds the latest per body.
+                const std::string stem = body_detail_file(dir_, name, "");
+                for (const auto& entry : std::filesystem::directory_iterator(dir_, ec)) {
+                    const std::string path = entry.path().string();
+                    if (path.size() == stem.size() + 12 && path.compare(0, stem.size(), stem) == 0)
+                        std::filesystem::remove(entry.path(), ec);
+                }
+                const std::string tmp = file + ".part";
+                {
+                    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                    out.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+                }
+                std::filesystem::rename(tmp, file, ec);
+                if (ec && problem_ != "cache") log::warning(LOG, "body detail looks: cannot write " + file), problem_ = "cache";
+            }
+            finish(png, "the game");
+            return details_;
+        }
+    } catch (const RpcError& e) {  // no Details (KSPSerialIO.Hmi before 0.19.20.0), or a scene without the service
+        if (short_error(e) != problem_) log::info(LOG, "body detail looks unavailable (small looks only): " + short_error(e));
+        problem_ = short_error(e);
+        retry_ = now + 30;
+        download_.reset();
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("body detail looks: ") + e.what());
+        problem_ = e.what();
+        retry_ = now + 30;
+        download_.reset();
+    }
+    return details_;
+}
+
+void BodyDetailPoller::publish(const std::string& name, BodyDetail detail, const std::vector<std::string>& keep) {
+    auto next = std::make_shared<BodyDetails>();
+    if (details_)
+        for (const auto& [n, d] : *details_)
+            if (std::find(keep.begin(), keep.end(), n) != keep.end()) (*next)[n] = d;
+    (*next)[name] = std::make_shared<const BodyDetail>(std::move(detail));
+    details_ = next;
+}
+
 void TerrainPoller::reset() {
     set_.reset();
     none_.clear();
@@ -2286,6 +2403,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
             s.terrain = terrain_.poll(c, monotonic(), body_name, d.report, s.body_radius);
         }
         s.body_looks = looks_.poll(c, monotonic(), body_name);  // the body we orbit first  // its own errors only clear the VESSEL panel
+        s.body_details = details_.poll(c, monotonic(), wanted_body_details(monotonic()));  // MAP VIEW's large spheres
         if (cockpit_.load()) {
             const double now = monotonic();
             if (!cockpit && now >= cockpit_retry) {

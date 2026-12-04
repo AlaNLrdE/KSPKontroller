@@ -19,6 +19,10 @@
 #include <random>
 #include <thread>
 
+#ifdef KSPHMI_HAVE_ZLIB
+#include <zlib.h>
+#endif
+
 #include "bootstate.hpp"
 #include "bodylooks.hpp"
 #include "check.hpp"
@@ -3019,6 +3023,167 @@ TEST(body_look_poller_fetches_changed_looks_a_few_at_a_time) {
     missing = true;  // an older DLL: the looks held stay, nothing breaks
     revision = 3;
     CHECK(poller.poll(c, 5) == d);
+}
+
+namespace {
+#ifdef KSPHMI_HAVE_ZLIB
+// A PNG as zlib writes it, each row with filter `y % 5` (None, Sub, Up, Average, Paeth), RGBA or RGB.
+std::vector<uint8_t> test_png(int w, int h, const std::vector<uint8_t>& rgba, bool alpha) {
+    const int bpp = alpha ? 4 : 3;
+    const size_t stride = size_t(w) * bpp;
+    std::vector<uint8_t> raw;
+    std::vector<uint8_t> prev(stride, 0), row(stride);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x)
+            for (int c = 0; c < bpp; ++c) row[size_t(x) * bpp + c] = rgba[(size_t(y) * w + x) * 4 + c];
+        const int filter = y % 5;
+        raw.push_back(uint8_t(filter));
+        for (size_t i = 0; i < stride; ++i) {
+            const int a = i >= size_t(bpp) ? row[i - bpp] : 0, b = y > 0 ? prev[i] : 0, c = y > 0 && i >= size_t(bpp) ? prev[i - bpp] : 0;
+            int p = 0;
+            if (filter == 1) p = a;
+            if (filter == 2) p = b;
+            if (filter == 3) p = (a + b) / 2;
+            if (filter == 4) {
+                const int q = a + b - c, pa = std::abs(q - a), pb = std::abs(q - b), pc = std::abs(q - c);
+                p = pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
+            }
+            raw.push_back(uint8_t(row[i] - p));
+        }
+        prev = row;
+    }
+    uLongf n = compressBound(uLong(raw.size()));
+    std::vector<uint8_t> z(n);
+    compress(z.data(), &n, raw.data(), uLong(raw.size()));
+    z.resize(n);
+    std::vector<uint8_t> png = {137, 80, 78, 71, 13, 10, 26, 10};
+    auto chunk = [&](const char* type, const std::vector<uint8_t>& data) {
+        const uint32_t len = uint32_t(data.size());
+        for (int s = 24; s >= 0; s -= 8) png.push_back(uint8_t(len >> s));
+        std::vector<uint8_t> body(type, type + 4);
+        body.insert(body.end(), data.begin(), data.end());
+        png.insert(png.end(), body.begin(), body.end());
+        const uint32_t crc = uint32_t(crc32(0, body.data(), uInt(body.size())));
+        for (int s = 24; s >= 0; s -= 8) png.push_back(uint8_t(crc >> s));
+    };
+    std::vector<uint8_t> ihdr;
+    for (uint32_t v : {uint32_t(w), uint32_t(h)})
+        for (int s = 24; s >= 0; s -= 8) ihdr.push_back(uint8_t(v >> s));
+    ihdr.insert(ihdr.end(), {8, uint8_t(alpha ? 6 : 2), 0, 0, 0});
+    chunk("IHDR", ihdr);
+    chunk("IDAT", z);
+    chunk("IEND", {});
+    return png;
+}
+#endif
+}  // namespace
+
+TEST(body_detail_looks_parse_decode_and_find_the_water) {
+    // The shared fixture (tools/plugin-shipreport-tests/BodyLookTests.cs writes it): an 8 x 4 RGBA map, left half
+    // ocean (alpha 255, bluer), right half land, as a PNG with stored deflate blocks.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_look_detail_v2.txt");
+    std::string list_line, part_line;
+    std::getline(in, list_line);
+    std::getline(in, part_line);
+    const auto list = parse_body_detail_list(list_line);
+    CHECK(list && list->size() == 1 && list->count("The Mun"));
+    if (!list || !list->count("The Mun")) return;
+    const BodyDetailInfo info = list->at("The Mun");
+    CHECK(info.width == 8 && info.height == 4 && info.hash.size() == 8 && info.bytes == 200);
+    const auto part = parse_body_detail_part(part_line);
+    CHECK(part && part->hash == info.hash && part->total == info.bytes && part->offset == 0 && part->bytes.size() == info.bytes);
+    if (!part) return;
+    CHECK(fnv1a_hex(part->bytes) == info.hash);
+    CHECK(!parse_body_detail_list("v1 Kerbin=8x4:00000000:10") && !parse_body_detail_list("v2 Kerbin=8x4:00000000:0"));
+    CHECK(parse_body_detail_list("v2") && parse_body_detail_list("v2")->empty());
+    CHECK(!parse_body_detail_part("") && !parse_body_detail_part("v2 abcd 10 10 AAAA"));  // offset past the end
+    CHECK(body_detail_file("/c", "The Mun", "0a1b2c3d") == "/c/The%20Mun-0a1b2c3d.png");
+    if (!png_supported()) return;  // a build without zlib keeps the small looks
+    const auto detail = make_body_detail(part->bytes, info.hash);
+    CHECK(detail && detail->width == 8 && detail->height == 4 && detail->argb.size() == 32 && detail->gloss.size() == 32);
+    if (!detail || detail->gloss.size() != 32) return;
+    // Pixel (x, y): red x * 30, green y * 60 + 10, blue 200 - x * 20, opaque; water on the left.
+    CHECK(detail->argb[size_t(1 * 8 + 3)] == (0xff000000u | uint32_t(90) << 16 | uint32_t(70) << 8 | 140u));
+    CHECK(detail->gloss[0] == 255 && detail->gloss[7] == 0 && detail->gloss[3 * 8 + 3] == 255 && detail->gloss[3 * 8 + 4] == 0);
+#ifdef KSPHMI_HAVE_ZLIB
+    // Every PNG filter, compressed; RGB has no gloss; a mask whose low side is the bluer one is turned round.
+    std::vector<uint8_t> rgba;
+    for (int y = 0; y < 10; ++y)
+        for (int x = 0; x < 12; ++x)
+            rgba.insert(rgba.end(), {uint8_t(x * 21 + y), uint8_t(y * 25), uint8_t(x < 6 ? 30 : 220), uint8_t(x < 6 ? 255 : 0)});
+    const auto png = test_png(12, 10, rgba, true);
+    const auto img = decode_png(png);
+    CHECK(img && img->width == 12 && img->height == 10 && img->channels == 4 && img->pixels == rgba);
+    const auto turned = make_body_detail(png, "x");
+    CHECK(turned && turned->gloss.size() == 120 && turned->gloss[0] == 0 && turned->gloss[11] == 255);
+    const auto rgb = make_body_detail(test_png(12, 10, rgba, false), "y");
+    CHECK(rgb && rgb->gloss.empty() && rgb->argb[5] == (0xff000000u | uint32_t(105) << 16 | 30u));
+    std::vector<uint8_t> broken = png;
+    broken[broken.size() / 2] ^= 0x55;
+    CHECK(!decode_png(broken));
+    CHECK(!decode_png({1, 2, 3}));
+#endif
+}
+
+TEST(body_detail_poller_downloads_once_and_reads_the_disk_cache_after) {
+    // MAP VIEW asks for Kerbin's detail look: the PNG comes in parts, is checked against its hash, saved and decoded;
+    // a new poller (a restart) reads it from the disk without asking the game; a body no longer wanted is dropped.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_look_detail_v2.txt");
+    std::string fixture_list, fixture_part;
+    std::getline(in, fixture_list);
+    std::getline(in, fixture_part);
+    const auto part = parse_body_detail_part(fixture_part);
+    CHECK(part.has_value());
+    if (!part) return;
+    const std::vector<uint8_t> png = part->bytes;
+    const std::string hash = part->hash;
+    std::atomic<int> details_calls{0}, part_calls{0};
+    std::atomic<bool> missing{false};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (missing) return {"", false, "No such procedure KSPHMIBodies.Details"};
+        if (proc == "Details") {
+            ++details_calls;
+            return {pb::enc_string("v2 Kerbin=8x4:" + hash + ":" + std::to_string(png.size()))};
+        }
+        if (proc == "DetailPart") {  // 64 bytes per part, so the download takes several polls
+            ++part_calls;
+            const std::string name = pb::dec_string(args.at(0)), h = pb::dec_string(args.at(1));
+            const size_t offset = size_t(pb::dec_sint32(args.at(2)));
+            if (name != "Kerbin" || h != hash || offset >= png.size()) return {pb::enc_string("")};
+            const size_t n = std::min<size_t>(64, png.size() - offset);
+            return {pb::enc_string("v2 " + hash + " " + std::to_string(png.size()) + " " + std::to_string(offset) + " " +
+                                   base64(std::vector<uint8_t>(png.begin() + long(offset), png.begin() + long(offset + n))))};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    const std::string dir = check::make_temp_dir("ksphmi-looks");
+    BodyDetailPoller poller(dir);
+    CHECK(!poller.poll(c, 0, {}) && details_calls == 0);  // nothing drawn large: no calls
+    std::shared_ptr<const BodyDetails> got;
+    for (int i = 0; i < 10 && !(got && got->count("Kerbin")); ++i) got = poller.poll(c, .1 * (i + 1), {"Kerbin", "Mun"});
+    if (!png_supported()) {
+        CHECK(!got && part_calls == 0);
+        return;
+    }
+    CHECK(got && got->count("Kerbin") && part_calls == 4 && details_calls == 1);  // 200 bytes in 64-byte parts
+    if (!got || !got->count("Kerbin")) return;
+    CHECK(got->at("Kerbin")->width == 8 && !got->at("Kerbin")->gloss.empty());
+    CHECK(std::filesystem::file_size(body_detail_file(dir, "Kerbin", hash)) == png.size());
+    CHECK(poller.poll(c, 2, {"Kerbin"}) == got && part_calls == 4);  // held: nothing fetched again
+    const auto dropped = poller.poll(c, 3, {"Mun"});
+    CHECK(dropped && dropped->empty());  // Kerbin no longer drawn large: its 8 MB go
+    BodyDetailPoller restarted(dir);
+    const auto again = restarted.poll(c, 0, {"Kerbin"});
+    CHECK(again && again->count("Kerbin") && restarted.disk_reads == 1 && part_calls == 4);
+    missing = true;  // an older DLL: the details held stay, nothing breaks
+    BodyDetailPoller old(dir);
+    CHECK(!old.poll(c, 0, {"Kerbin"}) && old.lists == 1);
+    CHECK(!old.poll(c, 1, {"Kerbin"}) && old.lists == 1);  // retried after 30 s, not every poll
 }
 
 TEST(fleet_poller_lists_the_fleet_and_the_planets) {

@@ -6,7 +6,8 @@ namespace KSPSerialIO.Hmi
     /// <summary>
     /// kRPC service for the Raspberry Pi HMI's planet drawings, in flight and the Tracking Station: each body's real
     /// colour map (BodyLooks), so themes and visual mods show on the Pi. Poll Revision() (cheap), call List() when
-    /// it changes and Look(name) only for the bodies whose hash changed. All three only read BodyLookCache.
+    /// it changes and Look(name) only for the bodies whose hash changed; Details() / DetailPart() serve the large detail
+    /// looks the Pi caches on its disk. All of them only read BodyLookCache.
     /// </summary>
     [KRPCService(Name = "KSPHMIBodies", GameScene = GameScene.Flight | GameScene.TrackingStation)]
     public static class HmiBodiesService
@@ -31,6 +32,22 @@ namespace KSPSerialIO.Hmi
         public static string Look(string name)
         {
             return BodyLookCache.Get(name);
+        }
+
+        /// <summary>Format v2: "v2 name=WxH:hash:bytes ..." (names URL-escaped): each body's detail look, a PNG of its
+        /// colour map at up to 2048 x 1024 (RGBA when the alpha channel is the oceans' gloss mask). 0.19.20.0.</summary>
+        [KRPCProcedure]
+        public static string Details()
+        {
+            return BodyLookCache.Details();
+        }
+
+        /// <summary>Format v2: "v2 hash total offset base64", the detail PNG's bytes from `offset` (at most 196608);
+        /// "" when `hash` is no longer the body's (list again) or `offset` is outside the file. 0.19.20.0.</summary>
+        [KRPCProcedure]
+        public static string DetailPart(string name, string hash, int offset)
+        {
+            return BodyLookCache.DetailPart(name, hash, offset);
         }
     }
 }

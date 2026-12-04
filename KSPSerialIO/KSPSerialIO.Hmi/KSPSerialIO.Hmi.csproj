@@ -94,6 +94,7 @@
     <Compile Include="HmiService.cs" />
     <Compile Include="HmiFlightService.cs" />
     <Compile Include="NumpadRemoteKeys.cs" />
+    <Compile Include="BodyLookFormat.cs" />
     <Compile Include="BodyLooks.cs" />
     <Compile Include="HmiBodiesService.cs" />
     <Compile Include="VesselViewFormat.cs" />

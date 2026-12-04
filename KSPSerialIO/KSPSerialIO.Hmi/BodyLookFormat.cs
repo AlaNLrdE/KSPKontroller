@@ -1,0 +1,263 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+
+namespace KSPSerialIO.Hmi
+{
+    /// <summary>
+    /// The body looks' texts and images without game types (BodyLooks reads the game, KSPHMIBodies serves these):
+    /// the small v1 look (RGB, top row north) every HMI draws, and the v2 detail look, a PNG of the colour map at up
+    /// to DetailMax x DetailMax / 2 (RGBA when the alpha channel is a mask, as the scaled shaders' ocean/gloss mask
+    /// is), served in parts so the Pi caches it on its disk. Shared fixture: hmi-cpp/tests/data/body_look_detail_v2.txt.
+    /// </summary>
+    public static class BodyLookFormat
+    {
+        /// <summary>Size of the v1 looks, pixels (256 x 128 until 0.19.20.0; the format carries the size).</summary>
+        public const int BaseWidth = 512, BaseHeight = 256;
+        /// <summary>Widest detail look: 2048 x 1024 (a sphere 800 px across shows about one texel per pixel).</summary>
+        public const int DetailMax = 2048;
+        /// <summary>Bytes of the PNG per DetailPart call (256 KiB of base64 text: about 1 ms on Unity's thread).</summary>
+        public const int PartBytes = 196608;
+
+        /// <summary>One detail look: its PNG on disk and what the list says about it.</summary>
+        public sealed class Detail
+        {
+            /// <summary>The game's body name.</summary>
+            public string Name;
+            /// <summary>Size of the image, pixels.</summary>
+            public int Width, Height;
+            /// <summary>FNV-1a of the PNG bytes, 8 hex digits.</summary>
+            public string Hash;
+            /// <summary>Size of the PNG file.</summary>
+            public long Bytes;
+            /// <summary>Path of the PNG file.</summary>
+            public string File;
+        }
+
+        /// <summary>FNV-1a over the bytes.</summary>
+        public static uint Hash(byte[] data)
+        {
+            uint h = 2166136261;
+            foreach (byte b in data) h = (h ^ b) * 16777619;
+            return h;
+        }
+
+        /// <summary>The detail size for a colour map `width` texels wide: the largest power of two not above it,
+        /// at most DetailMax, at least 64; height half of it (an equirectangular map).</summary>
+        public static int DetailWidth(int width)
+        {
+            int w = 64;
+            while (w * 2 <= Math.Min(width, DetailMax)) w *= 2;
+            return w;
+        }
+
+        /// <summary>RGBA (w x h, top row first) averaged down to ow x oh RGB (each output pixel the mean of its box).</summary>
+        public static byte[] Downsample(byte[] rgba, int w, int h, int ow, int oh)
+        {
+            var rgb = new byte[ow * oh * 3];
+            for (int y = 0; y < oh; ++y)
+            {
+                int y0 = y * h / oh, y1 = Math.Max(y0 + 1, (y + 1) * h / oh);
+                for (int x = 0; x < ow; ++x)
+                {
+                    int x0 = x * w / ow, x1 = Math.Max(x0 + 1, (x + 1) * w / ow);
+                    int r = 0, g = 0, b = 0, n = 0;
+                    for (int yy = y0; yy < y1; ++yy)
+                        for (int xx = x0; xx < x1; ++xx)
+                        {
+                            int i = (yy * w + xx) * 4;
+                            r += rgba[i];
+                            g += rgba[i + 1];
+                            b += rgba[i + 2];
+                            ++n;
+                        }
+                    int o = (y * ow + x) * 3;
+                    rgb[o] = (byte)(r / n);
+                    rgb[o + 1] = (byte)(g / n);
+                    rgb[o + 2] = (byte)(b / n);
+                }
+            }
+            return rgb;
+        }
+
+        /// <summary>True when the alpha channel is a mask worth sending (between 2 % and 98 % of the texels above
+        /// half): KSP's scaled shaders keep the oceans' gloss there. A colour map without one (all opaque) is RGB.</summary>
+        public static bool AlphaIsMask(byte[] rgba)
+        {
+            long high = 0, n = rgba.Length / 4;
+            for (int i = 3; i < rgba.Length; i += 4)
+                if (rgba[i] > 127) ++high;
+            return n > 0 && high > n / 50 && high < n - n / 50;
+        }
+
+        /// <summary>A PNG of the RGBA image (top row first): 8 bits, RGBA when `alpha`, else RGB; rows with the Sub
+        /// filter, zlib-deflated (`compress` false: stored blocks, byte-exact everywhere, for the fixture).</summary>
+        public static byte[] Png(int w, int h, byte[] rgba, bool alpha, bool compress = true)
+        {
+            int bpp = alpha ? 4 : 3, stride = w * bpp + 1;
+            var raw = new byte[stride * h];
+            for (int y = 0; y < h; ++y)
+            {
+                int o = y * stride;
+                raw[o] = 1;  // Sub: each byte minus the same channel of the pixel to its left
+                for (int x = 0; x < w; ++x)
+                    for (int c = 0; c < bpp; ++c)
+                    {
+                        int i = (y * w + x) * 4 + c;
+                        raw[o + 1 + x * bpp + c] = (byte)(rgba[i] - (x > 0 ? rgba[i - 4] : 0));
+                    }
+            }
+            var png = new MemoryStream();
+            png.Write(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, 0, 8);
+            var ihdr = new byte[13];
+            Put32(ihdr, 0, (uint)w);
+            Put32(ihdr, 4, (uint)h);
+            ihdr[8] = 8;
+            ihdr[9] = (byte)(alpha ? 6 : 2);
+            Chunk(png, "IHDR", ihdr);
+            Chunk(png, "IDAT", Zlib(raw, compress));
+            Chunk(png, "IEND", new byte[0]);
+            return png.ToArray();
+        }
+
+        /// <summary>Width and height from a PNG's IHDR, or false.</summary>
+        public static bool PngSize(byte[] head, out int w, out int h)
+        {
+            w = h = 0;
+            if (head == null || head.Length < 24 || head[0] != 137 || head[1] != 80 || head[12] != 'I' || head[13] != 'H') return false;
+            w = (int)Get32(head, 16);
+            h = (int)Get32(head, 20);
+            return w > 0 && h > 0 && w <= 8192 && h <= 8192;
+        }
+
+        /// <summary>KSPHMIBodies.Details, format v2: "v2 name=WxH:hash:bytes ..." (names URL-escaped).</summary>
+        public static string DetailList(IEnumerable<Detail> details)
+        {
+            var sb = new StringBuilder("v2");
+            foreach (Detail d in details)
+                sb.Append(' ').Append(Uri.EscapeDataString(d.Name)).Append('=').Append(d.Width).Append('x').Append(d.Height)
+                  .Append(':').Append(d.Hash).Append(':').Append(d.Bytes);
+            return sb.ToString();
+        }
+
+        /// <summary>KSPHMIBodies.DetailPart, format v2: "v2 hash total offset base64" with the PNG's bytes from `offset`
+        /// (at most PartBytes).</summary>
+        public static string Part(string hash, long total, long offset, byte[] chunk, int count)
+        {
+            return "v2 " + hash + " " + total + " " + offset + " " + Convert.ToBase64String(chunk, 0, count);
+        }
+
+        /// <summary>The detail file of a body in `folder`: escaped name, its hash (keys the HMI's cache too).</summary>
+        public static string DetailFile(string folder, string name, string hash)
+        {
+            return Path.Combine(folder, Uri.EscapeDataString(name) + "-" + hash + ".png");
+        }
+
+        /// <summary>The body name and hash of a detail file name (null when it is not one).</summary>
+        public static string ParseDetailFile(string file, out string hash)
+        {
+            hash = null;
+            string stem = Path.GetFileNameWithoutExtension(file);
+            int dash = stem.LastIndexOf('-');
+            if (!file.EndsWith(".png", StringComparison.Ordinal) || dash <= 0 || stem.Length - dash - 1 != 8) return null;
+            hash = stem.Substring(dash + 1);
+            return Uri.UnescapeDataString(stem.Substring(0, dash));
+        }
+
+        private static byte[] Zlib(byte[] data, bool compress)
+        {
+            var z = new MemoryStream();
+            z.WriteByte(0x78);
+            z.WriteByte(compress ? (byte)0x9c : (byte)0x01);
+            bool done = false;
+            if (compress)
+            {
+                try
+                {
+                    var deflated = new MemoryStream();
+                    using (var d = new DeflateStream(deflated, CompressionMode.Compress, true)) d.Write(data, 0, data.Length);
+                    byte[] bytes = deflated.ToArray();
+                    z.Write(bytes, 0, bytes.Length);
+                    done = true;
+                }
+                catch (Exception)  // a Mono without its zlib helper: stored blocks instead
+                {
+                    z.SetLength(2);
+                    z.Position = 2;
+                }
+            }
+            if (!done)
+            {
+                for (int at = 0; at < data.Length || at == 0; at += 65535)
+                {
+                    int n = Math.Min(65535, data.Length - at);
+                    z.WriteByte((byte)(at + n >= data.Length ? 1 : 0));
+                    z.WriteByte((byte)(n & 255));
+                    z.WriteByte((byte)(n >> 8));
+                    z.WriteByte((byte)(~n & 255));
+                    z.WriteByte((byte)((~n >> 8) & 255));
+                    z.Write(data, at, n);
+                    if (n == 0) break;
+                }
+            }
+            uint a = 1, b = 0;
+            foreach (byte v in data)
+            {
+                a = (a + v) % 65521;
+                b = (b + a) % 65521;
+            }
+            var adler = new byte[4];
+            Put32(adler, 0, (b << 16) | a);
+            z.Write(adler, 0, 4);
+            return z.ToArray();
+        }
+
+        private static void Chunk(Stream s, string type, byte[] data)
+        {
+            var head = new byte[8];
+            Put32(head, 0, (uint)data.Length);
+            byte[] t = Encoding.ASCII.GetBytes(type);
+            Array.Copy(t, 0, head, 4, 4);
+            s.Write(head, 0, 8);
+            s.Write(data, 0, data.Length);
+            uint crc = Crc(Crc(0xffffffffu, t, 0, 4), data, 0, data.Length) ^ 0xffffffffu;
+            var tail = new byte[4];
+            Put32(tail, 0, crc);
+            s.Write(tail, 0, 4);
+        }
+
+        private static uint[] crcTable;
+
+        private static uint Crc(uint crc, byte[] data, int at, int n)
+        {
+            if (crcTable == null)
+            {
+                var table = new uint[256];
+                for (uint i = 0; i < 256; ++i)
+                {
+                    uint c = i;
+                    for (int k = 0; k < 8; ++k) c = (c & 1) != 0 ? 0xedb88320u ^ (c >> 1) : c >> 1;
+                    table[i] = c;
+                }
+                crcTable = table;
+            }
+            for (int i = at; i < at + n; ++i) crc = crcTable[(crc ^ data[i]) & 255] ^ (crc >> 8);
+            return crc;
+        }
+
+        private static void Put32(byte[] b, int at, uint v)
+        {
+            b[at] = (byte)(v >> 24);
+            b[at + 1] = (byte)(v >> 16);
+            b[at + 2] = (byte)(v >> 8);
+            b[at + 3] = (byte)v;
+        }
+
+        private static uint Get32(byte[] b, int at)
+        {
+            return (uint)(b[at] << 24 | b[at + 1] << 16 | b[at + 2] << 8 | b[at + 3]);
+        }
+    }
+}

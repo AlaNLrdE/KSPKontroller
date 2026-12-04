@@ -683,6 +683,7 @@ void Display::draw(const Snapshot& snap, double now) {
     release_unused();
     vessel_spinning_ = false;
     if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);  // kept while a sample lacks them
+    if (snap.body_details) OrbitArt::set_details(snap.body_details);
     layer_valid_ = false;
     if (layer_cache_ && !layer_) {
         layer_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, c_.w, c_.h);
