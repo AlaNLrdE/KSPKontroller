@@ -115,7 +115,7 @@ void usage(FILE* out) {
                  "  --vessel-view V    first VESSEL view of FUEL / HEAT / STATE: 3d or wire (Ctrl+7 or numpad Enter switch outside\n"
                  "                     MAP VIEW; overrides [display] vessel_view)\n"
                  "  --vessel-spin DEG  hold the VESSEL drawing's spin at DEG degrees (offline renders of a dumped vessel)\n"
-                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, docking, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
                  "                     (degrees; FOCUS vessel, body or target), e.g. free,-40,25,30000,body\n"
@@ -906,6 +906,11 @@ int run(int argc, char** argv) {
                             map_input_at = tick;
                             last = nullptr;
                         }
+                        if (const auto dh = right ? std::nullopt : display->docking_hit(x, y)) {
+                            log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(dh->index)));
+                            set_scene(static_cast<FlightScene>(dh->index));
+                            last = nullptr;
+                        }
                         if (const auto ch = right ? std::nullopt : display->contracts_hit(x, y)) {
                             if (ch->kind == ContractsHit::Tab) {
                                 log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch->index)));
@@ -1027,6 +1032,7 @@ int run(int argc, char** argv) {
             if (source) source->set_mechjeb(scene == FlightScene::MechJeb);
             if (source) source->set_contracts(scene == FlightScene::Contracts);
             if (source) source->set_map(scene == FlightScene::Map);
+            if (source) source->set_docking(scene == FlightScene::Docking);
             // MAP VIEW moves between samples (the HMI propagates every orbit): a full frame every tick, like VESSEL
             // 3D. Its large spheres are cached textures, so a frame costs a few ms; drawing only when 50 ms had passed
             // skipped every other 33 ms tick and held it at 20 fps (2026-12-04, Pi: 1200 frames a minute).

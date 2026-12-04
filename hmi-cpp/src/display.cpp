@@ -756,6 +756,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
     contracts_shown_ = contracts_scene(snap);
+    docking_shown_ = docking_scene(snap);
     vessel_scene_shown_ = vessel_scene(snap);
     map_shown_ = map_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
@@ -784,6 +785,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     else if (mechjeb_shown_) mechjeb(snap, now);
     else if (orbit_scene_shown_) orbit_scene_classic(snap);
     else if (contracts_shown_) contracts_classic(snap, now);
+    else if (docking_shown_) docking_classic(snap);
     else if (vessel_scene_shown_) vessel_scene_classic(snap);
     else if (map_shown_) map_scene_classic(snap, now);
     else if (snap.state == State::Flight) flight(snap);
@@ -884,6 +886,17 @@ void Display::map_scene_classic(const Snapshot& s, double now) {
     auto draw = [&](const Rect& r) { return map_view(r, s, now); };
     paint_map_scene(c_, true, s, painter, &map_control(), draw);
     paint_map_scene(c_, false, s, painter, &map_control(), draw);
+}
+
+std::optional<DockingHit> Display::docking_hit(int x, int y) const {
+    if (!docking_shown_) return std::nullopt;
+    return docking_scene_hit(docking_scene_layout(c_), x, y);
+}
+
+void Display::docking_classic(const Snapshot& s) {
+    ClassicCockpitPainter painter;
+    paint_docking_scene(c_, true, s, painter);
+    paint_docking_scene(c_, false, s, painter);
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {

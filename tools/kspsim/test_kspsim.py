@@ -641,6 +641,67 @@ class KrpcTest(unittest.TestCase):
             conn.close()
             server.stop()
 
+    def test_docking_procedures(self):
+        """The HMI DOCKING scene's reads (hmi-cpp/src/telemetry.cpp DockingStreams): without --docking a vessel with
+        no port and no target; with it, the controlling port, the targeted port on Demo Station and the approach of
+        kspsim/docking.py in the own port's frame, then docked."""
+        import krpc
+        from kspsim import docking
+        from kspsim.krpcserver import KrpcServer
+
+        sim = Simulator("orbit")
+        server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        server.start()
+        conn = krpc.connect(name="test", address="127.0.0.1", rpc_port=server.rpc_port, stream_port=server.stream_port)
+        try:
+            sc = conn.space_center
+            vessel = sc.active_vessel
+            self.assertEqual(vessel.parts.docking_ports, [])
+            self.assertIsNone(vessel.parts.controlling.docking_port)
+            self.assertIsNone(sc.target_docking_port)
+            with sim.lock:
+                sim.docking_since = sim.ut
+            port = sc.target_docking_port
+            self.assertIsNotNone(port)
+            self.assertIsNone(sc.target_vessel)
+            own = vessel.parts.controlling.docking_port
+            self.assertEqual(vessel.parts.docking_ports, [own])
+            self.assertEqual(own.part.title, docking.PORT_TITLE)
+            self.assertEqual(port.part.vessel.name, docking.STATION)
+            self.assertEqual(port.state, port.state.__class__.ready)
+            self.assertIsNone(own.docked_part)
+            frame = own.reference_frame
+            with sim.lock:
+                expected = docking.approach(sim.ut - sim.docking_since)
+            for got, want in ((port.position(frame), expected["position"]), (port.direction(frame), expected["facing"]),
+                              (port.part.velocity(frame), expected["velocity"]),
+                              (sc.transform_direction((0, 0, 1), port.reference_frame, frame), expected["bottom"])):
+                for g, w in zip(got, want):
+                    self.assertAlmostEqual(g, w, delta=.5)  # the clock moves between the calls
+            self.assertGreater(expected["position"][1], 0)
+            with sim.lock:
+                sim.docking_since = sim.ut - 88  # the last part of the loop: docked
+            self.assertEqual(own.state, own.state.__class__.docked)
+            self.assertEqual(own.docked_part.title, docking.PORT_TITLE)
+            self.assertIsNone(sc.target_docking_port)
+        finally:
+            conn.close()
+            server.stop()
+
+    def test_docking_approach_closes_then_docks(self):
+        from kspsim import docking
+        last = 1e9
+        for t in range(0, 85, 5):
+            a = docking.approach(t)
+            self.assertFalse(a["docked"])
+            d = math.dist(a["position"], (0, 0, 0))
+            self.assertLess(d, last)
+            last = d
+        self.assertTrue(docking.approach(90)["docked"])
+        self.assertFalse(docking.approach(150)["docked"])
+        # The same numbers as hmi-cpp's demo_docking (src/docking.cpp) at t = 0: 25.2 m ahead.
+        self.assertAlmostEqual(docking.approach(0)["position"][1], 60 * (1 - 50 / 135) ** 1.6, places=9)
+
     def test_mechjeb_procedures(self):
         """The HMI MechJeb scene's procedures (hmi-cpp/src/telemetry.cpp MechJebPoller, send_mechjeb): the report
         starts as the shared fixture, MechJebSet validates like the plugin, actions change ascent.enabled/status."""

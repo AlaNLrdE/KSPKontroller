@@ -26,6 +26,8 @@
 #include "keyboard.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "dockingscene.hpp"
+#include "theme.hpp"
 #include "vesselscene.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
@@ -1921,7 +1923,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
             const Rect& f = l.face[size_t(i)];
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
             const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
-                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
+                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabDocking || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
                              Ctl(i) == Ctl::TabMap;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
@@ -2388,6 +2390,100 @@ TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
             seen.clear();
             s.display->draw(none, 1);
             CHECK(lettered || has("NO CONTRACTS IN KSP 2"));
+        }
+}
+
+TEST(docking_scene_fits_every_screen_in_every_state) {
+    // The DOCKING flight scene (user, 2026-12-04): the demo's approach, the last metres (lamps lit), too fast, a
+    // vessel's centre of mass and every reason for an empty indicator, in every skin and size. Text stays on screen,
+    // the panels stay apart, the tabs are hit, and the indicator draws the target port in its colour.
+    struct Case {
+        const char* name;
+        std::function<void(Snapshot&)> make;
+        std::vector<std::string> expect;  ///< text a skin that reports its lettering shows
+    };
+    const std::vector<Case> cases = {
+        {"approach", [](Snapshot&) {}, {"SCALE ", "Clamp-O-Tron Docking Port  CONTROL", "Demo Station", "TARGET PORT"}},
+        {"close", [](Snapshot& s) { s.docking = demo_docking(80); }, {"ALIGNED", "ROLL"}},
+        {"fast", [](Snapshot& s) { s.docking->velocity = s.docking->position * -.5; }, {"TOO FAST"}},
+        {"vessel", [](Snapshot& s) {
+             s.docking->target = Docking::Target::Vessel, s.docking->facing.reset(), s.docking->bottom.reset();
+             s.docking->target_state.clear();
+         }, {"centre of mass (no free port)", "VESSEL CENTRE"}},
+        {"no_port", [](Snapshot& s) { s.docking->own_name.clear(), s.docking->own_ports = 0; }, {"vessel centre (no docking port)"}},
+        {"no_target", [](Snapshot& s) {
+             Docking d;
+             d.own_name = s.docking->own_name, d.own_state = "ready", d.own_ports = 1;
+             s.docking = d;
+         }, {"NO TARGET", "Set as Target", "FACING TARGET"}},
+        {"body", [](Snapshot& s) {
+             s.docking = Docking{};
+             s.docking->target = Docking::Target::Body, s.docking->target_name = "Mun";
+         }, {"TARGET IS A BODY: Mun"}},
+        {"docked", [](Snapshot& s) { s.docking = demo_docking(90); }, {"DOCKED", "to Clamp-O-Tron Docking Port"}},
+        {"reading", [](Snapshot& s) { s.docking.reset(); }, {"READING DOCKING PORTS..."}},
+        {"refused", [](Snapshot& s) { s.docking.reset(), s.docking_problem = "No such procedure DockingPort_get_State"; },
+         {"NO DOCKING DATA", "DockingPort_get_State"}},
+        {"ksp2", [](Snapshot& s) { s.docking.reset(), s.game = "ksp2"; }, {"NO DOCKING DATA IN KSP 2"}},
+    };
+    const uint32_t accent = uint32_t(theme::ACCENT.r) << 16 | uint32_t(theme::ACCENT.g) << 8 | theme::ACCENT.b;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Docking);
+            const DockingSceneLayout l = docking_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            const Rect panels[] = {l.view, l.ports, l.approach, l.alignment};
+            for (size_t i = 0; i < std::size(panels); ++i) {
+                CHECK(screen.contains(panels[i]) && !panels[i].collides(l.ribbon.ribbon));
+                for (size_t j = i + 1; j < std::size(panels); ++j) CHECK(!panels[i].collides(panels[j]));
+            }
+            CHECK(l.view.contains(l.well));
+            for (size_t i = 0; i < l.lamps.size(); ++i) {
+                CHECK(screen.contains(l.lamps[i]) && l.lamps[i].h >= 3 * s.canvas->u && !l.lamps[i].collides(l.alignment));
+                for (size_t j = 0; j < i; ++j) CHECK(!l.lamps[i].collides(l.lamps[j]));
+            }
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                const auto hit = docking_scene_hit(l, t.centerx(), t.centery());
+                CHECK(hit && hit->index == i);
+            }
+            CHECK(!docking_scene_hit(l, l.well.centerx(), l.well.centery()));
+            for (const Case& c : cases) {
+                Snapshot snap = demo(0);
+                CHECK(snap.docking && snap.docking->geometry);
+                c.make(snap);
+                seen.clear();
+                s.display->draw(snap, 1);
+                CHECK(s.display->docking_shown());
+                if (!lettered)
+                    for (const std::string& e : c.expect)
+                        if (!has(e)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + c.name + ": no text " + e);
+                if (std::string(c.name) == "approach") {
+                    bool port = false;  // the target port marker, drawn in the accent colour inside the well
+                    for (int y = l.well.y; y < l.well.bottom() && !port; ++y)
+                        for (int x = l.well.x; x < l.well.right() && !port; ++x) port = s.pixel(x, y) == accent;
+                    CHECK(port);
+                }
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (w == 1260 && (std::string(c.name) == "approach" || std::string(c.name) == "close" ||
+                                      std::string(c.name) == "no_target"))
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_docking_" + c.name + ".png"));
+            }
+            const auto tab = s.display->docking_hit(l.ribbon.tabs[0].centerx(), l.ribbon.tabs[0].centery());
+            CHECK(tab && tab->index == 0);
         }
 }
 

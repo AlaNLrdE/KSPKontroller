@@ -14,6 +14,7 @@
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "dockingscene.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
 #include "vesselscene.hpp"
@@ -163,6 +164,15 @@ public:
     std::optional<OrbitHit> orbit_hit(int x, int y) const;
     /// Classic skin's ORBIT scene.
     void orbit_scene_classic(const Snapshot& s);
+
+    /// True when `s` is drawn as the DOCKING scene (in flight with that scene chosen).
+    bool docking_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Docking; }
+    /// Whether the last draw() showed the DOCKING scene: only then do clicks hit its tabs.
+    bool docking_shown() const { return docking_shown_; }
+    /// The DOCKING scene's tab under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<DockingHit> docking_hit(int x, int y) const;
+    /// Classic skin's DOCKING scene.
+    void docking_classic(const Snapshot& s);
 
     /// True when `s` is drawn as the VESSEL scene (in flight with that scene chosen).
     bool vessel_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Vessel; }
@@ -434,6 +444,7 @@ private:
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
     bool contracts_shown_ = false;
+    bool docking_shown_ = false;
     bool vessel_scene_shown_ = false;
     bool map_shown_ = false;
     MapControl* map_control_ = nullptr;

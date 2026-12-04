@@ -14,6 +14,7 @@
 
 #include "bodylooks.hpp"
 #include "descent.hpp"
+#include "docking.hpp"
 #include "gameart.hpp"
 #include "contracts.hpp"
 #include "mechjeb.hpp"
@@ -447,6 +448,10 @@ struct Snapshot {
     double map_at = 0;
     std::optional<MapCamera> map_camera;
     double map_camera_at = 0;
+    /// Flight only, while the DOCKING scene is shown (KSP 1 kRPC, docking.hpp): the own and target ports and the
+    /// target in the own port's frame; empty = no data yet, `docking_problem` says why when kRPC refused it.
+    std::optional<Docking> docking;
+    std::string docking_problem;
     std::optional<MechJebReply> mechjeb_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
 };

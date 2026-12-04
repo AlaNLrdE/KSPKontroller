@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 
 from krpc.schema import KRPC_pb2 as K
 
-from . import physics, terrain, vesselmodel
+from . import docking, physics, terrain, vesselmodel
 
 log = logging.getLogger("kspsim.krpc")
 
@@ -845,6 +845,65 @@ class KrpcServer:
                 return enc_enum(sim.speed_mode_set)
         return None
 
+    def _docking(self, proc: str, args: dict):
+        """The HMI DOCKING scene's procedures while `sim.docking_since` is set (kspsim --docking): one own port (the
+        "control from here" part) and a targeted port on "Demo Station" approaching as tools/kspsim/docking.py says,
+        in the own port's frame. Without it the vessel has no docking port (the scene says NO TARGET, or names the
+        Mun when the window targets it). Returns None when `proc` is not one of them, NULL for a null object."""
+        sim = self.sim
+        base = sim.vessel_uid * 10000 + 9000
+        first = read_varint(args[0]) if args.get(0) is not None else -1
+        if proc == 'Vessel_get_ReferenceFrame' and first // 10 == sim.vessel_uid:
+            return enc_object(base + 4)
+        if sim.docking_since is None:
+            if proc == 'Parts_get_Controlling':
+                return enc_object(sim.vessel_uid * 10000 + 5000)  # the first simulated part: not a port
+            if proc == 'Parts_get_DockingPorts':
+                return enc_list([])
+            if proc == 'Part_get_DockingPort':
+                return NULL
+            return None
+        own_port, own_part, own_frame = base + 1, base + 2, base + 3
+        target_port, target_part, target_frame, station = base + 11, base + 12, base + 13, base + 20
+        state = docking.approach(sim.ut - sim.docking_since)
+        cls, _, member = proc.partition('_')
+        if proc == 'get_TargetDockingPort':
+            return NULL if state['docked'] else enc_object(target_port)
+        if proc in ('get_TargetBody', 'get_TargetVessel'):
+            return NULL
+        if proc == 'Parts_get_Controlling':
+            return enc_object(own_part)
+        if proc == 'Parts_get_DockingPorts':
+            return enc_list([own_port])
+        if proc == 'TransformDirection' and read_varint(args[1]) == target_frame:
+            return enc_tuple(state.get('bottom', (0.0, 0.0, 1.0)))
+        if cls == 'Part' and first in (own_part, target_part):
+            if member == 'get_Title':
+                return enc_string(docking.PORT_TITLE)
+            if member == 'get_DockingPort':
+                return enc_object(own_port if first == own_part else target_port)
+            if member == 'get_Vessel':
+                return enc_object(sim.vessel_uid * 10 if first == own_part else station)
+            if member == 'Velocity':
+                return enc_tuple(state.get('velocity', (0.0, 0.0, 0.0)))
+        if cls == 'Vessel' and first == station and member == 'get_Name':
+            return enc_string(docking.STATION)
+        if cls == 'DockingPort' and first in (own_port, target_port):
+            if member == 'get_Part':
+                return enc_object(own_part if first == own_port else target_part)
+            if member == 'get_State':
+                return enc_enum(1 if state['docked'] else 0)
+            if member == 'get_DockedPart':
+                return enc_object(target_part) if state['docked'] and first == own_port else NULL
+            if member == 'get_ReferenceFrame':
+                return enc_object(own_frame if first == own_port else target_frame)
+            if first == target_port and member in ('Position', 'Direction'):
+                if state['docked']:
+                    raise RpcFailure('The docking port was docked', 'KRPC', 'InvalidOperationException')
+                # In any other frame (the NavBall's surface frame) the own frame's vector stands in.
+                return enc_tuple(state['position'] if member == 'Position' else state['facing'])
+        return None
+
     def _space_center(self, proc: str, args: dict) -> bytes | None:
         sim = self.sim
         if proc == "get_ActiveVessel":  # real kRPC 0.7: null outside flight (seen at the Space Center), not an error
@@ -853,6 +912,9 @@ class KrpcServer:
             raise RpcFailure("Procedure not available in game scene '%s'" % "SpaceCenter")
         if proc == "get_UT":
             return enc_double(sim.ut)
+        dock = self._docking(proc, args)
+        if dock is not None:
+            return None if dock is NULL else dock
         if proc in ('get_TargetVessel', 'get_TargetDockingPort'):
             return None
         if proc == 'get_TargetBody':

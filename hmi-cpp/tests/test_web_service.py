@@ -54,7 +54,9 @@ class PolicyTest(unittest.TestCase):
                      ("SpaceCenter", "Orbit_PositionAt"), ("SpaceCenter", "Vessel_Flight"),
                      ("KRPC", "GetStatus"), ("KRPC", "SetStreamRate"), ("KSPHMIFlight", "MapView"),
                      ("KSPHMIBodies", "Look"), ("KSPHMIBodies", "Clouds"), ("KSPHMI", "ShipReport"), ("SpaceCenter", "TransformDirection"),
-                     ("KSPHMIFlight", "RemoteKeys"), ("KSPHMIFlight", "Throttle")]:
+                     ("KSPHMIFlight", "RemoteKeys"), ("KSPHMIFlight", "Throttle"),
+                     ("SpaceCenter", "DockingPort_Position"), ("SpaceCenter", "DockingPort_get_State"),
+                     ("SpaceCenter", "Part_Velocity"), ("SpaceCenter", "Parts_get_Controlling")]:
             self.assertTrue(self.ro(s, p), (s, p))
 
     def test_control_is_refused(self):
@@ -64,7 +66,9 @@ class PolicyTest(unittest.TestCase):
                      ("KSPHMI", "Press"), ("KSPHMIFlight", "SetThrottle"), ("KSPHMIFlight", "SetAxes"),
                      ("KSPHMIFlight", "MechJebAction"), ("KSPHMIFlight", "MechJebSet"), ("KRPC", "set_Paused"),
                      ("KRPC", "AddEvent"), ("MechJeb", "ExecuteNode"),
-                     ("SpaceCenter", "Parachute_Cut"), ("SpaceCenter", "LaunchVessel")]:
+                     ("SpaceCenter", "Parachute_Cut"), ("SpaceCenter", "LaunchVessel"),
+                     ("SpaceCenter", "DockingPort_Undock"), ("SpaceCenter", "DockingPort_set_Shielded"),
+                     ("SpaceCenter", "set_TargetDockingPort")]:
             self.assertFalse(self.ro(s, p), (s, p))
 
     def test_a_stream_is_judged_by_its_call(self):

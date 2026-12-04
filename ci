@@ -1020,6 +1020,23 @@ hmi_sim() {
   grep -q "context skin: apollo" "$out/hmi.log" || die "the HMI never received the simulator's skin"
   grep -q "ksphmi.display: skin: apollo" "$out/hmi.log" || die "the HMI ignored the simulator's skin (context reply)"
   log "OK: followed the simulated vessel; frame saved to $out/flight.png"
+  # The DOCKING scene against kspsim --docking: the controlling port and the targeted port on Demo Station.
+  port=50310
+  (cd "$ROOT/tools" && exec "$py" -m kspsim --no-board --headless --seconds 30 --address 127.0.0.1 \
+      --rpc-port "$port" --stream-port "$((port + 1))" --docking) >"$out/kspsim-docking.log" 2>&1 &
+  sim_pid=$!
+  sleep 3
+  rc=0
+  KSPHMI_LOCAL_CONFIG=/dev/null "$BUILD/hmi-cpp/ksphmi" --address 127.0.0.1 --size 1920x1080 --seconds 8 \
+      --flight-scene docking --screenshot "$out/docking.png" \
+      --config <(printf '[krpc]\ndiscovery = false\nrpc_port = %d\nstream_port = %d\n' "$port" "$((port + 1))") \
+      >"$out/hmi-docking.log" 2>&1 || rc=$?
+  kill "$sim_pid" 2>/dev/null || true
+  wait "$sim_pid" 2>/dev/null || true
+  [ "$rc" = 0 ] || { cat "$out/hmi-docking.log"; die "HMI (docking) exited with $rc"; }
+  grep -q "docking: own Clamp-O-Tron Docking Port (control from here), target port Clamp-O-Tron Docking Port on Demo Station" \
+      "$out/hmi-docking.log" || { cat "$out/hmi-docking.log"; die "the HMI never read the simulated docking ports"; }
+  log "OK: DOCKING scene read the simulated ports; frame saved to $out/docking.png"
   "$py" "$ROOT/tools/test_editor_hmi.py" "$BUILD/hmi-cpp/ksphmi"
 }
 

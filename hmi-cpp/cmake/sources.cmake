@@ -9,6 +9,7 @@ set(KSPHMI_CORE_SOURCES
   src/bootstate.cpp
   src/cockpitinput.cpp
   src/descent.cpp
+  src/docking.cpp
   src/config.cpp
   src/contracts.cpp
   src/discovery.cpp
@@ -55,6 +56,7 @@ set(KSPHMI_UI_SOURCES
   src/contractpopup.cpp
   src/contractscene.cpp
   src/descentview.cpp
+  src/dockingscene.cpp
   src/display.cpp
   src/fbdev.cpp
   src/flightdeck.cpp

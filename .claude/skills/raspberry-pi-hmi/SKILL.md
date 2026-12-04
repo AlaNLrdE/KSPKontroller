@@ -745,14 +745,15 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   copies and GPU read-backs. The finish line names the slowest step of each kind; a single read-back or array copy is
   the floor of the busiest frame.
 
-## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW; 2026-12-03/04)
+## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW, DOCKING; 2026-12-03/04)
 
 A new scene in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
 `Ctl::Tab*` (cockpitinput.hpp/.cpp: name, parse, legend, press), `ribbon_layout` (tabs are computed from
 `FLIGHT_SCENES`), a `paint_X_scene(art, live)` + layout + hit file, `Display::X_scene/X_shown/X_hit`, the Classic
 draw branch, `GameSkin` (art key + paint branch), `ApolloSkin` (`Screen` enum, `key_for`, both build/draw branches
 and every `screen == ORBIT` header test), the click branch in main.cpp, `--flight-scene` usage text and the
-`[display] flight_scene` comment. Existing tests pin the cycle (`step_scene` checks in test_core, the tab list in
+`[display] flight_scene` comment. The enum order is the cycle order; the `Ctl::Tab*` order must match it
+(`ctl_at(Ctl::TabInstruments, i)`). Also a new scene's kRPC reads go into the web service allowlist. Existing tests pin the cycle (`step_scene` checks in test_core, the tab list in
 the cockpit layout render test): update them.
 - Data polled only while the scene shows goes through a `Source::set_X(bool)` virtual: `KrpcSource` (atomic +
   wake) AND `ReduxSource` (store + forward to `krpc_`, also when the fallback is created). `tools/verify.py`
@@ -787,6 +788,25 @@ the cockpit layout render test): update them.
   group where it would go, measures it, then moves it or drops it if it lands on another sheet) with PAGE n/m.
   New groups go into `page_groups`, the ARM / ENGAGE group first. Any rect a group sets (arm_text, status,
   notice, flight) must be restored when the group lands on another sheet; Flow does this for those four.
+
+## DOCKING scene (2026-12-04, docs/hmi.rst "DOCKING scene")
+
+- DPAI's concept (NavyFish's mod, not installed: never copy its code or art) between ORBIT and VESSEL. Core
+  `docking.hpp/.cpp` (`Docking` sample, `solve_docking`, `docking_scale`, `docking_speed_limit`, `demo_docking`),
+  scene `dockingscene.hpp/.cpp`, kRPC reads `DockingStreams` in telemetry.cpp (no plugin change; read only).
+- Frame: everything in the own port's `DockingPort.ReferenceFrame` (x right, y out, z out of the bottom); screen up is
+  -z. Roll needs the target port's z axis: `TransformDirection((0,0,1), target frame, own frame)` (unambiguous, unlike
+  `DockingPort.Rotation`'s convention). Velocity = `Part_Velocity(target part, own frame)`.
+- Port choice = synchronous calls (titles and frames cached); keep it off the per-sample path: it runs when the 2 Hz key
+  streams change, or every 5 s while automatic. Log line `docking: own ..., target ...` on each change (`./ci test_hmi
+  --sim` greps it against `kspsim --docking`).
+- kspsim: `tools/kspsim/docking.py` mirrors `demo_docking` (same numbers; keep both in step). Without `--docking` it
+  answers `Parts.Controlling` (a non-port part), `Parts.DockingPorts` = [] and `Vessel.ReferenceFrame`, so the scene
+  shows NO TARGET instead of a kRPC error. A new kRPC read also goes into `READ_ONLY_METHODS` (web service).
+- Signs of pitch / yaw / roll not yet checked against a live approach (game was closed): compare with KSP's view
+  (or DPAI's) on the first real docking and fix `solve_docking` + its test together.
+- Captures: `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests docking` (contract popups cover --demo screenshots
+  for the first ~15 s; the render tests have none).
 
 ## DESCENT ground map (2026-12-04, docs/hmi.rst "DESCENT view")
 
