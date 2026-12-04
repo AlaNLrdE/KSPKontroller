@@ -14,6 +14,23 @@
   within two radii), a sub-orbital arc ends at the surface with an IMPACT ring, points inside a body are hidden,
   no orbit line on the ground, vessels counted by KSP's filter. Not yet tried in the game. `KSPSerialIO.dll` only
   changes version. No serial packet or firmware change.
+* **0.19.15.0**: 20261204
+  VESSEL 3D model fixes (docs/hmi.rst, "VESSEL 3D model"; user, 2026-12-04: black patches on a 78-part "Payload
+  Lander", a 47.5 ms frame in the game). Root cause of the patches, found in the live model: decimation by vertex
+  clustering kept the first vertex's UV for every vertex it merged, so on a decimated tank (the vessel's cap was about
+  160 triangles per mesh) most triangles stretched across the whole texture atlas and showed its black gaps (a 21 m
+  core tank had 52 vertices with UVs from its seams). `VesselModelFormat.Decimate` now merges vertices only inside
+  the same 1/8 UV square (`UvCells`), so seams and atlas islands stay apart; each merged vertex keeps the cell's
+  position (no cracks) and the UV and normal of its member nearest to it; degenerate triangles are judged by
+  position. The hitch: decimating and encoding a big mesh took tens of ms on Unity's thread (60 800 triangles: 36 ms
+  in .NET 8). `VesselModelExport` now only copies mesh arrays and reads textures back on Unity's thread; decimation,
+  text encoding and hashing run on a pool thread (`ModelJob`, no Unity objects), and a step is not started when the
+  slowest of its kind would push the frame past the 4 ms budget. The finish line adds the slowest steps
+  (`slowest steps: mesh read X ms NAME (N verts), texture read-back Y ms NAME (WxH), finish Z ms; pool thread W ms`).
+  Format v1 unchanged (meshes get new keys once). `NumpadRemoteKeys` counts numpad "." (`real=N` in
+  `KSPHMIFlight.RemoteKeys`): the HMI's VESSEL drawing jumps to its new REAL mode and back (user, 2026-12-04: modes
+  REAL / WIRE / FUEL / HEAT / STAGE / STATE, REAL first). `KSPSerialIO.dll` only changes version. No serial packet or
+  firmware change. Not yet tried in the game.
 * **0.19.14.0**: 20261204
   MAP VIEW on the Pi (docs/hmi.rst, "MAP VIEW scene"; user, 2026-12-04: "a scene that can rotate and shows exactly
   what the game's map view shows"): new procedures `KSPHMIFlight.MapView` and `MapCamera` (format v1,

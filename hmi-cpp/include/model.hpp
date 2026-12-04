@@ -247,6 +247,8 @@ struct RemoteKeys {
     std::optional<int> skin, skins;
     /// Numpad 6 / 7 (0.19.14.0): the MAP VIEW scene's FOLLOW GAME / FREE toggle and focus step; empty from an older plugin.
     std::optional<int> map, focus;
+    /// Numpad "." (0.19.15.0): the VESSEL drawing's REAL mode and back; empty from an older plugin.
+    std::optional<int> real;
 };
 
 // ---- the Tracking Station (tracking.cpp draws it, FleetPoller reads it) ----

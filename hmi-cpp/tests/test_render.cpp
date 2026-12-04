@@ -2441,10 +2441,23 @@ TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
                 lit += (px & 0xFFFFFF) != 0;
             }
         CHECK(lit > 1500);
-        for (VesselMode m : {VesselMode::Fuel, VesselMode::Heat, VesselMode::Stage, VesselMode::State}) {
+        // Cached: a frame in the same 1/VESSEL_MODEL_HZ copies the last render, a later one renders again, and the
+        // spinning drawing asks the frame loop for every tick.
+        CHECK(!s.display->vessel_spinning());  // held (render tests): nothing moves between samples
+        s.display->hold_vessel_spin(std::nullopt);
+        s.display->draw(snap, 2);
+        const int renders = s.display->vessel_model_projections();
+        s.display->draw(snap, 2 + .2 / VESSEL_MODEL_HZ);
+        CHECK_EQ(s.display->vessel_model_projections(), renders);
+        CHECK(s.display->vessel_spinning());
+        s.display->draw(snap, 2 + 1.5 / VESSEL_MODEL_HZ);
+        CHECK_EQ(s.display->vessel_model_projections(), renders + 1);
+        s.display->hold_vessel_spin(30);
+        for (int i = 0; i < VESSEL_MODES; ++i) {
+            const auto m = static_cast<VesselMode>(i);
             s.display->set_vessel_mode(m);
             s.display->draw(snap, 1);
-            CHECK(s.display->vessel_model_drawn());
+            CHECK(s.display->vessel_model_drawn() == (m != VesselMode::Wire));  // WIRE: the wireframe only
             if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
                 std::string name = vessel_mode_name(m);
                 std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
@@ -2461,6 +2474,10 @@ TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
         s.display->set_vessel_view_3d(false);
         s.display->draw(snap, 1);
         CHECK(!s.display->vessel_model_drawn() && s.display->vessel_view_lamp(snap) == std::optional<bool>(false));
+        s.display->set_vessel_mode(VesselMode::Real);  // REAL is the 3D model whatever Ctrl+7 chose
+        s.display->draw(snap, 1);
+        CHECK(s.display->vessel_model_drawn());
+        s.display->set_vessel_mode(VesselMode::Fuel);
         s.display->set_vessel_view_3d(true);
         auto other = std::make_shared<VesselModel>(*snap.vessel_model);
         other->manifest.revision += 1;

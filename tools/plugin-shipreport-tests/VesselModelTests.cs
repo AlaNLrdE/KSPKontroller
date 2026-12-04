@@ -158,6 +158,7 @@ internal static partial class Program
         VesselModelFormat.MeshText(VesselModelFormat.Decimate(can, 1000), out k1);
         VesselModelFormat.MeshText(VesselModelFormat.Decimate(can, 1000), out k2);
         Check(k1 == k2, "decimation is deterministic");
+        AtlasTank();
         // Vessel budget: the cap per mesh.
         Check(VesselModelFormat.MeshBudget(new[] { 100, 5000 }) == VesselModelFormat.MeshTriangleBudget, "small vessel: per-mesh budget");
         int cap = VesselModelFormat.MeshBudget(Enumerable.Repeat(6000, 40).ToArray());
@@ -172,5 +173,98 @@ internal static partial class Program
         Check(VesselModelFormat.Manifest(3, 4, new List<ModelInstance> { mi }, new Dictionary<string, int> { { "00000000000000aa", 7 } }) ==
               "v=1 rev=3 parts=4 instances=1 meshes=1 textures=1 tris=7\n" +
               "i=2,00000000000000aa,0:-10000:0:10000:0:0:0:0:25000,1235:-500:0,-/ffffff;00000000000000bb/804020\n", "manifest line");
+    }
+    /// <summary>
+    /// A tank as KSP models them (0.19.15.0, the HMI's black patches): a 64-sided, 20 m tall cylinder whose four side
+    /// panels each map the same corner of a texture atlas (u 0.5..1 around, a seam between panels; v 0..0.5 up) and whose caps map
+    /// elsewhere. Decimated to 160 triangles, every vertex must keep a UV near its place's (around a seam either
+    /// side's) and no side triangle may stretch across the atlas, where it would show the atlas's other islands or its
+    /// black gaps. Also times a 60 000-triangle mesh (that runs on a pool thread in the game).
+    /// </summary>
+    private static void AtlasTank()
+    {
+        const int sides = 64, rings = 40;
+        const double radius = 1.25, height = 20;
+        var pos = new List<float>();
+        var nrm = new List<float>();
+        var uv = new List<float>();
+        var tris = new List<int>();
+        const int panels = 4, per = sides / panels;  // each quarter maps the same strip of the atlas again
+        for (int p = 0; p < panels; ++p)
+        {
+            int first = pos.Count / 3;
+            for (int r = 0; r <= rings; ++r)
+                for (int k = 0; k <= per; ++k)  // k == per: the next panel's first column again, at u = 1
+                {
+                    double a = 2 * Math.PI * (p * per + k) / sides;
+                    pos.AddRange(new[] { (float)(radius * Math.Cos(a)), (float)(height * r / rings), (float)(radius * Math.Sin(a)) });
+                    nrm.AddRange(new[] { (float)Math.Cos(a), 0f, (float)Math.Sin(a) });
+                    uv.AddRange(new[] { (float)(0.5 + 0.5 * k / per), (float)(0.5 * r / rings) });
+                }
+            for (int r = 0; r < rings; ++r)
+                for (int k = 0; k < per; ++k)
+                {
+                    int a = first + r * (per + 1) + k, b = a + 1, c = a + per + 1, d = c + 1;
+                    tris.AddRange(new[] { a, c, b, b, c, d });  // outward in Unity's winding
+                }
+        }
+        int side = tris.Count;
+        foreach (int cap in new[] { 0, 1 })  // caps: their own vertices, UV in the atlas's lower left quarter
+        {
+            int centre = pos.Count / 3;
+            float y = cap * (float)height, ny = cap == 0 ? -1 : 1;
+            pos.AddRange(new[] { 0f, y, 0f }); nrm.AddRange(new[] { 0f, ny, 0f }); uv.AddRange(new[] { 0.25f, 0.25f });
+            for (int k = 0; k < sides; ++k)
+            {
+                double a = 2 * Math.PI * k / sides;
+                pos.AddRange(new[] { (float)(radius * Math.Cos(a)), y, (float)(radius * Math.Sin(a)) });
+                nrm.AddRange(new[] { 0f, ny, 0f });
+                uv.AddRange(new[] { (float)(0.25 + 0.24 * Math.Cos(a)), (float)(0.25 + 0.24 * Math.Sin(a)) });
+            }
+            for (int k = 0; k < sides; ++k)
+            {
+                int a = centre + 1 + k, b = centre + 1 + (k + 1) % sides;
+                if (cap == 0) tris.AddRange(new[] { centre, a, b }); else tris.AddRange(new[] { centre, b, a });
+            }
+        }
+        var tank = new ModelMesh { Positions = pos.ToArray(), Normals = nrm.ToArray(), Uvs = uv.ToArray() };
+        tank.Submeshes.Add(tris.ToArray());
+        ModelMesh cut = VesselModelFormat.Decimate(tank, 160);
+        int kept = VesselModelFormat.TriangleCount(cut);
+        double worstVertex = 0, worstTriangle = 0;
+        for (int i = 0; i < cut.VertexCount; ++i)
+        {
+            float x = cut.Positions[3 * i], y = cut.Positions[3 * i + 1], z = cut.Positions[3 * i + 2];
+            float u = cut.Uvs[2 * i], v = cut.Uvs[2 * i + 1];
+            if (Math.Abs(cut.Normals[3 * i + 1]) > 0.5f) continue;  // a cap vertex
+            double around = Math.Atan2(z, x) / (2 * Math.PI) * panels;
+            around -= Math.Floor(around);
+            double du = Math.Abs(0.5 + 0.5 * around - u);
+            du = Math.Min(du, Math.Abs(du - 0.5));  // the seam: either side's u is right
+            worstVertex = Math.Max(worstVertex, Math.Max(du, Math.Abs(0.5 * y / height - v)));
+        }
+        int[] t = cut.Submeshes[0];
+        for (int i = 0; i + 2 < t.Length; i += 3)
+        {
+            double u0 = double.MaxValue, u1 = double.MinValue;
+            foreach (int k in new[] { t[i], t[i + 1], t[i + 2] }) { u0 = Math.Min(u0, cut.Uvs[2 * k]); u1 = Math.Max(u1, cut.Uvs[2 * k]); }
+            if (Math.Abs(cut.Normals[3 * t[i] + 1]) < 0.5f) worstTriangle = Math.Max(worstTriangle, u1 - u0);
+        }
+        Check(kept <= 160 && kept >= 40, "atlas tank decimated to its budget: " + VesselModelFormat.TriangleCount(tank) + " -> " + kept);
+        // A merged vertex sits at its cell's position with its own UV: off by up to a cell (here about a third of a
+        // panel), never by a whole island.
+        Check(worstVertex < 0.2, "decimated vertices keep a UV of their own place (worst " + worstVertex.ToString("F3") + ")");
+        Check(worstTriangle < 0.3, "no decimated side triangle stretches across the atlas (widest u span " + worstTriangle.ToString("F3") + ")");
+
+        // Cost: a 60 000-triangle can, decimated for a big vessel (pool thread in the game, Mono is slower).
+        WireMesh big = Lathe(0, 0, 160, true, Enumerable.Range(0, 190).SelectMany(i => new[] { 1.0 + 0.1 * Math.Sin(i * 0.3), i * 0.1 }).ToArray());
+        double[] o;
+        ModelMesh can = ToModel(big, out o);
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        ModelMesh small = VesselModelFormat.Decimate(can, 160);
+        string key;
+        VesselModelFormat.MeshText(small, out key);
+        Console.WriteLine("vessel model: decimating + encoding " + VesselModelFormat.TriangleCount(can) + " triangles -> " +
+                          VesselModelFormat.TriangleCount(small) + " took " + clock.Elapsed.TotalMilliseconds.ToString("F1") + " ms (.NET)");
     }
 }

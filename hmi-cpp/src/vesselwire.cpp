@@ -21,12 +21,14 @@ namespace ksphmi {
 
 const char* vessel_mode_name(VesselMode m) {
     switch (m) {
+        case VesselMode::Real: return "REAL";
+        case VesselMode::Wire: return "WIRE";
         case VesselMode::Fuel: return "FUEL";
         case VesselMode::Heat: return "HEAT";
         case VesselMode::Stage: return "STAGE";
         case VesselMode::State: return "STATE";
     }
-    return "FUEL";
+    return "REAL";
 }
 
 VesselMode step_vessel_mode(VesselMode m, int steps) {
@@ -251,6 +253,12 @@ std::shared_ptr<const VesselWire> embedded_vessel_wire() {
 
 std::shared_ptr<const VesselWire> demo_vessel_wire() {
     static const auto demo = [] {
+        // $KSPHMI_DEMO_VESSEL: a folder with a vessel dumped from the live game (vessel_wire.txt, vessel_wire_state.txt,
+        // vessel_model.txt), to reproduce a real vessel offline; never committed (docs/hmi.rst "VESSEL 3D model").
+        if (const char* live = std::getenv("KSPHMI_DEMO_VESSEL"); live && *live) {
+            const std::string dir = std::string(live) + "/";
+            if (auto w = parsed(read_file(dir + "vessel_wire.txt"), read_file(dir + "vessel_wire_state.txt"))) return w;
+        }
         const std::string dir = find_app_dir() + "/tests/data/";
         auto w = parsed(read_file(dir + "vessel_wire_kerbal_x_v1.txt"), read_file(dir + "vessel_wire_kerbal_x_state_v1.txt"));
         return w ? w : embedded_vessel_wire();
@@ -317,8 +325,12 @@ Rgb vv_engine_color(char kind) {
     }
 }
 
+Rgb vv_real_color() { return {200, 204, 208}; }
+
 Rgb vv_part_color(const WirePart& part, VesselMode mode, const std::vector<Rgb>& gradient) {
     switch (mode) {
+        case VesselMode::Real:
+        case VesselMode::Wire: return vv_real_color();
         case VesselMode::Fuel: return vv_fuel_color(part.fuel);
         case VesselMode::Heat: return vv_heat_color(part.heat);
         case VesselMode::Stage:

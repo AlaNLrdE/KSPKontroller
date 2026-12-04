@@ -95,6 +95,37 @@ Vec3f normalized(Vec3f v) {
     return {v[0] / l, v[1] / l, v[2] / l};
 }
 
+/// A polygon corner while a triangle is cut along whole-number UV lines (mesh space).
+struct ClipVertex {
+    Vec3f p, n;
+    float u, v;
+};
+
+/// Sutherland-Hodgman: the part of `poly` with UV coordinate `axis` (0 = u, 1 = v) >= `at` (`keep_above`) or <= `at`.
+std::vector<ClipVertex> clip_uv(const std::vector<ClipVertex>& poly, int axis, float at, bool keep_above) {
+    std::vector<ClipVertex> out;
+    auto coord = [&](const ClipVertex& q) { return axis == 0 ? q.u : q.v; };
+    auto inside = [&](const ClipVertex& q) { return keep_above ? coord(q) >= at : coord(q) <= at; };
+    for (size_t i = 0; i < poly.size(); ++i) {
+        const ClipVertex &a = poly[i], &b = poly[(i + 1) % poly.size()];
+        const bool ia = inside(a), ib = inside(b);
+        if (ia) out.push_back(a);
+        if (ia != ib) {
+            const float k = (at - coord(a)) / (coord(b) - coord(a));
+            ClipVertex c;
+            for (int j = 0; j < 3; ++j) {
+                c.p[size_t(j)] = a.p[size_t(j)] + k * (b.p[size_t(j)] - a.p[size_t(j)]);
+                c.n[size_t(j)] = a.n[size_t(j)] + k * (b.n[size_t(j)] - a.n[size_t(j)]);
+            }
+            c.u = a.u + k * (b.u - a.u), c.v = a.v + k * (b.v - a.v);
+            if (axis == 0) c.u = at;
+            else c.v = at;
+            out.push_back(c);
+        }
+    }
+    return out;
+}
+
 std::string read_file(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     std::stringstream text;
@@ -320,7 +351,9 @@ std::optional<VesselModel> parse_model_bundle(std::string_view text) {
 
 std::shared_ptr<const VesselModel> demo_vessel_model() {
     static const std::shared_ptr<const VesselModel> demo = []() -> std::shared_ptr<const VesselModel> {
-        auto m = parse_model_bundle(read_file(find_app_dir() + "/tests/data/vessel_model_kerbal_x_v1.txt"));
+        const char* live = std::getenv("KSPHMI_DEMO_VESSEL");  // a dumped live vessel (demo_vessel_wire())
+        auto m = parse_model_bundle(read_file(live && *live ? std::string(live) + "/vessel_model.txt"
+                                                            : find_app_dir() + "/tests/data/vessel_model_kerbal_x_v1.txt"));
         if (!m) return nullptr;
         return std::make_shared<const VesselModel>(std::move(*m));
     }();
@@ -443,6 +476,17 @@ ModelGeometry build_model_geometry(const VesselModel& model, int max_atlas) {
             // A vertex per (mesh vertex, UV wrap shift): the usual shift (0, 0) is shared by its triangles.
             std::vector<int32_t> shared(mesh.pos.size(), -1);
             std::unordered_map<uint64_t, uint32_t> shifted;
+            auto place = [&](const Vec3f& p, const Vec3f& n, float u, float v) -> uint32_t {
+                g.pos.push_back({M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[9], M[3] * p[0] + M[4] * p[1] + M[5] * p[2] + M[10],
+                                 M[6] * p[0] + M[7] * p[1] + M[8] * p[2] + M[11]});
+                g.nrm.push_back(normalized({sign * (cof[0] * n[0] + cof[1] * n[1] + cof[2] * n[2]),
+                                            sign * (cof[3] * n[0] + cof[4] * n[1] + cof[5] * n[2]),
+                                            sign * (cof[6] * n[0] + cof[7] * n[1] + cof[8] * n[2])}));
+                g.uv.push_back(atlas_uv(index, u, v));
+                g.base.push_back(mat.color);
+                g.part.push_back(part);
+                return uint32_t(g.pos.size() - 1);
+            };
             auto emit = [&](uint32_t v, int su, int sv) -> uint32_t {
                 const bool plain = su == 0 && sv == 0;
                 const uint64_t id = uint64_t(v) << 24 ^ uint64_t(uint32_t(su + 2048) & 0xFFF) << 12 ^ uint64_t(uint32_t(sv + 2048) & 0xFFF);
@@ -451,34 +495,55 @@ ModelGeometry build_model_geometry(const VesselModel& model, int max_atlas) {
                     const auto it = shifted.find(id);
                     if (it != shifted.end()) return it->second;
                 }
-                const Vec3f& p = mesh.pos[v];
-                const Vec3f& n = mesh.nrm[v];
-                g.pos.push_back({M[0] * p[0] + M[1] * p[1] + M[2] * p[2] + M[9], M[3] * p[0] + M[4] * p[1] + M[5] * p[2] + M[10],
-                                 M[6] * p[0] + M[7] * p[1] + M[8] * p[2] + M[11]});
-                g.nrm.push_back(normalized({sign * (cof[0] * n[0] + cof[1] * n[1] + cof[2] * n[2]),
-                                            sign * (cof[3] * n[0] + cof[4] * n[1] + cof[5] * n[2]),
-                                            sign * (cof[6] * n[0] + cof[7] * n[1] + cof[8] * n[2])}));
-                if (index == 0) g.uv.push_back(atlas_uv(0, .5f, .5f));
-                else g.uv.push_back(atlas_uv(index, mesh.uv[v][0] - float(su), mesh.uv[v][1] - float(sv)));
-                g.base.push_back(mat.color);
-                g.part.push_back(part);
-                const uint32_t out = uint32_t(g.pos.size() - 1);
+                const uint32_t out = index == 0 ? place(mesh.pos[v], mesh.nrm[v], .5f, .5f)
+                                                : place(mesh.pos[v], mesh.nrm[v], mesh.uv[v][0] - float(su), mesh.uv[v][1] - float(sv));
                 if (plain) shared[v] = int32_t(out);
                 else shifted[id] = out;
                 return out;
+            };
+            auto triangle = [&](uint32_t a, uint32_t b, uint32_t c) {
+                g.tris.push_back(a);
+                if (det < 0) g.tris.push_back(c), g.tris.push_back(b);  // a mirror turns the winding round
+                else g.tris.push_back(b), g.tris.push_back(c);
             };
             const auto& t = mesh.subs[s];
             for (size_t i = 0; i + 2 < t.size(); i += 3) {
                 int su = 0, sv = 0;
                 if (index != 0) {
-                    float mu = 1e30f, mv = 1e30f;
-                    for (int k = 0; k < 3; ++k) mu = std::min(mu, mesh.uv[t[i + size_t(k)]][0]), mv = std::min(mv, mesh.uv[t[i + size_t(k)]][1]);
+                    float mu = 1e30f, mv = 1e30f, xu = -1e30f, xv = -1e30f;
+                    for (int k = 0; k < 3; ++k) {
+                        const auto& q = mesh.uv[t[i + size_t(k)]];
+                        mu = std::min(mu, q[0]), mv = std::min(mv, q[1]), xu = std::max(xu, q[0]), xv = std::max(xv, q[1]);
+                    }
                     su = int(std::clamp(std::floor(mu + 1e-4f), -2000.f, 2000.f)), sv = int(std::clamp(std::floor(mv + 1e-4f), -2000.f, 2000.f));
+                    const int tiles_u = int(std::ceil(xu - 1e-4f)) - su, tiles_v = int(std::ceil(xv - 1e-4f)) - sv;
+                    if ((tiles_u > 1 || tiles_v > 1) && tiles_u <= 8 && tiles_v <= 8) {
+                        // The triangle crosses a texture repeat (KSP tiles textures; one atlas cell cannot): cut it
+                        // along the whole-number UV lines, each piece in its own repeat of the cell.
+                        std::vector<ClipVertex> poly;
+                        for (int k = 0; k < 3; ++k) {
+                            const uint32_t v = t[i + size_t(k)];
+                            poly.push_back({mesh.pos[v], mesh.nrm[v], mesh.uv[v][0], mesh.uv[v][1]});
+                        }
+                        for (int tu = su; tu < su + tiles_u; ++tu) {
+                            const auto column = clip_uv(clip_uv(poly, 0, float(tu), true), 0, float(tu + 1), false);
+                            for (int tv = sv; tv < sv + tiles_v && column.size() >= 3; ++tv) {
+                                const auto piece = clip_uv(clip_uv(column, 1, float(tv), true), 1, float(tv + 1), false);
+                                if (piece.size() < 3) continue;
+                                std::vector<uint32_t> ids;
+                                for (const ClipVertex& q : piece) {
+                                    // Inside its repeat: a cut vertex on the far edge is u = 1 there, not 0 of the next.
+                                    ids.push_back(place(q.p, normalized(q.n), std::clamp(q.u - float(tu), 0.f, 1.f),
+                                                        std::clamp(q.v - float(tv), 0.f, 1.f)));
+                                }
+                                for (size_t k = 1; k + 1 < ids.size(); ++k) triangle(ids[0], ids[k], ids[k + 1]);
+                                ++g.cut_triangles;
+                            }
+                        }
+                        continue;
+                    }
                 }
-                const uint32_t a = emit(t[i], su, sv), b = emit(t[i + 1], su, sv), c2 = emit(t[i + 2], su, sv);
-                g.tris.push_back(a);
-                if (det < 0) g.tris.push_back(c2), g.tris.push_back(b);  // a mirror turns the winding round
-                else g.tris.push_back(b), g.tris.push_back(c2);
+                triangle(emit(t[i], su, sv), emit(t[i + 1], su, sv), emit(t[i + 2], su, sv));
             }
         }
     }
@@ -499,7 +564,8 @@ void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mo
     // Per part: the tint of its mode colour (parts the wireframe does not know stay untinted).
     const std::vector<Rgb> gradient = vv_stage_gradient(wire.stages);
     std::vector<Rgb> tint(wire.parts.size());
-    for (size_t i = 0; i < wire.parts.size(); ++i) tint[i] = model_tint(vv_part_color(wire.parts[i], mode, gradient));
+    for (size_t i = 0; i < wire.parts.size(); ++i)  // REAL: the model's own colours
+        tint[i] = vessel_mode_plain(mode) ? Rgb{255, 255, 255} : model_tint(vv_part_color(wire.parts[i], mode, gradient));
     // View space: x right, y up, z away from the viewer (the camera looks from the vessel's -z side, from above).
     const float cs = float(proj.cs), sn = float(proj.sn), ct = float(proj.ct), st = float(proj.st), scale = float(proj.scale);
     const float ox = float(proj.ox), oy = float(proj.oy), cx = float(proj.cx), cy = float(proj.cy), cz = float(proj.cz);

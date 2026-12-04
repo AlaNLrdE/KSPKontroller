@@ -96,22 +96,33 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>
-        /// Vertex clustering down to `budget` triangles: vertices on a grid over the mesh's bounds merge into the first
-        /// one of their cell (split by the normal's octant, so hard edges survive), degenerate and repeated triangles
-        /// go, unused vertices are dropped; the grid coarsens until the mesh fits (the last resort keeps the first
-        /// `budget` triangles). A mesh within the budget comes back unchanged. Deterministic.
+        /// Vertex clustering down to `budget` triangles: vertices on a grid over the mesh's bounds share the position of
+        /// the first one of their cell (split by the normal's octant, so hard edges survive) and, inside a cell, merge
+        /// only with vertices whose UV lies in the same 1/UvCells square of the texture: a UV seam (the same place
+        /// twice, once per side of the texture island) stays two vertices. Each merged vertex takes the normal and UV
+        /// of its member nearest to the cell's position.
+        /// Triangles whose corners share a position cell go, repeated ones too, unused vertices are dropped; the grid
+        /// coarsens until the mesh fits (the last resort keeps the first `budget` triangles). A mesh within the budget
+        /// comes back unchanged. Deterministic.
+        /// Before 0.19.15.0 a cell kept its first vertex's UV for every merged vertex: on a decimated tank most
+        /// triangles stretched across the whole texture atlas and showed its black gaps (the HMI's black patches).
         /// </summary>
         public static ModelMesh Decimate(ModelMesh m, int budget)
         {
             if (TriangleCount(m) <= budget) return m;
             int n = m.VertexCount;
+            bool uvs = m.Uvs != null && m.Uvs.Length == 2 * n;
             float[] lo = { float.MaxValue, float.MaxValue, float.MaxValue }, hi = { float.MinValue, float.MinValue, float.MinValue };
             for (int i = 0; i < n; ++i)
                 for (int a = 0; a < 3; ++a) { lo[a] = Math.Min(lo[a], m.Positions[3 * i + a]); hi[a] = Math.Max(hi[a], m.Positions[3 * i + a]); }
+            var place = new int[n];  // the vertex whose position the cell takes
+            var remap = new int[n];  // the vertex that stands for this one (same cell, octant and UV square)
             foreach (int grid in new[] { 96, 64, 48, 32, 24, 16, 12, 8, 6, 4, 3, 2 })
             {
                 var cell = new Dictionary<long, int>();
-                var remap = new int[n];
+                var cluster = new Dictionary<long, int>();
+                var best = new List<int>();
+                var bestDistance = new List<double>();
                 for (int i = 0; i < n; ++i)
                 {
                     long key = 0;
@@ -127,8 +138,20 @@ namespace KSPSerialIO.Hmi
                     key = key * 8 + octant;
                     int first;
                     if (!cell.TryGetValue(key, out first)) { first = i; cell[key] = i; }
-                    remap[i] = first;
+                    place[i] = first;
+                    if (uvs)
+                    {
+                        long cu = UvCell(m.Uvs[2 * i]), cv = UvCell(m.Uvs[2 * i + 1]);
+                        key = (key << 26) | (cu << 13) | cv;
+                    }
+                    int group;
+                    if (!cluster.TryGetValue(key, out group)) { group = best.Count; cluster[key] = group; best.Add(i); bestDistance.Add(double.MaxValue); }
+                    remap[i] = group;
+                    double d = 0;  // how far from the cell's position: the nearest one's UV fits it best
+                    for (int a = 0; a < 3; ++a) { double e = m.Positions[3 * i + a] - m.Positions[3 * place[i] + a]; d += e * e; }
+                    if (d < bestDistance[group]) { bestDistance[group] = d; best[group] = i; }
                 }
+                for (int i = 0; i < n; ++i) remap[i] = best[remap[i]];
                 var subs = new List<int[]>();
                 int count = 0;
                 foreach (int[] s in m.Submeshes)
@@ -138,7 +161,7 @@ namespace KSPSerialIO.Hmi
                     for (int t = 0; t + 2 < s.Length; t += 3)
                     {
                         int a = remap[s[t]], b = remap[s[t + 1]], c = remap[s[t + 2]];
-                        if (a == b || b == c || a == c) continue;
+                        if (place[a] == place[b] || place[b] == place[c] || place[a] == place[c]) continue;  // no area left
                         int lowest = Math.Min(a, Math.Min(b, c));  // the same triangle in any rotation
                         long id = lowest == a ? ((long)a * n + b) * n + c : lowest == b ? ((long)b * n + c) * n + a : ((long)c * n + a) * n + b;
                         if (!seen.Add(id)) continue;
@@ -157,14 +180,26 @@ namespace KSPSerialIO.Hmi
                             Array.Resize(ref cut, keep * 3);
                             subs[s] = cut;
                         }
-                    return Compact(m, subs);
+                    return Compact(m, subs, place);
                 }
             }
             return m;
         }
 
-        /// <summary>The mesh with only the vertices `subs` use, numbered by first use.</summary>
-        private static ModelMesh Compact(ModelMesh m, List<int[]> subs)
+        /// <summary>UV squares per texture side that decimation never merges across (Decimate).</summary>
+        public const int UvCells = 8;
+
+        /// <summary>The UV square of a coordinate along one axis, 0..8191 (13 bits; tiled UVs far outside 0..1 clamp).</summary>
+        private static long UvCell(float v)
+        {
+            double c = Math.Floor(v * UvCells);
+            if (double.IsNaN(c)) c = 0;
+            return (long)Math.Max(-4096, Math.Min(4095, c)) + 4096;
+        }
+
+        /// <summary>The mesh with only the vertices `subs` use, numbered by first use; each takes the position of
+        /// `place[v]` (its decimation cell) and its own normal and UV.</summary>
+        private static ModelMesh Compact(ModelMesh m, List<int[]> subs, int[] place)
         {
             var index = new Dictionary<int, int>();
             var order = new List<int>();
@@ -188,7 +223,7 @@ namespace KSPSerialIO.Hmi
                 int o = order[i];
                 for (int a = 0; a < 3; ++a)
                 {
-                    r.Positions[3 * i + a] = m.Positions[3 * o + a];
+                    r.Positions[3 * i + a] = m.Positions[3 * place[o] + a];
                     if (r.Normals != null) r.Normals[3 * i + a] = m.Normals[3 * o + a];
                 }
                 if (r.Uvs != null) { r.Uvs[2 * i] = m.Uvs[2 * o]; r.Uvs[2 * i + 1] = m.Uvs[2 * o + 1]; }
