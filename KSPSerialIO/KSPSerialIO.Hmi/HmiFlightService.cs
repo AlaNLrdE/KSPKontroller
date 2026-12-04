@@ -109,6 +109,15 @@ namespace KSPSerialIO.Hmi
             return DescentReport.Report();
         }
 
+        /// <summary>One tile of the DESCENT ground map (TerrainTiles, TerrainFormat v1): heights, ground colours and
+        /// biomes of `body` sampled from its live terrain. "v1 pending" while it is being sampled (spread over frames;
+        /// ask again), "v1 none" without terrain. Tiles are kept in PluginData/TerrainTiles once built.</summary>
+        [KRPCProcedure]
+        public static string TerrainTile(string body, int level, int x, int y)
+        {
+            return TerrainTiles.Get(body, level, x, y);
+        }
+
         /// <summary>The active contracts (ContractsReport, format v1, docs/hmi.rst "CONTRACTS scene"): titles, agents,
         /// parameter trees, rewards and deadlines, and the funds, reputation and science. Rebuilt at most once a
         /// second; read only.</summary>

@@ -33,6 +33,7 @@ set(KSPHMI_CORE_SOURCES
   src/scenes.cpp
   src/shipreport.cpp
   src/telemetry.cpp
+  src/terrain.cpp
   src/vec.cpp
   src/vesselview.cpp)
 

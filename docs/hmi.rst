@@ -952,12 +952,31 @@ the ground again (``descent()`` in ``descent.cpp``). Numpad 9 / Ctrl+9 (SYSTEM) 
   under the path, the sea (bodies with an ocean), the atmosphere and its entry, the impact cross with its
   countdown, the suicide-burn diamond and MechJeb's landing (``MJ``) when its predictions run. The badge reads
   ``LANDING`` or ``SPLASHDOWN`` (``IMPACT`` when land or water is unknown) with the biome, and the radar altitude.
-* **Ground map** (ORBIT scene only): the ground around the path from the body's real colour map (:ref:`the game's
-  looks <hmi-body-looks>`, KSP's map layout: column ``1 - (lon - 90) / 360``, top row north), the ground track,
-  the impact cross and its latitude / longitude; plain ground without a look. Cached per window, size and look.
+* **Ground map** (ORBIT scene only; user, 2026-12-04: "a real landing map", the profile above stays as it was): a
+  shaded relief of the real terrain around the path from the plugin's terrain tiles (below): hillshade (light from
+  the north-west, relief exaggerated 1.5-6x by the heights in view), the ground's own colours as the game paints
+  them (else a hypsometric tint: lowland green to snow on bodies with a sea, grey regolith elsewhere), the sea in
+  blue by depth, contour lines (about eight across the heights in view), biome borders (dotted) and biome names.
+  Over it: a faint graticule, the ground track from the profile's own samples (the real, curved track) with time
+  ticks (5 s to 10 min, at most seven), the vessel labelled ``SHIP lat lon``, the impact cross with a callout
+  (``IMPACT lat lon``, the site's name, height or sea depth, slope: green under 10 degrees, amber to 20, red
+  ``STEEP`` above), MechJeb's site with drag joined to the vacuum impact by a dashed line, launch sites (the Space
+  Center as ``KSC``) and contract waypoints in view, a north arrow, a scale bar in km and, bottom left, the
+  heights in view and the contour step (``LOADING TERRAIN n%`` while tiles arrive). Labels take the first free
+  place around their point (right, above, below, left) with a dark backing, in the skin's own face. The window
+  (``descent_window`` in ``terrain.cpp``) holds the path and MechJeb's site with a 35 % margin, at least 24 km
+  across, equal distances across and up; it moves in 25 % steps of size and 1/40 of it in position, so the map
+  texture (built at half the map's size, once per window, terrain revision, look and colour mode: no per-pixel
+  work per frame) is rebuilt only now and then. Without tiles (a plugin older than 0.19.12.0, KSP 2) the ground
+  comes from :ref:`the game's look <hmi-body-looks>` (``GROUND: GAME COLOUR MAP, NO RELIEF``) or stays plain.
+* **Site**: on a splashdown the site reads ``WATER`` unless the biome is a wet one (Water, Shores, ...): KSP's
+  biome map is coarse, so a coastal inlet 79 m deep on Kerbin (1.33 N 60.57 E, 2026-12-04) is still
+  ``Grasslands``; the badge then says ``SPLASHDOWN`` with ``WATER, Grasslands biome`` and the site height ``SEA
+  LEVEL (79 m deep)`` instead of a bare ``Grasslands`` and ``0 m`` (``descent_site_name``). Land or water comes from
+  the terrain height, which is right; only the label was misleading.
 * **Readouts**: in the panel, two lines (impact time and speed, burn time and height); in the ORBIT scene's data
-  column a ``LANDING`` / ``SPLASHDOWN`` section: impact in, impact speed (and its downward part), site, site
-  height, range, radar altitude, suicide burn (time and height above the ground), burn time and TWR, atmosphere
+  column a ``LANDING`` / ``SPLASHDOWN`` section: impact in, impact speed (and its downward part), site, impact
+  latitude / longitude (``IMPACT AT``), site height (or sea level and depth), site slope, range, radar altitude, suicide burn (time and height above the ground), burn time and TWR, atmosphere
   entry, MechJeb's landing time or a ``DRAG not included`` warning on bodies with an atmosphere. NEXT EVENTS'
   ``SURFACE`` takes the terrain impact.
 
@@ -981,15 +1000,49 @@ with a periapsis below 25 km. Text format version 1, invariant culture, one line
       [mj_in=150.3 mj_lat=2.08 mj_lon=47.9] profile=0,13881,1830,2.1,30;...;59800,2332,2332,2.1,47.47
 
 ``in`` seconds to the impact; ``ground`` the impact site's height; ``speed`` / ``down`` m/s; ``radar`` the vessel's
-height over the ground or sea; ``g`` at the site; ``mass`` kg; ``thrust`` N; ``range`` m. ``profile`` holds 49
+height over the ground or sea; ``g`` at the site; ``mass`` kg; ``thrust`` N; ``range`` m; from 0.19.12.0 (older readers ignore them):
+``slope`` degrees at a land site, ``depth`` m of sea at a splashdown, ``terrain`` the body's terrain signature
+(8 hex digits: ``TerrainTile`` serves this body) and ``sites`` the landmarks, ``kind:lat:lon:name`` separated by
+``;`` (kind ``ksc``, ``site`` or ``waypoint``, name percent-encoded, at most 24). ``profile`` holds 49
 samples evenly in time from now to the impact: ground distance from the point under the vessel, altitude above sea
 level, ground height, latitude, longitude. Without the service (an older DLL, KSP 2) the conic to sea level stands
 in (``SEA LEVEL, NO DRAG``): inertial ground distance, no terrain, no map, the navball's thrust and mass.
 
+**Terrain tiles** (``KSPHMIFlight.TerrainTile(body, level, x, y)``, KSPSerialIO.Hmi 0.19.12.0, text format v1;
+plugin side in :doc:`plugin`, ``TerrainTiles``). The plugin samples the body's live PQS (stock, Kopernicus and
+Parallax terrain alike): each cell's height and the colour the game paints that ground with, and its biome. Level
+``L`` cuts the body into ``2^(L+1)`` columns from longitude -180 and ``2^L`` rows from the north pole, ``180 / 2^L``
+degrees square, 64 x 64 cells each (cell centres), levels 0 to 11::
+
+   v1 tile body=Mun level=9 x=700 y=255 size=64 sig=1a2b3c4d ocean=0 heights=B64 colors=B64 biomes=A,B biome=B64
+   v1 pending                     queued or being sampled on Unity's main thread: ask again later
+   v1 none [error=...]            no terrain (no PQS) or no such tile
+
+``heights``: little-endian int16 metres (the sea bed below 0), rows north first; ``colors``: RGB bytes (all zero:
+no colour); ``biome``: one byte per cell indexing ``biomes`` (255 none). ``TerrainPoller`` (telemetry thread,
+every half second while the Descent report names a ``terrain`` signature) works out the map's window
+(``descent_window``, aspect 3.2), wants the coarse tiles (two levels up: the window in one or two tiles) and then the
+fine ones (``terrain_level``: a tile spans about half the window), nearest the centre first; it reads up to 8 a
+poll from the Pi's disk cache (``$KSPHMI_TERRAIN_CACHE``, else ``$XDG_CACHE_HOME/ksphmi/terrain`` or
+``~/.cache/ksphmi/terrain``, ``BODY-SIG/L_X_Y.txt``: each tile is fetched once per body and terrain) and asks the
+plugin for up to 2 more. ``TerrainSet::at`` samples the finest level that covers a point, bilinear between cells.
+A missing procedure (older plugin) is retried every 30 s, logged once (``terrain tiles unavailable (plain ground
+map)``). The plugin spends at most 3 ms of a frame sampling and logs each tile's cost; a 64 x 64 tile is 4096
+PQS evaluations (measure it in the game: ``terrain tile ... us per cell`` in KSP.log). A coarse global tile set
+exported once per body is a follow-up.
+
 Tests: ``descent_report_parses_and_rejects_none_or_malformed``, ``suicide_burn_stops_at_the_ground``,
-``descent_view_opens_only_while_coming_down``, ``descent_poller_reads_the_plugin_and_falls_back_on_an_older_one``
-(core), ``descent_view_in_the_panel_and_the_orbit_scene_in_every_skin`` (render; ``KSPHMI_SHOTS=DIR`` writes
-``SKIN_descent_scene.png``). ``--demo-descent`` flies a lander towards the Mun's equator over rolling hills.
+``descent_view_opens_only_while_coming_down``, ``descent_poller_reads_the_plugin_and_falls_back_on_an_older_one``,
+``descent_report_v1_fixture_has_the_map_words``, ``descent_site_name_says_water_when_the_biome_map_says_land``,
+``terrain_tile_fixture_parses_as_the_plugin_wrote_it``, ``terrain_windows_levels_and_tiles``,
+``terrain_set_samples_the_finest_tiles_it_has``, ``terrain_poller_fetches_caches_and_falls_back_on_an_older_plugin``,
+``demo_descent_has_synthetic_terrain_under_its_map`` (core), ``descent_view_in_the_panel_and_the_orbit_scene_in_every_skin``
+(render; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_descent_scene.png``), the plugin tests (``TerrainTests.cs``) and
+kspsim's ``test_descent_map_terrain_tiles``; fixtures ``descent_report_v1.txt`` and ``terrain_tile_v1.txt``
+(synthetic). ``--demo-descent`` flies a lander towards the Mun's equator over synthetic cratered ground
+(``demo_terrain_tile``: value-noise hills, craters with rims at three scales, three biomes; never game data).
+kspsim serves ``TerrainTile`` with synthetic ground and ``Descent`` only when ``KrpcServer.descent_report`` is set
+(``descent_fixture()``); otherwise it answers like an older plugin.
 
 .. _hmi-eva:
 
@@ -1596,7 +1649,7 @@ callbacks, the CRT palette and clipping restore the caller's state on every exit
 **The game's own looks** (KSPSerialIO.Hmi 0.19.8.4) replace those illustrations whenever the game has one, so
 themes and visual mods show on the Pi (user, 2026-12-02: Duna stayed red with BodyThemes' "Duna is alive"). The
 plugin's ``BodyLooks`` reads the colour map each body's map-view sphere is painted with (scaled-space material
-``_MainTex``, after every theme and mod) as a 256 x 128 equirectangular RGB map, saved under
+``_MainTex``, or ``_ColorMap`` for Parallax Continued's scaled shader since 0.19.12.0, after every theme and mod) as a 256 x 128 equirectangular RGB map, saved under
 ``GameData/KSPSerialIO/PluginData/BodyLooks`` because Kopernicus loads far bodies' textures on demand. The
 ``KSPHMIBodies`` service (flight and Tracking Station) serves ``Revision()``, ``List()`` (``v1 W H name=hash ...``)
 and ``Look(name)`` (``v1 W H hash base64``); ``BodyLookPoller`` polls the revision every 2 s and fetches changed

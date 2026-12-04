@@ -1,6 +1,8 @@
 #include "descent.hpp"
 
+#include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <map>
 #include <sstream>
@@ -126,6 +128,20 @@ std::optional<DescentReport> parse_descent(const std::string& text) {
     r.speed = get("speed"), r.down = get("down"), r.radar = get("radar"), r.elevation = get("elevation");
     r.g = get("g"), r.mass = get("mass"), r.thrust = get("thrust"), r.range = get("range");
     r.mj_in = get("mj_in"), r.mj_lat = get("mj_lat"), r.mj_lon = get("mj_lon");
+    r.slope = get("slope"), r.depth = get("depth");
+    if (kv.count("terrain") && kv["terrain"].size() == 8) {
+        char* end = nullptr;
+        const unsigned long sig = std::strtoul(kv["terrain"].c_str(), &end, 16);
+        if (end == kv["terrain"].c_str() + 8) r.terrain = uint32_t(sig);
+    }
+    if (kv.count("sites"))
+        for (const auto& item : split(kv["sites"], ';')) {
+            const auto f = split(item, ':');
+            if (f.size() != 4) continue;  // a malformed landmark is left out, never the report
+            const auto la = number(f[1]), lo = number(f[2]);
+            if (!la || !lo || f[0].empty()) continue;
+            r.sites.push_back({f[0], *la, *lo, unescape(f[3])});
+        }
     if (kv.count("profile")) {
         const auto points = split(kv["profile"], ';');
         for (size_t i = 0; i < points.size(); ++i) {
@@ -141,6 +157,29 @@ std::optional<DescentReport> parse_descent(const std::string& text) {
     }
     return r;
 }
+
+std::string descent_site_name(const Descent& d) {
+    if (!d.water || !*d.water) return d.biome;
+    std::string lower;
+    for (char c : d.biome) lower += char(std::tolower(static_cast<unsigned char>(c)));
+    const bool wet = lower.empty() || lower.find("water") != std::string::npos || lower.find("ocean") != std::string::npos ||
+                     lower.find("sea") != std::string::npos || lower.find("shore") != std::string::npos ||
+                     lower.find("lake") != std::string::npos || lower.find("bay") != std::string::npos;
+    if (wet) return d.biome.empty() ? "WATER" : d.biome;
+    return "WATER, " + d.biome + " biome";
+}
+
+std::string descent_latlon(double lat, double lon) {
+    lon = std::fmod(lon, 360.0);
+    if (lon > 180) lon -= 360;
+    if (lon <= -180) lon += 360;
+    char buf[64];
+    std::snprintf(buf, sizeof buf, "%.2f\xc2\xb0%c %.2f\xc2\xb0%c", std::fabs(lat), lat >= 0 ? 'N' : 'S', std::fabs(lon),
+                  lon >= 0 ? 'E' : 'W');
+    return buf;
+}
+
+int slope_level(double degrees) { return degrees < 10 ? 0 : degrees < 20 ? 1 : 2; }
 
 std::optional<SuicideBurn> suicide_burn(double speed, double thrust, double mass, double g) {
     if (!(speed >= 0) || !(thrust >= 0) || !(mass > 0) || !(g > 0) || !std::isfinite(speed + thrust + mass + g))
@@ -171,6 +210,7 @@ std::optional<Descent> descent(const Snapshot& s, bool active) {
         d.located = true, d.lat = r.lat, d.lon = r.lon, d.ground = r.ground;
         d.water = r.water, d.biome = r.biome;
         d.radar = r.radar, d.range = r.range;
+        d.slope = r.slope, d.depth = r.depth;
         d.profile = r.profile;
         for (auto& p : d.profile) p.time -= age;
         if (r.mj_in) d.drag_in = std::max(0.0, *r.mj_in - age), d.drag_lat = r.mj_lat, d.drag_lon = r.mj_lon;

@@ -532,3 +532,23 @@ the cockpit layout render test): update them.
   group where it would go, measures it, then moves it or drops it if it lands on another sheet) with PAGE n/m.
   New groups go into `page_groups`, the ARM / ENGAGE group first. Any rect a group sets (arm_text, status,
   notice, flight) must be restored when the group lands on another sheet; Flow does this for those four.
+
+## DESCENT ground map (2026-12-04, docs/hmi.rst "DESCENT view")
+
+- Terrain comes from `KSPHMIFlight.TerrainTile(body, level, x, y)` (plugin `TerrainTiles`, format v1, fixture
+  `terrain_tile_v1.txt`; four copies: TerrainFormat.cs, terrain.cpp, tools/kspsim/terrain.py, fixture). Never commit
+  game-derived tiles or images; fixtures and `--demo-descent` (demo_terrain_tile) are synthetic.
+- Stock/modded terrain is procedural: the faithful source is the live PQS (`GetSurfaceHeight` + every PQS mod's
+  `OnVertexBuild` on the static `PQS.vbData` the height pass leaves, read by reflection). Read the game's managed
+  members with tools/managed-inspect (`members Assembly-CSharp.dll PQS`, `il ... PQS.Mod_OnVertexBuild`).
+- Parallax Continued replaces every stock body's scaled material with one whose colour map is `_ColorMap`, not
+  `_MainTex`: that is why Kerbin had no body look (only OPM bodies on Kopernicus had one) until 0.19.12.0.
+- Check what the live game says at a point without touching it (read-only kRPC from WSL, address = default gateway):
+  `body.biome_at(lat, lon)`, `body.surface_height` (clamped to sea level) vs `body.bedrock_height` (below 0 = water).
+  Kerbin 1.33N 60.57E: bedrock -79 m, biome Grasslands: KSP's biome map is coarse; the plugin's water flag was right.
+- The map texture is built once per window / terrain revision / look / colour mode at half the map size
+  (`descent_map_key_`); labels are lettered with `c_.text` in the skin's face (not the `orbit_label` hook, whose
+  sizes differ per skin) so their dark backings measure exactly; Apollo/Steampunk text is not seen by `on_text` when
+  it goes through the hook. Capture: `--demo-descent --skin S --flight-scene orbit --size 1260x840 --seconds 3`.
+- `TerrainPoller` tests need a temp cache dir; on the Pi the cache is `~/.cache/ksphmi/terrain` (or
+  `$KSPHMI_TERRAIN_CACHE`). Measure the tile cost in the game from KSP.log (`terrain tile ... us per cell`).

@@ -1276,6 +1276,80 @@ DescentPoller::Result DescentPoller::poll(Client& c, double now, bool wanted) {
     return last_;
 }
 
+std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, const std::string& body,
+                                                     const std::shared_ptr<const DescentReport>& report, double radius) {
+    if (set_ && set_->body != body) reset();
+    if (!report || !report->terrain || report->profile.size() < 2) return set_;
+    if (!set_ || set_->sig != *report->terrain) {
+        auto fresh = std::make_shared<TerrainSet>();
+        fresh->body = body, fresh->sig = *report->terrain;
+        set_ = fresh;
+        none_.clear();
+    }
+    if (now < retry_ || now < next_) return set_;
+    next_ = now + .5;
+    const GeoWindow w = descent_window(report->profile, report->mj_lat, report->mj_lon, 3.2, radius);
+    const int fine = terrain_level(w), coarse = std::max(0, fine - 2);
+    std::vector<TileId> wanted = tiles_covering(w, coarse);
+    for (const TileId& id : tiles_covering(w, fine)) wanted.push_back(id);
+    std::shared_ptr<TerrainSet> next;
+    auto add = [&](const TileId& id, TerrainTile tile) {
+        if (!next) next = std::make_shared<TerrainSet>(*set_);
+        next->tiles[id] = std::make_shared<const TerrainTile>(std::move(tile));
+        ++next->revision;
+    };
+    int reads = 0, asks = 0;
+    try {
+        for (const TileId& id : wanted) {
+            if (set_->tiles.count(id) || none_.count(id)) continue;
+            const std::string file = dir_.empty() ? "" : terrain_cache_file(dir_, body, set_->sig, id);
+            if (!file.empty()) {
+                if (reads >= 8) continue;  // the rest of the disk reads wait for the next poll
+                if (auto text = terrain_load(file)) {
+                    ++reads, ++disk_reads;
+                    auto tile = parse_terrain_tile(*text);
+                    if (tile && tile->sig == set_->sig && tile->level == id.level && tile->x == id.x && tile->y == id.y) {
+                        add(id, std::move(*tile));
+                        continue;
+                    }
+                }
+            }
+            if (asks >= 2) continue;
+            ++asks, ++fetches;
+            const std::string text = get_string(c, Call{"KSPHMIFlight", "TerrainTile", {pb::enc_string(body),
+                pb::enc_sint32(id.level), pb::enc_sint32(id.x), pb::enc_sint32(id.y)}});
+            if (auto tile = parse_terrain_tile(text)) {
+                if (!file.empty() && !terrain_save(file, text) && problem_ != "cache")
+                    log::warning(LOG, "terrain: cannot write the tile cache in " + dir_), problem_ = "cache";
+                add(id, std::move(*tile));
+            } else if (terrain_tile_pending(text)) {
+                ++pending;
+            } else {
+                none_.insert(id);
+            }
+        }
+        if (problem_ == "rpc") log::info(LOG, "terrain: KSPHMIFlight.TerrainTile answers again"), problem_.clear();
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.12.0: the plain map stays
+        if (problem_ != "rpc") log::info(LOG, "terrain tiles unavailable (plain ground map): " + short_error(e));
+        problem_ = "rpc";
+        retry_ = now + 30;
+    }
+    if (next) {
+        if (next->tiles.size() > 160) {  // keep memory bounded: drop what the window no longer needs
+            for (auto it = next->tiles.begin(); it != next->tiles.end();)
+                it = std::find(wanted.begin(), wanted.end(), it->first) == wanted.end() ? next->tiles.erase(it) : std::next(it);
+        }
+        set_ = next;
+    }
+    return set_;
+}
+
+void TerrainPoller::reset() {
+    set_.reset();
+    none_.clear();
+    next_ = retry_ = -1e9;
+}
+
 std::shared_ptr<const BodyLooks> BodyLookPoller::poll(Client& c, double now, const std::string& first) {
     // Bodies still to fetch: their hash in the list differs from the look held.
     auto missing = [&] {
@@ -1980,6 +2054,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         {  // the ground path, only while the vessel may come down
             const auto d = descent_.poll(c, monotonic(), !s.on_ground() && s.periapsis < 25000);
             s.descent = d.report, s.descent_known = d.known, s.descent_at = d.at;
+            s.terrain = terrain_.poll(c, monotonic(), body_name, d.report, s.body_radius);
         }
         s.body_looks = looks_.poll(c, monotonic(), body_name);  // the body we orbit first  // its own errors only clear the VESSEL panel
         if (cockpit_.load()) {
@@ -2229,10 +2304,7 @@ Snapshot demo_descent(double ut) {
     auto angle = [](const Vec3& a, const Vec3& b) {
         return std::acos(std::max(-1.0, std::min(1.0, dot(a, b) / std::sqrt(dot(a, a) * dot(b, b)))));
     };
-    auto ground = [&](const Vec3& pos) {
-        const double x = angle(p0, pos) * R;
-        return 1800 + 900 * std::sin(x / 8000) + 350 * std::sin(x / 2100 + 1);
-    };
+    auto ground = [&](const Vec3& pos) { return demo_terrain_height(2.1, 30 + angle(p0, pos) * 180 / PI); };
     const double now = std::fmod(std::max(0.0, ut), .8 * whole);
     Vec3 pos, vel;
     const double nu = state(now, pos, vel);
@@ -2261,6 +2333,14 @@ Snapshot demo_descent(double ut) {
     report.g = mu / ((R + report.ground) * (R + report.ground));
     report.mass = 4200, report.thrust = 60000;
     report.range = report.profile.back().range;
+    {  // the ground's slope at the site, from the synthetic terrain 20 m around it
+        const double d = 20.0 / R * 180 / PI;
+        const double gx = (demo_terrain_height(report.lat, report.lon + d) - demo_terrain_height(report.lat, report.lon - d)) / 40;
+        const double gy = (demo_terrain_height(report.lat + d, report.lon) - demo_terrain_height(report.lat - d, report.lon)) / 40;
+        report.slope = std::atan(std::hypot(gx, gy)) * 180 / PI;
+    }
+    report.terrain = 0xdec0de01u;
+    report.sites = {{"waypoint", 2.32, 41.6, "Site Alpha-7"}, {"waypoint", 1.7, 47.9, "Crater Survey"}};
 
     s.vessel = "Mun Lander";
     s.situation = "sub_orbital";
@@ -2293,6 +2373,15 @@ Snapshot demo_descent(double ut) {
         s.nav->node_dv.reset(), s.nav->node_remaining.reset(), s.nav->node_time.reset(), s.nav->burn_seconds.reset();
     }
     s.received = s.descent_at = monotonic();
+    {  // the synthetic ground under the map, rebuilt only when the map's window moves (never game data)
+        static std::mutex mutex;
+        static std::optional<GeoWindow> held_window;
+        static std::shared_ptr<const TerrainSet> held;
+        const GeoWindow w = descent_window(report.profile, std::nullopt, std::nullopt, 1.8, R);
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!held || !held_window || !(*held_window == w)) held = demo_terrain("Mun", w), held_window = w;
+        s.terrain = held;
+    }
     s.descent = std::make_shared<const DescentReport>(std::move(report));
     s.descent_known = true;
     return s;

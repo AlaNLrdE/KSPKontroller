@@ -140,6 +140,11 @@ namespace KSPSerialIO.Hmi
             put("mass", v.totalMass * 1000, "0.#");
             put("thrust", AvailableThrust(v), "0.#");
             put("range", Range(b, v.latitude, v.longitude, hit.Lat, hit.Lon), "0");
+            if (b.ocean && hit.Raw < 0) put("depth", -hit.Raw, "0");  // the bed under the splashdown
+            else if (b.pqsController != null) put("slope", Slope(b, hit.Lat, hit.Lon), "0.#");
+            if (b.pqsController != null) sb.Append(" terrain=").Append(TerrainTiles.Signature(b).ToString("x8", inv));
+            List<TerrainFormat.Site> sites = TerrainTiles.Landmarks(b);
+            if (sites.Count > 0) sb.Append(" sites=").Append(TerrainFormat.Sites(sites));
 
             double mjUT;
             Vector3d mjWorld;
@@ -172,6 +177,17 @@ namespace KSPSerialIO.Hmi
                   .Append(s.Lon.ToString("0.###", inv));
             }
             return sb.ToString();
+        }
+
+        /// <summary>The ground's slope at a point, degrees, from four terrain samples 20 m around it.</summary>
+        private static double Slope(CelestialBody b, double lat, double lon)
+        {
+            const double d = 20;
+            double dLat = d / b.Radius * 180 / Math.PI, dLon = dLat / Math.Max(0.01, Math.Cos(lat * Math.PI / 180));
+            double north = b.TerrainAltitude(lat + dLat, lon, true), south = b.TerrainAltitude(lat - dLat, lon, true);
+            double east = b.TerrainAltitude(lat, lon + dLon, true), west = b.TerrainAltitude(lat, lon - dLon, true);
+            double gx = (east - west) / (2 * d), gy = (north - south) / (2 * d);
+            return Math.Atan(Math.Sqrt(gx * gx + gy * gy)) * 180 / Math.PI;
         }
 
         /// <summary>Great-circle distance on the sea-level sphere, m.</summary>

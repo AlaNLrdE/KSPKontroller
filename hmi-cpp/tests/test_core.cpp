@@ -12,6 +12,7 @@
 #include <sstream>
 #include <fstream>
 #include <limits>
+#include <random>
 #include <thread>
 
 #include "bootstate.hpp"
@@ -39,6 +40,7 @@
 #include "scenes.hpp"
 #include "shipreport.hpp"
 #include "telemetry.hpp"
+#include "terrain.hpp"
 #include "fleet.hpp"
 #include "vesselview.hpp"
 
@@ -3846,4 +3848,210 @@ TEST(descent_poller_reads_the_plugin_and_falls_back_on_an_older_one) {
     auto m = poller.poll(c, 2.2, true);
     CHECK(!m.known && !m.report);
     CHECK(!poller.poll(c, 10, true).known && calls == 2);  // retried only after 30 s
+}
+
+namespace {
+std::string read_fixture(const std::string& name) {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/" + name);
+    std::ostringstream text;
+    text << in.rdbuf();
+    std::string s = text.str();
+    while (!s.empty() && (s.back() == '\n' || s.back() == '\r')) s.pop_back();
+    return s;
+}
+}  // namespace
+
+TEST(descent_report_v1_fixture_has_the_map_words) {
+    // hmi-cpp/tests/data/descent_report_v1.txt: the plugin's sites= (TerrainFormat.Sites) and kspsim read it too.
+    const auto r = parse_descent(read_fixture("descent_report_v1.txt"));
+    CHECK(r.has_value());
+    if (!r) return;
+    CHECK(r->slope && *r->slope == 7.4 && !r->depth && r->terrain && *r->terrain == 0x1a2b3c4du);
+    CHECK(r->sites.size() == 3);
+    if (r->sites.size() == 3) {
+        CHECK(r->sites[0].kind == "ksc" && r->sites[0].name == "KSC" && r->sites[0].lon == -74.5577);
+        CHECK(r->sites[1].name == "Desert Launch Site" && r->sites[2].kind == "waypoint" && r->sites[2].name == "Site Alpha-7");
+    }
+    CHECK(r->mj_lat == 2.08 && r->profile.size() == 5 && r->biome == "Midland Craters");
+    // Older reports (no map words) still parse; a malformed landmark is left out, never the report.
+    const auto old = parse_descent("v1 in=3 lat=1 lon=2 ground=4 terrain=xyz sites=ksc:1:2;bad");
+    CHECK(old && !old->terrain && old->sites.empty() && !old->slope);
+}
+
+TEST(descent_site_name_says_water_when_the_biome_map_says_land) {
+    // 2026-12-04, Kerbin 1.33N 60.57E: the terrain is 79 m under the sea, KSP's coarse biome map says Grasslands.
+    Descent d;
+    d.water = true, d.biome = "Grasslands";
+    CHECK(descent_site_name(d) == "WATER, Grasslands biome");
+    d.biome = "Shores";
+    CHECK(descent_site_name(d) == "Shores");
+    d.biome = "";
+    CHECK(descent_site_name(d) == "WATER");
+    d.water = false, d.biome = "Grasslands";
+    CHECK(descent_site_name(d) == "Grasslands");
+    CHECK(slope_level(4) == 0 && slope_level(12) == 1 && slope_level(25) == 2);
+    CHECK(descent_latlon(-1.333, 190) == "1.33\xc2\xb0S 170.00\xc2\xb0W");
+}
+
+TEST(terrain_tile_fixture_parses_as_the_plugin_wrote_it) {
+    // hmi-cpp/tests/data/terrain_tile_v1.txt: written by the plugin's TerrainFormat (tools/plugin-shipreport-tests).
+    const auto t = parse_terrain_tile(read_fixture("terrain_tile_v1.txt"));
+    CHECK(t.has_value());
+    if (!t) return;
+    CHECK(t->body == "Mun" && t->level == 9 && t->x == 700 && t->y == 255 && t->size == 4 && t->sig == 0x1a2b3c4du && !t->ocean);
+    CHECK(t->heights.size() == 16 && t->heights[0] == -600 && t->heights[1] == -463 && t->heights[15] == 1461);
+    CHECK(t->rgb.size() == 48 && t->rgb[3] == 16 && t->rgb[4] == 56 && t->rgb[5] == 96 && t->has_color);
+    CHECK(t->biomes.size() == 2 && t->biomes[0] == "Midland Craters" && t->biomes[1] == "East Crater");
+    CHECK(t->biome[0] == 0 && t->biome[8] == 1 && t->biome[15] == 255);
+    CHECK(!parse_terrain_tile("v1 pending") && terrain_tile_pending("v1 pending") && !parse_terrain_tile("v1 none"));
+    CHECK(!parse_terrain_tile("v1 tile body=Mun level=12 x=0 y=0 size=1 heights=AAA= colors=AAAA biome=AA=="));
+    CHECK(!parse_terrain_tile("v1 tile body=Mun level=0 x=2 y=0 size=1 heights=AAA= colors=AAAA biome=AA=="));
+    const auto one = parse_terrain_tile("v1 tile body=Mun level=0 x=1 y=0 size=1 heights=AAA= colors=AAAA biome=/w==");
+    CHECK(one && one->heights[0] == 0 && !one->has_color && one->biome[0] == 255);
+    CHECK(!parse_terrain_tile("v1 tile body=Mun level=0 x=1 y=0 size=2 heights=AAA= colors=AAAA biome=/w=="));
+}
+
+TEST(terrain_windows_levels_and_tiles) {
+    // A 60 km descent along the Mun's equator: the window holds the whole path, equal distances across and up.
+    std::vector<DescentSample> path;
+    for (int i = 0; i <= 10; ++i) path.push_back({double(i), i * 6000.0, 0, 0, 2.0, 30 + i * 1.72});
+    const GeoWindow w = descent_window(path, std::nullopt, std::nullopt, 3.0, 200000);
+    CHECK(w.clon - w.lon_span / 2 < 30 && w.clon + w.lon_span / 2 > 47.2 && std::fabs(w.clat - 2) < w.lat_span / 4);
+    CHECK(std::fabs(w.lon_span * std::cos(2 * PI / 180) / w.lat_span - 3) < .05);
+    // A short hop still shows 24 km.
+    std::vector<DescentSample> hop{{0, 0, 0, 0, 0, 10}, {1, 10, 0, 0, 0, 10.0001}};
+    const GeoWindow h = descent_window(hop, std::nullopt, std::nullopt, 3, 200000);
+    CHECK(h.lon_span * PI / 180 * 200000 >= 24000);
+    // The same window for a slightly different path (no rebuild every frame).
+    path[0].lon += .01;
+    CHECK(descent_window(path, std::nullopt, std::nullopt, 3.0, 200000) == w);
+    const int level = terrain_level(w);
+    CHECK(tile_span(level) > w.lon_span / 3 && tile_span(level) < w.lon_span);
+    const auto tiles = tiles_covering(w, level);
+    CHECK(!tiles.empty() && tiles.size() <= 12);
+    for (const auto& id : tiles) CHECK(id.level == level && id.x >= 0 && id.x < (2 << level) && id.y >= 0 && id.y < (1 << level));
+    // Across the date line the columns wrap.
+    GeoWindow edge{0, 179.9, 2, 4};
+    bool west = false, east = false;
+    for (const auto& id : tiles_covering(edge, 5)) west |= id.x == 0, east |= id.x == (2 << 5) - 1;
+    CHECK(west && east);
+}
+
+TEST(terrain_set_samples_the_finest_tiles_it_has) {
+    TerrainSet set;
+    set.body = "Mun";
+    auto flat = [](int level, int x, int y, int16_t h, uint8_t grey) {
+        TerrainTile t;
+        t.body = "Mun", t.level = level, t.x = x, t.y = y, t.size = 2;
+        t.heights.assign(4, h), t.rgb.assign(12, grey), t.has_color = true;
+        t.biomes = {"Flats"}, t.biome.assign(4, 0);
+        return std::make_shared<const TerrainTile>(t);
+    };
+    set.tiles[{0, 1, 0}] = flat(0, 1, 0, 100, 50);  // the eastern hemisphere, coarse
+    CHECK(set.at(10, 10).has_value() && set.at(10, 10)->height == 100 && set.at(10, 10)->level == 0);
+    CHECK(!set.at(10, -100).has_value());  // nothing covers the west
+    CHECK(set.at(10, 10)->biome && *set.at(10, 10)->biome == "Flats");
+    // A finer tile wins where all four cells around a point are inside it.
+    set.tiles[{3, 9, 3}] = flat(3, 9, 3, 300, 200);  // lon 22.5..45, lat 0..22.5
+    const auto fine = set.at(11.25, 33.75);
+    CHECK(fine && fine->height == 300 && fine->level == 3 && fine->r == 200);
+    CHECK(set.at(11.25, 33.75, 2)->level == 0);  // capped below it
+    // Bilinear between cells: a tile with a slope.
+    TerrainTile ramp;
+    ramp.level = 0, ramp.x = 0, ramp.y = 0, ramp.size = 2;
+    ramp.heights = {0, 1000, 0, 1000};  // west column 0, east column 1000 (cell centres at lon -135 and -45)
+    ramp.rgb.assign(12, 0), ramp.biome.assign(4, 255);
+    set.tiles[{0, 0, 0}] = std::make_shared<const TerrainTile>(ramp);
+    const auto mid = set.at(0, -90);
+    CHECK(mid && std::fabs(mid->height - 500) < 1e-6 && !mid->color && !mid->biome);
+}
+
+TEST(terrain_poller_fetches_caches_and_falls_back_on_an_older_plugin) {
+    std::atomic<bool> missing{false};
+    std::atomic<int> calls{0}, pending{2};
+    std::vector<std::string> asked;
+    std::mutex asked_mutex;
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (missing) return {"", false, "No such procedure KSPHMIFlight.TerrainTile"};
+        if (proc != "TerrainTile" || args.size() != 4) return {"", false, "no such procedure " + proc};
+        ++calls;
+        const int level = pb::dec_sint32(args[1]), x = pb::dec_sint32(args[2]), y = pb::dec_sint32(args[3]);
+        {
+            std::lock_guard<std::mutex> lock(asked_mutex);
+            asked.push_back(pb::dec_string(args[0]) + fmt::str(" %d %d %d", level, x, y));
+        }
+        if (pending-- > 0) return FakeResult{pb::enc_string("v1 pending")};
+        TerrainTile t = demo_terrain_tile("Mun", level, x, y, 4);
+        std::string text = fmt::str("v1 tile body=Mun level=%d x=%d y=%d size=4 sig=00c0ffee ocean=0 heights=", level, x, y);
+        static const char* B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        auto b64 = [&](const std::vector<uint8_t>& bytes) {
+            std::string out;
+            for (size_t i = 0; i < bytes.size(); i += 3) {
+                const uint32_t v = uint32_t(bytes[i]) << 16 | (i + 1 < bytes.size() ? uint32_t(bytes[i + 1]) << 8 : 0) |
+                                   (i + 2 < bytes.size() ? bytes[i + 2] : 0);
+                out += B64[v >> 18 & 63], out += B64[v >> 12 & 63];
+                out += i + 1 < bytes.size() ? B64[v >> 6 & 63] : '=';
+                out += i + 2 < bytes.size() ? B64[v & 63] : '=';
+            }
+            return out;
+        };
+        std::vector<uint8_t> h;
+        for (int16_t v : t.heights) h.push_back(uint8_t(v & 255)), h.push_back(uint8_t((v >> 8) & 255));
+        text += b64(h) + " colors=" + b64(t.rgb) + " biomes=Midlands,Midland%20Craters,Highlands biome=" + b64(t.biome);
+        return FakeResult{pb::enc_string(text)};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+#if defined(_WIN32)
+    const char* tmp = std::getenv("TEMP");
+#else
+    const char* tmp = std::getenv("TMPDIR");
+#endif
+    const std::string dir = std::string(tmp && *tmp ? tmp : "/tmp") + "/ksphmi-terrain-" + std::to_string(std::random_device{}());
+    auto report = std::make_shared<DescentReport>();
+    for (int i = 0; i <= 4; ++i) report->profile.push_back({double(i), i * 3000.0, 0, 0, 1.0, 20 + i * .86});
+    TerrainPoller poller(dir);
+    // No terrain= in the report (an older plugin): no call, no tiles.
+    CHECK(!poller.poll(c, 0, "Mun", report, 200000) && calls == 0);
+    report->terrain = 0x00c0ffeeu;
+    auto a = poller.poll(c, 1, "Mun", report, 200000);
+    CHECK(a && a->tiles.empty() && calls == 2 && poller.pending == 2);  // both still being sampled
+    CHECK(poller.poll(c, 1.2, "Mun", report, 200000) == a && calls == 2);  // twice a second at most
+    auto b = poller.poll(c, 1.6, "Mun", report, 200000);
+    CHECK(b && b->tiles.size() == 2 && calls == 4 && b->revision == 2 && b->sig == 0x00c0ffeeu);
+    double t = 2;
+    while (t < 20) {  // the rest arrive two per poll
+        const int before = calls;
+        b = poller.poll(c, t += .6, "Mun", report, 200000);
+        if (calls == before) break;
+    }
+    const size_t all = b->tiles.size();
+    CHECK(all > 2 && b->at(1, 21).has_value());
+    // A fresh poller (an HMI restart) reads them from the disk cache: no calls.
+    const int before = calls;
+    TerrainPoller again(dir);
+    std::shared_ptr<const TerrainSet> r;
+    for (double k = 0; k < 6; k += .6) r = again.poll(c, k, "Mun", report, 200000);
+    CHECK(r && r->tiles.size() == all && calls == before && again.disk_reads == int(all));
+    // Another body starts over; a missing procedure is retried after 30 s, logged once.
+    missing = true;
+    auto m = again.poll(c, 10, "Minmus", report, 200000);
+    CHECK(m && m->tiles.empty() && m->body == "Minmus");
+    const int at_missing = calls;
+    CHECK(again.poll(c, 20, "Minmus", report, 200000)->tiles.empty() && calls == at_missing);
+#if !defined(_WIN32)
+    std::string cmd = "rm -rf '" + dir + "'";
+    CHECK(std::system(cmd.c_str()) == 0);
+#endif
+}
+
+TEST(demo_descent_has_synthetic_terrain_under_its_map) {
+    Snapshot s = demo_descent(3);
+    CHECK(s.terrain && !s.terrain->tiles.empty() && s.descent && s.descent->terrain && s.descent->slope);
+    if (!s.terrain || !s.descent) return;
+    const auto g = s.terrain->at(s.descent->lat, s.descent->lon);
+    CHECK(g && std::fabs(g->height - s.descent->ground) < 120 && g->biome && g->color);
 }

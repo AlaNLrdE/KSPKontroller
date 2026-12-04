@@ -10,6 +10,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <memory>
+#include <set>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -20,6 +21,7 @@
 #include "keyboard.hpp"
 #include "krpc.hpp"
 #include "model.hpp"
+#include "terrain.hpp"
 
 namespace ksphmi {
 
@@ -144,6 +146,27 @@ private:
     Result last_;
     double next_ = -1e9, retry_ = -1e9;
     std::string problem_;
+};
+
+/// KSPHMIFlight.TerrainTile (KSPSerialIO.Hmi 0.19.12.0): the DESCENT ground map's tiles while the Descent report
+/// names a terrain signature (`terrain=`). Every half second it works out the map's window (descent_window), wants
+/// the coarse tiles then the fine ones (terrain_level), reads up to 8 from the disk cache and asks the plugin for up
+/// to 2 more ("v1 pending" while the game samples them: asked again later); each tile is saved in `cache_dir` and
+/// never fetched again for that body and signature. A missing procedure (older plugin) is retried every 30 s, logged
+/// once: the map then stays as plain as before. Link errors propagate.
+class TerrainPoller {
+public:
+    explicit TerrainPoller(std::string cache_dir = terrain_cache_dir()) : dir_(std::move(cache_dir)) {}
+    std::shared_ptr<const TerrainSet> poll(krpc::Client& c, double now, const std::string& body,
+                                           const std::shared_ptr<const DescentReport>& report, double radius);
+    void reset();
+    int fetches = 0, disk_reads = 0, pending = 0;  ///< tests
+
+private:
+    std::shared_ptr<const TerrainSet> set_;
+    std::set<TileId> none_;
+    double next_ = -1e9, retry_ = -1e9;
+    std::string dir_, problem_;
 };
 
 /// The Tracking Station's fleet over kRPC (SpaceCenter answers outside flight too): every vessel's name, type,
@@ -317,6 +340,7 @@ private:
     FleetPoller fleet_;
     BodyLookPoller looks_;
     DescentPoller descent_;
+    TerrainPoller terrain_;
     VesselViewPoller vessel_view_;
     std::mutex input_mutex_;
     std::vector<Command> commands_;  ///< keyboard commands waiting for the telemetry thread (input_mutex_)
