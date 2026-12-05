@@ -1276,6 +1276,9 @@ void Display::waiting(const Snapshot& snap, double now) {
             std::max(1.0f, static_cast<float>(static_cast<int>(0.25 * u))), GRID);
     c_.circle(static_cast<float>(cx + 11 * u * std::cos(ang)), static_cast<float>(cy - 12 * u + 11 * u * std::sin(ang)),
               static_cast<float>(1.2 * u), ACCENT);
+    // The caption every skin's waiting screen carries (R-035): 2.2u LABEL #7A8CA4, its top 2u below the orbit ring
+    // (ring bottom at cy - 1u), clear of the moon's 1.2u dot and above the 8u headline at cy + 4u.
+    c_.text("LINK SEARCH / ILLUSTRATION", 2.2, LABEL, cx, cy + 1 * u, Anchor::MidTop);
     bool no_vessel = snap.state == State::NoVessel;
     const bool sim = !snap.source_label.empty();
     c_.text(no_vessel ? "Not in flight" : sim ? "Waiting for the simulator" : "Waiting for KSP", 8, VALUE, cx, cy + 4 * u,

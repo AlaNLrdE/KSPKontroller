@@ -2296,7 +2296,8 @@ Select it with Ctrl+3 or ``--skin steampunk``.
 
 Waiting and generic no-vessel screens share the flight themes' planet materials:
 Apollo uses green CRT phosphor; Steampunk uses the colour globe and bronze bezel.
-The animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` and does
+The animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` (Classic too since R-035: 2.2u in
+LABEL #7A8CA4, its top 2u below the orbit ring) and does
 not imply live orbital telemetry. Facility checklist cards use each skin's generated
 panel material. Steampunk's changing caution legend is drawn only in the live pass,
 with an unavailable-clock placeholder outside flight. Critical warnings remain red,

@@ -1426,6 +1426,9 @@ TEST(instrument_review_screenshots_on_request) {
     connecting.detail = "Waiting for the telemetry service";
     s.display->draw(connecting, 100.2);
     CHECK(save_png(s.surface, prefix + "_waiting.png"));
+    connecting.link_lost = true;  // R-007: the same screen after a link dropped
+    s.display->draw(connecting, 100.2);
+    CHECK(save_png(s.surface, prefix + "_waiting_lost.png"));
     for (const auto& view : views()) {
         Snapshot facility;
         facility.state = State::NoVessel;
