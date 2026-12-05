@@ -916,13 +916,14 @@ void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
 void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     Paint p(c, redux_);
     const double u = c.u;
-    const Rect outer = Rect::f(2 * u, 10 * u, c.w - 4 * u, 76 * u);
-    const Rect left = Rect::f(3 * u, 17 * u, c.w * .21 - 3 * u, 60 * u);
-    const Rect middle = Rect::f(c.w * .23, 17 * u, c.w * .42, 60 * u);
-    const Rect right = Rect::f(c.w * .67, 17 * u, c.w * .30 - 2 * u, 60 * u);
+    // S-028: no outer TELEMETRY LINK band around the three panels (three nested title bands said nothing more):
+    // the panels move up 6u.
+    const Rect outer = Rect::f(2 * u, 10 * u, c.w - 4 * u, 70 * u);  // where the address line is centred
+    const Rect left = Rect::f(3 * u, 11 * u, c.w * .21 - 3 * u, 60 * u);
+    const Rect middle = Rect::f(c.w * .23, 11 * u, c.w * .42, 60 * u);
+    const Rect right = Rect::f(c.w * .67, 11 * u, c.w * .30 - 2 * u, 60 * u);
     const double cx = middle.centerx(), cy = middle.y + middle.h * .51, radius = std::min(middle.w * .39, 20 * u);
     if (art) {
-        p.group(outer, "TELEMETRY LINK");
         p.group(left, "LINK STATUS");
         p.group(middle, "LINK SEARCH");
         p.group(right, "CONNECTION");
@@ -941,11 +942,12 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
         const double ang = waiting_sweep_angle(redux_ ? "ksp2" : "ksp1", now);  // the radar ping follows it
         c.circle(float(cx + 12 * u * std::cos(ang)), float(cy + 12 * u * std::sin(ang)), float(.5 * u),
                  s.state == State::Connecting ? AMBER : p.green);
+        // S-028: green is kept for CONNECTED (R-007); NOT IN FLIGHT is a plain fact in white.
         p.text(s.state == State::Connecting ? "WAITING FOR GAME" : "NOT IN FLIGHT", 3.8f,
-               s.state == State::Connecting ? AMBER : p.green, left.centerx(), left.y + 29 * u, Anchor::Center,
+               s.state == State::Connecting ? AMBER : WHITE, left.centerx(), left.y + 29 * u, Anchor::Center,
                left.w - 3 * u);
         p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
-        p.text(shown_address(s.detail, {d_.config().krpc.address}), 2.0f, p.muted, outer.centerx(), 81 * u, Anchor::Center, outer.w - 6 * u);
+        p.text(shown_address(s.detail, {d_.config().krpc.address}), 2.2f, p.muted, outer.centerx(), 75 * u, Anchor::Center, outer.w - 6 * u);
         p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, 94 * u, Anchor::Center, c.w - 5 * u);
         p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, 98 * u, Anchor::Center,
                c.w - 5 * u);
