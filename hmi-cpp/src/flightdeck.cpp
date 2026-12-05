@@ -426,7 +426,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                     n = number(t.g_force, 2);
                     unit = "g";
                 }
-                if (i == 7 && t.node_time) n = fmt::duration(*t.node_time);
+                if (i == 7 && t.node_time) n = fmt::mmss(*t.node_time);  // a countdown: "9:39", seven segments
             }
             value(c, window, n, unit);
         }
@@ -543,11 +543,12 @@ void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s
 
 namespace {
 constexpr const char* EVENT_PATTERN = "888:88:88";
-/// A NEXT EVENTS countdown for the seven-segment window: H:MM:SS, or D:HH:MM past 999 hours (`days` set then).
+/// A NEXT EVENTS countdown for the seven-segment window: m:ss below one hour, h:mm:ss from one hour (fmt::mmss,
+/// the owner's countdown rule of 2026-12-05), or D:HH:MM past 999 hours (`days` set then).
 std::string event_clock(double seconds, int day_hours, bool& days) {
     const long long t = std::llround(std::min(std::max(0.0, seconds), 1e15));
     days = t / 3600 > 999;
-    if (!days) return fmt::str("%lld:%02lld:%02lld", t / 3600, t / 60 % 60, t % 60);
+    if (!days) return fmt::mmss(double(t));
     const long long day = std::max(1, day_hours) * 3600LL;
     return fmt::str("%lld:%02lld:%02lld", std::min(999LL, t / day), t % day / 3600, t % 3600 / 60);
 }

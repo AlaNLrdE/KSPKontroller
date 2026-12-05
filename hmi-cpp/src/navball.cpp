@@ -574,15 +574,15 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         c.rect(bar, {53, 65, 62});
         c.rect(Rect(bar.x, bar.y, static_cast<int>(bar.w * std::min(1.0, remaining / total)), bar.h), GREEN);
         std::string burn = n.burn_seconds ? fmt::duration(*n.burn_seconds) : "--";
-        std::string countdown = n.node_time ? fmt::duration(*n.node_time) : "--";
+        std::string countdown = n.node_time ? fmt::countdown(*n.node_time) : "--";  // "T-9:39"
         // R-006: node data at the 2.2u value floor; both lines move up to keep inside the panel.
-        c.text("NODE " + fmt::speed(remaining) + "   T " + countdown + "   EST BURN " + burn, VALUE_FLOOR, GREEN,
+        c.text("NODE " + fmt::speed(remaining) + "   " + countdown + "   EST BURN " + burn, VALUE_FLOOR, GREEN,
                rect.centerx(), rect.bottom() - 4.3 * u, Anchor::MidTop);
         if (n.burn_seconds && n.node_time)
-            c.text("START IN " + fmt::duration(*n.node_time - *n.burn_seconds / 2), VALUE_FLOOR, INK, rect.centerx(),
+            c.text("START IN " + fmt::mmss(*n.node_time - *n.burn_seconds / 2), VALUE_FLOOR, INK, rect.centerx(),
                    rect.bottom() - 2.0 * u, Anchor::MidTop);
     } else if (n.node_dv) {  // known node, no burn progress estimate
-        c.text("NODE " + fmt::speed(*n.node_dv) + "   T " + (n.node_time ? fmt::duration(*n.node_time) : "--"),
+        c.text("NODE " + fmt::speed(*n.node_dv) + "   " + (n.node_time ? fmt::countdown(*n.node_time) : "--"),
                VALUE_FLOOR, GREEN, rect.centerx(), rect.bottom() - 4.3 * u, Anchor::MidTop);
     } else {
         c.text("NO MANEUVER NODE", 2.1, {108, 126, 141}, rect.centerx(), rect.bottom() - 3.8 * u, Anchor::MidTop);

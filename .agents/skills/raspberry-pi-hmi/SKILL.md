@@ -986,8 +986,19 @@ the cockpit layout render test): update them.
   own Canvas, so `on_text` in render tests sees live text only (Classic's title), not cached art titles.
 - Countdowns (owner, 2026-12-05): the DESCENT chips and plot (`fmt::mmss`), the ORBIT scene's data column and every
   NEXT EVENTS list (KSP1/KSP2 panel, ORBIT and MAP VIEW data columns: `fmt::countdown`, "T-59:59", "T-1:00:00",
-  "--" when past) read as clocks; hours never wrap into days. Lengths of time (PERIOD, BURN TIME), map pin labels,
-  contracts and the Classic/Apollo panels keep `fmt::duration` ("12m 03s").
+  "--" when past) read as clocks; hours never wrap into days. Lengths of time (PERIOD, BURN TIME, "burn 8s"),
+  contracts and the MechJeb launch "T-12 S" keep their format.
+- Countdown rule extended "everywhere" (batch 4 condition 1, 2026-12-05, P2 merge): ORBIT and MAP VIEW pin labels
+  ("T-9:39"), Steampunk NEXT EVENTS ("T- 9:39"), Apollo's NEXT EVENTS and TIME TO NODE seven-segment windows ("9:39",
+  not "0:09:39"; the "T-" legend is cached art; D:HH:MM past 999 h stays), the KSP1/KSP2 TIME TO NODE window, Classic
+  APOAPSIS/PERIAPSIS tile notes ("T-12:17") and NavBall lines ("T-9:39", "START IN 9:35"). Steampunk's NavBall
+  readouts labelled "H:M:S" (0:09:39) were not changed (the unit is engraved art). Test
+  `countdowns_read_as_clocks_in_every_skin` rejects any "T-/T /START IN" + "9m"/"1h"/"0s" text and any 0:mm:ss
+  seven-segment value in INSTRUMENTS, ORBIT and MAP VIEW; seven-segment values are seen through `Canvas::on_segments`
+  (seg::draw), which `on_text` never sees. Steampunk's ORBIT scene letters per character, so on_text cannot find
+  whole countdowns there (only the negative check applies).
+- Reapplying a script of `assert count == 1` replacements after a partial revert duplicates the inserts the revert
+  skipped: guard insert-only edits (`if new not in s`) or revert with `git diff > patch; git apply -R`.
 
 ## HMI in the browser (2026-12-04, docs/hmi.rst "HMI in the browser")
 

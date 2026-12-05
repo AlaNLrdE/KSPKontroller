@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <regex>
 #include <set>
 #include <sstream>
 
@@ -2122,7 +2123,7 @@ TEST(apollo_and_steampunk_list_next_events_instead_of_the_flight_history) {
             if (std::string(skin) == "apollo")
                 CHECK(seen.count(list[0].planned ? list[0].label + " (PLAN)" : list[0].label));
             else  // Cinzel names are lettered one character at a time; the Crimson Pro time is one text
-                CHECK(seen.count("T- " + fmt::duration(list[0].seconds, 6)));
+                CHECK(seen.count("T- " + fmt::mmss(list[0].seconds)));  // the owner's m:ss rule (2026-12-05)
         }
 }
 
@@ -4872,4 +4873,87 @@ TEST(ksp1_draws_the_games_own_icons_and_other_skins_keep_theirs) {
             s.display->set_map_control(nullptr);
         }
     }
+}
+
+TEST(countdowns_read_as_clocks_in_every_skin) {
+    // Owner's countdown rule (2026-12-05, batch 4 condition 1): every countdown reads m:ss below one hour and
+    // h:mm:ss from one hour, never "T- 9m 39s" (NEXT EVENTS, ORBIT and MAP pins, node windows, Classic tiles and
+    // NavBall) nor Apollo's seven-segment "0:09:39". Lengths of time (PERIOD, BURN TIME, "burn 8s") keep 9m 39s.
+    const std::regex worded(R"((^|[^A-Z])(T-|T- |T |START IN )\d+(h|m|s)\b)", std::regex::icase);
+    const std::regex clock(R"(^T- ?\d+:\d\d(:\d\d)?\b)", std::regex::icase);
+    const std::regex hour_zero(R"(^0:\d\d:\d\d$)");
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const double node : {579.0, 3725.0}) {
+            const std::string who = std::string(skin) + " node " + std::to_string(int(node));
+            const std::string want = node < 3600 ? "9:39" : "1:02:05";
+            Screen s(2520, 1680, skin);
+            std::vector<std::string> texts, segments;
+            s.canvas->on_text = [&](const std::string& t, const Rect&) { texts.push_back(t); };
+            s.canvas->on_segments = [&](const std::string& t, const Rect&) { segments.push_back(t); };
+            auto has = [&](const std::vector<std::string>& in, const std::function<bool(const std::string&)>& ok) {
+                return std::any_of(in.begin(), in.end(), ok);
+            };
+            auto no_worded = [&](const char* where) {
+                for (const std::string& t : texts)
+                    if (std::regex_search(t, worded))
+                        check::fail(__FILE__, __LINE__, who + " " + where + ": countdown not a clock: " + t);
+                for (const std::string& t : segments)
+                    if (std::regex_match(t, hour_zero))
+                        check::fail(__FILE__, __LINE__, who + " " + where + ": seven-segment 0:mm:ss: " + t);
+            };
+            auto clocked = [&](const std::string& t) {
+                return std::regex_search(t, clock) && t.find(want) != std::string::npos;
+            };
+            Snapshot snap = demo(0);
+            snap.contract_events.reset();
+            CHECK(snap.nav.has_value());
+            if (!snap.nav) continue;
+            snap.nav->node_time = node;
+            // INSTRUMENTS: NEXT EVENTS, ORBIT inset pins, node windows / NavBall lines, Classic tiles
+            s.display->draw(snap, monotonic());
+            no_worded("INSTRUMENTS");
+            const std::string sk = skin;
+            if (sk == "apollo") {  // NEXT EVENTS and TIME TO NODE in seven segments, no "T-" inside the window
+                const auto n = std::count(segments.begin(), segments.end(), want);
+                if (n < 2) check::fail(__FILE__, __LINE__, who + ": Apollo windows lack " + want);
+            } else {  // NEXT EVENTS "T- 9:39" (KSP1/KSP2/Steampunk) or the Classic NavBall's "T-9:39"
+                if (!has(texts, [&](const std::string& t) { return t.find("T- " + want) != std::string::npos ||
+                                                                   t.find("T-" + want) != std::string::npos; }))
+                    check::fail(__FILE__, __LINE__, who + ": no node countdown " + want);
+            }
+            if (sk == "ksp1" || sk == "ksp2")  // TIME TO NODE window
+                CHECK(has(texts, [&](const std::string& t) { return t == want; }));
+            if (sk == "classic") {
+                CHECK(has(texts, [&](const std::string& t) { return t.rfind("START IN ", 0) == 0 && t.find(':') != std::string::npos; }));
+                CHECK(has(texts, [&](const std::string& t) { return std::regex_match(t, std::regex(R"(T-\d+:\d\d)")); }));  // tiles
+            }
+            // the inset's pins (Ap, Pe, node): "T-12:17" plates; Apollo / Steampunk letter them through their hooks
+            CHECK(has(texts, [&](const std::string& t) { return std::regex_search(t, clock); }));
+            if (node < 3600) {
+                // ORBIT scene: pins and the data column
+                texts.clear(), segments.clear();
+                s.display->set_flight_scene(FlightScene::Orbit);
+                s.display->draw(snap, monotonic());
+                no_worded("ORBIT");
+                // (Steampunk letters its ORBIT scene one character at a time: only the no-worded check applies)
+                if (sk != "steampunk" && !has(texts, clocked)) {
+                    std::string all;
+                    for (const auto& t : texts) if (t.find(':') != std::string::npos) all += " | " + t;
+                    check::fail(__FILE__, __LINE__, who + ": ORBIT scene has no T-" + want + all);
+                }
+                // MAP VIEW: pin labels and NEXT EVENTS
+                texts.clear(), segments.clear();
+                MapControl control;
+                s.display->set_map_control(&control);
+                s.display->set_flight_scene(FlightScene::Map);
+                Snapshot map = demo(0);
+                map.map_at = 1;
+                map.contract_events.reset();
+                s.display->draw(map, 1);
+                CHECK(s.display->map_shown());
+                no_worded("MAP VIEW");
+                CHECK(has(texts, [&](const std::string& t) { return std::regex_search(t, clock); }));
+                s.display->set_map_control(nullptr);
+            }
+        }
 }

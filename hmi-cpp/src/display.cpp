@@ -1642,12 +1642,12 @@ void Display::flight(const Snapshot& s) {
     Color pe_color = pe_level == Level::Bad ? BAD : pe_level == Level::Warn ? WARN : VALUE;
     bool hyperbolic = s.eccentricity >= 1;
     tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), VALUE,
-         hyperbolic ? "" : "T " + fmt::duration(s.time_to_apoapsis, day_hours_), GOOD);
+         hyperbolic ? "" : fmt::countdown(s.time_to_apoapsis), GOOD);
     std::string pe_note = s.on_ground()              ? ""
                           : s.periapsis < 0                ? "below the surface"
                           : s.periapsis < s.atmosphere_depth ? "inside the atmosphere" : "";
     tile(Rect::f(x0 + col_w + metric_gap, top, col_w, big_h), "PERIAPSIS", fmt::distance(s.periapsis), pe_color,
-         "T " + fmt::duration(s.time_to_periapsis, day_hours_), ACCENT);
+         fmt::countdown(s.time_to_periapsis), ACCENT);
     // R-008: vertical speed is amber only while falling toward the ground, the condition that opens DESCENT
     // (descent() with the same hysteresis the ORBIT panel uses); a normal half-orbit's negative rate stays white.
     const bool falling = descent(s, descent_active_).has_value();
@@ -2561,14 +2561,14 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
         if (auto position = conic->position(PI); position && !hidden(*position) && (!current_span || span_contains(*current_span, PI))) {
             const Rect box = orbit_pin(point(*position), "Ap", orbit_style.apsis, 0);
             pin_value(box, cx, fmt::distance(s.apoapsis),
-                      std::isfinite(s.time_to_apoapsis) && s.time_to_apoapsis >= 0 ? "T-" + fmt::duration(s.time_to_apoapsis) : "",
+                      std::isfinite(s.time_to_apoapsis) && s.time_to_apoapsis >= 0 ? "T-" + fmt::mmss(s.time_to_apoapsis) : "",
                       VALUE);
         }
         if ((!current_span || span_contains(*current_span, 0)) && !hidden(*conic->position(0))) {
             const Color fill = s.periapsis < 0 ? BAD : s.periapsis < s.atmosphere_depth ? WARN : orbit_style.apsis;
             const Rect box = orbit_pin(point(*conic->position(0)), "Pe", fill, 0);
             pin_value(box, cx, fmt::distance(s.periapsis),
-                      std::isfinite(s.time_to_periapsis) && s.time_to_periapsis >= 0 ? "T-" + fmt::duration(s.time_to_periapsis) : "",
+                      std::isfinite(s.time_to_periapsis) && s.time_to_periapsis >= 0 ? "T-" + fmt::mmss(s.time_to_periapsis) : "",
                       s.periapsis < 0 ? BAD : s.periapsis < s.atmosphere_depth ? WARN : VALUE);
         }
     }
@@ -2590,7 +2590,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                 const Rect box = orbit_pin(p, i == 0 ? "AN" : "DN", orbit_style.nodes, i == 0 ? 1 : 2);
                 std::string when;
                 if (orbit_detail)
-                    if (auto t = seconds_between(*conic, state.mu, now_anomaly, an)) when = "T-" + fmt::duration(*t);
+                    if (auto t = seconds_between(*conic, state.mu, now_anomaly, an)) when = "T-" + fmt::mmss(*t);
                 pin_value(box, cx, degrees(nodes->inclination), when, VALUE);
                 (i == 0 ? last_an_marker : last_dn_marker) = p;
             }
@@ -2796,7 +2796,7 @@ void Display::target_marks(const Snapshot& s, const std::function<Pt(const Vec3&
         hourglass(t, orbit_style.approach_target);
         hourglass(v, vessel_ink);
         const std::string label = fmt::distance(a.distance());
-        const std::string when = std::isfinite(s.ut) && a.ut > s.ut ? "T-" + fmt::duration(a.ut - s.ut) : "";
+        const std::string when = std::isfinite(s.ut) && a.ut > s.ut ? "T-" + fmt::mmss(a.ut - s.ut) : "";
         const Rect box = Rect::f(v.x - 1.0 * u, v.y - 1.3 * u, 2.0 * u, 2.6 * u);
         pin_value(box, cx, label, when, VALUE);
         last_approach_marker = v;
@@ -2889,7 +2889,7 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
         const double height = std::sqrt(dot(*where, *where)) - radius;
         std::string when;  // the small panel shows the height only
         if (node_in && orbit_detail)
-            if (auto t = seconds_between(next, state.mu, at_node, anomaly)) when = "T-" + fmt::duration(*node_in + *t);
+            if (auto t = seconds_between(next, state.mu, at_node, anomaly)) when = "T-" + fmt::mmss(*node_in + *t);
         pin_value(box, cx, fmt::distance(height), when, height < 0 ? BAD : MANEUVER);
     };
     if (next.eccentricity > 1e-5) {
@@ -2906,7 +2906,7 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
         const std::optional<double> dv = s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv;
         if (dv && std::isfinite(*dv)) {
             const Rect box = Rect::f(node.x - 1.1 * u, node.y - 1.1 * u, 2.2 * u, 2.2 * u);
-            pin_value(box, cx, "DV " + fmt::speed(std::max(0.0, *dv)), node_in ? "T-" + fmt::duration(*node_in) : "", MANEUVER);
+            pin_value(box, cx, "DV " + fmt::speed(std::max(0.0, *dv)), node_in ? "T-" + fmt::mmss(*node_in) : "", MANEUVER);
         }
     }
     last_node_marker = node;

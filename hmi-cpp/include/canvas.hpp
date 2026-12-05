@@ -175,6 +175,8 @@ public:
     };
     /// Called with every text rectangle (layout tests).
     std::function<void(const std::string&, const Rect&)> on_text;
+    /// Called with the text of every lit seven-segment readout (seg::draw) and its window (layout tests).
+    std::function<void(const std::string&, const Rect&)> on_segments;
     /// When set, every text rectangle drawn is appended (Display: where stale tags may go without covering text).
     std::vector<Rect>* text_log = nullptr;
     /// Stale telemetry (Display, live pass only): text and lit segment digits are drawn in this dim value colour

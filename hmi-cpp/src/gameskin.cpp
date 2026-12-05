@@ -697,7 +697,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     const std::optional<double> dv =
         s.nav ? (s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv) : std::nullopt;
     const std::string node_values[] = {dv ? number(*dv) + " m/s" : "--",
-                                       s.nav && s.nav->node_time ? fmt::duration(*s.nav->node_time) : "--",
+                                       s.nav && s.nav->node_time ? fmt::mmss(*s.nav->node_time) : "--",
                                        s.nav && s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--"};
     const char* node_labels[] = {"NODE DELTA-V", "TIME TO NODE", "BURN TIME"};
     for (int i = 0; i < 3 && !s.eva(); ++i) {  // a kerbal on EVA cannot plan maneuvers

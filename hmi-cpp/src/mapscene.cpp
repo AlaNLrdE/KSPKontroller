@@ -30,9 +30,8 @@ Color scaled(Color c, double k, uint8_t a = 255) {
     return Color{f(c.r), f(c.g), f(c.b), a};
 }
 
-std::string countdown(double seconds) {
-    return std::isfinite(seconds) && seconds >= 0 ? "T-" + fmt::duration(seconds) : "--";
-}
+// Pin countdowns read as clocks, "T-9:39" / "T-1:02:03" (owner's countdown rule, 2026-12-05).
+std::string countdown(double seconds) { return fmt::countdown(seconds); }
 
 std::string upper(std::string s) {
     for (char& ch : s) ch = char(std::toupper(static_cast<unsigned char>(ch)));

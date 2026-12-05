@@ -1455,7 +1455,7 @@ void ApolloSkin::events(Canvas& c, bool art, const Rect& rect, const Snapshot& s
                           : ev.planned ? theme::CYAN : palette.INK;
         const std::string name = ev.planned ? ev.label + " (PLAN)" : ev.label;
         label(c, name, fit(c, {name}, 2.4f, name_w), name_x, y, Anchor::MidLeft, ink, false);
-        const std::string t = "T- " + fmt::duration(ev.seconds, day_hours_);
+        const std::string t = "T- " + fmt::mmss(ev.seconds);  // "T- 9:39", like the KSP skins' list
         float units = 3.1f;
         const double room = time_x - (name_x + name_w + u);
         units *= float(std::min(1.0, room / std::max(1, c.text_width(c.font(units), t))));
