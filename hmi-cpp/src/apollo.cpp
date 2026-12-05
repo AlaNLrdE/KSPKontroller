@@ -16,6 +16,7 @@
 #include "flightdeck.hpp"
 #include "fmt.hpp"
 #include "log.hpp"
+#include "cautions.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "orbitart.hpp"
@@ -453,9 +454,10 @@ void tile(Canvas& c, bool art, Display& d, const Rect& r, const char* name, cons
             const bool limit =
                 std::isfinite(dial->value) && (dial->value < dial->minimum || dial->value > dial->maximum);
             c.text(text, units,
-                   color == theme::BAD ? seg::RED
-                   : limit             ? seg::AMBER
-                                       : palette.INK,
+                   color == theme::BAD    ? palette.L_RED
+                   : color == theme::WARN ? palette.L_AMBER
+                   : limit                ? seg::AMBER
+                                          : palette.INK,
                    g.reading.centerx(), g.reading.centery(), Anchor::Center);
             if (d.on_tile_end) d.on_tile_end(r);
             return;
@@ -902,29 +904,28 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             alerts.push_back({"UPPER TWR", upper == TwrLevel::Bad || upper == TwrLevel::Warn,
                               upper == TwrLevel::Bad ? palette.L_RED : palette.L_AMBER});
         } else {
-            const bool orbit = flight && !s.on_ground();  // a ballistic arc on the ground is no caution
-            alerts.push_back({"PE SURF", orbit && s.periapsis < 0, palette.L_RED});
-            alerts.push_back({"PE ATMO", orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth});
-            for (const auto& resource :
-                 {std::pair<const char*, const char*>{"ElectricCharge", "LOW PWR"}, {"LiquidFuel", "LOW FUEL"}}) {
-                const Resource* r = flight ? find_resource(s, resource.first) : nullptr;
-                const auto fraction = r ? r->fraction() : std::nullopt;
-                alerts.push_back({resource.second, fraction && *fraction <= gauges::WARN_BELOW});
-            }
-            alerts.push_back({"ESCAPE", flight && s.eccentricity >= 1});
+            // The shared order (cautions.hpp): PE SURF red, the rest amber; periapsis cautions off on the ground.
+            const CautionFlags flags =
+                caution_flags(s, now, flight ? resource_fraction(s, "LiquidFuel") : std::nullopt);
+            alerts.clear();
+            for (Caution k : CAUTION_ORDER)
+                alerts.push_back({caution_legend(k), flags.active(k), caution_red(k) ? palette.L_RED : palette.L_AMBER});
         }
+        // UPLINK, SAS and RCS light green (R-003, owner 2026-12-05): amber and red belong to the caution jewel.
         const bool on[] = {s.state != State::Connecting && !is_stale, flight && s.nav && s.nav->sas,
                            flight && s.nav && s.nav->rcs};
         for (int i = 0; i < 3; ++i) {
             if (i > 0 && screen == FLIGHT && s.eva()) continue;
-            if (on[i]) lamp(c, status(i), legends[i], 1.8f, false, &palette.L_AMBER);
-            if (on_lamp) on_lamp(legends[i], on[i] ? &palette.L_AMBER : nullptr);
+            if (on[i]) lamp(c, status(i), legends[i], 1.8f, false, &palette.L_GREEN);
+            if (on_lamp) on_lamp(legends[i], on[i] ? &palette.L_GREEN : nullptr);
         }
         bool displayed = false;
+        int others = -1;  // the active alerts the jewel's legend does not name: "NO DATA +3"
+        for (const auto& alert : alerts) others += alert.active;
         for (const auto& alert : alerts) {
             if (on_lamp) on_lamp(alert.legend, alert.active ? &alert.color : nullptr);
             if (alert.active && !displayed) {
-                lamp(c, status(3), alert.legend, 1.8f, false, &alert.color);
+                lamp(c, status(3), caution_text(alert.legend, others), 1.8f, false, &alert.color);
                 displayed = true;
             }
         }
@@ -1055,7 +1056,11 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
             {"SEMI-MAJOR", split(fmt::distance(s.semi_major_axis))}};
         for (int i = 0; i < 10; ++i)
             tile(c, art, d_, Rect::f(x0 + (i % 5) * (width + gap), top + (i / 5) * (height + gap), width, height),
-                 metrics[i].first, "8888888", metrics[i].second, i == 3 && s.periapsis < 0 ? theme::BAD : theme::VALUE,
+                 metrics[i].first, "8888888", metrics[i].second,
+                 i != 3                                  ? theme::VALUE
+                 : periapsis_level(s) == Level::Bad  ? theme::BAD  // R-001c: below the surface
+                 : periapsis_level(s) == Level::Warn ? theme::WARN  // in the atmosphere
+                                                     : theme::VALUE,
                  nullptr, nullptr, &dials[i]);
         resources(c, art, Rect::f(x0, 46 * u, left_w - x0, 18 * u), s);
         if (s.eva()) {  // a kerbal has no stages: the history takes the staging panel's place
@@ -1398,7 +1403,12 @@ void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot
                                                                            : "UNKNOWN";
                 const float units =
                     2.25f * float(std::min(1.0, (rect.w * .25) / std::max(1, c.text_width(c.font(2.25f), value))));
-                c.text(value, units, palette.INK, rect.right() - 2 * u, gauge.centery(), Anchor::MidRight);
+                const Level level = resource_level(fraction);  // R-020: the readout takes the threshold colour
+                c.text(value, units,
+                       level == Level::Bad    ? palette.L_RED
+                       : level == Level::Warn ? palette.L_AMBER
+                                              : palette.INK,
+                       rect.right() - 2 * u, gauge.centery(), Anchor::MidRight);
             }
         }
         return;

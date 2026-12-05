@@ -32,6 +32,7 @@ set(KSPHMI_CORE_SOURCES
   src/navmath.cpp
   src/net.cpp
   src/buildinfo.cpp
+  src/cautions.cpp
   src/netinfo.cpp
   src/orbitview.cpp
   src/pb.cpp

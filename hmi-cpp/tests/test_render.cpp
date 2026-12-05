@@ -1175,6 +1175,40 @@ TEST(caution_order_screenshots_on_request) {
     }
 }
 
+// The shared caution order (owner, 2026-12-05): PE SURF is reported red in Apollo and Steampunk, LOW FUEL and
+// ESCAPE amber; Steampunk's UPLINK, SAS and RCS jewels are green (R-003).
+TEST(apollo_and_steampunk_report_pe_surf_red_and_status_lamps_green) {
+    for (const char* skin : {"apollo", "steampunk"}) {
+        Screen s(1260, 840, skin);
+        Snapshot snap = demo(1200);
+        snap.eccentricity = 1.2, snap.periapsis = -50000;
+        for (auto& r : snap.systems->resources)
+            if (r.name == "LiquidFuel") r.amount = *r.capacity * .18;
+        double now = monotonic();
+        snap.received = now;
+        s.display->draw(snap, now);  // creates the skin
+        std::map<std::string, std::optional<Color>> seen;
+        ApolloSkin* look = std::string(skin) == "apollo" ? s.display->apollo() : s.display->steampunk();
+        CHECK(look != nullptr);
+        if (!look) continue;
+        look->on_lamp = [&](const std::string& legend, const Color* lit) {
+            seen[legend] = lit ? std::optional<Color>(*lit) : std::nullopt;
+        };
+        now = monotonic();
+        snap.received = now;
+        s.display->draw(snap, now);
+        auto red = [](const Color& c) { return c.r > 200 && c.g < 110 && c.b < 110; };
+        auto amber = [](const Color& c) { return c.r > 200 && c.g > 150 && c.b < 100; };
+        auto green = [](const Color& c) { return c.g > 200 && c.r < 180 && c.b < 180; };
+        CHECK(seen["PE SURF"] && red(*seen["PE SURF"]));
+        CHECK(seen["LOW FUEL"] && amber(*seen["LOW FUEL"]));
+        CHECK(seen["ESCAPE"] && amber(*seen["ESCAPE"]));
+        CHECK(seen.count("PE ATMO") && !seen["PE ATMO"]);
+        CHECK(seen["UPLINK"] && green(*seen["UPLINK"]));
+        if (snap.nav && snap.nav->sas) CHECK(seen["SAS"] && green(*seen["SAS"]));
+    }
+}
+
 TEST(instrument_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;

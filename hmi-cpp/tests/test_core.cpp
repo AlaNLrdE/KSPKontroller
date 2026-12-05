@@ -25,6 +25,7 @@
 
 #include "bootstate.hpp"
 #include "camerafeed.hpp"
+#include "cautions.hpp"
 #include "bodylooks.hpp"
 #include "check.hpp"
 #include "cockpitinput.hpp"
@@ -6188,4 +6189,77 @@ TEST(switch_source_retargets_krpc_between_the_game_and_the_simulator_endpoints) 
     CHECK_EQ(sim_server.calls.load(), sim_calls);  // the simulator's session is closed
     src.stop();
     check::remove_dir(dir);
+}
+
+// The single caution every skin shows follows one order (owner, 2026-12-05):
+// NO LINK > NO DATA > PE SURF > PE ATMO > LOW PWR > LOW FUEL > ESCAPE.
+TEST(top_caution_follows_the_shared_priority_order) {
+    const double now = 1000;
+    auto flight = [&] {
+        Snapshot s;
+        s.state = State::Flight, s.received = now, s.situation = "orbiting";
+        s.periapsis = 100000, s.atmosphere_depth = 70000, s.eccentricity = .1;
+        Systems sys;
+        sys.resources = {{"ElectricCharge", 100.0, 100.0}, {"LiquidFuel", 100.0, 100.0}};
+        s.systems = sys;
+        return s;
+    };
+    Snapshot s = flight();
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::None);
+    // Pairwise: each caution beats the next one in the order.
+    auto top = [&](CautionFlags f) { return top_caution(f); };
+    CautionFlags f;
+    f.no_link = f.no_data = true;
+    CHECK(top(f) == Caution::NoLink);
+    f = {}, f.no_data = f.pe_surf = true;
+    CHECK(top(f) == Caution::NoData);
+    f = {}, f.pe_surf = f.pe_atmo = true;
+    CHECK(top(f) == Caution::PeSurf);
+    f = {}, f.pe_atmo = f.low_power = true;
+    CHECK(top(f) == Caution::PeAtmo);
+    f = {}, f.low_power = f.low_fuel = true;
+    CHECK(top(f) == Caution::LowPower);
+    f = {}, f.low_fuel = f.escape = true;
+    CHECK(top(f) == Caution::LowFuel);
+    f = {}, f.escape = true;
+    CHECK(top(f) == Caution::Escape);
+    CHECK(caution_red(Caution::PeSurf) && caution_red(Caution::NoLink));
+    CHECK(!caution_red(Caution::PeAtmo) && !caution_red(Caution::LowFuel) && !caution_red(Caution::Escape));
+    // From a snapshot: an impact on a hyperbolic arc with little fuel shows PE SURF; above the air, LOW FUEL.
+    s.eccentricity = 1.3, s.periapsis = -40000;
+    s.systems->resources[1].amount = 10.0;
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::PeSurf);
+    s.periapsis = 40000;
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::PeAtmo);
+    s.periapsis = 250000;
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::LowFuel);
+    s.systems->resources[0].amount = 5.0;
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::LowPower);
+    // A stale sample: NO DATA over everything in flight.
+    s.received = now - 10;
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::NoData);
+    // On the ground the periapsis cautions are off: a ballistic arc means nothing there.
+    for (const char* situation : {"landed", "splashed", "pre_launch", "PreLaunch"}) {
+        Snapshot g = flight();
+        g.situation = situation, g.periapsis = -500000;
+        const auto gf = caution_flags(g, now, resource_fraction(g, "LiquidFuel"));
+        CHECK(!gf.pe_surf && !gf.pe_atmo);
+        CHECK(top_caution(gf) == Caution::None);
+    }
+    // Outside flight only the link cautions count.
+    Snapshot searching;
+    searching.periapsis = -1, searching.eccentricity = 2;
+    CHECK(top_caution(caution_flags(searching, now, 0.0)) == Caution::NoLink);
+    // The count of the other active cautions, shown as "+N" after the legend.
+    f = {};
+    CHECK_EQ(other_cautions(f), 0);
+    f.escape = true;
+    CHECK_EQ(other_cautions(f), 0);
+    f.no_data = f.pe_surf = f.low_fuel = true;
+    CHECK_EQ(other_cautions(f), 3);
+    CHECK(top(f) == Caution::NoData);
+    CHECK(caution_text(caution_legend(top(f)), other_cautions(f)) == "NO DATA +3");
+    CHECK(caution_text("ESCAPE", 0) == "ESCAPE");
+    CHECK(std::string(caution_legend(Caution::PeSurf)) == "PE SURF");
+    CHECK(std::string(caution_legend(Caution::LowPower)) == "LOW PWR");
 }

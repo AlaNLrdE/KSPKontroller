@@ -1,4 +1,5 @@
 #include "buildinfo.hpp"
+#include "cautions.hpp"
 #include "gameskin.hpp"
 #include "gputextures.hpp"
 
@@ -461,37 +462,31 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
                : find_view(s.scene) ? "FACILITY"
                                     : "NO TELEMETRY",
                1.75f, p.muted, c.w * .66, r.centery(), Anchor::MidLeft, c.w * .18);
-    std::string status = s.state == State::Connecting ? "SEARCHING" : stale(s, now) ? "NO DATA" : "CONNECTED";
-    Color ink = s.state == State::Connecting || stale(s, now) ? AMBER : p.green;
-    if (flight && !stale(s, now)) {
-        const auto* power = resource(s, "ElectricCharge");
-        const auto* fuel = resource(s, "LiquidFuel");
-        const auto pf = power ? power->fraction() : std::nullopt;
-        auto ff = fuel ? fuel->fraction() : std::nullopt;
-        if (s.systems && s.systems->native_resources)
-            for (const auto& r : s.systems->resources) {
-                if (r.name == "ElectricCharge") continue;
-                const auto fraction = r.fraction();
-                if (fraction && (!ff || *fraction < *ff)) ff = fraction;
-            }
-        const bool ground = s.on_ground();  // a ballistic arc on the ground is no periapsis caution
-        if (!ground && s.periapsis < 0) {
-            status = "PE SURFACE";
-            ink = RED;
-        } else if (!ground && s.periapsis < s.atmosphere_depth) {
-            status = "PE ATMO";
-            ink = AMBER;
-        } else if (pf && *pf <= gauges::WARN_BELOW) {
-            status = "LOW POWER";
-            ink = AMBER;
-        } else if (ff && *ff <= gauges::WARN_BELOW) {
-            status = "LOW FUEL";
-            ink = AMBER;
-        } else if (s.eccentricity >= 1) {
-            status = "ESCAPE";
-            ink = AMBER;
+    // The shared caution order (cautions.hpp) in this skin's words, PE SURFACE red, with the count of the other
+    // active cautions. LOW FUEL here is the lowest of KSP's native propellants (or LiquidFuel).
+    const auto* fuel = resource(s, "LiquidFuel");
+    auto ff = fuel ? fuel->fraction() : std::nullopt;
+    if (s.systems && s.systems->native_resources)
+        for (const auto& r : s.systems->resources) {
+            if (r.name == "ElectricCharge") continue;
+            const auto fraction = r.fraction();
+            if (fraction && (!ff || *fraction < *ff)) ff = fraction;
         }
+    const CautionFlags flags = caution_flags(s, now, ff);
+    const Caution top = top_caution(flags);
+    std::string status = "CONNECTED";
+    Color ink = p.green;
+    switch (top) {
+        case Caution::NoLink: status = "SEARCHING", ink = AMBER; break;
+        case Caution::NoData: status = "NO DATA", ink = AMBER; break;
+        case Caution::PeSurf: status = "PE SURFACE", ink = RED; break;
+        case Caution::PeAtmo: status = "PE ATMO", ink = AMBER; break;
+        case Caution::LowPower: status = "LOW POWER", ink = AMBER; break;
+        case Caution::LowFuel: status = "LOW FUEL", ink = AMBER; break;
+        case Caution::Escape: status = "ESCAPE", ink = AMBER; break;
+        case Caution::None: break;
     }
+    status = caution_text(status, other_cautions(flags));
     p.button(Rect::f(c.w * .86, 1.0 * u, c.w * .13 - 1.2 * u, 4.3 * u), status, true, ink, true);
 }
 void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
@@ -509,7 +504,10 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     const Metric data[] = {{"ALTITUDE", fmt::distance(s.altitude), p.green},
                            {"ORBIT SPEED", fmt::speed(s.orbital_speed), p.green},
                            {"APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : fmt::distance(s.apoapsis), p.green},
-                           {"PERIAPSIS", fmt::distance(s.periapsis), s.periapsis < 0 ? RED : p.green},
+                           {"PERIAPSIS", fmt::distance(s.periapsis),  // R-001c: amber in the air, red below
+                            periapsis_level(s) == Level::Bad    ? RED
+                            : periapsis_level(s) == Level::Warn ? AMBER
+                                                                : p.green},
                            {"VERTICAL", fmt::speed(s.vertical_speed), p.green},
                            {"SURF SPEED", fmt::speed(s.surface_speed), p.green},
                            {"INCLINATION", number(s.inclination, 2) + " deg", p.green},
@@ -520,7 +518,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         const Rect r =
             Rect::f(metrics.x + .8 * u + (i % 5) * (width + .7 * u), start + (i / 5) * step, width, step - .7 * u);
         if (!art && d_.on_tile_begin) d_.on_tile_begin(r);
-        p.metric(r, data[i].label, data[i].value, redux_ && !(data[i].ink == RED) ? WHITE : data[i].ink, art);
+        p.metric(r, data[i].label, data[i].value, redux_ && !(data[i].ink == RED || data[i].ink == AMBER) ? WHITE : data[i].ink, art);
         if (!art && d_.on_tile_end) d_.on_tile_end(r);
     }
     const Rect res = Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
