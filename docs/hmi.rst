@@ -2363,8 +2363,17 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   F.png``. The editor (VAB / SPH with a ship report) too:
   construction stacks the delta-v group (or KSP1 / KSP2's STAGES) across the width above DESTINATIONS and VEHICLE,
   the actions / crew / cargo pages stack their two tables (``--demo-scene vab [--demo-editor actions|crew]``).
-  Only waiting still uses its landscape layout fitted across the portrait width (letterboxed 1680x1120,
-  centred); ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
+  The waiting screens too (2026-12-05: closing the game left LINK SEARCH letterboxed on the main screen): LINK
+  SEARCH, LINK LOST, NOT IN FLIGHT and the SIMULATOR's LINK SEARCH, in every skin, keep their type sizes and wrap
+  their sentences to the width (``wrap_words``). Classic: a 1.8 times larger illustration under the header, the
+  headline and sentences below it; Apollo / Steampunk: the TELEMETRY LINK frame down to the build line, the dial 1.75
+  times larger, the annunciator under it; KSP1 / KSP2: LINK SEARCH across the width, LINK STATUS and CONNECTION side
+  by side below it, detail, network and build lines at the foot (their SIMULATOR badge moves into the header's
+  second row, clear of slot B). Render: ``ksphmi --dual --demo-waiting search|lost|noflight|sim --screenshot F.png``.
+  No main-screen state is letterboxed now (``has_main_portrait_screen`` is every state outside flight;
+  test_screenshots.py checks each waiting state, a facility and the editor). The boot splash and intro are not
+  ksphmi's dual screens (``ksphmi-splash.service`` on the framebuffer, mpv on DRM, before ksphmi starts) and are
+  unchanged. ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
   ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: indicator
   and names, then clock or odometer and status; Steampunk: plates, then its lamps beside the indicator), and the
   scene ribbon has two rows of tabs at the landscape legend size (``ribbon_layout``), below 12.4u.

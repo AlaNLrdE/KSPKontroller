@@ -80,7 +80,7 @@ def dual_screens(binary, folder):
         width, height, rows = read_png(Path(folder) / f"dual-{name}.png")
         assert (width, height) == size, (name, width, height)
         lit = lambda y, x: sum(rows[y][x * 3:x * 3 + 3]) > 30
-        # Both portrait panels from the top (the main screen no longer letterboxes a flight scene).
+        # Both portrait panels from the top (the main screen letterboxes no scene or state).
         top_lit = sum(lit(30, x) for x in range(0, width, 7))
         assert top_lit > width // 70, (name, top_lit)
         middle = height // 2 if name == "main" else 880
@@ -113,6 +113,32 @@ def dual_main_portrait(binary, folder):
     assert not any(cache.iterdir()), "the screenshots wrote game art into the cache"
 
 
+def dual_main_never_letterboxed(binary, folder):
+    """--dual: no main-screen state is letterboxed any more. Each waiting screen (LINK SEARCH, LINK LOST, NOT IN FLIGHT,
+    the SIMULATOR's LINK SEARCH), a facility and the editor log the main screen's portrait layout, and the 1680x2520
+    frame is lit in its top and bottom bands (a letterboxed 3:2 scene leaves 420 dark rows above and below)."""
+    cache = Path(folder) / "cache-states"
+    cache.mkdir()
+    env = dict(os.environ, XDG_CACHE_HOME=str(cache))
+    states = [("waiting-" + w, ["--demo-waiting", w]) for w in ("search", "lost", "noflight", "sim")]
+    states += [("space-center", ["--demo-scene", "space_center"]), ("vab", ["--demo-scene", "vab"])]
+    for name, args in states:
+        base = Path(folder) / f"state-{name}.png"
+        result = subprocess.run([binary, *args, "--dual", "--seconds", "1.0", "--screenshot", str(base)],
+                                env=env, capture_output=True, text=True, timeout=60)
+        assert result.returncode == 0, result.stdout + result.stderr
+        log = result.stdout + result.stderr
+        assert "display main: portrait layout" in log, (name, log)
+        assert "display main: landscape layout" not in log, (name, log)
+        width, height, rows = read_png(Path(folder) / f"state-{name}-main.png")
+        assert (width, height) == (1680, 2520), (name, width, height)
+        lit = lambda y: sum(sum(rows[y][x * 3:x * 3 + 3]) > 30 for x in range(0, width, 7))
+        for band in (range(0, 400, 8), range(height - 400, height, 8)):
+            assert any(lit(y) > 0 for y in band), (name, "dark band: letterboxed", band)
+        print(f"dual main {name}: 1680x2520 portrait, not letterboxed")
+    assert not any(cache.iterdir()), "the screenshots wrote game art into the cache"
+
+
 def main(binary):
     with tempfile.TemporaryDirectory(prefix="ksphmi-shots-") as folder:
         for batching in ("1", "0"):
@@ -128,6 +154,7 @@ def main(binary):
                 print(f"{skin}, batching={batching}: complete warmed-up software frame")
         dual_screens(binary, folder)
         dual_main_portrait(binary, folder)
+        dual_main_never_letterboxed(binary, folder)
 
 
 if __name__ == "__main__":

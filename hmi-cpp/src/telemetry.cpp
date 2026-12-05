@@ -3343,6 +3343,28 @@ Snapshot demo_facility(const std::string& scene, const std::string& editor_mode)
     return s;
 }
 
+Snapshot demo_waiting(const std::string& kind) {
+    Snapshot s;
+    s.server = "192.168.1.20:50000";
+    if (kind == "noflight") {
+        s.state = State::NoVessel;
+        s.game = "ksp1";
+        s.detail = "No active vessel (main menu)";
+        return s;
+    }
+    s.state = State::Connecting;
+    s.link_lost = kind == "lost";  // what Source::publish sets after a linked sample (DemoSource::run sends one first)
+    if (kind == "sim") {
+        s.source_label = "SIMULATOR";
+        s.server = "127.0.0.1:50010";
+        s.detail = "kRPC 127.0.0.1:50010: connection refused";
+    } else {
+        s.detail = s.link_lost ? "kRPC 192.168.1.20:50000: connection reset by peer"
+                               : "kRPC 192.168.1.20:50000: connection refused";
+    }
+    return s;
+}
+
 void DemoSource::command(const Command& c) {
     if (c.kind != Command::GoFacility && !(c.kind == Command::ToggleSas || c.kind == Command::ToggleRcs)) {
         return Source::command(c);
@@ -3379,10 +3401,18 @@ void DemoSource::command(const Command& c) {
 
 void DemoSource::run() {
     double start = monotonic();
+    // LINK LOST needs a link that existed (Source::publish): one answered sample first, then the waiting ones.
+    if (waiting == "lost") publish(demo_waiting("noflight"));
     ContractWatcher contracts;
     while (!stopping()) {
         {
             std::unique_lock<std::mutex> lock(demo_mutex_);
+            if (!waiting.empty()) {
+                lock.unlock();
+                publish(demo_waiting(waiting));
+                wait(period_s_);
+                continue;
+            }
             if (!facility.empty()) {
                 Snapshot s = demo_facility(facility, demo_editor_);
                 s.facility_reply = demo_reply_;

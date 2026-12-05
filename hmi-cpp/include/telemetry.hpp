@@ -592,6 +592,11 @@ Snapshot demo_descent(double ut = 0);
 /// small craft on editor page `editor_mode`.
 Snapshot demo_facility(const std::string& scene, const std::string& editor_mode = "construction");
 
+/// A waiting screen without a game (`--demo-waiting`, the render tests): "search" (LINK SEARCH, never linked),
+/// "lost" (LINK LOST: a link existed and dropped), "noflight" (NOT IN FLIGHT: the game answers, no vessel and no
+/// facility screen) or "sim" (the SIMULATOR source's LINK SEARCH); anything else reads as "search".
+Snapshot demo_waiting(const std::string& kind);
+
 class DemoSource : public Source {
 public:
     explicit DemoSource(double speed = 20.0, double rate_hz = 10.0, double periapsis = 80000.0,
@@ -604,6 +609,8 @@ public:
     /// demo_facility(facility) instead when not empty; the touch screen's facility keys then move it as the game
     /// would (a craft with unsaved changes in the editor: the first SPACE CENTER answers "unsaved").
     std::string facility;
+    /// demo_waiting(waiting) instead when not empty (`--demo-waiting`).
+    std::string waiting;
     void command(const Command& c) override;
 
 protected:

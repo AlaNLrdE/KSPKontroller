@@ -88,6 +88,7 @@ struct Args {
     bool orbit_side = false, orbit_system = false;
     std::string map_camera;  ///< --map-camera
     std::string map_report;  ///< --map-report
+    std::string demo_waiting;  ///< --demo-waiting: a waiting screen (demo_waiting: search, lost, noflight, sim)
     std::string demo_scene, demo_editor;  ///< --demo-scene: a facility of the game (demo_facility), its editor page
     int demo_cameras = 3;    ///< --demo-cameras: synthetic cameras of the demo vessel (0: none)
     double seconds = 1.5;
@@ -110,6 +111,8 @@ void usage(FILE* out) {
                  "  --demo-scene S     a simulated facility: space_center, vab, sph, tracking_station, mission_control,\n"
                  "                     astronaut_complex, research or administration (the touch screen's keys move it)\n"
                  "  --demo-editor M    with --demo-scene vab|sph: the editor page, construction, actions or crew\n"
+                 "  --demo-waiting W   a waiting screen, no game needed: search (LINK SEARCH), lost (LINK LOST),\n"
+                 "                     noflight (NOT IN FLIGHT) or sim (the SIMULATOR's LINK SEARCH)\n"
                  "  --demo-cameras N   with a demo: N synthetic cameras on the CAMERAS scene (default 3, 0 = none)\n"
                  "  --address HOST     kRPC server address (overrides the settings, disables discovery)\n"
                  "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1 or ksp2\n"
@@ -185,6 +188,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--demo-descent") a.demo = a.demo_descent = true;
         else if (k == "--demo-scene") a.demo = true, value(a.demo_scene);
         else if (k == "--demo-editor") value(a.demo_editor);
+        else if (k == "--demo-waiting") a.demo = true, value(a.demo_waiting);
         else if (k == "--windowed") a.windowed = true;
         else if (k == "--desktop") a.desktop = a.windowed = true;  // never the kiosk outputs or the boot hand-over
         else if (k == "--monitor") value(a.monitor);
@@ -850,6 +854,7 @@ std::unique_ptr<Source> make_source(const Config& cfg, const Args& args) {
         demo->tracking = args.demo_tracking;
         demo->descent = args.demo_descent;
         demo->facility = args.demo_scene;
+        demo->waiting = args.demo_waiting;
         if (!args.demo_editor.empty()) {
             Command step{Command::ToggleSas};  // construction -> actions -> crew, as the VAB's pages step
             for (int i = 0; i < (args.demo_editor == "actions" ? 1 : args.demo_editor == "crew" ? 2 : 0); ++i)

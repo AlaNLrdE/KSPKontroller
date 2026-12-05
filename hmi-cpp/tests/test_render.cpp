@@ -18,6 +18,7 @@
 #include <sstream>
 
 #include "apollo.hpp"
+#include "buildinfo.hpp"
 #include "gameskin.hpp"
 #include "bootstate.hpp"
 #include "cautions.hpp"
@@ -6844,9 +6845,59 @@ TEST(main_portrait_facility_screens_fill_the_canvas_in_every_skin) {
                     }
             }
         }
-        // the waiting screen keeps its landscape layout
-        Snapshot waiting;
-        CHECK(!has_main_portrait_screen(waiting));
+    }
+}
+
+TEST(main_portrait_waiting_screens_fill_the_canvas_in_every_skin) {
+    // Every waiting screen (LINK SEARCH, LINK LOST, NOT IN FLIGHT, the SIMULATOR's LINK SEARCH) uses the main screen's
+    // portrait canvas too (none is letterboxed any more): every string inside the canvas, the build line shown, the
+    // text spread down the canvas and never smaller than on the landscape screen.
+    std::string build = build_id();
+    build.erase(std::remove(build.begin(), build.end(), ' '), build.end());
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Screen flat(2520, 1680, skin);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        for (const char* kind : {"search", "lost", "noflight", "sim"}) {
+            const Snapshot snap = demo_waiting(kind);
+            CHECK(snap.state != State::Flight && snap.link_lost == (std::string(kind) == "lost"));
+            CHECK(has_main_portrait_screen(snap));
+            const std::string who = sk + " " + kind;
+            std::string all;
+            double lowest = 0, middle = 0;
+            s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                all += text;
+                lowest = std::max(lowest, double(r.bottom()));
+                if (r.y > s.canvas->h * .45 && r.bottom() < s.canvas->h * .8) middle = std::max(middle, double(r.y));
+                if (!screen.contains(r)) check::fail(__FILE__, __LINE__, who + ": text outside the canvas: " + text);
+            };
+            s.display->draw(snap, 2);
+            s.canvas->on_text = nullptr;
+            all.erase(std::remove(all.begin(), all.end(), ' '), all.end());
+            if (all.find(build) == std::string::npos) check::fail(__FILE__, __LINE__, who + ": no build line");
+            // from the header to the foot: the build / network lines near the bottom, text in the middle
+            if (lowest < s.canvas->h - 8 * s.canvas->u) check::fail(__FILE__, __LINE__, who + ": nothing at the foot");
+            if (middle <= 0) check::fail(__FILE__, __LINE__, who + ": nothing in the middle of the canvas");
+            const auto tall = text_heights(s, FlightScene::Instruments, snap);
+            const auto wide = text_heights(flat, FlightScene::Instruments, snap);
+            for (const auto& [text, h] : tall) {
+                // a sentence wrapped on the narrow canvas: each line against the landscape sentence holding it
+                auto it = wide.find(text);
+                if (it == wide.end())
+                    it = std::find_if(wide.begin(), wide.end(),
+                                      [&](const auto& w) { return w.first.find(text) != std::string::npos; });
+                if (text.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                    check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + text + " " +
+                                                        std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
+            }
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+                s.display->draw(snap, 2);
+                s.canvas->flush();
+                save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_waiting_" + kind + ".png");
+            }
+        }
     }
 }
 
