@@ -882,12 +882,13 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
                s.state == State::Connecting ? AMBER : p.green, left.centerx(), left.y + 29 * u, Anchor::Center,
                left.w - 3 * u);
         p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
-        p.text(s.detail, 2.0f, p.muted, outer.centerx(), 81 * u, Anchor::Center, outer.w - 6 * u);
+        p.text(shown_address(s.detail, {d_.config().krpc.address}), 2.0f, p.muted, outer.centerx(), 81 * u, Anchor::Center, outer.w - 6 * u);
         p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, 94 * u, Anchor::Center, c.w - 5 * u);
         p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, 98 * u, Anchor::Center,
                c.w - 5 * u);
     }
-    const std::string endpoint = s.server.empty() ? d_.config().krpc.address : s.server;
+    const std::string endpoint =
+        shown_address(s.server.empty() ? d_.config().krpc.address : s.server, {d_.config().krpc.address});
     const char* labels[] = {"STATUS", "GAME PC", "SOURCE"};
     const std::string values[] = {s.state == State::Connecting ? "SEARCHING" : "CONNECTED", endpoint,
                                   upper(d_.config().source)};

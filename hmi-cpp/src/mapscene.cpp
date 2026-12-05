@@ -1519,7 +1519,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     f.mark("impact", *q);
                     ++info.markers;
                 }
-            events.push_back({"IMPACT", *impact_ut - t, p.plan});
+            events.push_back({"IMPACT", *impact_ut - t, p.plan, {}});
         } else if (p.end && (p.to == "encounter" || p.to == "escape" || p.to == "impact")) {
             auto nu = o.anomaly_at(pl.mu, *p.end);
             auto rel = nu ? o.at(*nu) : std::nullopt;
@@ -1540,7 +1540,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 }
             if (*p.end >= t) events.push_back({p.to == "impact" ? "IMPACT" : p.to == "escape" ? "ESCAPE " + upper(o.body)
                                                                                                 : "ENCOUNTER",
-                                               *p.end - t, p.plan});
+                                               *p.end - t, p.plan, {}});
         }
         // Closest approach to the target on this patch.
         if (p.approach && *p.approach >= t && (!p.end || *p.approach <= *p.end)) {
@@ -1627,7 +1627,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             }
             break;
         }
-        if (n.ut >= t) events.push_back({fmt::str("NODE %.1f m/s", n.magnitude()), n.ut - t, true});
+        if (n.ut >= t) events.push_back({fmt::str("NODE %.1f m/s", n.magnitude()), n.ut - t, true, {}});
     }
     // Small bodies as KSP's body icons, and every body's name.
     for (const BodyView& v : views) {

@@ -61,6 +61,17 @@
 using namespace ksphmi;
 
 // ------------------------------------------------------------------------------------------- fmt
+TEST(redact_addresses_hides_ipv4_and_host_names_only) {
+    CHECK_EQ(redact_addresses("kRPC 192.168.1.20:50000"), std::string("kRPC (address hidden):50000"));
+    CHECK_EQ(redact_addresses("This display: 10.0.0.3 (KspPi), also 172.16.4.1", {"ksppi"}),
+             std::string("This display: (address hidden) ((address hidden)), also (address hidden)"));
+    CHECK_EQ(redact_addresses("kRPC kspPC.local:50000", {"kspPC.local"}), std::string("kRPC (address hidden):50000"));
+    // Versions, times and longer dotted runs are not addresses.
+    CHECK_EQ(redact_addresses("build 0.19.32.0.1  T+ 00:21.7  1.2.3"), std::string("build 0.19.32.0.1  T+ 00:21.7  1.2.3"));
+    CHECK_EQ(redact_addresses("v1234.1.1.1"), std::string("v1234.1.1.1"));
+    CHECK_EQ(shown_address("10.0.0.3") == "10.0.0.3", !addresses_hidden());
+}
+
 TEST(format_distance) {
     CHECK_EQ(fmt::distance(950), "950 m");
     CHECK_EQ(fmt::distance(80000), "80.0 km");
@@ -774,6 +785,11 @@ TEST(netinfo_line_names_this_machine) {
     NetInfo info("127.0.0.1");
     std::string line = info.line();
     CHECK(line.rfind("This display: ", 0) == 0);
+    if (addresses_hidden()) {
+        CHECK_EQ(line, std::string("This display: network address hidden (build option)"));
+        CHECK(line.find(net::host_name()) == std::string::npos);
+        return;
+    }
     CHECK(line.find(net::host_name()) != std::string::npos);
     CHECK_EQ(route_address("127.0.0.1"), "127.0.0.1");
     CHECK_EQ(route_address("not a host name"), "");
@@ -787,6 +803,7 @@ TEST(netinfo_line_names_this_machine) {
 }
 
 TEST(netinfo_slow_query_does_not_block_cached_reads_or_destruction) {
+    if (addresses_hidden()) return;  // line() is a fixed text in that build: no query result is ever shown
     struct Gate {
         std::mutex mutex;
         std::condition_variable wake;
@@ -2700,7 +2717,7 @@ TEST(boot_view_follows_the_boot_stages) {
 
     v = boot_view(boot_demo_inputs("hmi", 2520, 1680));
     CHECK_EQ(v.rows[3].step, Step::Done);
-    CHECK_EQ(v.rows[3].detail, std::string("wlan0 192.168.1.20"));
+    CHECK_EQ(v.rows[3].detail, std::string(addresses_hidden() ? "wlan0 (address hidden)" : "wlan0 192.168.1.20"));
     CHECK_EQ(v.rows[4].step, Step::Active);
     CHECK_EQ(v.rows[4].detail, std::string("Starting ksphmi"));
     CHECK_NEAR(v.progress, 0.86, 1e-9);
@@ -2712,7 +2729,8 @@ TEST(boot_view_follows_the_boot_stages) {
     CHECK_EQ(v.rows[4].detail, std::string("First frame drawn"));
     CHECK_NEAR(v.progress, 1.0, 1e-9);
     CHECK_EQ(v.message, std::string("Orbit reached"));
-    CHECK(v.footer.find("ksphmi") == 0);
+    CHECK(v.footer.find(addresses_hidden() ? "KSP KONTROLLER" : "ksphmi") == 0);
+    CHECK(!addresses_hidden() || v.footer.find("ksphmi") == std::string::npos);
 }
 
 TEST(boot_view_gives_up_on_network_and_hmi_without_blocking) {
@@ -2736,7 +2754,7 @@ TEST(boot_view_gives_up_on_network_and_hmi_without_blocking) {
     CHECK(v.failed && !v.done);
     CHECK_EQ(v.rows[4].step, Step::Failed);
     CHECK_EQ(v.rows[4].detail, std::string("ksphmi did not start"));
-    CHECK(v.message.find("ssh ksphmi") == 0);
+    CHECK(v.message.find(addresses_hidden() ? "ssh this display" : "ssh ksphmi") == 0);
     CHECK(v.message.find("journalctl --user -u ksphmi") != std::string::npos);
     in.ready = true;  // a late HMI still ends the boot normally
     CHECK(boot_view(in).done && !boot_view(in).failed);

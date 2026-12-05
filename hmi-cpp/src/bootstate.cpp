@@ -1,4 +1,5 @@
 #include "bootstate.hpp"
+#include "netinfo.hpp"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -46,7 +47,7 @@ BootView boot_view(const BootInputs& in) {
     BootRow& network = v.rows[3];
     network.label = "NETWORK";
     const std::string iface = in.iface.empty() ? "network" : in.iface;
-    if (!in.address.empty()) network.detail = iface + " " + in.address, network.step = Step::Done;
+    if (!in.address.empty()) network.detail = iface + " " + shown_address(in.address), network.step = Step::Done;
     else if (in.seconds >= NETWORK_GIVE_UP) network.detail = iface + MID + "offline", network.step = Step::Warn;
     else network.detail = iface + MID + "waiting for address";
     BootRow& hmi = v.rows[4];
@@ -66,10 +67,12 @@ BootView boot_view(const BootInputs& in) {
     else if (!finished(system.step)) v.progress = 0.35, v.message = "Starting system services";
     else if (!finished(network.step)) v.progress = 0.62, v.message = "Connecting to the network";
     else v.progress = 0.86, v.message = "Launching the flight display";
-    const std::string host = in.hostname.empty() ? "raspberrypi" : in.hostname;
+    const std::string host = addresses_hidden() ? std::string("this display")
+                             : in.hostname.empty()  ? std::string("raspberrypi")
+                                                    : in.hostname;
     if (v.failed) v.message = "ssh " + host + "  \xE2\x86\x92  journalctl --user -u ksphmi";  // →
     v.clock = boot_clock(in.seconds);
-    v.footer = host + DOT + "hmi-cpp" + DOT + "SSH available while booting";
+    v.footer = (addresses_hidden() ? std::string("KSP KONTROLLER") : host) + DOT + "hmi-cpp" + DOT + "SSH available while booting";
     return v;
 }
 

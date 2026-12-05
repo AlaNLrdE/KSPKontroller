@@ -9,6 +9,7 @@
 #include <net/if.h>
 #endif
 
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -128,6 +129,50 @@ NetInterface primary_interface() {
 
 #endif
 
+std::string redact_addresses(const std::string& text, const std::vector<std::string>& names) {
+    auto lower = [](std::string s) {
+        for (auto& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return s;
+    };
+    std::string out = text;
+    for (const auto& name : names) {
+        if (name.empty()) continue;
+        const std::string key = lower(name);
+        for (size_t at = lower(out).find(key); at != std::string::npos; at = lower(out).find(key, at)) {
+            out.replace(at, name.size(), hidden_address());
+            at += std::string(hidden_address()).size();
+        }
+    }
+    // Dotted quads: four groups of 1-3 digits, not part of a longer number or dotted run.
+    std::string result;
+    const auto digit = [&](size_t i) { return i < out.size() && std::isdigit(static_cast<unsigned char>(out[i])); };
+    size_t i = 0;
+    while (i < out.size()) {
+        bool boundary = i == 0 || !(digit(i - 1) || out[i - 1] == '.');
+        size_t j = i;
+        int groups = 0;
+        if (boundary) {
+            while (groups < 4) {
+                size_t k = j;
+                while (k < out.size() && k - j < 3 && digit(k)) ++k;
+                if (k == j) break;
+                ++groups, j = k;
+                if (groups < 4) {
+                    if (j < out.size() && out[j] == '.' && digit(j + 1)) ++j;
+                    else break;
+                }
+            }
+        }
+        if (groups == 4 && !digit(j) && !(j < out.size() && out[j] == '.' && digit(j + 1))) {
+            result += hidden_address();
+            i = j;
+        } else {
+            result += out[i++];
+        }
+    }
+    return result;
+}
+
 namespace {
 std::string network_line(const std::string& server, const std::string& hostname) {
     std::string primary = route_address(server);
@@ -188,6 +233,7 @@ NetInfo::~NetInfo() {
 }
 
 std::string NetInfo::line() const {
+    if (addresses_hidden()) return std::string("This display: network address hidden (build option)");
     std::lock_guard<std::mutex> lock(state_->mutex);
     return state_->text;
 }

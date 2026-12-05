@@ -59,6 +59,12 @@ include(cmake/sources.cmake)  # KSPHMI_CORE_SOURCES, KSPHMI_UI_SOURCES (also use
 add_library(ksphmi_core STATIC ${KSPHMI_CORE_SOURCES})
 target_include_directories(ksphmi_core PUBLIC include)
 target_compile_definitions(ksphmi_core PUBLIC KSPHMI_VERSION="${PROJECT_VERSION}")
+# -DKSPHMI_HIDE_ADDRESSES=ON: the waiting, LINK SEARCH and boot screens show no IP address or host name, so
+# screenshots, streams and photos of the display can be shared (logs keep them).
+option(KSPHMI_HIDE_ADDRESSES "Never draw IP addresses or host names on screen" OFF)
+if(KSPHMI_HIDE_ADDRESSES)
+  target_compile_definitions(ksphmi_core PUBLIC KSPHMI_HIDE_ADDRESSES=1)
+endif()
 # The git build shown on the waiting / LINK SEARCH screens and logged at start (generated/buildinfo_generated.hpp).
 add_custom_target(ksphmi_buildinfo
   COMMAND ${CMAKE_COMMAND} -DSRC=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/generated/buildinfo_generated.hpp

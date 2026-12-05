@@ -1942,12 +1942,12 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
                                  : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)";
     label(c, upper(hint), fit(c, {upper(hint)}, 2.2f, c.w - 10 * u), cx, 67 * u, Anchor::MidTop);
     if (!s.detail.empty()) {
-        std::string detail = s.detail.substr(0, 110);
+        std::string detail = shown_address(s.detail, {d_.config().krpc.address}).substr(0, 110);
         c.text(detail, 2.4f, palette.DIM_INK, cx, 72 * u, Anchor::MidTop);
     }
     c.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 2.2f, palette.DIM_INK, cx, c.h - 13 * u, Anchor::MidTop);
     c.text(net_.line(), 2.8f, palette.INK, cx, c.h - 9.5 * u, Anchor::MidTop);
-    c.text(s.server.empty() ? server_text_ : s.server, 2.4f, palette.DIM_INK, cx, c.h - 5 * u, Anchor::MidTop);
+    c.text(shown_address(s.server.empty() ? server_text_ : s.server, {d_.config().krpc.address}), 2.4f, palette.DIM_INK, cx, c.h - 5 * u, Anchor::MidTop);
 }
 
 }  // namespace ksphmi
