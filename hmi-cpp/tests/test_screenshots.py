@@ -61,26 +61,28 @@ def read_png(path):
 
 def dual_screens(binary, folder):
     """--dual --screenshot: two portrait PNGs, the touch screen's COCKPIT in its portrait layout above the control
-    strip, the main screen's DOCKING (no portrait layout yet) letterboxed; no game art (an empty XDG_CACHE_HOME)."""
+    strip, the main screen's CONTRACTS in its portrait layout (every main-screen flight scene has one); no game art (an
+    empty XDG_CACHE_HOME)."""
     cache = Path(folder) / "cache"
     cache.mkdir()
     base = Path(folder) / "dual.png"
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
     result = subprocess.run(
-        [binary, "--demo", "--dual", "--flight-scene", "docking", "--seconds", "1.2", "--screenshot", str(base)],
+        [binary, "--demo", "--dual", "--flight-scene", "contracts", "--seconds", "1.2", "--screenshot", str(base)],
         env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     log = result.stdout + result.stderr
     assert "display touch: 1080x1920 rot 0 scale 1.00" in log, log
     assert "display main: 1680x2520 rot 0 scale 1.00" in log, log
     assert "display touch: portrait layout" in log, log
+    assert "display main: portrait layout" in log, log
     for name, size in (("touch", (1080, 1920)), ("main", (1680, 2520))):
         width, height, rows = read_png(Path(folder) / f"dual-{name}.png")
         assert (width, height) == size, (name, width, height)
         lit = lambda y, x: sum(rows[y][x * 3:x * 3 + 3]) > 30
-        # Main: letterboxed, black above the landscape scene. Touch: the portrait panel from the top.
+        # Both portrait panels from the top (the main screen no longer letterboxes a flight scene).
         top_lit = sum(lit(30, x) for x in range(0, width, 7))
-        assert (top_lit == 0) if name == "main" else (top_lit > width // 70), (name, top_lit)
+        assert top_lit > width // 70, (name, top_lit)
         middle = height // 2 if name == "main" else 880
         assert sum(lit(middle, x) for x in range(0, width, 7)) > width // 70, name
         if name == "touch":  # the control strip along the bottom: its buttons are drawn

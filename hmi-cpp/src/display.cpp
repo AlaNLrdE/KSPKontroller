@@ -172,6 +172,10 @@ double shown_body_radius(double true_px, double periapsis_px, double u) {
     return std::max({2.0, true_px, floor});
 }
 
+bool has_main_portrait_screen(const Snapshot& s) {
+    return s.state == State::NoVessel && find_view(s.scene) != nullptr;
+}
+
 InstrumentsPortrait instruments_portrait(const Canvas& c, bool flight_deck) {
     const double u = c.u, W = c.w, H = c.h, gap = 1.0 * u;
     // Below the header: Classic's rule sits at 11u, Steampunk's plates end at 6.3u with its indicator band below them,
@@ -1470,14 +1474,17 @@ void Display::editor_report(const Snapshot& snap) {
     for (size_t i = 0; i < page.metrics.size(); ++i)
         tile(Rect::f(x + i * (metric_w + gap), 13 * u, metric_w, 7 * u),
              page.metrics[i].first, page.metrics[i].second, VALUE);
-    const double panel_w = (width - gap) / 2;
-    auto table = [&](double px, const std::string& title, const std::vector<EditorRow>& rows) {
-        const Rect box = Rect::f(px, 22 * u, panel_w, 72 * u);
+    // The main screen's portrait canvas (two displays): the two tables stacked, each across the width.
+    const bool tall = main_portrait(c_);
+    const double panel_w = tall ? width : (width - gap) / 2, panel_h = tall ? (c_.h - 28.5 * u - gap) / 2 : 72 * u;
+    auto table = [&](double px, const std::string& title, const std::vector<EditorRow>& rows, int index) {
+        const Rect box = tall ? Rect::f(x, 22 * u + index * (panel_h + gap), panel_w, panel_h) : Rect::f(px, 22 * u, panel_w, 72 * u);
         panel(c_, box);
         if (on_vab_panel) on_vab_panel(title, box);
         const double left = box.x + 1.3 * u, right = box.right() - 1.3 * u, room = right - left;
         c_.text(title, fit_units(c_, title, 2.3f, room), LABEL, left, box.y + u);
-        const PageSlice slice = page_slice(rows.size(), 10, snap.received);
+        const size_t per_page = size_t(std::clamp(int((box.h - 9.3 * u) / (6 * u)), 1, 10));
+        const PageSlice slice = page_slice(rows.size(), per_page, snap.received);
         for (size_t i = slice.begin; i < slice.end; ++i) {
             const auto& row = rows[i];
             const double y = box.y + 5.3 * u + (i - slice.begin) * 6 * u;
@@ -1491,17 +1498,23 @@ void Display::editor_report(const Snapshot& snap) {
         c_.text(fmt::str("PAGE %zu / %zu%s", slice.page + 1, slice.pages, slice.pages > 1 ? "  /  AUTO 8s" : ""),
                 1.8, MUTED, left, box.bottom() - 3.2 * u);
     };
-    table(x, page.left_title, page.left);
-    table(x + panel_w + gap, page.right_title, page.right);
-    c_.text("EDITOR SYNC  /  SAS NEXT  /  RCS PREVIOUS", 1.9, MUTED, x, 96 * u);
+    table(x, page.left_title, page.left, 0);
+    table(x + panel_w + gap, page.right_title, page.right, 1);
+    c_.text("EDITOR SYNC  /  SAS NEXT  /  RCS PREVIOUS", 1.9, MUTED, x, tall ? c_.h - 4.0 * u : 96 * u);
 }
 
 void Display::vab_report(const Snapshot& snap) {
     if (snap.ship->editor_mode != "construction") { editor_report(snap); return; }
     const ShipReport& r = *snap.ship;
     const double u = c_.u;
-    const double top = 13 * u, bottom = c_.h - 2.5 * u, x0 = 2.5 * u, gap = 1.6 * u;
-    const double left_r = c_.w * 0.44, x1 = left_r + gap, right_r = c_.w - 2.5 * u;
+    // The main screen's portrait canvas (two displays): the delta-v panel across the width on top, DESTINATIONS and
+    // VEHICLE across the width below it (the same contents; the stage table pages more often).
+    const bool tall = main_portrait(c_);
+    const double x0 = 2.5 * u, gap = 1.6 * u, top = 13 * u, foot = c_.h - 2.5 * u;
+    const double right_h = 7.4 * u + 6 * 4.4 * u + gap + 3.4 * u + 4 * 7.8 * u + 3.0 * u;  // DESTINATIONS + VEHICLE
+    const double bottom = tall ? foot - right_h - gap : foot;
+    const double left_r = tall ? c_.w - 2.5 * u : c_.w * 0.44, x1 = tall ? x0 : left_r + gap, right_r = c_.w - 2.5 * u;
+    const double right_top = tall ? bottom + gap : top;
     const float line = std::max(1.0f, static_cast<float>(static_cast<int>(0.2 * u)));
     const bool pending = r.delta_v_pending;
     // KSP's own totals (the app's situation) for comparison with the game; the mission delta-v judges destinations
@@ -1618,7 +1631,7 @@ void Display::vab_report(const Snapshot& snap) {
     const int n = static_cast<int>(cfg_.vab.destinations.size());
     const int cols = 2, drows = std::max(1, (std::min(n, MAX_DESTINATIONS) + cols - 1) / cols);
     const double dpitch = 4.4 * u, dest_h = 7.4 * u + 6 * dpitch;
-    const Rect dp = Rect::f(x1, top, right_r - x1, dest_h);
+    const Rect dp = Rect::f(x1, right_top, right_r - x1, dest_h);
     if (on_vab_panel) on_vab_panel("destinations", dp);
     panel(c_, dp);
     const double dx = dp.x + 1.3 * u, dw = dp.w - 2.6 * u, cell_w = (dw - u) / cols;
@@ -1680,7 +1693,7 @@ void Display::vab_report(const Snapshot& snap) {
         tile(t, tiles[i].label, tiles[i].value, color);
     }
     c_.text(fmt::str("SAS NEXT / RCS PREV | STAGES %zu/%zu", stages.page + 1, stages.pages), 2.2, MUTED, x1,
-            bottom - 2.6 * u);
+            foot - 2.6 * u);
 }
 
 void Display::facility(const Snapshot& snap) {
@@ -1693,27 +1706,32 @@ void Display::facility(const Snapshot& snap) {
     c_.text(view->title, 6.5, VALUE, 4 * u, 13 * u);
     // S-029: the SPACE PROGRAM strip under the title; below it the building's own data on the left and the checklist
     // compacted to the right half.
-    const double half = (c_.w - 10 * u) / 2, cards_x = 4 * u + half + 2 * u;
+    // The main screen's portrait canvas (two displays): strip, data and checklist each across the width.
+    const bool tall = main_portrait(c_);
+    const FacilityPortrait P = facility_portrait(c_, 20.5 * u, 4 * u, (4.5 + 2 * 16.3 + 14) * u);
+    const double half = tall ? P.checklist.w : (c_.w - 10 * u) / 2, cards_x = tall ? P.checklist.x : 4 * u + half + 2 * u;
+    const double cards_y = tall ? P.checklist.y : 32.5 * u;
     {
         ClassicCockpitPainter painter;
-        const Rect strip = Rect::f(4 * u, 20.5 * u, c_.w - 8 * u, 10 * u);
-        const Rect data = Rect::f(4 * u, 32.5 * u, half, 51.1 * u);
+        const Rect strip = tall ? P.strip : Rect::f(4 * u, 20.5 * u, c_.w - 8 * u, 10 * u);
+        const Rect data = tall ? P.data : Rect::f(4 * u, 32.5 * u, half, 51.1 * u);
         for (bool art : {true, false}) {
             paint_program_strip(c_, art, snap, painter, strip);
             paint_facility_data(c_, art, snap, painter, data);
         }
     }
-    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, cards_x, 32.5 * u);
+    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, cards_x, cards_y);
     for (int index = 0; index < 3; ++index) {
         const Card& card = view->cards[index];
-        double y = (37 + index * 16.3) * u;
+        double y = cards_y + (4.5 + index * 16.3) * u;
         const double room = half - 4 * u;
         panel(c_, Rect::f(cards_x, y, half, 14 * u));
         c_.text(card.label, 2.6, ACCENT, cards_x + 2 * u, y + 1.5 * u);
         c_.text(card.heading, fit_units(c_, card.heading, 4.2f, room), VALUE, cards_x + 2 * u, y + 4.7 * u);
         c_.text(card.hint, fit_units(c_, card.hint, 2.8f, room), LABEL, cards_x + 2 * u, y + 10 * u);
     }
-    c_.text("Scene context live  |  Flight telemetry resumes when you launch", 2.6, MUTED, 4 * u, 87 * u);
+    c_.text("Scene context live  |  Flight telemetry resumes when you launch", 2.6, MUTED, 4 * u,
+            tall ? c_.h - 4.6 * u : 87 * u);
 }
 
 void Display::flight(const Snapshot& s) {

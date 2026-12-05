@@ -166,6 +166,19 @@ ContractsSceneLayout contracts_scene_layout(const Canvas& c) {
     const double u = c.u, W = c.w, H = c.h, m = 2.5 * u, top = 16.5 * u, bottom = H - 2.0 * u;
     ContractsSceneLayout l;
     l.ribbon = ribbon_layout(c);
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas (two displays): the PROGRAM strip in two rows (FUNDS / REPUTATION /
+        // SCIENCE, then ACTIVE / NEXT DEADLINE with the page and NEXT PAGE), the cards in one column below it.
+        const double ptop = l.ribbon.ribbon.bottom() + 1.6 * u;
+        l.summary = Rect::f(m, ptop, W - 2 * m, 17.0 * u);
+        l.list = Rect::f(m, l.summary.bottom() + 1.6 * u, W - 2 * m, bottom - l.summary.bottom() - 1.6 * u);
+        const double x0 = l.summary.x + 1.6 * u, cw = (l.summary.w - 3.2 * u) / 3;
+        for (int i = 0; i < 5; ++i)
+            l.cells.push_back(Rect::f(x0 + (i % 3) * cw, l.summary.y + (3.6 + (i / 3) * 6.6) * u, cw - u, 5.6 * u));
+        l.next = Rect::f(l.summary.right() - 1.4 * u - 15 * u, l.cells[3].y + .5 * u, 15 * u, 4.6 * u);
+        l.page = Rect::f(l.next.x - 9 * u, l.next.y, 8 * u, l.next.h);
+        return l;
+    }
     l.summary = Rect::f(m, top, W - 2 * m, 10.0 * u);
     l.list = Rect::f(m, l.summary.bottom() + 1.6 * u, W - 2 * m, bottom - l.summary.bottom() - 1.6 * u);
     l.next = Rect::f(l.summary.right() - 1.4 * u - 15 * u, l.summary.y + 4.0 * u, 15 * u, 4.6 * u);

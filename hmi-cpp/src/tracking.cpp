@@ -85,12 +85,29 @@ Inks inks_for(CockpitPainter& p) {
 TrackingLayout tracking_layout(const Canvas& c, double top) {
     const double u = c.u, W = c.w, H = c.h, m = 2.5 * u, gap = 1.6 * u;
     TrackingLayout l;
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas (two displays): the strip in two rows, the radar across the width (as
+        // tall as the landscape one) and the fleet list below it.
+        l.status = Rect::f(m, top, W - 2 * m, PROGRAM_STRIP_PORTRAIT_U * u);
+        l.map = Rect::f(m, l.status.bottom() + gap, W - 2 * m, 72.0 * u);
+        l.fleet = Rect::f(m, l.map.bottom() + gap, W - 2 * m, H - 2 * u - l.map.bottom() - gap);
+        return l;
+    }
     l.status = Rect::f(m, top, W - 2 * m, 10.0 * u);
     const double y = l.status.bottom() + gap, h = H - 2 * u - y;
     const double map_w = std::min(h * 1.05, (W - 2 * m - gap) * .5);
     l.map = Rect::f(m, y, map_w, h);
     l.fleet = Rect::f(l.map.right() + gap, y, W - 2 * m - gap - map_w, h);
     return l;
+}
+
+FacilityPortrait facility_portrait(const Canvas& c, double top, double margin, double checklist_h) {
+    const double u = c.u, w = c.w - 2 * margin, bottom = c.h - 6.0 * u, gap = 2.0 * u;
+    FacilityPortrait f;
+    f.strip = Rect::f(margin, top, w, PROGRAM_STRIP_PORTRAIT_U * u);
+    f.checklist = Rect::f(margin, bottom - checklist_h, w, checklist_h);
+    f.data = Rect::f(margin, f.strip.bottom() + gap, w, f.checklist.y - gap - (f.strip.bottom() + gap));
+    return f;
 }
 
 void paint_program_strip(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, const Rect& r) {
@@ -115,11 +132,13 @@ void paint_program_strip(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     if (f.contracts) cells.push_back({"CONTRACTS", std::to_string(*f.contracts)});
     cells.push_back({"VESSELS", std::to_string(f.vessels.size())});
     cells.push_back({"CREW IN FLIGHT", std::to_string(kerbals)});
-    const double inner = r.w - 2.4 * u, cw = inner / double(cells.size());
+    // On the main screen's portrait canvas the cells take two rows (four, then the rest), each wider than in landscape.
+    const size_t per_row = main_portrait(c) && cells.size() > 4 ? 4 : cells.size();
+    const double inner = r.w - 2.4 * u, cw = inner / double(per_row);
     for (size_t i = 0; i < cells.size(); ++i) {
-        const double x = r.x + 1.2 * u + cw * double(i);
-        p.text(c, cells[i].first, 1.5f, p.dim_ink(), x + .6 * u, r.y + 5.4 * u, Anchor::MidLeft, cw - 1.2 * u);
-        p.text(c, cells[i].second, 2.2f, i == 0 ? k.accent : k.value, x + .6 * u, r.y + 8.0 * u, Anchor::MidLeft,
+        const double x = r.x + 1.2 * u + cw * double(i % per_row), y = r.y + double(i / per_row) * 6.4 * u;
+        p.text(c, cells[i].first, 1.5f, p.dim_ink(), x + .6 * u, y + 5.4 * u, Anchor::MidLeft, cw - 1.2 * u);
+        p.text(c, cells[i].second, 2.2f, i == 0 ? k.accent : k.value, x + .6 * u, y + 8.0 * u, Anchor::MidLeft,
                cw - 1.2 * u);
     }
 }

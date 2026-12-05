@@ -504,7 +504,7 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
             editor(c, art, s);
     } else if (tracking_shown(s)) {
         GameCockpitPainter painter(c, redux_);
-        paint_tracking_station(c, art, s, painter, now, 7.0 * c.u);
+        paint_tracking_station(c, art, s, painter, now, (main_portrait(c) ? 12.4 : 7.0) * c.u);  // below a two-row header
     } else if (s.state == State::NoVessel && find_view(s.scene))
         facility(c, art, s);
     else
@@ -989,21 +989,25 @@ void GameSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     if (!view) return;
     // S-029: the SPACE PROGRAM strip under the title; below it the building's own data on the left and the checklist
     // cards compacted to the right half.
+    // The main screen's portrait canvas (two displays): strip, data and checklist each across the width.
+    const bool tall = main_portrait(c);
+    const FacilityPortrait P = facility_portrait(c, 18 * u, 3 * u, (2 * 20 + 18) * u);
     const double half = (c.w - 7 * u) / 2;
     GameCockpitPainter painter(c, redux_);
-    paint_program_strip(c, art, s, painter, Rect::f(3 * u, 18 * u, c.w - 6 * u, 10 * u));
-    paint_facility_data(c, art, s, painter, Rect::f(3 * u, 30 * u, half, 58 * u));
+    paint_program_strip(c, art, s, painter, tall ? P.strip : Rect::f(3 * u, 18 * u, c.w - 6 * u, 10 * u));
+    paint_facility_data(c, art, s, painter, tall ? P.data : Rect::f(3 * u, 30 * u, half, 58 * u));
     if (art) {
         p.text(upper(view->title), 4.5f, WHITE, 3 * u, 12 * u, Anchor::TopLeft, c.w - 6 * u);
         for (int i = 0; i < 3; ++i) {
-            const Rect r = Rect::f(4 * u + half, (30 + i * 20) * u, half, 18 * u);
+            const Rect r = tall ? Rect::f(P.checklist.x, P.checklist.y + i * 20 * u, P.checklist.w, 18 * u)
+                                : Rect::f(4 * u + half, (30 + i * 20) * u, half, 18 * u);
             p.group(r, upper(view->cards[i].label));
             p.text(std::to_string(i + 1), 4.0f, p.green, r.x + 3 * u, r.y + 9 * u, Anchor::Center, 5 * u);
             p.text(view->cards[i].heading, 3.4f, WHITE, r.x + 8 * u, r.y + 6.5 * u, Anchor::TopLeft, r.w - 11 * u);
             p.text(view->cards[i].hint, 2.5f, p.muted, r.x + 8 * u, r.y + 12 * u, Anchor::TopLeft, r.w - 11 * u);
         }
-        p.text("SCENE CONTEXT LIVE / PREPARATION CHECKLIST", 2.0f, p.muted, 3 * u, 92 * u, Anchor::TopLeft,
-               c.w - 6 * u);
+        p.text("SCENE CONTEXT LIVE / PREPARATION CHECKLIST", 2.0f, p.muted, 3 * u, tall ? c.h - 4.4 * u : 92 * u,
+               Anchor::TopLeft, c.w - 6 * u);
     }
 }
 void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {
@@ -1011,19 +1015,23 @@ void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {
     Paint p(c, redux_);
     const double u = c.u;
     const auto page = editor_page(*s.ship);
-    const double gap = 1.2 * u, width = (c.w - 5 * u) / 4;
+    // The main screen's portrait canvas (two displays): below the two-row header, the two tables stacked, each
+    // across the width.
+    const bool tall = main_portrait(c);
+    const double gap = 1.2 * u, width = (c.w - 5 * u) / 4, my = tall ? 12.6 * u : 9 * u;
     for (int i = 0; i < 4 && i < int(page.metrics.size()); ++i)
-        p.metric(Rect::f(2 * u + i * (width + gap * .333), 9 * u, width, 9 * u), page.metrics[i].first,
+        p.metric(Rect::f(2 * u + i * (width + gap * .333), my, width, 9 * u), page.metrics[i].first,
                  page.metrics[i].second, p.green, art);
-    const double pw = (c.w - 5 * u) / 2;
+    const double pw = tall ? c.w - 4 * u : (c.w - 5 * u) / 2, ph = tall ? (c.h - 32.5 * u - u) / 2 : 69 * u;
     auto table = [&](const std::vector<EditorRow>& rows, const std::string& title, int col) {
-        const Rect r = Rect::f(2 * u + col * (pw + u), 20 * u, pw, 69 * u);
+        const Rect r = tall ? Rect::f(2 * u, 23.5 * u + col * (ph + u), pw, ph) : Rect::f(2 * u + col * (pw + u), 20 * u, pw, 69 * u);
         if (art) {
             p.group(r, title);
             return;
         }
         if (d_.on_vab_panel) d_.on_vab_panel(title, r);
-        const auto slice = page_slice(rows.size(), 8, s.received);
+        const size_t per_page = size_t(std::clamp(int((r.h - 9.0 * u) / (7.1 * u)), 1, 8));
+        const auto slice = page_slice(rows.size(), per_page, s.received);
         for (size_t i = slice.begin; i < slice.end; ++i) {
             const auto& row = rows[i];
             const double y = r.y + (6 + (i - slice.begin) * 7.1) * u;
@@ -1047,7 +1055,7 @@ void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {
     };
     table(page.left, page.left_title, 0);
     table(page.right, page.right_title, 1);
-    if (!art) mode_strip(p, Rect::f(2 * u, 92 * u, c.w - 4 * u, 5 * u), s.ship->editor_mode);
+    if (!art) mode_strip(p, Rect::f(2 * u, tall ? c.h - 7.5 * u : 92 * u, c.w - 4 * u, 5 * u), s.ship->editor_mode);
 }
 void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
     if (!s.ship) return;
@@ -1064,15 +1072,21 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
                                   pending ? "PENDING" : number(mission.total) + " m/s",
                                   dest ? number(dest->delta_v) + " m/s" : "--",
                                   pending || !dest ? "--" : number(margin) + " m/s"};
+    // The main screen's portrait canvas (two displays): below the two-row header, STAGES across the width on top,
+    // DESTINATIONS and VEHICLE across the width below it, the basis line and the mode strip along the foot.
+    const bool tall = main_portrait(c);
+    const double my = tall ? 12.6 * u : 9 * u, panels_y = tall ? 23.5 * u : 20 * u;
     for (int i = 0; i < 4; ++i) {
-        const Rect r = Rect::f(2 * u + i * (c.w - 4 * u) / 4, 9 * u, (c.w - 4 * u) / 4 - u, 9 * u);
+        const Rect r = Rect::f(2 * u + i * (c.w - 4 * u) / 4, my, (c.w - 4 * u) / 4 - u, 9 * u);
         p.metric(r, labels[i], values[i], pending ? AMBER : i == 3 && margin < 0 ? RED : p.green, art);
         if (!art && d_.on_vab_panel) d_.on_vab_panel(labels[i], r);
     }
-    const double split = c.w * .53;
-    const Rect stages = Rect::f(2 * u, 20 * u, split - 3 * u, 69 * u),
-               destinations = Rect::f(split, 20 * u, c.w - split - 2 * u, 31 * u),
-               vehicle = Rect::f(split, 53 * u, c.w - split - 2 * u, 36 * u);
+    const double split = c.w * .53, foot = tall ? c.h - 10.5 * u : 89 * u;  // where the panels end
+    const Rect vehicle = tall ? Rect::f(2 * u, foot - 33 * u, c.w - 4 * u, 33 * u) : Rect::f(split, 53 * u, c.w - split - 2 * u, 36 * u);
+    const Rect destinations = tall ? Rect::f(2 * u, vehicle.y - 2 * u - 27 * u, c.w - 4 * u, 27 * u)
+                                   : Rect::f(split, 20 * u, c.w - split - 2 * u, 31 * u);
+    const Rect stages = tall ? Rect::f(2 * u, panels_y, c.w - 4 * u, destinations.y - 2 * u - panels_y)
+                             : Rect::f(2 * u, 20 * u, split - 3 * u, 69 * u);
     if (art) {
         p.group(stages, "STAGES / MISSION DELTA-V");
         p.group(destinations, "DESTINATIONS");
@@ -1167,8 +1181,8 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             p.text(fields[i].first, 1.7f, p.muted, x, y, Anchor::TopLeft, vehicle.w * .45);
             p.text(fields[i].second, 3.1f, p.green, x, y + 2.8 * u, Anchor::TopLeft, vehicle.w * .45);
         }
-        p.text(mission_basis(report, mission), 1.35f, p.muted, 2 * u, 90 * u, Anchor::TopLeft, c.w - 4 * u);
-        mode_strip(p, Rect::f(2 * u, 93 * u, c.w - 4 * u, 4.5 * u), "construction");
+        p.text(mission_basis(report, mission), 1.35f, p.muted, 2 * u, foot + u, Anchor::TopLeft, c.w - 4 * u);
+        mode_strip(p, Rect::f(2 * u, foot + 4 * u, c.w - 4 * u, 4.5 * u), "construction");
     }
 }
 }  // namespace ksphmi

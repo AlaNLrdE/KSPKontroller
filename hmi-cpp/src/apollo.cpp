@@ -1857,16 +1857,19 @@ void ApolloSkin::editor(Canvas& c, bool art, const Snapshot& s) {
     for (size_t i = 0; i < page.metrics.size(); ++i)
         tile(c, art, d_, Rect::f(x + i * (metric_w + gap), 13 * u, metric_w, 7 * u), page.metrics[i].first.c_str(),
              "888888", {page.metrics[i].second, ""}, theme::VALUE);
-    const double panel_w = (width - gap) / 2;
-    auto table = [&](double px, const std::string& title, const std::vector<EditorRow>& rows) {
-        const Rect box = Rect::f(px, 23 * u, panel_w, 70 * u);
+    // The main screen's portrait canvas (two displays): the two tables stacked, each across the width.
+    const bool tall = main_portrait(c);
+    const double panel_w = tall ? width : (width - gap) / 2, panel_h = tall ? (c.h - 29.5 * u - gap) / 2 : 70 * u;
+    auto table = [&](double px, const std::string& title, const std::vector<EditorRow>& rows, int index) {
+        const Rect box = tall ? Rect::f(x, 23 * u + index * (panel_h + gap), panel_w, panel_h) : Rect::f(px, 23 * u, panel_w, 70 * u);
         if (art) {
             frame(c, box, title.c_str());
             return;
         }
         if (d_.on_vab_panel) d_.on_vab_panel(title, box);
         const double left = box.x + 1.3 * u, right = box.right() - 1.3 * u, room = right - left;
-        const PageSlice slice = page_slice(rows.size(), 10, s.received);
+        const size_t per_page = size_t(std::clamp(int((box.h - 7.2 * u) / (6 * u)), 1, 10));
+        const PageSlice slice = page_slice(rows.size(), per_page, s.received);
         for (size_t i = slice.begin; i < slice.end; ++i) {
             const auto& row = rows[i];
             const double y = box.y + 4.2 * u + (i - slice.begin) * 6 * u;  // below the 2.6u frame title (S-017)
@@ -1883,10 +1886,11 @@ void ApolloSkin::editor(Canvas& c, bool art, const Snapshot& s) {
         label(c, fmt::str("PAGE %zu / %zu%s", slice.page + 1, slice.pages, slice.pages > 1 ? "  /  AUTO 8s" : ""), 1.5,
               left, box.bottom() - 3 * u, Anchor::TopLeft, palette.DIM_INK, false);
     };
-    table(x, page.left_title, page.left);
-    table(x + panel_w + gap, page.right_title, page.right);
+    table(x, page.left_title, page.left, 0);
+    table(x + panel_w + gap, page.right_title, page.right, 1);
     if (!art)
-        label(c, "EDITOR SYNC  /  SAS NEXT  /  RCS PREVIOUS", 1.7, x, 96 * u, Anchor::TopLeft, palette.DIM_INK, false);
+        label(c, "EDITOR SYNC  /  SAS NEXT  /  RCS PREVIOUS", 1.7, x, tall ? c.h - 4.0 * u : 96 * u, Anchor::TopLeft,
+              palette.DIM_INK, false);
 }
 
 void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
@@ -1897,10 +1901,17 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     const double u = c.u;
     const ShipReport* r = s.ship.get();
     if (!art && !r) return;
-    const double top = 13 * u, bottom = c.h - 2.5 * u;
-    const double left_w = c.w * 0.44, x0 = 2.5 * u, metric_gap = .8 * u;
-    const double col_w = (left_w - x0 - metric_gap) / 2, row_h = 7 * u;
-    const double x1 = left_w + 2.4 * u, right_r = c.w - 2.5 * u, rw = right_r - x1;
+    // The main screen's portrait canvas (two displays): the DELTA-V group across the width on top, DESTINATIONS and
+    // VEHICLE across the width below it (the same contents; the stage rows closer together).
+    const bool tall = main_portrait(c);
+    const double metric_gap = .8 * u, row_h = 7 * u, title_room = brass ? 0 : 1.0 * u;
+    const double dest_rows = std::max(1, (MAX_DESTINATIONS + 2) / 3), dest_h = 2.3 * u + title_room + dest_rows * 4.9 * u + 5.0 * u;
+    const double right_h = dest_h + 2.2 * u + 4 * row_h + 3 * metric_gap + 1.8 * u + 3.4 * u;  // + the footer line
+    const double top = 13 * u, bottom = tall ? c.h - 2.5 * u - right_h - 2.4 * u : c.h - 2.5 * u;
+    const double left_w = tall ? c.w - 2.5 * u : c.w * 0.44, x0 = 2.5 * u;
+    const double col_w = (left_w - x0 - metric_gap) / 2;
+    const double x1 = tall ? x0 : left_w + 2.4 * u, right_r = c.w - 2.5 * u, rw = right_r - x1;
+    const double rtop = tall ? bottom + 2.4 * u : top;  // the right-hand groups' top
     const TargetChoice choice = d_.vab_target(r);
     const Destination* target = choice.destination;
     const auto& dests = d_.config().vab.destinations;
@@ -2048,10 +2059,9 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     const int n = std::min(static_cast<int>(dests.size()), MAX_DESTINATIONS);
     const double lamp_gap = .9 * u, lamp_w = (rw - 2.4 * u - (COLS - 1) * lamp_gap) / COLS, lamp_h = 4.0 * u;
     // Apollo's frame title is 2.6u since S-017: the lamps start 1u lower to clear it (Steampunk's sits on the rail).
-    const double title_room = brass ? 0 : 1.0 * u;
-    const double dest_top = top + 1.4 * u + title_room, dest_rows = std::max(1, (MAX_DESTINATIONS + COLS - 1) / COLS);
+    const double dest_top = rtop + 1.4 * u + title_room;
     const double notes_y = dest_top + dest_rows * (lamp_h + lamp_gap) + .2 * u;  // two live lines under the lamps
-    const Rect dest_frame = Rect::f(x1 - .8 * u, top - .9 * u, rw + 1.3 * u,
+    const Rect dest_frame = Rect::f(x1 - .8 * u, rtop - .9 * u, rw + 1.3 * u,
                                     2.3 * u + title_room + dest_rows * (lamp_h + lamp_gap) + 5.0 * u);
     // R-005: out of reach the legend ends with the shortfall ("DUNA ORBIT 5090  -20"), reached it ends with a
     // check mark; both in the art (the key carries them) and on the lit face, beside the approved green / red.
@@ -2213,19 +2223,22 @@ void ApolloSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     if (!view) return;
     // S-029: the SPACE PROGRAM strip (live values) under the title; below it the building's own data (live) on the
     // left and the checklist compacted to the right half (static, in the cached panel).
+    // The main screen's portrait canvas (two displays): strip, data and checklist each across the width.
+    const bool tall = main_portrait(c);
+    const FacilityPortrait P = facility_portrait(c, 19.5 * u, 3 * u, (3.5 + 2 * 16.6 + 14.6 + 2.7) * u);
     const double half = (c.w - 7 * u) / 2;
-    const Rect checklist = Rect::f(4 * u + half, 31.5 * u, half, 54 * u);
+    const Rect checklist = tall ? P.checklist : Rect::f(4 * u + half, 31.5 * u, half, 54 * u);
     {
         InstrumentCockpitPainter painter;
-        paint_program_strip(c, art, s, painter, Rect::f(3 * u, 19.5 * u, c.w - 6 * u, 10 * u));
-        paint_facility_data(c, art, s, painter, Rect::f(3 * u, 31.5 * u, half, 54 * u));
+        paint_program_strip(c, art, s, painter, tall ? P.strip : Rect::f(3 * u, 19.5 * u, c.w - 6 * u, 10 * u));
+        paint_facility_data(c, art, s, painter, tall ? P.data : Rect::f(3 * u, 31.5 * u, half, 54 * u));
     }
     if (!art) return;
     label(c, upper(view->title), 5.0f, 4 * u, 12.5 * u);
     frame(c, checklist, "PREPARATION CHECKLIST");
     for (int index = 0; index < 3; ++index) {
         const Card& card = view->cards[index];
-        Rect plate = Rect::f(checklist.x + 2 * u, (35 + index * 16.6) * u, checklist.w - 4 * u, 14.6 * u);
+        Rect plate = Rect::f(checklist.x + 2 * u, checklist.y + (3.5 + index * 16.6) * u, checklist.w - 4 * u, 14.6 * u);
         if (steam_art)
             steam_art->panel(plate, 1.8 * u);
         else {
@@ -2252,7 +2265,8 @@ void ApolloSkin::facility(Canvas& c, bool art, const Snapshot& s) {
                                   2.6 * std::min(1.0, room / std::max(1, c.text_width(c.font(2.6f), card.hint))))),
                palette.DIM_INK, tx, plate.y + 10.6 * u);
     }
-    label(c, "SCENE CONTEXT LIVE  \xC2\xB7  FLIGHT TELEMETRY RESUMES WHEN YOU LAUNCH", 1.7f, 4 * u, 87.5 * u);
+    label(c, "SCENE CONTEXT LIVE  \xC2\xB7  FLIGHT TELEMETRY RESUMES WHEN YOU LAUNCH", 1.7f, 4 * u,
+          tall ? c.h - 4.0 * u : 87.5 * u);
 }
 
 void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, bool no_vessel) {

@@ -50,6 +50,7 @@
 #include "orbitart.hpp"
 #include "navball.hpp"
 #include "scenes.hpp"
+#include "tracking.hpp"
 #include "facilitytouch.hpp"
 #include "steampunk.hpp"
 #include "segments.hpp"
@@ -6183,10 +6184,18 @@ struct PortraitMain {
 
 bool deck_skin(const std::string& skin) { return skin != "classic" && skin != "steampunk"; }
 
-/// Each string's smallest drawn height in units (on_text boxes) over a draw of `scene`.
+/// The main screen's scenes with a portrait layout, in the order the render tests draw them.
+const std::vector<FlightScene> MAIN_PORTRAIT_SCENES = {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit,
+                                                       FlightScene::Map, FlightScene::Vessel, FlightScene::Cameras,
+                                                       FlightScene::Docking, FlightScene::Contracts};
+
+/// Each string's smallest drawn height in units (on_text boxes) over a draw of `scene`. MAP VIEW's own labels (pins
+/// placed where the view has room, the same sizes in units on every canvas) are left out: only its panels count.
 std::map<std::string, double> text_heights(Screen& s, FlightScene scene, const Snapshot& snap) {
     std::map<std::string, double> out;
+    const Rect skip = scene == FlightScene::Map ? map_scene_layout(*s.canvas).viewport : Rect();
     s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+        if (skip.w > 0 && skip.contains(r)) return;
         const double h = r.h / s.canvas->u;
         auto it = out.find(t);
         if (it == out.end() || h < it->second) out[t] = h;
@@ -6209,7 +6218,8 @@ TEST(main_portrait_layouts_fill_the_main_screen) {
     CHECK(main_portrait(*m.screen.canvas));
     CHECK(std::fabs(m.screen.canvas->u - 1680.0 / MAIN_PORTRAIT_WIDTH_U) < 1e-9);
     CHECK(has_main_portrait_layout(FlightScene::Instruments) && has_main_portrait_layout(FlightScene::Glance));
-    CHECK(has_main_portrait_layout(FlightScene::Orbit) && !has_main_portrait_layout(FlightScene::Cameras));
+    for (const FlightScene f : MAIN_PORTRAIT_SCENES) CHECK(has_main_portrait_layout(f));
+    CHECK(!has_main_portrait_layout(FlightScene::Cockpit) && !has_main_portrait_layout(FlightScene::MechJeb));
     // the landscape canvas (one screen, or the main screen's other scenes) keeps its layouts
     Screen flat(2520, 1680);
     CHECK(!main_portrait(*flat.canvas));
@@ -6263,11 +6273,27 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
         const Rect left = span(p.resources, p.staging), right = span(p.orbit, p.vessel);
         Screen flat(2520, 1680, skin);
         flat.canvas->scene_mask = s.canvas->scene_mask;
-        for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit}) {
+        for (const FlightScene scene : MAIN_PORTRAIT_SCENES) {
             std::vector<Rect> zones;
             if (scene == FlightScene::Instruments) zones = {p.band, p.telemetry, p.navball, left, right};
             else if (scene == FlightScene::Orbit) {
                 const OrbitSceneLayout o = orbit_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.view, o.data};
+            } else if (scene == FlightScene::Vessel) {
+                const VesselSceneLayout o = vessel_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.view, o.data};
+            } else if (scene == FlightScene::Cameras) {
+                const CamerasSceneLayout o = cameras_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.view, o.side};
+            } else if (scene == FlightScene::Docking) {
+                const DockingSceneLayout o = docking_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.view, o.ports, o.approach, o.alignment};
+                for (const Rect& r : o.lamps) zones.push_back(r);
+            } else if (scene == FlightScene::Contracts) {
+                const ContractsSceneLayout o = contracts_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.summary, o.list};
+            } else if (scene == FlightScene::Map) {
+                const MapSceneLayout o = map_scene_layout(*s.canvas);
                 zones = {o.ribbon.ribbon, o.view, o.data};
             } else {
                 const GlanceSceneLayout g = glance_scene_layout(*s.canvas);
@@ -6301,7 +6327,7 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
             }
         }
         if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
-            for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit}) {
+            for (const FlightScene scene : MAIN_PORTRAIT_SCENES) {
                 s.display->set_flight_scene(scene);
                 s.display->draw(demo(30), 2);
                 s.canvas->flush();
@@ -6406,6 +6432,368 @@ TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_buttons_hit_through_the_
             const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
             const auto tab = d.ribbon_tab_hit(x, y);
             CHECK(tab && *tab == FlightScene::Glance);
+        }
+    }
+}
+
+TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const MapSceneLayout l = map_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        const Rect buttons[] = {l.follow, l.free, l.focus, l.reset, l.zoom_in, l.zoom_out};
+        for (const Rect& r : buttons) CHECK(screen.contains(r) && l.data.contains(r));
+        for (size_t i = 0; i < std::size(buttons); ++i)
+            for (size_t j = i + 1; j < std::size(buttons); ++j) CHECK(!buttons[i].collides(buttons[j]));
+        CHECK(l.view.y > l.ribbon.ribbon.bottom() && !l.view.collides(l.data) && l.view.contains(l.viewport));
+        CHECK(s.canvas->h - l.data.bottom() <= 2 * s.canvas->u + 1);
+        // the view is larger (in units) than the landscape scene's, and the buttons as wide
+        Screen flat(2520, 1680, skin);
+        const MapSceneLayout w = map_scene_layout(*flat.canvas);
+        CHECK(std::min(l.viewport.w, l.viewport.h) / s.canvas->u > std::min(w.viewport.w, w.viewport.h) / flat.canvas->u);
+        CHECK(l.follow.w / s.canvas->u >= w.follow.w / flat.canvas->u - .1);
+        d.set_flight_scene(FlightScene::Map);
+        d.draw(demo(30), 2);
+        CHECK(d.map_shown());
+        using K = MapHit::Kind;
+        const std::pair<Rect, K> hits[] = {{l.follow, K::Follow}, {l.free, K::Free},       {l.focus, K::Focus},
+                                           {l.reset, K::Reset},   {l.zoom_in, K::ZoomIn}, {l.zoom_out, K::ZoomOut},
+                                           {l.viewport, K::View}};
+        for (const int rotation : {90, 270}) {
+            for (const auto& [r, kind] : hits) {
+                const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
+                const auto hit = d.map_hit(x, y);
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a MAP VIEW button");
+            }
+            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
+            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+            const auto tab = d.ribbon_tab_hit(x, y);
+            CHECK(tab && *tab == FlightScene::Glance);
+        }
+    }
+}
+
+TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        for (const Rect& r : {l.view, l.data, l.key, l.drawing, l.view3d}) CHECK(screen.contains(r));
+        for (const Rect& r : l.modes) CHECK(l.view.contains(r) && !r.collides(l.view3d) && !r.collides(l.key));
+        CHECK(l.view.y > l.ribbon.ribbon.bottom() && !l.view.collides(l.data) && l.view.contains(l.drawing));
+        CHECK(s.canvas->h - l.data.bottom() <= 2 * s.canvas->u + 1);
+        // the drawing is larger (in units) than the landscape scene's, the buttons as large
+        Screen flat(2520, 1680, skin);
+        const VesselSceneLayout w = vessel_scene_layout(*flat.canvas);
+        CHECK(l.drawing.w / s.canvas->u > w.drawing.w / flat.canvas->u);
+        CHECK(l.drawing.h / s.canvas->u >= w.drawing.h / flat.canvas->u);
+        CHECK(l.modes[0].w / s.canvas->u >= w.modes[0].w / flat.canvas->u - .1);
+        d.set_flight_scene(FlightScene::Vessel);
+        d.draw(demo(30), 2);
+        CHECK(d.vessel_scene_shown());
+        for (const int rotation : {90, 270}) {
+            for (int i = 0; i < VESSEL_MODES; ++i) {
+                const Rect& r = l.modes[size_t(i)];
+                const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
+                const auto hit = d.vessel_hit(x, y);
+                if (!hit || hit->kind != VesselHit::Mode || hit->index != i)
+                    check::fail(__FILE__, __LINE__, sk + ": a click missed a VESSEL mode button");
+            }
+            const auto [vx, vy] = m.tap(l.view3d.centerx(), l.view3d.centery(), rotation);
+            const auto view = d.vessel_hit(vx, vy);
+            CHECK(view && view->kind == VesselHit::View);
+            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
+            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+            const auto tab = d.ribbon_tab_hit(x, y);
+            CHECK(tab && *tab == FlightScene::Glance);
+        }
+    }
+}
+
+TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_buttons_hit_through_the_rotation) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const double u = s.canvas->u;
+        const CamerasSceneLayout l = cameras_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        for (const Rect& r : {l.view, l.side, l.prev, l.next, l.prev_key, l.next_key, l.list, l.info}) CHECK(screen.contains(r));
+        CHECK(l.view.y > l.ribbon.ribbon.bottom() && !l.view.collides(l.side) && l.side.contains(l.list));
+        CHECK(!l.list.collides(l.info) && !l.prev.collides(l.list) && !l.next.collides(l.info) && l.rows.size() >= 6);
+        for (const Rect& r : l.rows) CHECK(l.list.contains(r));
+        CHECK(s.canvas->h - l.side.bottom() <= 2 * u + 1);
+        // KSP's 16:9 picture fills the viewport's width (the canvas's), about as large as the landscape scene's
+        const Rect shown = letterbox(l.viewport, 16.0 / 9);
+        CHECK(shown.w >= l.viewport.w - 2 && l.view.w >= s.canvas->w - 3 * u);
+        Screen flat(2520, 1680, skin);
+        flat.canvas->scene_mask = s.canvas->scene_mask;
+        const CamerasSceneLayout w = cameras_scene_layout(*flat.canvas);
+        CHECK(shown.w / u > letterbox(w.viewport, 16.0 / 9).w / flat.canvas->u * .98);
+        CHECK(l.prev.w / u >= w.prev.w / flat.canvas->u - .1);
+        // with a feed: nothing lettered smaller than in landscape, the facts inside the panel
+        const Snapshot snap = demo(0);
+        auto feed = camera_state(3, 0x20c040u);
+        d.set_cameras(feed);
+        flat.display->set_cameras(feed);
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (r.bottom() > 12.0 * u && !l.side.inflate(2, 2).contains(r) && !l.view.inflate(2, 2).contains(r) &&
+                !l.ribbon.ribbon.inflate(2, 2).contains(r))
+                check::fail(__FILE__, __LINE__, sk + ": text outside its panel: " + t);
+        };
+        d.set_flight_scene(FlightScene::Cameras);
+        d.draw(snap, 1.05);
+        s.canvas->on_text = nullptr;
+        CHECK(d.cameras_shown());
+        CHECK_EQ(s.pixel(shown.centerx(), shown.centery()), 0x20c040u);
+        const auto tall = text_heights(s, FlightScene::Cameras, snap), wide = text_heights(flat, FlightScene::Cameras, snap);
+        for (const auto& [t, h] : tall) {
+            const auto it = wide.find(t);
+            if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                check::fail(__FILE__, __LINE__, sk + ": smaller than in landscape: " + t);
+        }
+        for (const int rotation : {90, 270}) {
+            using K = CamerasHit::Kind;
+            for (const auto& [r, kind] : {std::pair<Rect, K>{l.prev, K::Prev}, {l.next, K::Next}, {l.viewport, K::Next}}) {
+                const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
+                const auto hit = d.cameras_hit(x, y);
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a CAMERAS button");
+            }
+            const auto [px, py] = m.tap(l.rows[1].centerx(), l.rows[1].centery(), rotation);
+            const auto pick = d.cameras_hit(px, py);
+            CHECK(pick && pick->kind == CamerasHit::Pick && pick->index == 1);
+            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
+            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+            const auto tab = d.ribbon_tab_hit(x, y);
+            CHECK(tab && *tab == FlightScene::Glance);
+        }
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            s.canvas->flush();
+            save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_cameras_feed.png");
+        }
+    }
+}
+
+TEST(main_portrait_docking_scene_fills_the_canvas_and_its_tabs_hit_through_the_rotation) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const double u = s.canvas->u;
+        const DockingSceneLayout l = docking_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        std::vector<Rect> panels = {l.view, l.ports, l.approach, l.alignment};
+        for (const Rect& r : l.lamps) panels.push_back(r);
+        for (size_t i = 0; i < panels.size(); ++i) {
+            CHECK(screen.contains(panels[i]) && panels[i].y > l.ribbon.ribbon.bottom());
+            for (size_t j = i + 1; j < panels.size(); ++j) CHECK(!panels[i].collides(panels[j]));
+        }
+        CHECK(l.view.contains(l.well));
+        if (s.canvas->h - l.lamps[0].bottom() > 2 * u + 3)
+            check::fail(__FILE__, __LINE__, sk + ": lamps end at " + std::to_string(l.lamps[0].bottom()));
+        // the indicator's well is at least as large (its smaller side, in units) as the landscape one, the data
+        // panels and the lamps at least as wide
+        Screen flat(2520, 1680, skin);
+        const DockingSceneLayout w = docking_scene_layout(*flat.canvas);
+        const double fu = flat.canvas->u;
+        CHECK(std::min(l.well.w, l.well.h) / u >= std::min(w.well.w, w.well.h) / fu - .2);
+        CHECK(l.ports.w / u >= w.ports.w / fu && l.approach.w / u >= w.approach.w / fu - .8);
+        CHECK(l.lamps[0].w / u >= w.lamps[0].w / fu && l.lamps[0].h / u >= w.lamps[0].h / fu - .1);
+        d.set_flight_scene(FlightScene::Docking);
+        d.draw(demo(30), 2);
+        CHECK(d.docking_shown());
+        for (const int rotation : {90, 270})
+            for (const FlightScene f : {FlightScene::Glance, FlightScene::Instruments}) {
+                const Rect& t = l.ribbon.tabs[size_t(f)];
+                const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+                const auto tab = d.ribbon_tab_hit(x, y);
+                CHECK(tab && *tab == f);
+                const auto hit = d.docking_hit(x, y);
+                CHECK(hit && hit->index == int(f));
+            }
+    }
+}
+
+TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotation) {
+    ContractsReport many = *demo_contracts_report(0);
+    for (int i = 0; i < 4; ++i)
+        for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const double u = s.canvas->u;
+        const ContractsSceneLayout l = contracts_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        CHECK(screen.contains(l.summary) && screen.contains(l.list) && !l.summary.collides(l.list));
+        CHECK(l.summary.y > l.ribbon.ribbon.bottom() && s.canvas->h - l.list.bottom() <= 2 * u + 1);
+        CHECK(l.summary.contains(l.next) && l.summary.contains(l.page) && l.cells.size() == 5);
+        // the readouts are wider than the landscape strip's, and never under NEXT PAGE
+        Screen flat(2520, 1680, skin);
+        const ContractsSceneLayout w = contracts_scene_layout(*flat.canvas);
+        for (size_t i = 0; i < l.cells.size(); ++i) {
+            CHECK(l.summary.contains(l.cells[i]) && !l.cells[i].collides(l.page) && !l.cells[i].collides(l.next));
+            CHECK(l.cells[i].w / u >= w.cells[i].w / flat.canvas->u);
+            for (size_t j = i + 1; j < l.cells.size(); ++j) CHECK(!l.cells[i].collides(l.cells[j]));
+        }
+        // the cards: one column as wide as the list, each on one page inside it
+        Snapshot snap = demo(0);
+        snap.contracts = std::make_shared<const ContractsReport>(many);
+        const auto pages = contract_pages(l.list, u, contracts_by_deadline(many));
+        size_t cards = 0;
+        for (const auto& page : pages)
+            for (const ContractCard& card : page) {
+                ++cards;
+                CHECK(l.list.contains(card.r) && card.r.w >= l.list.w - 4 * u);
+            }
+        CHECK_EQ(cards, many.contracts.size());
+        // nothing lettered smaller than in landscape with many contracts
+        const auto tall = text_heights(s, FlightScene::Contracts, snap), wide = text_heights(flat, FlightScene::Contracts, snap);
+        for (const auto& [t, h] : tall) {
+            const auto it = wide.find(t);
+            if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                check::fail(__FILE__, __LINE__, sk + ": smaller than in landscape: " + t);
+        }
+        d.set_flight_scene(FlightScene::Contracts);
+        d.draw(snap, 2);
+        CHECK(d.contracts_shown());
+        for (const int rotation : {90, 270}) {
+            for (const Rect& r : {l.next, l.page, l.list}) {
+                const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
+                const auto hit = d.contracts_hit(x, y);
+                if (!hit || hit->kind != ContractsHit::NextPage) check::fail(__FILE__, __LINE__, sk + ": a click missed NEXT PAGE");
+            }
+            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
+            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+            const auto tab = d.ribbon_tab_hit(x, y);
+            CHECK(tab && *tab == FlightScene::Glance);
+        }
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            s.canvas->flush();
+            save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_contracts_many.png");
+        }
+    }
+}
+
+TEST(main_portrait_facility_screens_fill_the_canvas_in_every_skin) {
+    // Outside flight the main screen's facility screens (the Space Center, each building, the Tracking Station) use
+    // the portrait canvas too: the SPACE PROGRAM strip, the building's data and the checklist across the width.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        const double u = s.canvas->u;
+        Screen flat(2520, 1680, skin);
+        const TrackingLayout t = tracking_layout(*s.canvas, 12.0 * u), tw = tracking_layout(*flat.canvas, 12.0 * u);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        for (const Rect& r : {t.status, t.map, t.fleet}) CHECK(screen.contains(r) && r.w >= s.canvas->w - 6 * u);
+        CHECK(!t.status.collides(t.map) && !t.map.collides(t.fleet) && s.canvas->h - t.fleet.bottom() <= 2 * u + 1);
+        CHECK(std::min(t.map.w, t.map.h) / u >= std::min(tw.map.w, tw.map.h) / flat.canvas->u - .5);
+        for (const auto& view : views()) {
+            for (const bool fleet : {true, false}) {
+                Snapshot snap = demo_tracking(0);
+                snap.scene = view.key;
+                if (!fleet) snap.fleet.reset();
+                CHECK(has_main_portrait_screen(snap));
+                const std::string who = sk + " " + view.key + (fleet ? "" : " (no fleet)");
+                bool any = false;
+                s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                    any = true;
+                    if (!screen.contains(r)) check::fail(__FILE__, __LINE__, who + ": text outside the canvas: " + text);
+                };
+                s.display->draw(snap, 100.2);
+                s.canvas->on_text = nullptr;
+                CHECK(any);
+                const auto tall = text_heights(s, FlightScene::Instruments, snap);
+                const auto wide = text_heights(flat, FlightScene::Instruments, snap);
+                for (const auto& [text, h] : tall) {
+                    const auto it = wide.find(text);
+                    if (text.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                        check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + text + " " +
+                                                            std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
+                }
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (fleet) {
+                        s.display->draw(snap, 100.2);
+                        s.canvas->flush();
+                        save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_" + view.key + ".png");
+                    }
+            }
+        }
+        // the waiting screen keeps its landscape layout
+        Snapshot waiting;
+        CHECK(!has_main_portrait_screen(waiting));
+    }
+}
+
+TEST(main_portrait_editor_fills_the_canvas_in_every_skin) {
+    // The VAB / SPH editor (a ship report) on the main screen's portrait canvas: construction (delta-v, destinations,
+    // vehicle) and the actions / crew / cargo pages, every panel inside the canvas without overlaps, no text smaller
+    // than in landscape.
+    std::ifstream file(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/editor_report_v1.txt");
+    std::stringstream text;
+    text << file.rdbuf();
+    const auto parsed = parse_ship_report(text.str());
+    CHECK(parsed.has_value());
+    if (!parsed) return;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Screen flat(2520, 1680, skin, repo_config());
+        Screen tallr(s.canvas->w, s.canvas->h, skin, repo_config());
+        set_main_portrait(*tallr.canvas);
+        tallr.canvas->scene_mask = s.canvas->scene_mask;
+        const Rect screen(0, 0, tallr.canvas->w, tallr.canvas->h);
+        for (const char* mode : {"construction", "actions", "crew", "cargo"}) {
+            for (const char* variant : {"", "kerbalx", "pending"}) {
+                if (*variant && std::string(mode) != "construction") continue;
+                auto data = *variant ? *sample_ship(variant) : *parsed;
+                data.editor_mode = mode;
+                Snapshot snap = vab(std::make_shared<const ShipReport>(data));
+                snap.received = 0;
+                CHECK(has_main_portrait_screen(snap));
+                const std::string who = sk + " " + mode + " " + variant;
+                std::vector<std::pair<std::string, Rect>> panels;
+                tallr.display->on_vab_panel = [&](const std::string& name, const Rect& r) { panels.emplace_back(name, r); };
+                tallr.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    if (!screen.contains(r)) check::fail(__FILE__, __LINE__, who + ": text outside the canvas: " + t);
+                };
+                tallr.display->draw(snap, 0);
+                tallr.canvas->on_text = nullptr;
+                tallr.display->on_vab_panel = nullptr;
+                CHECK(!panels.empty());
+                for (size_t i = 0; i < panels.size(); ++i) {
+                    if (!screen.contains(panels[i].second))
+                        check::fail(__FILE__, __LINE__, who + ": panel outside the canvas: " + panels[i].first);
+                    for (size_t j = i + 1; j < panels.size(); ++j)
+                        if (panels[i].first != panels[j].first && panels[i].second.collides(panels[j].second) &&
+                            !panels[i].second.contains(panels[j].second) && !panels[j].second.contains(panels[i].second))
+                            check::fail(__FILE__, __LINE__, who + ": panels overlap: " + panels[i].first + " / " + panels[j].first);
+                }
+                const auto tall = text_heights(tallr, FlightScene::Instruments, snap);
+                const auto wide = text_heights(flat, FlightScene::Instruments, snap);
+                for (const auto& [t, h] : tall) {
+                    const auto it = wide.find(t);
+                    if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                        check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + t + " " +
+                                                            std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
+                }
+                if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+                    tallr.display->draw(snap, 0);
+                    tallr.canvas->flush();
+                    save_png(tallr.surface, std::string(dir) + "/" + sk + "_main_portrait_editor_" + mode + variant + ".png");
+                }
+            }
         }
     }
 }
