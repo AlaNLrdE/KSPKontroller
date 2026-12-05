@@ -5727,7 +5727,8 @@ bool deck_skin(const std::string& skin) { return skin != "classic" && skin != "s
 
 /// The main screen's scenes with a portrait layout, in the order the render tests draw them.
 const std::vector<FlightScene> MAIN_PORTRAIT_SCENES = {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit,
-                                                       FlightScene::Map, FlightScene::Vessel, FlightScene::Cameras};
+                                                       FlightScene::Map, FlightScene::Vessel, FlightScene::Cameras,
+                                                       FlightScene::Docking};
 
 /// Each string's smallest drawn height in units (on_text boxes) over a draw of `scene`. MAP VIEW's own labels (pins
 /// placed where the view has room, the same sizes in units on every canvas) are left out: only its panels count.
@@ -5759,7 +5760,7 @@ TEST(main_portrait_layouts_fill_the_main_screen) {
     CHECK(std::fabs(m.screen.canvas->u - 1680.0 / MAIN_PORTRAIT_WIDTH_U) < 1e-9);
     CHECK(has_main_portrait_layout(FlightScene::Instruments) && has_main_portrait_layout(FlightScene::Glance));
     for (const FlightScene f : MAIN_PORTRAIT_SCENES) CHECK(has_main_portrait_layout(f));
-    CHECK(!has_main_portrait_layout(FlightScene::Docking) && !has_main_portrait_layout(FlightScene::Cockpit));
+    CHECK(!has_main_portrait_layout(FlightScene::Contracts) && !has_main_portrait_layout(FlightScene::Cockpit));
     // the landscape canvas (one screen, or the main screen's other scenes) keeps its layouts
     Screen flat(2520, 1680);
     CHECK(!main_portrait(*flat.canvas));
@@ -5825,6 +5826,10 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
             } else if (scene == FlightScene::Cameras) {
                 const CamerasSceneLayout o = cameras_scene_layout(*s.canvas);
                 zones = {o.ribbon.ribbon, o.view, o.side};
+            } else if (scene == FlightScene::Docking) {
+                const DockingSceneLayout o = docking_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.view, o.ports, o.approach, o.alignment};
+                for (const Rect& r : o.lamps) zones.push_back(r);
             } else if (scene == FlightScene::Map) {
                 const MapSceneLayout o = map_scene_layout(*s.canvas);
                 zones = {o.ribbon.ribbon, o.view, o.data};
@@ -6111,5 +6116,46 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
             s.canvas->flush();
             save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_cameras_feed.png");
         }
+    }
+}
+
+TEST(main_portrait_docking_scene_fills_the_canvas_and_its_tabs_hit_through_the_rotation) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const double u = s.canvas->u;
+        const DockingSceneLayout l = docking_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        std::vector<Rect> panels = {l.view, l.ports, l.approach, l.alignment};
+        for (const Rect& r : l.lamps) panels.push_back(r);
+        for (size_t i = 0; i < panels.size(); ++i) {
+            CHECK(screen.contains(panels[i]) && panels[i].y > l.ribbon.ribbon.bottom());
+            for (size_t j = i + 1; j < panels.size(); ++j) CHECK(!panels[i].collides(panels[j]));
+        }
+        CHECK(l.view.contains(l.well));
+        if (s.canvas->h - l.lamps[0].bottom() > 2 * u + 3)
+            check::fail(__FILE__, __LINE__, sk + ": lamps end at " + std::to_string(l.lamps[0].bottom()));
+        // the indicator's well is at least as large (its smaller side, in units) as the landscape one, the data
+        // panels and the lamps at least as wide
+        Screen flat(2520, 1680, skin);
+        const DockingSceneLayout w = docking_scene_layout(*flat.canvas);
+        const double fu = flat.canvas->u;
+        CHECK(std::min(l.well.w, l.well.h) / u >= std::min(w.well.w, w.well.h) / fu - .2);
+        CHECK(l.ports.w / u >= w.ports.w / fu && l.approach.w / u >= w.approach.w / fu - .8);
+        CHECK(l.lamps[0].w / u >= w.lamps[0].w / fu && l.lamps[0].h / u >= w.lamps[0].h / fu - .1);
+        d.set_flight_scene(FlightScene::Docking);
+        d.draw(demo(30), 2);
+        CHECK(d.docking_shown());
+        for (const int rotation : {90, 270})
+            for (const FlightScene f : {FlightScene::Glance, FlightScene::Instruments}) {
+                const Rect& t = l.ribbon.tabs[size_t(f)];
+                const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+                const auto tab = d.ribbon_tab_hit(x, y);
+                CHECK(tab && *tab == f);
+                const auto hit = d.docking_hit(x, y);
+                CHECK(hit && hit->index == int(f));
+            }
     }
 }

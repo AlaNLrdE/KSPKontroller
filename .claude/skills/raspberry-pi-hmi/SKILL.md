@@ -258,14 +258,14 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   Render: `ksphmi --demo --dual --skin S --flight-scene cockpit|mechjeb [--mechjeb-page P] --screenshot F.png` with an
   empty XDG_CACHE_HOME; tests `touch_portrait_*`, `touch_screen_*`, `main_screen_ribbon_*` in ksphmi_render_tests.
   Steampunk lamps with a one-character legend are jewels sized by the narrower side (tall action-group keys).
-- Main screen portrait (2026-12-05, group A): INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL and CAMERAS in flight fill 1680x2520 with u = width / 107
+- Main screen portrait (2026-12-05, group A): INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL, CAMERAS and DOCKING in flight fill 1680x2520 with u = width / 107
   (`set_main_portrait`, `Canvas::main_portrait`, `main_portrait(c)`; log `display main: portrait layout`); the other
   scenes stay letterboxed. `instruments_portrait(c, flight_deck)` holds the panels and `flight_layout` returns its
   ORBIT / VESSEL / NAVBALL, so code keyed on flight_layout follows. A new portrait scene: add it to
   `has_main_portrait_layout`, branch its layout function on `main_portrait(c)`, keep header + two-row ribbon (12.4u).
   Tests `main_portrait_*` compare every string's height with the landscape draw (strings under 3 characters are
-  skipped: Steampunk/Apollo letter one glyph per call). test_screenshots.py's letterbox check uses DOCKING: move it to
-  a scene still without a portrait layout when DOCKING gets one.
+  skipped: Steampunk/Apollo letter one glyph per call). test_screenshots.py's letterbox check uses CONTRACTS: move it to
+  a scene still without a portrait layout when CONTRACTS gets one.
 - Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
   (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
 

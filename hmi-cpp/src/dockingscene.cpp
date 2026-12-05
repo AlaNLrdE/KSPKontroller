@@ -222,6 +222,25 @@ DockingSceneLayout docking_scene_layout(const Canvas& c) {
     const double u = c.u, W = c.w, H = c.h, m = 2.5 * u, top = 16.5 * u, bottom = H - 2.0 * u, gap = 1.8 * u;
     DockingSceneLayout l;
     l.ribbon = ribbon_layout(c);
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas (two displays): the indicator across the width (its well as tall as the
+        // landscape one), then PORTS across the width, APPROACH (as wide as the landscape column) beside ALIGNMENT
+        // ERRORS, and the lamps across the width at the foot.
+        const double ptop = l.ribbon.ribbon.bottom() + 1.6 * u, w = W - 2 * m;
+        const double approach_h = (4.4 + HERO_ROW + 2 * ROW + .6) * u, lh = 9.5 * u;
+        const double block = 14.0 * u + 1.4 * u + approach_h + 1.6 * u + lh;
+        l.view = Rect::f(m, ptop, w, bottom - ptop - gap - block);
+        l.well = Rect::f(l.view.x + 1.2 * u, l.view.y + 4.0 * u, l.view.w - 2.4 * u, l.view.h - 5.2 * u);
+        l.ports = Rect::f(m, l.view.bottom() + gap, w, 14.0 * u);
+        const double aw = 61.0 * u;
+        l.approach = Rect::f(m, l.ports.bottom() + 1.4 * u, aw, approach_h);
+        l.alignment = Rect::f(l.approach.right() + gap, l.approach.y, w - aw - gap, (4.4 + 2 * ERROR_ROW + .6) * u);
+        const double lamps_y = bottom - lh;  // along the foot (the rows above round down)
+        const double lgap = .8 * u, warn_gap = 2.0 * u, lw = (w - 3 * lgap - warn_gap) / 5;
+        for (size_t i = 0; i < l.lamps.size(); ++i)
+            l.lamps[i] = Rect::f(m + double(i) * (lw + lgap) + (i == 4 ? warn_gap - lgap : 0), lamps_y, lw, lh);
+        return l;
+    }
     const double side = std::max(40.0 * u, std::min(bottom - top, W - 2 * m - gap - 52.0 * u));
     l.view = Rect::f(m, top, side, bottom - top);
     l.well = Rect::f(l.view.x + 1.2 * u, l.view.y + 4.0 * u, l.view.w - 2.4 * u, l.view.h - 5.2 * u);
