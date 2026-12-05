@@ -353,6 +353,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
     if (d_.vessel_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":vessel" + (s.eva() ? ":eva" : "");
     if (d_.map_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":map";
+    if (d_.cameras_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cameras";
     if (tracking_shown(s)) key += ":fleet";
     if ((!panel_ || key != key_) && (now - failed_at_ >= 1.0 || now < failed_at_)) {
         try {
@@ -403,6 +404,9 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.contracts_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());
+    } else if (d_.cameras_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
     } else if (s.state == State::Flight)
         flight(c, art, s, now);
     else if (s.state == State::NoVessel && s.scene == "vab" && s.ship) {

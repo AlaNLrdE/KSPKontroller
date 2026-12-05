@@ -53,7 +53,8 @@ std::optional<int> observe(Ctl c, const Snapshot& s) {
 }  // namespace
 
 const char* flight_scene_name(FlightScene s) {
-    return s == FlightScene::Cockpit   ? "cockpit"
+    return s == FlightScene::Cameras   ? "cameras"
+           : s == FlightScene::Cockpit ? "cockpit"
            : s == FlightScene::MechJeb ? "mechjeb"
            : s == FlightScene::Orbit   ? "orbit"
            : s == FlightScene::Vessel  ? "vessel"
@@ -64,6 +65,7 @@ const char* flight_scene_name(FlightScene s) {
 
 std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "instruments") return FlightScene::Instruments;
+    if (name == "cameras" || name == "camera") return FlightScene::Cameras;
     if (name == "cockpit" || name == "panel") return FlightScene::Cockpit;
     if (name == "mechjeb") return FlightScene::MechJeb;
     if (name == "orbit") return FlightScene::Orbit;
@@ -155,6 +157,7 @@ const char* ctl_legend(Ctl c) {
         case Ctl::Quicksave: return "QUICK SAVE";
         case Ctl::Quickload: return "QUICK LOAD";
         case Ctl::TabInstruments: return "INSTRUMENTS";
+        case Ctl::TabCameras: return "CAMERAS";
         case Ctl::TabCockpit: return "COCKPIT PANEL";
         case Ctl::TabMechJeb: return "MECHJEB";
         case Ctl::TabOrbit: return "ORBIT";
@@ -229,6 +232,7 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
         else pending_[c] = Pending{now, 0, true};
     };
     if (c == Ctl::TabInstruments) return r.scene = FlightScene::Instruments, r;
+    if (c == Ctl::TabCameras) return r.scene = FlightScene::Cameras, r;
     if (c == Ctl::TabCockpit) return r.scene = FlightScene::Cockpit, r;
     if (c == Ctl::TabMechJeb) return r.scene = FlightScene::MechJeb, r;
     if (c == Ctl::TabOrbit) return r.scene = FlightScene::Orbit, r;

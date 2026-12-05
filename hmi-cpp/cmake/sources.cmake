@@ -6,6 +6,7 @@
 set(KSPHMI_CORE_SOURCES
   src/audio.cpp
   src/bodylooks.cpp
+  src/camerafeed.cpp
   src/bootstate.cpp
   src/cockpitinput.cpp
   src/descent.cpp
@@ -48,6 +49,7 @@ set(KSPHMI_CORE_SOURCES
 set(KSPHMI_UI_SOURCES
   src/apollo.cpp
   src/audioout.cpp
+  src/camerascene.cpp
   src/canvas.cpp
   src/gputextures.cpp
   src/cockpit.cpp

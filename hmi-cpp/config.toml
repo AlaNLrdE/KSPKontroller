@@ -32,7 +32,13 @@ height = 0
 monitor = "auto"         # auto = the last display when several are connected (the game keeps display 0); or "0", "1"...
 skin = "auto"           # auto (default) = ksp1 (Stock) with KSP 1, ksp2 (Redux) with KSP2 Redux; or apollo | classic |
                          # steampunk | ksp1 | ksp2 always
-flight_scene = "instruments"  # first flight scene: instruments | cockpit | mechjeb | orbit | vessel | contracts | map; Ctrl+"+"/"-" switch
+flight_scene = "instruments"  # first flight scene: instruments | cameras | cockpit | mechjeb | orbit | vessel | contracts | map; Ctrl+"+"/"-" switch
+
+[cameras]                # the CAMERAS scene's picture (docs/hmi.rst "CAMERAS scene"): every frame is an extra render of
+fps = 8                  # the game scene on the PC, only while the scene shows; the plugin clamps to 1-15 fps
+width = 640              # and 64x36 .. 960x540
+height = 360
+port = 50004             # KSPSerialIO.Hmi's camera channel (TCP, on the kRPC host)
 
 [format]
 day_hours = 6            # KSP calendar (6 h days); 24 if the game uses Earth time

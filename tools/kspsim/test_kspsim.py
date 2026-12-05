@@ -1264,5 +1264,64 @@ class ReduxOrbitTest(unittest.TestCase):
             server.stop()
 
 
+class CameraChannelTest(unittest.TestCase):
+    """The camera channel stand-in (tools/kspsim/cameras.py): its texts equal the plugin's fixture, and a client gets
+    the list, then frames of the asked camera, size and format only after asking."""
+
+    def test_fixture(self):
+        from kspsim import cameras
+        with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "camera_stream_v1.txt"), encoding="utf-8") as f:
+            fixture = f.read().replace("\r\n", "\n")
+        text = (cameras.list_text("Kerbal X", cameras.SAMPLE)
+                + cameras.frame_header("4100200300:dock:0", 7, 4, 2, False, 1.25, 12, 16) + "\n"
+                + cameras.status("paused", "not in flight") + "\n")
+        self.assertEqual(text, fixture)
+        r = cameras.parse_request("v1 want id=4100200300%3Adock%3A0 fps=60 w=5000 h=7 z=0")
+        self.assertEqual((r["id"], r["fps"], r["w"], r["h"], r["z"]), ("4100200300:dock:0", 15, 960, 36, False))
+        self.assertTrue(cameras.parse_request("v1 stop")["stop"])
+        self.assertIsNone(cameras.parse_request("v2 want"))
+
+    def test_stream(self):
+        import socket
+        import struct
+        import zlib
+        from kspsim import cameras
+        server = cameras.CameraServer("127.0.0.1", 0)
+        server.start()
+        try:
+            c = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+            buf = b""
+
+            def message():
+                nonlocal buf
+                while True:
+                    if len(buf) >= 7:
+                        n = struct.unpack("<I", buf[3:7])[0]
+                        if len(buf) >= 7 + n:
+                            kind, payload, buf = buf[2:3].decode(), buf[7:7 + n], buf[7 + n:]
+                            return kind, payload
+                    data = c.recv(65536)
+                    self.assertTrue(data)
+                    buf += data
+
+            kind, payload = message()
+            self.assertEqual(kind, "L")
+            self.assertTrue(payload.decode().startswith("v1 cameras=3 vessel=Kerbal%20X\n"))
+            self.assertEqual(message(), ("S", b"v1 status idle"))
+            c.sendall(b"v1 want id=4100200301%3Aclaw%3A0 fps=15 w=160 h=90 z=1\n")
+            while True:
+                kind, payload = message()
+                if kind == "F":
+                    break
+            head, _, pixels = payload.partition(b"\n")
+            words = dict(w.split("=", 1) for w in head.decode().split()[2:])
+            self.assertEqual((words["id"], words["w"], words["h"], words["fmt"]), ("4100200301%3Aclaw%3A0", "160", "90", "rgb565z"))
+            self.assertEqual(int(words["bytes"]), len(pixels))
+            self.assertEqual(len(zlib.decompress(pixels)), 160 * 90 * 2)
+            c.close()
+        finally:
+            server.stop()
+
+
 if __name__ == "__main__":
     unittest.main()

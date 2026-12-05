@@ -1,5 +1,18 @@
 # Changelog
 
+* **0.19.26.0**: 20261204
+  CAMERAS: the vessel's cameras on the Pi (user, 2026-12-04: a CAMERAS flight scene after INSTRUMENTS; docs/hmi.rst
+  "CAMERAS scene", docs/plugin.rst "Camera channel"). New `CameraStreamer` (flight) + `CameraServer` (TCP 50004, its
+  own channel, not kRPC): lists the active vessel's cameras (RasterPropMonitor `JSIExternalCameraSelector`,
+  HullcamVDS `MuMechModuleHullCamera*`, docking ports, claws; by reflection, no dependency) and, only while the HMI asks
+  (`v1 want id=... fps w h z`), renders that one camera with copies of KSP's flight cameras (RPM's FlyingCamera recipe)
+  into a RenderTexture at the asked size and rate (clamped to 1-15 fps, 64x36-960x540), reads it back with
+  AsyncGPUReadback and sends RGB565 + zlib from a pool thread; one frame in flight, never a queue. `v1 stop` or a lost
+  client releases everything. Once a minute while streaming: `cameras perf: ... render X ms ..., game frame A ms with a
+  render, B ms without`. kRPC's DockingCamera service was not usable: it wraps only the DockingCamKURS (OLDD) mod,
+  not installed. Format v1 `CameraFormat` (plain C#), shared fixture `hmi-cpp/tests/data/camera_stream_v1.txt` (plugin
+  tests, HMI parser, kspsim's camera server). `KSPSerialIO.dll` only changes version. No serial packet or firmware
+  change. Game-side cost still to be read from the perf line in a game session.
 * **0.19.22.0**: 20261204
   MAP VIEW Kerbin aligned with the game, and the game's normal map (user, 2026-12-04, plugin 0.19.21.0 + HMI d887948:
   "the planet is still a texture, not a 3D body"; "the ship on the KSC pad is over the sea"; docs/hmi.rst "MAP VIEW

@@ -449,6 +449,38 @@ read-only. There is deliberately no ``KSPAssemblyDependency`` on kRPC: kRPC decl
 attribute, so KSP could refuse to load the DLL even with kRPC installed. The log tag is ``KSPSerialIO[HMI]``
 (``ship report rev N: ...`` on each change; a failure is logged once per distinct message).
 
+.. _plugin-camera-channel:
+
+Camera channel
+--------------
+
+0.19.26.0: the Pi's :ref:`CAMERAS scene <hmi-cameras>` shows what the vessel's cameras see. ``KSPSerialIO.Hmi.dll``
+(not kRPC: kRPC's string / bytes calls would share the telemetry connection and Unity's per-frame kRPC budget):
+
+* ``CameraServer`` (static, threads only, never Unity): listens on TCP ``CameraFormat.Port`` (50004, every
+  interface, like kRPC) once the first flight scene loads, one client at a time (a new connection replaces the old
+  one), a reader thread for its request lines and a sender thread that writes the newest list, status and frame. A
+  frame waits in one slot until the previous one is written and the streamer renders nothing new meanwhile
+  (``FrameBusy``), so a slow link lowers the frame rate instead of queueing frames. KSP_x64.exe's Windows firewall
+  rule (per program) covers the new port like 50000-50002.
+* ``CameraStreamer`` (``KSPAddon`` Flight): while a client is connected it lists the active vessel's cameras once a
+  second (RPM ``JSIExternalCameraSelector``, HullcamVDS ``MuMechModuleHullCamera*``, ``ModuleDockingNode``,
+  ``ModuleGrappleNode``; read by reflection, so neither mod is a dependency) and sends the list when it changes. Only
+  while the client asks for a camera (``v1 want id=... fps=N w=W h=H z=1``) it renders that one camera in
+  ``LateUpdate`` at the asked rate and size: copies of the flight cameras (RasterPropMonitor's ``FlyingCamera``
+  recipe: galaxy and scaled space rotation only, ``ScaledSpace.LocalToScaledSpace`` for the scaled camera's position,
+  ``Camera 01`` skipped on Direct3D from KSP 1.9 like RPM, IVA layers 16 / 20 hidden) ``Render()`` into one
+  RenderTexture, ``AsyncGPUReadback`` (``ReadPixels`` without support) brings it back, and a pool thread converts to
+  RGB565 (top row first) and zlib (``CompressionLevel.Fastest``; stored blocks when Mono has no deflate). ``v1 stop`` or
+  a lost client releases the cameras and the RenderTexture.
+* Log (tag ``KSPSerialIO[HMI]``): ``cameras: listening on TCP 50004``, ``cameras: client ...`` / ``client gone``,
+  ``cameras: <why paused>`` once per reason, and once a minute while streaming ``cameras perf: N frames in T s (F fps),
+  render X ms (max Y), read-back R ms, encode E ms, K KB per frame, S KB/s sent; game frame A ms with a render, B ms
+  without (n / m frames)``: the render time is on Unity's thread; A - B is what a camera frame costs the game.
+* Format v1 (``CameraFormat``, plain C#, tested by ``tools/plugin-shipreport-tests`` ``Cameras`` against
+  ``hmi-cpp/tests/data/camera_stream_v1.txt``, also read by the HMI and kspsim): see the class comment and
+  :ref:`CAMERAS scene <hmi-cameras>`.
+
 
 Editor serial ownership
 -----------------------

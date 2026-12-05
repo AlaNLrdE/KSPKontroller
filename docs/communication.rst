@@ -37,6 +37,11 @@ Channel inventory
      - UDP 50002
      - HMI requests; KSPSerialIO replies
      - Scene/facility identity and host discovery.
+   * - Camera channel
+     - TCP 50004
+     - HMI connects to ``KSPSerialIO.Hmi.dll`` (only while the CAMERAS scene shows)
+     - Camera list and RGB565 (+ zlib) frames of one vessel camera at a time; ``v1 want`` / ``v1 stop`` requests
+       (:ref:`CAMERAS scene <hmi-cameras>`, :ref:`camera channel <plugin-camera-channel>`).
    * - Browser desktop
      - HTTP / WebSocket 6080
      - Browser connects to local container

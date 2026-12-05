@@ -63,6 +63,9 @@ public:
     virtual void set_contracts(bool) {}
     /// Whether the MAP VIEW scene is on screen (display thread): the map report and camera are polled only then.
     virtual void set_map(bool) {}
+    /// The game PC's address the link uses (any thread; "" without a KSP 1 kRPC link): the CAMERAS scene's channel
+    /// (camerafeed.hpp) connects to the same host.
+    virtual std::string game_address() { return ""; }
 
 protected:
     explicit Source(const char* name);
@@ -427,6 +430,7 @@ public:
     void set_mechjeb(bool shown) override;
     void set_contracts(bool shown) override;
     void set_map(bool shown) override;
+    std::string game_address() override { return target(); }
 
 protected:
     void run() override;

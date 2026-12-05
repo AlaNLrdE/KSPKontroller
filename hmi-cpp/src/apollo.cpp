@@ -674,6 +674,8 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         k.screen = VESSEL_SCENE, k.scene = s.eva() ? "eva" : "";
     } else if (d_.map_scene(s)) {
         k.screen = MAP_SCENE;
+    } else if (d_.cameras_scene(s)) {
+        k.screen = CAMERAS_SCENE;
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
         if (s.eva()) k.scene = "eva";  // no staging, throttle, node or SAS art for a kerbal
@@ -726,6 +728,8 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
                 vessel_scene(art, true, s);
             else if (key.screen == MAP_SCENE)
                 map_scene(art, true, s, 0);
+            else if (key.screen == CAMERAS_SCENE)
+                cameras_scene(art, true, s, 0);
             else if (key.screen == FACILITY)
                 facility(art, true, s);
             else if (key.screen == VAB)
@@ -777,6 +781,11 @@ void ApolloSkin::map_scene(Canvas& c, bool art, const Snapshot& s, double now) {
     paint_map_scene(c, art, s, painter, &d_.map_control(), [&](const Rect& r) { return d_.map_view(r, s, now); });
 }
 
+void ApolloSkin::cameras_scene(Canvas& c, bool art, const Snapshot& s, double now) {
+    InstrumentCockpitPainter painter;
+    paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
+}
+
 void ApolloSkin::draw(const Snapshot& s, double now) {
     PaletteScope scope(steampunk_);
     Canvas& c = d_.canvas();
@@ -815,6 +824,8 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
         vessel_scene(c, false, s);
     else if (key.screen == MAP_SCENE)
         map_scene(c, false, s, now);
+    else if (key.screen == CAMERAS_SCENE)
+        cameras_scene(c, false, s, now);
     else if (key.screen == FACILITY)
         facility(c, false, s);
     else if (key.screen == VAB)
@@ -847,7 +858,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             return;
         }
         std::string title = "KSP KONTROLLER", subtitle = "FLIGHT DATA DISPLAY";
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE)) {
             title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
             subtitle = upper(s.body) + " / " + upper(fmt::situation(s.situation));
         } else if (screen == VAB && s.ship) {
@@ -859,7 +870,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
               Anchor::TopLeft, palette.INK, false, .06f);
         label(c, subtitle, fit(c, {subtitle}, 1.55f, nameplate.w - 3 * u), nameplate.x + 1.5 * u,
               nameplate.y + 3.65 * u, Anchor::TopLeft, palette.DIM_INK, false, .06f);
-        c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
+        c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
                clockplate.y + 3.6 * u, Anchor::Center);
         const bool is_stale = stale(s, now), flight = s.state == State::Flight;
         struct Alert {
@@ -920,7 +931,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         screw(c, p.x + .9 * u, p.bottom() - .9 * u, sr, 2.7),
             screw(c, p.right() - .9 * u, p.bottom() - .9 * u, sr, 1.1);
         if (steam_art) steam_art->panel(p, 1.7 * u);
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE)) {
             label(c, "UNIVERSAL TIME", 1.5f, g.ut_x, 1.1 * u);
             instrument_window(c, g.ut_x, g.ut_y, g.ut);
             static const char* names[] = {"YR", "DAY", "HR", "MIN", "SEC"};
@@ -938,7 +949,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     // name plate: engraved white on black, uppercase
     const double room = p.w - 3.6 * u;
     std::string title, line2;
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE)) {
         title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
         line2 = upper(s.body) + "   \xC2\xB7   " + upper(fmt::situation(s.situation));
     } else if (screen == VAB && s.ship) {
@@ -952,7 +963,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     float tu = fit(c, {title}, 3.6f, room), lu = fit(c, {line2}, 2.1f, room);
     label(c, title, std::max(tu, 2.0f), p.x + 1.8 * u, p.y + 1.1 * u, Anchor::TopLeft, palette.INK, false);
     label(c, line2, std::max(lu, 1.4f), p.x + 1.8 * u, p.y + 5.3 * u, Anchor::TopLeft, palette.DIM_INK, false);
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE)) {
         std::string clock = fmt::clock(s.ut, day_hours_);
         clock.erase(std::remove_if(clock.begin(), clock.end(), [](char ch) { return ch == 'Y' || ch == 'D'; }),
                     clock.end());

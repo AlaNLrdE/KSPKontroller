@@ -10,6 +10,7 @@
 #include <string>
 #include <optional>
 
+#include "camerascene.hpp"
 #include "canvas.hpp"
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
@@ -184,6 +185,24 @@ public:
     int contracts_page() const { return contracts_page_; }
     /// Classic skin's CONTRACTS scene.
     void contracts_classic(const Snapshot& s, double now);
+    /// True when `s` is drawn as the CAMERAS scene (in flight with that scene chosen).
+    bool cameras_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Cameras; }
+    /// Whether the last draw() showed the CAMERAS scene: only then do clicks hit its tabs, buttons and list.
+    bool cameras_shown() const { return cameras_shown_; }
+    /// The CAMERAS scene's tab, PREV / NEXT or list row under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<CamerasHit> cameras_hit(int x, int y) const;
+    /// The camera feed's state to show (main.cpp sets it every tick; null: no feed).
+    void set_cameras(std::shared_ptr<const CameraFeedState> feed) { cameras_ = std::move(feed); }
+    const CameraFeedState* cameras() const { return cameras_.get(); }
+    /// The feed's newest frame letterboxed into `viewport`: one streaming texture (ARGB8888, the frame's size), updated
+    /// only when the frame changes and freed when the scene is left (release_unused).
+    void camera_image(const Rect& viewport);
+    /// Frames uploaded into the camera texture so far (tests: an unchanged frame is never uploaded again).
+    int camera_uploads() const { return camera_uploads_; }
+    /// Whether the picture's texture exists (tests: freed when the scene is left).
+    bool camera_texture_live() const { return camera_texture_ != nullptr; }
+    /// Classic skin's CAMERAS scene.
+    void cameras_classic(const Snapshot& s, double now);
     /// True when `s` is drawn as the MAP VIEW scene (in flight with that scene chosen).
     bool map_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Map; }
     /// Whether the last draw() showed the MAP VIEW scene: only then do clicks and drags reach it.
@@ -427,6 +446,13 @@ private:
     bool contracts_shown_ = false;
     bool vessel_scene_shown_ = false;
     bool map_shown_ = false;
+    bool cameras_shown_ = false;
+    std::shared_ptr<const CameraFeedState> cameras_;
+    SDL_Texture* camera_texture_ = nullptr;
+    int camera_tw_ = 0, camera_th_ = 0, camera_uploads_ = 0;
+    std::shared_ptr<const CameraFrame> camera_uploaded_;  ///< held, so a new frame can never reuse its address
+    bool camera_drawn_ = false;  ///< drawn since the last draw(): else release_unused() frees the texture
+    double camera_failed_at_ = -1e9;
     MapControl* map_control_ = nullptr;
     MapControl own_map_control_;
     std::unique_ptr<MapRenderer> map_renderer_;

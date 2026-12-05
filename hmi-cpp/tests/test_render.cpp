@@ -25,6 +25,8 @@
 #include "display.hpp"
 #include "keyboard.hpp"
 #include "contractpopup.hpp"
+#include "camerafeed.hpp"
+#include "camerascene.hpp"
 #include "contractscene.hpp"
 #include "vesselscene.hpp"
 #include "mapscene.hpp"
@@ -1920,7 +1922,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
         for (int i = 0; i < CTL_COUNT; ++i) {
             const Rect& f = l.face[size_t(i)];
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
-            const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
+            const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCameras || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
                              Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
                              Ctl(i) == Ctl::TabMap;
             bool inside = tab ? l.ribbon.contains(f) : false;
@@ -3574,4 +3576,122 @@ TEST(map_view_live_dump_shot) {
     OrbitArt::set_details(nullptr);
     OrbitArt::set_reliefs(nullptr);
     OrbitArt::set_looks(nullptr);
+}
+
+namespace {
+/// A CAMERAS feed state: `count` cameras, a uniform `colour` frame of the chosen one (or none).
+std::shared_ptr<const CameraFeedState> camera_state(int count, std::optional<uint32_t> colour, int seq = 1) {
+    auto s = std::make_shared<CameraFeedState>();
+    s->link = CameraFeedState::Link::Linked, s->listed = true;
+    s->list.vessel = "Kerbal X";
+    const char* kinds[] = {"dock", "claw", "rpm", "hullcam", "dock", "dock", "claw", "rpm", "dock"};
+    for (int i = 0; i < count; ++i)
+        s->list.cameras.push_back({"id" + std::to_string(i), kinds[i % 9], "Camera " + std::to_string(i + 1), "Part " + std::to_string(i + 1), 60});
+    s->selected = count ? 0 : -1;
+    s->status.state = "streaming";
+    s->rate = 8, s->width = 64, s->height = 36;
+    if (colour && count) {
+        auto f = std::make_shared<CameraFrame>();
+        f->id = "id0", f->seq = seq, f->w = 64, f->h = 36, f->received = 1.0, f->bytes = 1000;
+        f->pixels.assign(64 * 36, 0xff000000u | *colour);
+        s->frame = f, s->fps = 8, s->kb_per_frame = 1;
+    }
+    return s;
+}
+}  // namespace
+
+TEST(cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture) {
+    // The CAMERAS flight scene (user, 2026-12-04): the picture letterboxed in the view, the list, PREV / NEXT and the
+    // facts in every skin and size; the empty states; one streaming texture, uploaded once per new frame and freed
+    // when the scene is left (the Pi's GPU texture rules).
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Cameras);
+            const Snapshot snap = demo(0);
+            auto feed = camera_state(3, 0x20c040u);
+            s.display->set_cameras(feed);
+            s.display->draw(snap, 1.05);
+            CHECK(s.display->cameras_shown());
+            const CamerasSceneLayout l = cameras_scene_layout(*s.canvas);
+            const Rect shown = letterbox(l.viewport, 64.0 / 36);
+            CHECK(l.viewport.contains(shown) && std::abs(shown.w * 36 - shown.h * 64) <= 64);
+            CHECK_EQ(s.pixel(shown.centerx(), shown.centery()), 0x20c040u);
+            CHECK_EQ(s.pixel(l.viewport.x + 2, l.viewport.y + 2), 0u);  // letterbox bars are black
+            CHECK(lettered || (has("Camera 1") && has("Part 1") && has("DOCKING PORT") && has("FRAME AGE") && has("8.0 FPS")));
+            CHECK_EQ(s.display->camera_uploads(), 1);
+            CHECK(s.display->camera_texture_live());
+            const int textures = gpu::stats().textures;
+            s.display->draw(snap, 1.10);  // the same frame: no upload
+            CHECK_EQ(s.display->camera_uploads(), 1);
+            s.display->set_cameras(camera_state(3, 0xc02040u, 2));
+            s.display->draw(snap, 1.15);
+            CHECK_EQ(s.display->camera_uploads(), 2);
+            CHECK_EQ(s.pixel(shown.centerx(), shown.centery()), 0xc02040u);
+            CHECK_EQ(gpu::stats().textures, textures);  // still the one texture
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_cameras.png"));
+
+            // Layout and hits: tabs, PREV / NEXT, the list rows, a touch on the picture.
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.view, l.side, l.prev, l.next, l.list, l.info}) CHECK(screen.contains(r));
+            CHECK(!l.view.collides(l.side) && l.side.contains(l.list) && !l.list.collides(l.info) && !l.prev.collides(l.list));
+            for (const Rect& r : l.rows) CHECK(l.list.contains(r));
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                const auto hit = s.display->cameras_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->kind == CamerasHit::Tab && hit->index == i);
+            }
+            CHECK(s.display->cameras_hit(l.prev.centerx(), l.prev.centery())->kind == CamerasHit::Prev);
+            CHECK(s.display->cameras_hit(l.next.centerx(), l.next.centery())->kind == CamerasHit::Next);
+            CHECK(s.display->cameras_hit(l.viewport.centerx(), l.viewport.centery())->kind == CamerasHit::Next);
+            const auto pick = s.display->cameras_hit(l.rows[1].centerx(), l.rows[1].centery());
+            CHECK(pick && pick->kind == CamerasHit::Pick && pick->index == 1);
+            if (l.rows.size() > 3) CHECK(!s.display->cameras_hit(l.rows[3].centerx(), l.rows[3].centery()));
+
+            // The empty states.
+            auto empty = [&](std::shared_ptr<CameraFeedState> st, const Snapshot& sn, const char* text) {
+                seen.clear();
+                s.display->set_cameras(st);
+                s.display->draw(sn, 2);
+                CHECK(lettered || has(text));
+                if (!lettered && !has(text)) check::fail(__FILE__, __LINE__, std::string(skin) + ": missing " + text);
+            };
+            empty(std::make_shared<CameraFeedState>(*camera_state(0, std::nullopt)), snap, "NO CAMERAS ON THIS VESSEL");
+            auto link = std::make_shared<CameraFeedState>();
+            link->link = CameraFeedState::Link::Unreachable, link->problem = "TCP 50004: Connection refused";
+            empty(link, snap, "NO CAMERA LINK");
+            CHECK(lettered || has("0.19.26.0"));
+            empty(std::make_shared<CameraFeedState>(*camera_state(2, std::nullopt)), snap, "WAITING FOR THE FIRST FRAME");
+            Snapshot ksp2 = snap;
+            ksp2.game = "ksp2";
+            empty(std::make_shared<CameraFeedState>(*camera_state(2, 0x112233u)), ksp2, "NO CAMERAS IN KSP 2");
+            // Many cameras: the list pages to keep the chosen one shown.
+            auto many = std::make_shared<CameraFeedState>(*camera_state(9, 0x20c040u));
+            many->selected = 8;
+            empty(many, snap, "Camera 9");
+            // Leaving the scene frees the picture's texture.
+            s.display->set_flight_scene(FlightScene::Instruments);
+            s.display->draw(snap, 3);
+            s.display->draw(snap, 3.1);
+            CHECK(!s.display->camera_texture_live());
+        }
+    CHECK_EQ(camera_list_first(4, 9, 8), 8);
+    CHECK_EQ(camera_list_first(4, 9, 5), 4);
+    CHECK_EQ(camera_list_first(6, 3, 2), 0);
+    CHECK_EQ(camera_age_text(.12), "120 ms");
+    CHECK_EQ(camera_age_text(2.44), "2.4 s");
+    CHECK_EQ(camera_age_text(-1), "--");
 }

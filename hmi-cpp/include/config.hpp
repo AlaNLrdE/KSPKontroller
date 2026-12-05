@@ -56,6 +56,12 @@ struct Config {
     struct {
         int day_hours = 6;
     } format;
+    /// [cameras]: what the CAMERAS scene asks the plugin for (docs/hmi.rst "CAMERAS scene"). Each frame is a render of
+    /// the game scene on the PC: keep it small and slow (the plugin clamps to 1-15 fps, 64x36-960x540).
+    struct {
+        int fps = 8, width = 640, height = 360;
+        int port = 50004;
+    } cameras;
     /// [vab]: the highlighted destination and [vab.destinations] (key = m/s), sorted by delta-v then key.
     struct {
         std::string target;

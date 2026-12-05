@@ -647,6 +647,7 @@ Display::~Display() {
     for (auto& [key, texture] : gauge_faces_) gpu::destroy(texture);
     if (descent_map_) gpu::destroy(descent_map_);
     if (wire_texture_) gpu::destroy(wire_texture_);
+    if (camera_texture_) gpu::destroy(camera_texture_);
     if (model_atlas_) gpu::destroy(model_atlas_);
     if (model_target_) gpu::destroy(model_target_);
     free_layer();
@@ -675,7 +676,13 @@ void Display::release_unused() {
         model_tw_ = model_th_ = 0;
         model_wire_ = nullptr;  // render it again
     }
-    map_drawn_ = model_target_used_ = false;
+    if (!camera_drawn_ && camera_texture_) {
+        c_.flush();
+        gpu::destroy(camera_texture_), camera_texture_ = nullptr;
+        camera_tw_ = camera_th_ = 0;
+        camera_uploaded_ = nullptr;
+    }
+    map_drawn_ = model_target_used_ = camera_drawn_ = false;
 }
 
 void Display::draw(const Snapshot& snap, double now) {
@@ -752,6 +759,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     contracts_shown_ = contracts_scene(snap);
     vessel_scene_shown_ = vessel_scene(snap);
     map_shown_ = map_scene(snap);
+    cameras_shown_ = cameras_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
     if (skin_ == "ksp1" || skin_ == "ksp2") {
@@ -777,6 +785,7 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     else if (contracts_shown_) contracts_classic(snap, now);
     else if (vessel_scene_shown_) vessel_scene_classic(snap);
     else if (map_shown_) map_scene_classic(snap, now);
+    else if (cameras_shown_) cameras_classic(snap, now);
     else if (snap.state == State::Flight) flight(snap);
     else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
@@ -874,6 +883,46 @@ void Display::map_scene_classic(const Snapshot& s, double now) {
     auto draw = [&](const Rect& r) { return map_view(r, s, now); };
     paint_map_scene(c_, true, s, painter, &map_control(), draw);
     paint_map_scene(c_, false, s, painter, &map_control(), draw);
+}
+
+std::optional<CamerasHit> Display::cameras_hit(int x, int y) const {
+    if (!cameras_shown_) return std::nullopt;
+    return cameras_scene_hit(cameras_scene_layout(c_), cameras_.get(), x, y);
+}
+
+void Display::camera_image(const Rect& viewport) {
+    const std::shared_ptr<const CameraFrame> f = cameras_ ? cameras_->frame : nullptr;
+    if (!f || f->w <= 0 || f->h <= 0 || f->pixels.size() != size_t(f->w) * size_t(f->h)) return;
+    camera_drawn_ = true;
+    if (!camera_texture_ || camera_tw_ != f->w || camera_th_ != f->h) {
+        if (now_ - camera_failed_at_ < 1.0 && now_ >= camera_failed_at_) return;  // a failed GPU allocation: once a second
+        c_.flush();
+        if (camera_texture_) gpu::destroy(camera_texture_);
+        camera_texture_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, f->w, f->h);
+        camera_tw_ = f->w, camera_th_ = f->h, camera_uploaded_ = nullptr;
+        if (!camera_texture_) {
+            log::warning("ksphmi.display", fmt::str("camera texture %dx%d not created: ", f->w, f->h) + SDL_GetError());
+            camera_failed_at_ = now_, camera_tw_ = camera_th_ = 0;
+            return;
+        }
+        SDL_SetTextureBlendMode(camera_texture_, SDL_BLENDMODE_NONE);
+        SDL_SetTextureScaleMode(camera_texture_, SDL_ScaleModeLinear);
+    }
+    if (camera_uploaded_ != f) {
+        c_.flush();  // the batch may still hold a copy of the previous frame
+        SDL_UpdateTexture(camera_texture_, nullptr, f->pixels.data(), f->w * 4);
+        camera_uploaded_ = f;
+        ++camera_uploads_;
+    }
+    const Rect r = letterbox(viewport, double(f->w) / f->h);
+    c_.image(camera_texture_, float(r.x), float(r.y), float(r.w), float(r.h));
+}
+
+void Display::cameras_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    auto image = [&](const Rect& r) { camera_image(r); };
+    paint_cameras_scene(c_, true, s, painter, cameras_.get(), now, image);
+    paint_cameras_scene(c_, false, s, painter, cameras_.get(), now, image);
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {
