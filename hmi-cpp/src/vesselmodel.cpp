@@ -5,6 +5,8 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <chrono>
+#include <limits>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -550,21 +552,228 @@ ModelGeometry build_model_geometry(const VesselModel& model, int max_atlas) {
     return g;
 }
 
+void ModelRaster::resize(int width, int height) {
+    width = std::max(0, width), height = std::max(0, height);
+    if (width == w && height == h) return;
+    w = width, h = height;
+    color.assign(size_t(w) * size_t(h), 0xFF000000u);
+    depth.assign(size_t(w) * size_t(h), std::numeric_limits<float>::infinity());
+    id.assign(size_t(w) * size_t(h), 0xFFFFFFFFu);
+    drawn = {};
+    dirty = {0, 0, w, h};  // all of it: a new texture
+}
+
+namespace {
+
+/// floor / ceil to int without a libm call (x86-64 without SSE4.1 has no rounding instruction: std::floor cost more
+/// than the rest of a rasterizer row). Only for values well inside int's range.
+inline int ifloor(float v) {
+    const int i = int(v);
+    return i - (float(i) > v);
+}
+inline int iceil(float v) {
+    const int i = int(v);
+    return i + (float(i) < v);
+}
+
+/// a and b mixed, `w` of b (0..256): red and blue in one multiply, green in another.
+inline uint32_t lerp_argb(uint32_t a, uint32_t b, uint32_t w) {
+    const uint32_t rb = ((a & 0xFF00FFu) * (256 - w) + (b & 0xFF00FFu) * w) >> 8 & 0xFF00FFu;
+    const uint32_t g = ((a & 0x00FF00u) * (256 - w) + (b & 0x00FF00u) * w) >> 8 & 0x00FF00u;
+    return rb | g;
+}
+
+/// The atlas texel at (u, v) in texels (texel centres at whole numbers + .5), bilinear in 8-bit fixed point, clamped
+/// to the atlas; RGB without alpha.
+inline uint32_t sample_bilinear(const uint32_t* atlas, int size, float u, float v) {
+    u = std::clamp(u - .5f, -1.f, float(size)), v = std::clamp(v - .5f, -1.f, float(size));
+    int x0 = ifloor(u), y0 = ifloor(v);
+    const uint32_t ax = uint32_t((u - float(x0)) * 256.f), ay = uint32_t((v - float(y0)) * 256.f);
+    int x1 = x0 + 1, y1 = y0 + 1;
+    const int hi = size - 1;
+    x0 = std::clamp(x0, 0, hi), x1 = std::clamp(x1, 0, hi), y0 = std::clamp(y0, 0, hi), y1 = std::clamp(y1, 0, hi);
+    const uint32_t* r0 = atlas + size_t(y0) * size_t(size);
+    const uint32_t* r1 = atlas + size_t(y1) * size_t(size);
+    return lerp_argb(lerp_argb(r0[x0], r0[x1], ax), lerp_argb(r1[x0], r1[x1], ax), ay);
+}
+
+}  // namespace
+
+void rasterize_model(const ModelFrame& f, const uint32_t* atlas, int atlas_size, ModelRaster& r) {
+    r.triangles = r.pixels = 0;
+    // Clear what the last drawing covered (the rest is still black, at infinite depth and without a triangle).
+    const ModelRaster::Box old = r.drawn;
+    constexpr uint32_t none = 0xFFFFFFFFu;
+    for (int y = old.y0; y < old.y1; ++y) {
+        const std::ptrdiff_t at = std::ptrdiff_t(size_t(y) * size_t(r.w) + size_t(old.x0));
+        std::fill_n(r.color.begin() + at, old.x1 - old.x0, 0xFF000000u);
+        std::fill_n(r.depth.begin() + at, old.x1 - old.x0, std::numeric_limits<float>::infinity());
+        std::fill_n(r.id.begin() + at, old.x1 - old.x0, none);
+    }
+    ModelRaster::Box box{r.w, r.h, 0, 0};
+    r.shade.clear();
+    const float tex = float(atlas_size);
+    if (f.depth_buffered && r.w > 0 && r.h > 0 && f.z.size() == f.verts.size() && f.back.size() == f.verts.size()) {
+        // Pass 1, visibility: depth and the nearest triangle per pixel (only the depth plane per pixel, so a vessel's
+        // overdraw costs little). Pass 2 shades each covered pixel once from its triangle's planes.
+        const size_t nv = f.verts.size();
+        for (size_t t = 0; t + 2 < f.indices.size(); t += 3) {
+            const size_t ia = size_t(f.indices[t]), ib = size_t(f.indices[t + 1]), ic = size_t(f.indices[t + 2]);
+            if (ia >= nv || ib >= nv || ic >= nv) continue;
+            const ModelVertex &A = f.verts[ia], &B = f.verts[ib], &C = f.verts[ic];
+            const float area = (B.x - A.x) * (C.y - A.y) - (B.y - A.y) * (C.x - A.x);
+            if (!(std::fabs(area) > 1e-8f) || !std::isfinite(area)) continue;
+            // Unity's front faces are clockwise on screen (y down): a positive area. A back face takes the colours lit
+            // from behind and loses ties: half a pixel of depth farther than a front face at the same place.
+            const bool front = area > 0;
+            const float bias = front ? 0.f : .5f;
+            // The pixels whose centres (x + .5) can lie inside: most of a vessel's triangles are smaller than a pixel
+            // and cover no centre at all, so they go before any setup.
+            const float fx0 = std::min({A.x, B.x, C.x}), fx1 = std::max({A.x, B.x, C.x}), fy0 = std::min({A.y, B.y, C.y}),
+                        fy1 = std::max({A.y, B.y, C.y});
+            if (!(fx1 > 0 && fy1 > 0 && fx0 < float(r.w) && fy0 < float(r.h))) continue;  // off the raster (or NaN)
+            const int x0 = std::max(0, iceil(fx0 - .5f)), x1 = std::min(r.w - 1, ifloor(fx1 - .5f));
+            const int y0 = std::max(0, iceil(fy0 - .5f)), y1 = std::min(r.h - 1, ifloor(fy1 - .5f));
+            if (x0 > x1 || y0 > y1) continue;
+            // Barycentric weights as plane equations over the pixel centres: w = e[0] + e[1] * x + e[2] * y.
+            const float inv = 1.f / area;
+            auto plane = [&](const ModelVertex& P, const ModelVertex& Q, float* e) {  // the weight of the third corner
+                e[1] = (P.y - Q.y) * inv, e[2] = (Q.x - P.x) * inv, e[0] = (P.x * Q.y - P.y * Q.x) * inv;
+            };
+            float wa[3], wb[3], wc[3];
+            plane(B, C, wa), plane(C, A, wb), plane(A, B, wc);
+            float ez[3];
+            for (int k = 0; k < 3; ++k) ez[k] = (f.z[ia] + bias) * wa[k] + (f.z[ib] + bias) * wb[k] + (f.z[ic] + bias) * wc[k];
+            // Top-left rule: a pixel centre exactly on a shared edge belongs to one triangle only. Edges with weight
+            // exactly 0 are kept when the edge is a top or left one (its weight grows to the right or downwards).
+            auto keeps_zero = [](const float* e) { return e[1] > 0 || (e[1] == 0 && e[2] > 0); };
+            // As thresholds: >= 0 keeps a zero, >= the smallest float drops it (branch-free test below).
+            const float ta = keeps_zero(wa) ? 0.f : std::numeric_limits<float>::denorm_min(),
+                        tb = keeps_zero(wb) ? 0.f : std::numeric_limits<float>::denorm_min(),
+                        tc = keeps_zero(wc) ? 0.f : std::numeric_limits<float>::denorm_min();
+            const uint32_t id = uint32_t(r.shade.size());
+            bool any = false;
+            // Each edge's crossing of a row, x = k0 + k1 * y (pixel x of the weight's zero), and which side is inside.
+            float k0[3], k1[3];
+            int side[3];  // +1: inside to the right (a lower bound), -1: to the left (an upper bound), 0: horizontal
+            const float* edges[3] = {wa, wb, wc};
+            for (int k = 0; k < 3; ++k) {
+                const float* e = edges[k];
+                side[k] = e[1] > 0 ? 1 : e[1] < 0 ? -1 : 0;
+                k0[k] = side[k] ? -e[0] / e[1] : 0, k1[k] = side[k] ? -e[2] / e[1] : 0;
+            }
+            for (int y = y0; y <= y1; ++y) {
+                const float py = float(y) + .5f;
+                // The row's span: the pixel centres where all three weights are >= 0, from each edge's crossing (a
+                // hundredth of a pixel of slack for rounding; the exact test below decides). Thin tall triangles (tank
+                // walls) would otherwise test their whole box.
+                float lo = float(x0), hi = float(x1);
+                bool empty = false;
+                for (int k = 0; k < 3; ++k) {
+                    const float cross = k0[k] + k1[k] * py - .5f;  // the pixel index whose centre is on the edge
+                    if (side[k] > 0) lo = std::max(lo, cross - .01f);
+                    else if (side[k] < 0) hi = std::min(hi, cross + .01f);
+                    else if (edges[k][0] + edges[k][2] * py < 0) empty = true;
+                }
+                if (empty || !(lo <= hi)) continue;
+                const int xs = std::max(x0, iceil(lo)), xe = std::min(x1, ifloor(hi));
+                const float px0 = float(xs) + .5f;
+                float a = wa[0] + wa[2] * py + wa[1] * px0, b = wb[0] + wb[2] * py + wb[1] * px0, c = wc[0] + wc[2] * py + wc[1] * px0;
+                float z = ez[0] + ez[2] * py + ez[1] * px0;
+                float* zrow = r.depth.data() + size_t(y) * size_t(r.w);
+                uint32_t* irow = r.id.data() + size_t(y) * size_t(r.w);
+                bool hit = false;
+                for (int x = xs; x <= xe; ++x, a += wa[1], b += wb[1], c += wc[1], z += ez[1]) {
+                    // Branch-free (selects): about a third of the tests pass, a branch would mispredict.
+                    const bool in = (a >= ta) & (b >= tb) & (c >= tc) & (z < zrow[x]);
+                    zrow[x] = in ? z : zrow[x];
+                    irow[x] = in ? id : irow[x];
+                    hit |= in;
+                }
+                any |= hit;
+            }
+            if (!any) continue;
+            // The drawing's bounds grow by the triangle's pixel box (a little more than the pixels it won).
+            box.x0 = std::min(box.x0, x0), box.x1 = std::max(box.x1, x1 + 1), box.y0 = std::min(box.y0, y0), box.y1 = std::max(box.y1, y1 + 1);
+            ModelRaster::Shade sh;
+            auto interp = [&](float va, float vb, float vc, float* e) {
+                for (int k = 0; k < 3; ++k) e[k] = va * wa[k] + vb * wb[k] + vc * wc[k];
+            };
+            interp(A.u * tex, B.u * tex, C.u * tex, sh.u);
+            interp(A.v * tex, B.v * tex, C.v * tex, sh.v);
+            if (front) {
+                interp(A.r, B.r, C.r, sh.r), interp(A.g, B.g, C.g, sh.g), interp(A.b, B.b, C.b, sh.b);
+            } else {
+                const auto &pa = f.back[ia], &pb = f.back[ib], &pc = f.back[ic];
+                interp(pa[0], pb[0], pc[0], sh.r), interp(pa[1], pb[1], pc[1], sh.g), interp(pa[2], pb[2], pc[2], sh.b);
+            }
+            r.shade.push_back(sh);
+        }
+        // Pass 2: each covered pixel once, its triangle's colour planes times the atlas texel (bilinear).
+        const bool textured = atlas && atlas_size > 0;
+        for (int y = box.y0; y < box.y1; ++y) {
+            const float py = float(y) + .5f;
+            const size_t row = size_t(y) * size_t(r.w);
+            for (int x = box.x0; x < box.x1; ++x) {
+                const uint32_t id = r.id[row + size_t(x)];
+                if (id == none) continue;
+                const ModelRaster::Shade& sh = r.shade[id];
+                const float px = float(x) + .5f;
+                float cr = sh.r[0] + sh.r[1] * px + sh.r[2] * py, cg = sh.g[0] + sh.g[1] * px + sh.g[2] * py,
+                      cb = sh.b[0] + sh.b[1] * px + sh.b[2] * py;
+                if (textured) {
+                    const uint32_t t = sample_bilinear(atlas, atlas_size, sh.u[0] + sh.u[1] * px + sh.u[2] * py, sh.v[0] + sh.v[1] * px + sh.v[2] * py);
+                    cr *= float(t >> 16 & 255) * (1.f / 255), cg *= float(t >> 8 & 255) * (1.f / 255), cb *= float(t & 255) * (1.f / 255);
+                }
+                auto byte = [](float v) { return uint32_t(std::clamp(v + .5f, 0.f, 255.f)); };
+                r.color[row + size_t(x)] = 0xFF000000u | byte(cr) << 16 | byte(cg) << 8 | byte(cb);
+                ++r.pixels;
+            }
+        }
+        r.triangles = r.shade.size();
+    }
+    if (box.empty()) box = {};
+    r.drawn = box;
+    // Upload what changed: this drawing and the last one (now cleared), and anything still pending (a resize).
+    ModelRaster::Box d = r.dirty.empty() ? old : r.dirty;
+    if (!old.empty()) d = {std::min(d.x0, old.x0), std::min(d.y0, old.y0), std::max(d.x1, old.x1), std::max(d.y1, old.y1)};
+    if (d.empty()) d = box;
+    else if (!box.empty()) d = {std::min(d.x0, box.x0), std::min(d.y0, box.y0), std::max(d.x1, box.x1), std::max(d.y1, box.y1)};
+    r.dirty = d;
+}
+
 Rgb model_tint(Rgb c) {
     auto ch = [](uint8_t v) { return uint8_t(std::lround(255 * .3 + v * .7)); };
     return {ch(c.r), ch(c.g), ch(c.b)};
 }
 
-void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mode, const WireProjection& proj,
-                   ModelFrame& out) {
-    const size_t n = g.pos.size();
-    out.verts.resize(n);
-    out.indices.clear();
-    out.culled = 0;
+std::vector<Rgb> model_part_tints(const VesselWire& wire, VesselMode mode) {
     // Per part: the tint of its mode colour (parts the wireframe does not know stay untinted).
     std::vector<Rgb> tint(wire.parts.size());
     for (size_t i = 0; i < wire.parts.size(); ++i)  // REAL: the model's own colours
         tint[i] = vessel_mode_plain(mode) ? Rgb{255, 255, 255} : model_tint(vv_part_color(wire.parts[i], mode));
+    return tint;
+}
+
+void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mode, const WireProjection& proj,
+                   ModelFrame& out, bool depth_buffered) {
+    project_model(g, model_part_tints(wire, mode), proj, out, depth_buffered);
+}
+
+void project_model(const ModelGeometry& g, const std::vector<Rgb>& tint, const WireProjection& proj, ModelFrame& out,
+                   bool depth_buffered) {
+    const size_t n = g.pos.size();
+    out.verts.resize(n);
+    out.indices.clear();
+    out.culled = 0;
+    out.depth_buffered = depth_buffered;
+    if (depth_buffered) {
+        out.z.resize(n);
+        out.back.resize(n);
+    } else {
+        out.z.clear();
+        out.back.clear();
+    }
     // View space: x right, y up, z away from the viewer (the camera looks from the vessel's -z side, from above).
     const float cs = float(proj.cs), sn = float(proj.sn), ct = float(proj.ct), st = float(proj.st), scale = float(proj.scale);
     const float ox = float(proj.ox), oy = float(proj.oy), cx = float(proj.cx), cy = float(proj.cy), cz = float(proj.cz);
@@ -579,16 +788,28 @@ void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mo
         const Vec3f& q = g.nrm[i];
         const float nx = q[0] * cs + q[2] * sn, nz1 = -q[0] * sn + q[2] * cs;
         const float ny = q[1] * ct - nz1 * st, nz = q[1] * st + nz1 * ct;
-        const float diffuse = std::max(0.f, nx * light[0] + ny * light[1] + nz * light[2]);
+        const float lit = nx * light[0] + ny * light[1] + nz * light[2];
+        const float diffuse = std::max(0.f, lit);
         const float facing = std::max(0.f, -nz);  // a little light along the view, so faces edge-on stay readable
         const float k = .28f + .72f * diffuse + .12f * facing;
         const Rgb t = g.part[i] < tint.size() ? tint[g.part[i]] : Rgb{255, 255, 255};
         const Rgb b = g.base[i];
-        auto ch = [&](uint8_t base, uint8_t tt) { return uint8_t(std::min(255.f, base * (tt / 255.f) * k)); };
+        auto ch = [&](uint8_t base, uint8_t tt, float kk) { return uint8_t(std::min(255.f, base * (tt / 255.f) * kk)); };
         ModelVertex& v = out.verts[i];
         v.x = ox + scale * x1, v.y = oy - scale * up;
-        v.r = ch(b.r, t.r), v.g = ch(b.g, t.g), v.b = ch(b.b, t.b), v.a = 255;
+        v.r = ch(b.r, t.r, k), v.g = ch(b.g, t.g, k), v.b = ch(b.b, t.b, k), v.a = 255;
         v.u = g.uv[i][0], v.v = g.uv[i][1];
+        if (depth_buffered) {
+            // Seen from behind (inside a single-sided shell: a fairing, an interstage, an open tank top) the surface is
+            // lit with its normal turned round, so it is not black where the outside would face away from the light.
+            const float kb = .28f + .72f * std::max(0.f, -lit) + .12f * std::max(0.f, nz);
+            out.back[i] = {ch(b.r, t.r, kb), ch(b.g, t.g, kb), ch(b.b, t.b, kb)};
+            out.z[i] = depth[i] * scale;
+        }
+    }
+    if (depth_buffered) {  // every triangle, in model order: the z-buffer sorts them per pixel
+        out.indices.assign(g.tris.begin(), g.tris.end());
+        return;
     }
     // Back faces go (Unity's front face is clockwise on screen: a positive cross product with y down), the rest is
     // drawn farthest first by its NEAREST corner (then its centre). Sorted by the centre, a tank's 3 m wall triangle
@@ -624,6 +845,87 @@ void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mo
         out.indices.push_back(int(g.tris[o.t + 1]));
         out.indices.push_back(int(g.tris[o.t + 2]));
     }
+}
+
+// ------------------------------------------------------------------------------------------------ render thread
+ModelRenderer::ModelRenderer(bool threaded) : threaded_(threaded) {}
+
+ModelRenderer::~ModelRenderer() {
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        quit_ = true;
+    }
+    wake_.notify_all();
+    if (thread_.joinable()) thread_.join();
+}
+
+void ModelRenderer::render(const Job& job) {
+    const auto t0 = std::chrono::steady_clock::now();
+    if (job.geometry) {
+        project_model(*job.geometry, job.tint, job.proj, frame_, true);
+        raster_.resize(job.w, job.h);
+        rasterize_model(frame_, job.geometry->atlas.data(), job.geometry->atlas_size, raster_);
+    }
+    ms_ = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+}
+
+void ModelRenderer::run() {
+    std::unique_lock<std::mutex> lock(mutex_);
+    for (;;) {
+        wake_.wait(lock, [&] { return quit_ || state_ == State::Queued; });
+        if (quit_) return;
+        state_ = State::Running;
+        lock.unlock();
+        render(job_);
+        lock.lock();
+        state_ = State::Done;
+        done_.notify_all();
+    }
+}
+
+bool ModelRenderer::start(Job job) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    if (state_ != State::Idle) return false;
+    job_ = std::move(job);
+    if (!threaded_) {
+        lock.unlock();
+        render(job_);
+        lock.lock();
+        state_ = State::Done;
+        return true;
+    }
+    if (!thread_.joinable()) thread_ = std::thread([this] { run(); });
+    state_ = State::Queued;
+    lock.unlock();
+    wake_.notify_all();
+    return true;
+}
+
+void ModelRenderer::render_now(Job job) {
+    std::unique_lock<std::mutex> lock(mutex_);
+    done_.wait(lock, [&] { return state_ != State::Queued && state_ != State::Running; });
+    // A result still waiting is dropped, but what it drew stays in the raster's dirty rectangle (uploaded with this one).
+    job_ = std::move(job);
+    state_ = State::Running;
+    lock.unlock();
+    render(job_);
+    lock.lock();
+    state_ = State::Done;
+}
+
+bool ModelRenderer::ready() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_ == State::Done;
+}
+
+bool ModelRenderer::idle() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return state_ == State::Idle;
+}
+
+void ModelRenderer::take() {
+    std::lock_guard<std::mutex> lock(mutex_);
+    if (state_ == State::Done) state_ = State::Idle;
 }
 
 }  // namespace ksphmi

@@ -248,6 +248,7 @@ void apply_toml(Config& c, const TomlValues& m) {
     if (c.cameras.port < 1 || c.cameras.port > 65535) throw std::runtime_error("cameras.port must be a TCP port");
     c.display.vessel_3d = to_string(m, "display.vessel_3d", c.display.vessel_3d);
     c.display.vessel_view = to_string(m, "display.vessel_view", c.display.vessel_view);
+    c.display.vessel_depth = to_string(m, "display.vessel_depth", c.display.vessel_depth);
     c.display.flight_scene = to_string(m, "display.flight_scene", c.display.flight_scene);
     c.display.fullscreen = to_bool(m, "display.fullscreen", c.display.fullscreen);
     c.display.width = to_int(m, "display.width", c.display.width);

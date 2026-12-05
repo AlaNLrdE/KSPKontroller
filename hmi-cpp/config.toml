@@ -26,6 +26,8 @@ layer_cache = "off"      # on = NavBall-only frames over a cached screen; auto =
 vessel_3d = "auto"       # the VESSEL drawing's real 3D vessel (plugin 0.19.13.0): auto = with a GPU renderer only,
                          # on = also in software (slow), off = the wireframe only
 vessel_view = "3d"       # 3d | wire: the VESSEL view shown first when 3D is available (Ctrl+7 switches)
+vessel_depth = "zbuffer" # the 3D view's hidden surfaces: zbuffer = CPU depth buffer (right for fairings, interstages,
+                         # engine mounts); painter = the old painter's sort (GPU triangles, wrong for shells)
 fullscreen = true
 width = 0                # 0 = the monitor's own resolution
 height = 0

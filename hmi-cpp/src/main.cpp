@@ -73,7 +73,7 @@ struct Args {
     std::string config, address, size, screenshot, skin, layer_cache, splash_state, monitor, flight_scene, mechjeb_page;
     bool demo = false, demo_eva = false, demo_tracking = false, demo_descent = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
     bool no_audio = false;
-    std::string vessel_mode, vessel_3d, vessel_view;
+    std::string vessel_mode, vessel_3d, vessel_view, vessel_depth;
     std::optional<double> vessel_spin;
     bool orbit_side = false, orbit_system = false;
     std::string map_camera;  ///< --map-camera
@@ -118,6 +118,8 @@ void usage(FILE* out) {
                  "  --vessel-3d M      the VESSEL 3D view: auto (GPU renderer only), on or off (overrides [display] vessel_3d)\n"
                  "  --vessel-view V    first VESSEL view of FUEL / HEAT / STATE: 3d or wire (Ctrl+7 or numpad Enter switch outside\n"
                  "                     MAP VIEW; overrides [display] vessel_view)\n"
+                 "  --vessel-depth D   the VESSEL 3D view's hidden surfaces: zbuffer (CPU depth buffer) or painter (the old\n"
+                 "                     painter's sort; overrides [display] vessel_depth)\n"
                  "  --vessel-spin DEG  hold the VESSEL drawing's spin at DEG degrees (offline renders of a dumped vessel)\n"
                  "  --flight-scene S   first flight scene: instruments, cameras, cockpit, mechjeb, orbit, docking, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
@@ -168,6 +170,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--vessel-mode") value(a.vessel_mode);
         else if (k == "--vessel-3d") value(a.vessel_3d);
         else if (k == "--vessel-view") value(a.vessel_view);
+        else if (k == "--vessel-depth") value(a.vessel_depth);
         else if (k == "--vessel-spin") value(v), a.vessel_spin = std::stod(v);
         else if (k == "--orbit-side") a.orbit_side = true;
         else if (k == "--map-camera") value(a.map_camera);
@@ -711,8 +714,11 @@ int run(int argc, char** argv) {
                 const bool allowed = mode3d == "on" || (mode3d != "off" && out.accelerated());
                 display->set_vessel_3d_allowed(allowed);
                 display->set_vessel_view_3d(vessel_view_3d);
-                log::info(LOG, fmt::str("VESSEL 3D view: %s (%s), shown first: %s", allowed ? "available" : "off",
-                                        mode3d.c_str(), vessel_view_3d ? "3D" : "wireframe"));
+                const std::string depth = args.vessel_depth.empty() ? cfg.display.vessel_depth : args.vessel_depth;
+                display->set_vessel_depth_buffer(depth != "painter");
+                log::info(LOG, fmt::str("VESSEL 3D view: %s (%s, %s), shown first: %s", allowed ? "available" : "off",
+                                        mode3d.c_str(), depth != "painter" ? "z-buffer" : "painter's sort",
+                                        vessel_view_3d ? "3D" : "wireframe"));
             }
             display->orbit_side = orbit_side, display->orbit_system = orbit_system;
             display->set_flight_scene(scene);

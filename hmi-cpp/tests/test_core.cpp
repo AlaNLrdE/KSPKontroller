@@ -1555,6 +1555,112 @@ TEST(vessel_model_sorts_by_the_nearest_corner) {
     CHECK(frame.indices.size() == 9 && frame.indices[0] == int(g.tris[6]));  // the interior first, under the wall
 }
 
+TEST(vessel_model_depth_buffer_resolves_interpenetrating_quads) {
+    // Two quads over the same 40 x 20 pixels that pass through each other halfway: red is nearer on the left, green on
+    // the right (a shell around another part, an interstage through an engine mount). No drawing order is right for
+    // both halves (the painter's sort), the z-buffer is right per pixel, whichever comes first.
+    auto quad = [](ModelFrame& f, float z_left, float z_right, uint8_t r, uint8_t g, bool front) {
+        const int base = int(f.verts.size());
+        const float xs[4] = {0, 40, 40, 0}, ys[4] = {0, 0, 20, 20};
+        for (int k = 0; k < 4; ++k) {
+            f.verts.push_back(ModelVertex{xs[k], ys[k], r, g, 0, 255, .5f, .5f});
+            f.z.push_back(xs[k] < 1 ? z_left : z_right);
+            f.back.push_back({uint8_t(r / 2), uint8_t(g / 2), 0});
+        }
+        // Clockwise on screen with y down (Unity's front face) or the other way round (seen from behind).
+        const int order[6] = {0, 1, 2, 0, 2, 3}, reversed[6] = {0, 2, 1, 0, 3, 2};
+        for (int k = 0; k < 6; ++k) f.indices.push_back(base + (front ? order[k] : reversed[k]));
+    };
+    for (bool red_first : {true, false}) {
+        ModelFrame f;
+        f.depth_buffered = true;
+        if (red_first) quad(f, 0, 10, 255, 0, true), quad(f, 10, 0, 0, 255, true);
+        else quad(f, 10, 0, 0, 255, true), quad(f, 0, 10, 255, 0, true);
+        ModelRaster r;
+        r.resize(40, 20);
+        rasterize_model(f, nullptr, 0, r);
+        CHECK_EQ(r.color[size_t(10 * 40 + 5)], 0xFFFF0000u);   // left: red is nearer
+        CHECK_EQ(r.color[size_t(10 * 40 + 34)], 0xFF00FF00u);  // right: green is nearer
+        CHECK(r.drawn.x0 == 0 && r.drawn.y0 == 0 && r.drawn.x1 == 40 && r.drawn.y1 == 20);
+        CHECK_EQ(r.pixels <= size_t(2 * 40 * 20), true);
+    }
+    // Every pixel of a quad (two triangles sharing a diagonal) is drawn exactly once: no cracks, no double edges.
+    {
+        ModelFrame f;
+        f.depth_buffered = true;
+        quad(f, 5, 5, 200, 200, true);
+        ModelRaster r;
+        r.resize(64, 32);
+        rasterize_model(f, nullptr, 0, r);
+        CHECK_EQ(r.pixels, size_t(40 * 20));
+        // Drawn again somewhere else: the old rectangle is cleared and both are uploaded.
+        for (auto& v : f.verts) v.x += 10;
+        r.dirty = {};
+        rasterize_model(f, nullptr, 0, r);
+        CHECK_EQ(r.color[size_t(5 * 64 + 2)], 0xFF000000u);
+        CHECK(r.dirty.x0 == 0 && r.dirty.x1 == 50 && r.drawn.x0 == 10);
+    }
+    // A panel seen from behind at the same depth as a front face loses (a two-sided panel never z-fights), and on its
+    // own it is drawn with its colours lit from behind.
+    {
+        ModelFrame f;
+        f.depth_buffered = true;
+        quad(f, 5, 5, 0, 200, false);  // first, so only the bias can let the front face win
+        quad(f, 5, 5, 200, 0, true);
+        ModelRaster r;
+        r.resize(40, 20);
+        rasterize_model(f, nullptr, 0, r);
+        CHECK_EQ(r.color[size_t(10 * 40 + 20)], 0xFFC80000u);
+        ModelFrame b;
+        b.depth_buffered = true;
+        quad(b, 5, 5, 0, 200, false);
+        rasterize_model(b, nullptr, 0, r);
+        CHECK_EQ(r.color[size_t(10 * 40 + 20)], 0xFF006400u);
+    }
+}
+
+TEST(vessel_model_depth_buffered_frames_keep_back_faces_lit_from_inside) {
+    // One single-sided quad (a fairing panel) facing away from the viewer: the painter's frame culls it (seen from
+    // inside it vanished or, behind other parts, left holes), the depth-buffered frame keeps it with a lit back colour.
+    const std::string body = "b=-500000:-500000:0:500000:500000:0\np=0:0:0,0:65535:0,65535:0:0,65535:65535:0\n"
+                             "n=0:0:127,0:0:127,0:0:127,0:0:127\nu=\nt=0:1:2,2:1:3\n";
+    const std::string key = fnv64_hex(body);
+    auto mesh = parse_model_mesh("v=1 mesh=" + key + " verts=4 tris=2 subs=1\n" + body);
+    CHECK(mesh.has_value());
+    if (!mesh) return;
+    VesselModel model;
+    model.manifest.revision = 1, model.manifest.parts = 1;
+    ModelInstance inst;
+    inst.mesh = key;
+    inst.materials.push_back(ModelMaterial{"-", Rgb{255, 255, 255}});
+    model.manifest.instances.push_back(inst);
+    model.meshes[key] = std::make_shared<const ModelMesh>(*mesh);
+    const ModelGeometry g = build_model_geometry(model);
+    VesselWire wire;
+    wire.parts.push_back(WirePart{});
+    wire.radius = 1, wire.half_height = 1;
+    const WireProjection proj = fit_vessel_wire(wire, 0, 0, 100, 100, 0);
+    ModelFrame painter, depth;
+    project_model(g, wire, VesselMode::Real, proj, painter);
+    project_model(g, wire, VesselMode::Real, proj, depth, true);
+    // Which side faces the viewer depends on the quad's winding: exactly one of front / back drew it in the painter's.
+    const bool culled = painter.indices.empty();
+    CHECK_EQ(depth.indices.size(), size_t(6));
+    CHECK(depth.depth_buffered && depth.z.size() == depth.verts.size() && depth.back.size() == depth.verts.size());
+    ModelRaster r;
+    r.resize(100, 100);
+    rasterize_model(depth, g.atlas.data(), g.atlas_size, r);
+    CHECK(r.pixels > 500);
+    if (culled) {  // seen from behind: drawn, and not black
+        const uint32_t c = r.color[size_t(r.drawn.y0 + r.drawn.y1) / 2 * 100 + size_t(r.drawn.x0 + r.drawn.x1) / 2];
+        CHECK((c & 0xFF) > 60);
+    }
+    // Front and back colours are the two sides' lighting: they differ (the light is not edge-on).
+    bool differs = false;
+    for (size_t i = 0; i < depth.verts.size(); ++i) differs |= depth.verts[i].r != depth.back[i][0];
+    CHECK(differs);
+}
+
 TEST(vessel_model_cuts_triangles_across_texture_repeats) {
     // KSP tiles textures (UV past 1); one atlas cell cannot repeat, so a triangle across u = 1 or v = 1 is cut along it
     // and each piece samples its own repeat of the cell: no piece may span the cell edge to edge (the old clamp
@@ -1678,6 +1784,24 @@ TEST(vessel_model_projection_cost_for_the_triangle_budget) {
         const double kms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count() / runs;
         std::printf("VESSEL_MODEL_PROJECT_MS %.2f (Kerbal X, %zu triangles, %zu drawn; built in %.1f ms)\n", kms,
                     kg.tris.size() / 3, frame.indices.size() / 3, build_ms);
+        // Depth-buffered: projection with two-sided light, then the z-buffer into the Pi's VESSEL plot (1500 x 1170 at
+        // 2520 x 1680). KSPHMI_DEMO_VESSEL=<dump dir> measures a dumped live vessel instead of the Kerbal X.
+        ModelRaster raster;
+        raster.resize(1500, 1170);
+        double project_z = 0, raster_ms = 0;
+        for (int i = 0; i < runs; ++i) {
+            const auto a = std::chrono::steady_clock::now();
+            project_model(kg, *demo_vessel_wire(), VesselMode::Real, fit_vessel_wire(*demo_vessel_wire(), 0, 0, 1500, 1170, i * 10.0),
+                          frame, true);
+            const auto b = std::chrono::steady_clock::now();
+            rasterize_model(frame, kg.atlas.data(), kg.atlas_size, raster);
+            raster.dirty = {};
+            project_z += std::chrono::duration<double, std::milli>(b - a).count();
+            raster_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - b).count();
+        }
+        std::printf("VESSEL_MODEL_ZBUFFER_MS project %.2f raster %.2f (1500x1170, %zu triangles, %zu covering, %zu pixels)\n",
+                    project_z / runs, raster_ms / runs, kg.tris.size() / 3, raster.triangles, raster.pixels);
+        CHECK(raster.pixels > 0);
     }
 }
 

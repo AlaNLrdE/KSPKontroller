@@ -1025,18 +1025,52 @@ for untextured submeshes; 128 px cells, smaller when the renderer's largest text
 0..1 wrapped per triangle into their cell, half-texel inset against bleeding), uploaded once as a static texture. KSP
 tiles textures (UVs past 1) and an atlas cell cannot repeat: a triangle that crosses a whole-number UV line is cut
 along it (Sutherland-Hodgman, up to 8 repeats a side) and each piece samples its own repeat of the cell
-(``ModelGeometry::cut_triangles``; the live 78-part vessel: 713 triangles, 5 100 pieces). ``project_model`` then, at
-most 15 times a second (``VESSEL_MODEL_HZ``) or when the data, mode or size change, transforms, lights (ambient plus a
-light from the upper left front) and tints every vertex, drops back faces (Unity's front faces are clockwise on
-screen) and sorts the rest farthest first by each triangle's nearest corner (ties by its centre), and that one
-textured ``SDL_RenderGeometry`` call renders into a
-plot-sized target texture (``SDL_TEXTUREACCESS_TARGET``; drawn directly every frame when the renderer has none). Every
-frame copies the texture and draws the engine cones and centre-of-mass marker over it. While the spinning VESSEL
+(``ModelGeometry::cut_triangles``; the live 78-part vessel: 713 triangles, 5 100 pieces). At most 15 times a second
+(``VESSEL_MODEL_HZ``) or when the data, mode or size change, ``project_model`` transforms, lights (ambient plus a
+light from the upper left front) and tints every vertex, and the frame is drawn with **hidden surfaces resolved by a
+depth buffer** (``[display] vessel_depth = "zbuffer"``, the default since 2026-12-04):
+
+- ``rasterize_model`` (core, no SDL) rasterizes every triangle on the CPU into a plot-sized ARGB raster with a float
+  z-buffer, in two passes: visibility (the depth plane only, the nearest triangle's index per pixel; top-left fill
+  rule, so shared edges never crack nor double) and shading (each covered pixel once: the triangle's interpolated
+  vertex colour times a bilinear texel of the CPU copy of the atlas). The projection is orthographic, so affine
+  interpolation is exact. Back faces are kept and lit with the normal turned round (**two-sided lighting**): a
+  single-sided panel seen from inside (an interstage or fairing through its open top, a decimation hole) shows its
+  lit inner side instead of vanishing; a back face is half a pixel of depth farther than a front face at the same
+  place, so a panel modelled twice (one per side) never z-fights.
+- ``ModelRenderer`` runs projection and rasterization on a thread of its own (one job at a time, the geometry shared
+  read-only); the UI thread only uploads the rectangle that changed (``ModelRaster::dirty``: this drawing's and the
+  last one's bounds) into a streaming texture with ``SDL_UpdateTexture``, so a slow render never costs a frame. A new
+  mode, plot size or held spin is rendered at once on the UI thread (one slower frame on a button press); render tests
+  run it inline (``Display::set_vessel_render_thread(false)``).
+- The **painter's sort** stays as the fallback (``vessel_depth = "painter"``, ``--vessel-depth painter``, or a renderer
+  without streaming textures): back faces dropped (Unity's front faces are clockwise on screen), the rest sorted
+  farthest first by each triangle's nearest corner (ties by its centre) and one textured ``SDL_RenderGeometry`` call
+  into a plot-sized target texture (drawn directly every frame when the renderer has none). No order is right where
+  one part encloses another, so it draws black triangles across interstages and fairings (below).
+
+Why not the GPU's own depth buffer: SDL_Renderer has none, and a raw GL path would cover only the Pi (SDL KMSDRM /
+``opengl`` on V3D) and WSL; the Mac and iOS run SDL's Metal renderer and the browser WebGL. The CPU z-buffer is the
+same code on every target and is unit tested (``vessel_model_depth_buffer_resolves_interpenetrating_quads``: two
+quads passing through each other, right on both halves whatever the order). Every frame copies the texture and draws
+the engine cones and centre-of-mass marker over it. While the spinning VESSEL
 drawing (3D or wireframe, scene or INSTRUMENTS panel) is on screen the frame loop draws every tick
 (``Display::vessel_spinning``), not only when a 10 Hz sample arrives: the drawing moves between samples, and with
 both views cached the extra frames are cheap. ``SDL_RenderGeometry`` (SDL 2.0.18 or newer; the PC's deps carry 2.30, the
 Pi's sysroot 2.32) keeps everything on SDL_Renderer, so the 3D view works on every target (Pi KMSDRM/GLES, Linux,
 macOS, iOS, Windows) without a GL path of its own.
+
+**Cost of the depth buffer** (2026-12-04, the live 43-part "Orion": 53 442 triangles, 1500 x 1170 plot at 2520 x 1680,
+``KSPHMI_DEMO_VESSEL=<dump> ksphmi_tests vessel_model_projection_cost`` prints ``VESSEL_MODEL_ZBUFFER_MS``): on the PC
+(i7-13620H, WSL) projection 0.8-1.2 ms and rasterization 7.5 ms per render (visibility 5 ms: 33 000 triangle setups,
+220 000 row spans, 490 000 pixel tests; shading 80 000 pixels 2.4 ms); the Kerbal X demo 7.5 ms. On the render thread
+under ``--bench 300 --windowed`` (WSLg OpenGL) 13 ms per render, and the UI thread's VESSEL draw fell from 2.6 ms
+(painter, geometry submitted 15 times a second) to 0.6 ms (0.7 ms upload per render). The Pi 4's A72 ran the painter's
+projection of the Kerbal X 2.3 ms against the PC's 0.6-1.0 ms: expect 25-40 ms per render on its render thread (up to
+60 % of one of its four cores at 15 Hz) and the UI thread unchanged at 30 frames a second; to confirm with the perf
+line (``vessel 3D N renders, project X ms`` is the render thread's time, ``submit Y ms`` the upload) after a deploy.
+Rows are spanned from the edge crossings, pixels tested branch-free, and floor/ceil done without libm (x86-64 without
+SSE4.1 has no rounding instruction).
 
 **Cost** of the live 78-part vessel (56 755 triangles after the cuts, 1 024 px atlas of 41 textures), measured on the
 PC (WSL, x86) with ``KSPHMI_DEMO_VESSEL`` and ``--bench 400 --windowed --size 2520x1680`` on WSLg's OpenGL: a render
@@ -1100,6 +1134,23 @@ rendered offline as below, ``--vessel-spin DEG`` holds the spin so before/after 
   triangles was tried and dropped: it fixed the band but interleaved coplanar details (an RCS tank's ribs, a pipe on
   the tank, skirt tabs) into zigzags and dashes.
 - The **engine missing in WIRE**: the edge ranking above.
+
+*Artifacts on the "Orion"* (user, 2026-12-04, 43 parts; Pi screenshots and the dump rendered offline
+in REAL and FUEL at five spins; parts isolated by filtering the manifest's ``i=`` lines):
+
+- **Black triangles across the white cone** below the service module: the cone is the Amun-Ra ICPS decoupler
+  (``SWSLSICPSDecoupler``), an interstage shell 5 m wide that encloses the Daleth-IV DHSS upper stage (dark LH2 tank)
+  and its engine. Its big panels and the enclosed stage's small triangles cannot be ordered: by nearest corner the
+  enclosed stage's triangles were drawn after (over) the shell. Not a procedural fairing (no
+  ``ModuleProceduralFairing`` on this vessel), but fairings fail the same way. Fixed by the z-buffer.
+- **Dark and green fragments around the engine cluster and at the base**: the same with the NR-U3 engine mount
+  (``ModuleJettison`` shroud) around six RL79s and the Kerbodyne cluster adapter around five KS-107s, tank interiors
+  through open tops, and flags under the tank walls. Fixed by the z-buffer; flags now show.
+- **Holes and crumpled engines**: decimation. The vessel budget (60 000 triangles) is shared per instance with one cap
+  for all meshes (``MeshBudget``): with 207 instances the cap came out at about 520 triangles per mesh, so a 5 m tank, the
+  pod and each engine bell got as many triangles as a bolt, and vertex clustering left T-junction cracks. The
+  two-sided z-buffer shows the lit inside through a crack instead of black; a size-weighted budget in the plugin would
+  be the real fix (not done: needs a new export in the game to verify).
 
 Both HMI fixes work on the current export; the white patch needs a plugin with the mask rule and a new export (any
 vessel change, or the next scene load).
