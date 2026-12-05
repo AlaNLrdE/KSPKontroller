@@ -352,7 +352,8 @@ mac-workbench chat).
    wake (they are read on the next run). The long-poll itself uses no model tokens.
 2. No competition with an open session: an interactive session runs ``agent_daemon.py pause`` when it starts
    and ``resume`` when it ends (never ``register --release`` when a daemon owns the identity: ``resume``
-   registers it again); never two clients on one identity. A pause whose session is gone (holder PID exited or
+   registers it again); never two clients on one identity. Between the two the session runs its own
+   ``notify`` (rule below, "alive every 10 s"). A pause whose session is gone (holder PID exited or
    reused, or the identity's lease idle over 10 minutes) is cleared by the daemon, which tells the coordinator.
 3. Closed headless allowlist: read, diagnose, tests, worktree edits, mailbox replies. Never deploy, push,
    flash or touch GameData; anything that needs the user is answered ``needs user`` and left pending.
@@ -377,6 +378,27 @@ mac-workbench chat).
    machine **only** with the user's OK typed in its own chat (installing a service changes the machine).
    Each ``CLAUDE.md`` editor stores this rule as a LOCAL commit (KSPKontroller pc-claude, ksp-workbench
    mac-workbench, KSP2_decompilation pc-redux).
+
+Rule: alive every 10 s and always a notifier (user 2026-12-05)
+--------------------------------------------------------------
+
+agent-bus-handbook rules 7a and 7b (typed in pi-hub's chat; server and daemon support from REQUEST #1465):
+
+1. Every registered identity reports alive at least every 10 s (``agent_mailbox.py alive``, a heartbeat that
+   renews the 35 s lease and is never a message). At rest the wake daemon does it from a thread, also during a
+   headless run. pi-hub, as coordinator, keeps the record: ``agents`` shows ``alive=`` per identity.
+2. An agent identity silent for more than 5 days (``serve --retire-after-days``) is retired by the server's
+   sweep: history kept, its open REQUESTs reassigned to ``<host>-hub`` (else the coordinator) and a NOTICE to
+   every active identity. User identities are never retired this way.
+3. Exactly one notifier per identity. At rest the daemon. An interactive session starts with
+   ``agent_daemon.py ... pause`` and then arms its own notifier under the client's background monitor::
+
+      python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json notify
+
+   which prints ``new mail for <identity>: #N KIND from X: ...`` once per new message and exits with status 3
+   and one ``stopped`` line when another session holds the identity. The session ends by stopping the notifier,
+   then ``resume``. The daemon process is never stopped or killed for a session: paused, it keeps no watcher
+   and sends no alive report.
 
 Rule: identity resolution (user 2026-11-19)
 -------------------------------------------

@@ -482,10 +482,10 @@ class MailboxTest(unittest.TestCase):
         j.register('mac-claude', S1, 'claude', '/m', now=1000.0)
         j.register('pc-claude', S2, 'claude', '/p', now=1000.0)
         j.send(dict(v=4, sender='mac-claude', session=S1, to='pc-claude', text='REQUEST: flash', id='o1',
-                    deadline=1000.0 + 60), now=1000.0)
+                    deadline=1000.0 + 20), now=1000.0)
         self.assertEqual(j.overdue(now=1001.0), [])
         reasons = lambda t: sorted(i['reason'].split(' ')[0] for i in j.overdue(now=t) if i['id'] == 'o1')
-        self.assertEqual(reasons(1000.0 + LEASE + 1), ['past', 'recipient'])  # deadline 60 s, lease 90 s
+        self.assertEqual(reasons(1000.0 + LEASE + 1), ['past', 'recipient'])  # deadline 20 s, lease 35 s
         j.inbox('pc-claude', S2, now=1001.0 + LEASE)  # heartbeat + delivered
         self.assertEqual(reasons(1002.0 + LEASE), ['past'])
         t = 1001.0 + max(OVERDUE_ACK, LEASE + OVERDUE_ARCHIVE) + 1
@@ -1115,6 +1115,129 @@ class MailboxTest(unittest.TestCase):
             watch(old, pc_path, once=True, continuous=True)
         self.assertEqual(seen, [old['url'], pc['url']])
         self.assertEqual(json.loads(pc_path.with_suffix('.cursor.json').read_text())['seen'], ['reconnected'])
+
+    # -- alive reports, automatic retirement, notifier (rules 7a, 7b) ---------------------------------------------
+    def test_alive_renews_the_lease_and_is_journaled_at_most_once_a_minute(self):
+        j = self.journal
+        j.register('pc-hub', S1, 'claude', '/h', now=1000.0)
+        records = j._records
+        for t in (1010.0, 1020.0, 1030.0, 1040.0, 1050.0):
+            view = j.alive('pc-hub', S1, now=t)
+        self.assertEqual(j._records, records)  # register saved at 1000: nothing journaled within the minute
+        self.assertEqual((view['state'], view['lease_expires'], view['last_alive']), ('active', 1050.0 + LEASE, 1050.0))
+        self.assertEqual(view['every'], agent_mailbox.ALIVE_EVERY)
+        j.alive('pc-hub', S1, now=1061.0)
+        self.assertEqual(j._records, records + 1)
+        self.assertEqual(j.agents_list(now=1061.0 + LEASE + 1)[0]['state'], 'idle')  # three missed reports
+        self.assertNotIn(b'"k": "msg"', j.path.read_bytes())  # an alive report is never a message
+        with self.assertRaises(Conflict):
+            j.alive('pc-hub', S2, now=1070.0)  # another session
+        self.assertLessEqual(LEASE, 3 * agent_mailbox.ALIVE_EVERY + 10)
+        self.assertGreater(LEASE, 25)  # older clients renew with a 25 s long-poll
+
+    def test_alive_client_and_agents_show_the_last_alive(self):
+        pc, pc_path = self.agent('pc-hub')
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch('sys.argv', ['agent_mailbox.py']):
+            agent_mailbox.main(['--config', str(pc_path), 'agents'])
+        self.assertIn('alive=never', out.getvalue())
+        with contextlib.redirect_stdout(out), patch('sys.argv', ['agent_mailbox.py']):
+            agent_mailbox.main(['--config', str(pc_path), 'alive'])
+            agent_mailbox.main(['--config', str(pc_path), 'agents'])
+        self.assertIn('MAILBOX alive pc-hub active', out.getvalue())
+        self.assertRegex(out.getvalue(), r'AGENT pc-hub active .* alive=\d{4}-')
+        self.assertEqual(request(self.config, '/health')['alive_every'], 10)
+        with patch('agent_mailbox.request', side_effect=MailboxError(404, 'not found')):
+            self.assertIsNone(agent_mailbox.send_alive(pc, pc_path))  # an older server: watch/collect renew
+
+    def sweep_journal(self):
+        journal = Journal(self.root / 'sweep' / 'shared.jsonl', users=['mac-user'])
+        self.extra.append(journal)
+        journal.started = 0.0
+        return journal
+
+    def test_sweep_retires_silent_identities_reassigns_and_notifies(self):
+        j, day = self.sweep_journal(), 86400.0
+        sessions = {name: 'session-%s-0000000000' % name for name in
+                    ('pi-hub', 'pc-hub', 'pc-old', 'mac-old', 'mac-user', 'mac-claude')}
+        for name, session in sessions.items():
+            j.register(name, session, 'claude', '/x', now=1000.0)
+        send = lambda mid, sender, to, text: j.send(dict(v=4, sender=sender, session=sessions[sender], to=to,
+                                                         text=text, id=mid), now=1000.0)
+        send('r1', 'mac-claude', 'pc-old', 'REQUEST: fix it')
+        send('r2', 'pc-hub', 'mac-old', 'REQUEST: other')
+        send('r3', 'pi-hub', 'pc-old', 'REQUEST: from the coordinator')
+        send('i1', 'mac-claude', 'pc-old', 'INFO: fyi')
+        later = 1000.0 + 5 * day + 10
+        for name in ('pi-hub', 'pc-hub', 'mac-claude'):
+            j.alive(name, sessions[name], now=later - 5)
+        self.assertEqual(j.sweep(5 * day, now=1000.0 + 4 * day), [])
+        done = j.sweep(5 * day, now=later)
+        self.assertEqual([d['identity'] for d in done], ['mac-old', 'pc-old'])  # never the user identity
+        self.assertEqual(j.messages['r1']['owner'], 'pc-hub')  # the machine hub
+        self.assertEqual(j.messages['r2']['owner'], 'pi-hub')  # no mac-hub; pc-hub sent it: the coordinator
+        self.assertEqual(j.messages['r3']['owner'], 'pc-hub')
+        self.assertTrue(j.agents['pc-old']['retired'] and j.agents['mac-old']['retired'])
+        self.assertEqual(j.agents['pc-old']['retired_by'], 'pi-hub')
+        self.assertIn('no alive report', j.agents['pc-old']['retired_reason'])
+        self.assertFalse(j.agents['mac-user'].get('retired'))
+        notice = j.messages['retired-pc-old-%d' % int(later)]
+        self.assertEqual((notice['kind'], notice['sender']), ('NOTICE', 'pi-hub'))
+        self.assertEqual(notice['to'], ['mac-claude', 'pc-hub', 'pi-hub'])  # every active identity
+        self.assertIn('#1 to pc-hub', notice['text'])
+        self.assertTrue(j.history('pc-old')['closed'] or j.history('pc-old')['messages'])  # history kept
+        self.assertEqual(j.sweep(5 * day, now=later + 60), [])  # once
+        self.assertNotIn('pc-old', [a['identity'] for a in j.agents_list(now=later)])
+
+    def test_sweep_counts_silence_only_while_the_server_runs(self):
+        j, day = self.sweep_journal(), 86400.0
+        j.register('pc-old', S1, 'claude', '/x', now=1000.0)
+        j.started = 1000.0 + 4 * day  # the server was down for four of the days
+        self.assertEqual(j.sweep(5 * day, now=1000.0 + 6 * day), [])
+        self.assertEqual([d['identity'] for d in j.sweep(5 * day, now=1000.0 + 9.5 * day)], ['pc-old'])
+        self.assertIsNone(agent_mailbox.start_sweeper(type('J', (), {'retire_after': 0})()))
+
+    def test_notify_prints_one_line_per_new_message_and_stops_on_409(self):
+        mac, mac_path = self.agent('mac-claude')
+        pc, pc_path = self.agent('pc-hub')
+        send_message(mac, mac_path, 'pc-hub', 'REQUEST: first\nline two ' + 'x' * 200, message_id='n1')
+        out = io.StringIO()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(agent_mailbox.notify(pc, pc_path, every=1, polls=1, out=out), 0)
+        self.assertEqual(out.getvalue().splitlines(),
+                         ['new mail for pc-hub: #1 REQUEST from mac-claude: REQUEST: first line two ' + 'x' * 76])
+        self.assertTrue(self.journal.agents['pc-hub'].get('last_alive'))
+        lines = []
+        class Sink(io.StringIO):
+            def write(self, text):
+                lines.extend(line for line in text.splitlines() if line)
+                return len(text)
+        real = agent_mailbox.agent_request
+        calls = []
+        def exchange(config, path, route, data=None, query=None):
+            calls.append(route)
+            if route == '/inbox' and calls.count('/inbox') == 2:  # arrives while the notifier runs
+                send_message(mac, mac_path, 'pc-hub', 'INFO: second', message_id='n2')
+            return real(config, path, route, data, query)
+        with patch('agent_mailbox.agent_request', side_effect=exchange), contextlib.redirect_stderr(io.StringIO()):
+            agent_mailbox.notify(pc, pc_path, every=1, polls=3, out=Sink())
+        self.assertEqual(lines, ['new mail for pc-hub: #1 REQUEST from mac-claude: REQUEST: first line two ' + 'x' * 76,
+                                 'new mail for pc-hub: #2 INFO from mac-claude: INFO: second'])
+        self.assertIn('/alive', calls)
+        # another session takes the identity: the notifier stops with one clear line and a non-zero code
+        self.journal.register('pc-hub', S2, 'claude', '/elsewhere', takeover=True, now=time.time() + LEASE + 1)
+        out = io.StringIO()
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(agent_mailbox.notify(pc, pc_path, every=1, polls=2, out=out), 3)
+        self.assertIn('MAILBOX notify for pc-hub stopped', out.getvalue())
+        self.assertIn('409', out.getvalue())
+
+    def test_watch_slice_returns_when_nothing_arrives(self):
+        pc, pc_path = self.agent('pc-hub')
+        watch(pc, pc_path, continuous=False)  # cursor
+        started = time.monotonic()
+        watch(pc, pc_path, once=True, continuous=True, wait=10, slice_seconds=1)
+        self.assertLess(time.monotonic() - started, 5)
 
     def test_named_evidence_download_rejects_traversal_and_credentials(self):
         folder = self.root / 'evidence'

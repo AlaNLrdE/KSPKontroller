@@ -187,6 +187,86 @@ class CycleTest(unittest.TestCase):
         self.assertEqual(daemon.backoff(30), daemon.BACKOFF_MAX)
 
 
+class AliveTest(unittest.TestCase):
+    """Rules 7a/7b: 10 s watch slices, alive every 10 s while not paused, nothing of either while paused."""
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.config = Path(self.dir.name) / 'pi-claude.json'
+        self.config.write_text(json.dumps(dict(url='http://127.0.0.1:9', token='t', peer=ME)), encoding='utf-8')
+        self.f = daemon.files(self.config)
+
+    def tearDown(self):
+        self.dir.cleanup()
+
+    def test_watch_slices_are_at_most_ten_seconds(self):
+        self.assertLessEqual(daemon.WATCH_SLICE, 10)
+        self.assertLessEqual(daemon.ALIVE_EVERY, 10)
+        quiet = subprocess.CompletedProcess([], 0, '', '')
+        mail = subprocess.CompletedProcess([], 0, '\aMAILBOX #4 pc-hub -> pi-claude [REQUEST ...]\nREQUEST: x', '')
+        failed = subprocess.CompletedProcess([], 1, '', 'HTTP 409: released its registration')
+        with mock.patch.object(daemon, 'mailbox', side_effect=[quiet, mail, failed]) as mailbox:
+            self.assertEqual([daemon.watch_slice('cfg.json') for _ in range(3)], [False, True, True])
+        args = mailbox.call_args_list[0]
+        self.assertEqual(args.args, ('cfg.json', 'watch', '--once', '--wait', '10', '--slice', '10'))
+        self.assertGreater(args.kwargs['timeout'], 10)
+        with mock.patch.object(daemon, 'mailbox', side_effect=subprocess.TimeoutExpired('x', 60)):
+            self.assertFalse(daemon.watch_slice('cfg.json'))
+
+    def test_collect_runs_on_mail_on_failure_or_every_two_minutes(self):
+        now = 10000.0
+        self.assertFalse(daemon.cycle_due(False, now - 30, 0, now))
+        self.assertTrue(daemon.cycle_due(True, now - 30, 0, now))
+        self.assertTrue(daemon.cycle_due(False, now - 30, 2, now))
+        self.assertTrue(daemon.cycle_due(False, now - daemon.CYCLE_EVERY, 0, now))
+        self.assertTrue(daemon.cycle_due(False, 0.0, 0, now))  # first round and after a resume
+
+    def test_alive_is_sent_only_while_not_paused(self):
+        mb = mock.Mock()
+        mb.send_alive.return_value = {'state': 'active'}
+        self.assertEqual(daemon.alive_once(mb, self.config, self.f), 'ok')
+        mb.send_alive.assert_called_once_with(json.loads(self.config.read_text()), self.config)
+        daemon.pause(self.f, 5)
+        self.assertEqual(daemon.alive_once(mb, self.config, self.f), 'paused')
+        self.assertEqual(mb.send_alive.call_count, 1)  # the session's notifier reports while paused
+        daemon.resume(self.f)
+        mb.send_alive.return_value = None
+        self.assertEqual(daemon.alive_once(mb, self.config, self.f), 'unsupported')
+        mb.send_alive.side_effect = OSError('down')
+        self.assertIn('failed', daemon.alive_once(mb, self.config, self.f))
+
+    def test_heartbeat_logs_each_change_once(self):
+        mb = mock.Mock()
+        mb.send_alive.side_effect = [{}, OSError('down'), OSError('down'), {}, {}]
+        with mock.patch.object(daemon.time, 'sleep') as sleep, mock.patch.object(daemon, 'log') as log:
+            daemon.heartbeat(self.config, self.f, rounds=5, mb=mb)
+        self.assertEqual(sleep.call_args_list, [mock.call(daemon.ALIVE_EVERY)] * 5)
+        self.assertEqual([c.args[0] for c in log.call_args_list], ['alive report: failed: down', 'alive report: ok'])
+
+    def test_paused_daemon_keeps_running_without_a_watcher(self):
+        daemon.pause(self.f, 5)
+        class Stop(Exception):
+            pass
+        sleeps = []
+        def sleep(seconds):
+            sleeps.append(seconds)
+            if len(sleeps) >= 3:
+                raise Stop()
+        args = mock.Mock(config=str(self.config), profile=None, profile_file=None, python=None)
+        with mock.patch.object(daemon, 'acquire_lock', return_value=object()), \
+                mock.patch.object(daemon, 'run_profile', return_value={'name': 'pi'}), \
+                mock.patch.object(daemon, 'start_heartbeat') as heartbeat, \
+                mock.patch.object(daemon, 'stale_reason', return_value=None), \
+                mock.patch.object(daemon, 'watch_slice') as watch, \
+                mock.patch.object(daemon, 'cycle') as cycle, \
+                mock.patch.object(daemon, 'log'), mock.patch.object(daemon.time, 'sleep', side_effect=sleep):
+            with self.assertRaises(Stop):
+                daemon.run(args)
+        heartbeat.assert_called_once()  # the thread itself skips reports while paused
+        watch.assert_not_called()
+        cycle.assert_not_called()
+        self.assertEqual(sleeps, [daemon.PAUSE_POLL] * 3)
+
+
 class PauseTest(unittest.TestCase):
     def test_pause_expires_and_resume_clears(self):
         with tempfile.TemporaryDirectory() as d:

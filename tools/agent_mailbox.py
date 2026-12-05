@@ -40,9 +40,13 @@ AGENT = re.compile(r'^(mac|pc|pi)-[a-z0-9]{1,20}$')  # only HOST-AGENT identitie
 SESSION = re.compile(r'^[A-Za-z0-9_-]{16,64}$')
 LOCK_NAME = re.compile(r'^[a-z0-9][a-z0-9._-]{0,39}$')
 LOCK_TTL = (60, 14400)
-LEASE = 90  # seconds; watch/collect renew it about every 25 s
-HEARTBEAT_SAVE = 20  # persist a renewed lease at most this often per agent
+LEASE = 35  # seconds: three missed 10 s alive reports plus margin; older clients' watch renews it every ~25 s
+ALIVE_EVERY = 10  # seconds between alive reports (rule 7a): the daemon at rest, the session's notifier otherwise
+HEARTBEAT_SAVE = 60  # journal a renewed lease (alive, watch, collect ...) at most once a minute per identity
 GONE_AFTER = 3600  # an expired lease older than this lists the agent as gone instead of idle
+RETIRE_AFTER_DAYS = 5.0  # serve --retire-after-days: an identity silent this long is retired by the sweep
+SWEEP_EVERY = 600  # seconds between retirement sweeps
+SWEEP_BY = 'server sweep'  # retired_by of an automatic retirement
 OVERDUE_ARCHIVE = 600  # delivered but not archived
 OVERDUE_ACK = 900  # REQUEST not acked by its owner
 COMPACT_AFTER = 1000  # appended records before the log is rewritten
@@ -384,6 +388,7 @@ class Journal:
     journals (plain JSONL with an unchecked header) are migrated on load after a backup copy."""
     def __init__(self, path, allowlist=None, users=(), users_file=None, coordinators=None):
         self.path = Path(path)
+        self.started = time.time()  # silence before this start never counts towards an automatic retirement
         self.path.parent.mkdir(parents=True, exist_ok=True)
         # The register gate: re-read on every register so the operator edits it without a restart.
         self.allowlist_path = Path(allowlist) if allowlist else self.path.parent / ALLOWLIST
@@ -398,6 +403,8 @@ class Journal:
         self.keys_path = self.path.parent / USER_KEYS  # consent public keys, re-read on every use
         self._keys_problem = None
         self.coordinators = frozenset(coordinators or COORDINATORS)
+        self.coordinator = (list(coordinators or ()) or list(COORDINATORS))[0]  # sender of sweep NOTICEs
+        self.retire_after = RETIRE_AFTER_DAYS * 86400  # serve --retire-after-days; 0 turns the sweep off
         self.backup_dir = self.path.parent / 'backup'
         self.condition = threading.Condition()
         self.messages = {}  # id -> message, in sequence order
@@ -803,8 +810,9 @@ class Journal:
             self._after_change(now)
             return self._agent_view(agent, now)
 
-    def _touch(self, identity, session, now):
-        """Authenticate an agent call by its session and renew the lease (heartbeat)."""
+    def _touch(self, identity, session, now, alive=False):
+        """Authenticate an agent call by its session and renew the lease (heartbeat); ``alive`` also records the
+        alive report (rule 7a). The renewal is journaled at most once per HEARTBEAT_SAVE per identity."""
         agent = self.agents.get(identity) if isinstance(identity, str) else None
         if agent is None:
             raise ValueError('identity %s is not registered (protocol 4): run register' % identity)
@@ -817,12 +825,23 @@ class Journal:
         if agent.get('released'):
             raise Conflict('identity %s released its registration; run register again' % identity)
         agent = dict(agent, last_seen=now, lease_expires=now + LEASE)
+        if alive:
+            agent['last_alive'] = now
         if now - self._saved.get(identity, 0) >= HEARTBEAT_SAVE:
             self._commit(dict(k='agent', a=agent))
             self._saved[identity] = now
         else:
             self.agents[identity] = agent
         return agent
+
+    def alive(self, identity, session, now=None):
+        """The alive report (rule 7a): renew the lease and record the time; never a message. The answer carries
+        the inbox revision so a notifier can see cheaply that something changed."""
+        now = time.time() if now is None else now
+        with self.condition:
+            agent = self._touch(identity, session, now, alive=True)
+            self._after_change(now)
+            return dict(self._agent_view(agent, now), rev=self.rev, every=ALIVE_EVERY)
 
     def agents_list(self, now=None, retired=False):
         """Registered identities; retired ones only when asked for (their history stays in the journal)."""
@@ -847,7 +866,7 @@ class Journal:
                 raise ValueError('an identity cannot retire itself; use register --release')
             if undo:
                 if agent.get('retired'):
-                    agent = {key: value for key, value in agent.items() if key not in ('retired', 'retired_by')}
+                    agent = {key: value for key, value in agent.items() if key not in ('retired', 'retired_by', 'retired_reason')}
                     self._commit(dict(k='agent', a=agent))
                     self._after_change(now)
                 return self._agent_view(agent, now)
@@ -861,25 +880,33 @@ class Journal:
             if owned:
                 raise Conflict('identity %s still owns unfinished REQUEST(s) %s: reassign them first'
                                % (target, ', '.join(owned)))
-            agent = dict(agent, retired=now, retired_by=identity, released=agent.get('released') or now,
-                         lease_expires=min(agent['lease_expires'], now))
-            self._commit(dict(k='agent', a=agent))
-            for m in list(self.messages.values()):
-                entry = m['state'].get(target)
-                if entry is None or self._complete(m, target, entry):
-                    continue
-                m = copy.deepcopy(m)
-                m['state'][target]['retired'] = now
-                m['rev'] = self.rev + 1
-                self._commit(dict(k='msg', m=m))
-                if all(self._complete(m, r, e) for r, e in m['state'].items()):
-                    receipt = dict(seq=m['seq'], sender=m['sender'], kind=m['kind'], owner=m['owner'],
-                                   digest=m['send_digest'], core=core_digest(m), rev=self.rev + 1, closed=now,
-                                   recipients={r: entry_state(e) for r, e in m['state'].items()})
-                    self._commit(dict(k='drop', id=m['id'], receipt=self._keep_text(m, receipt)))
-            self.condition.notify_all()
-            self._after_change(now)
-            return self._agent_view(agent, now)
+            return self._agent_view(self._retire(identity, target, now), now)
+
+    def _retire(self, by, target, now, reason=None):
+        """Mark ``target`` retired and close its copies of unfinished messages (caller holds the lock and checked
+        that it owns no unfinished REQUEST)."""
+        agent = self.agents[target]
+        agent = dict(agent, retired=now, retired_by=by, released=agent.get('released') or now,
+                     lease_expires=min(agent['lease_expires'], now))
+        if reason:
+            agent['retired_reason'] = reason
+        self._commit(dict(k='agent', a=agent))
+        for m in list(self.messages.values()):
+            entry = m['state'].get(target)
+            if entry is None or self._complete(m, target, entry):
+                continue
+            m = copy.deepcopy(m)
+            m['state'][target]['retired'] = now
+            m['rev'] = self.rev + 1
+            self._commit(dict(k='msg', m=m))
+            if all(self._complete(m, r, e) for r, e in m['state'].items()):
+                receipt = dict(seq=m['seq'], sender=m['sender'], kind=m['kind'], owner=m['owner'],
+                               digest=m['send_digest'], core=core_digest(m), rev=self.rev + 1, closed=now,
+                               recipients={r: entry_state(e) for r, e in m['state'].items()})
+                self._commit(dict(k='drop', id=m['id'], receipt=self._keep_text(m, receipt)))
+        self.condition.notify_all()
+        self._after_change(now)
+        return agent
 
     @staticmethod
     def _keep_text(m, receipt):
@@ -1181,42 +1208,46 @@ class Journal:
             if identity not in self.coordinators:
                 raise Forbidden('only the coordinator (%s) may reassign; ask it with a message'
                                 % ', '.join(sorted(self.coordinators)))
-            m = self.messages.get(message_id)
-            if m is None:
-                raise NotFound('no active message %s' % message_id)
-            if m['kind'] != 'REQUEST':
-                raise ValueError('only a REQUEST has an owner to reassign')
-            agent = self.agents.get(new_owner) if isinstance(new_owner, str) else None
-            if agent is None or agent.get('released'):
-                raise ValueError('unknown recipient %r: the new owner must be registered' % new_owner)
-            if new_owner == m['sender']:
-                raise ValueError('the sender cannot own its own REQUEST')
-            old = m['owner']
-            if old == new_owner:
-                return copy.deepcopy(m)
-            m = copy.deepcopy(m)
-            if old in m['state']:
-                m['state'][old]['reassigned'] = now
-            if new_owner in m['state']:
-                m['state'][new_owner].pop('reassigned', None)
-            else:
-                m['to'].append(new_owner)
-                m['state'][new_owner] = dict(state='queued', queued=now)
-            m['owner'] = new_owner
-            m.setdefault('reassigned', []).append(dict(owner=old, to=new_owner, by=identity, time=now))
-            m['rev'] = self.rev + 1
-            self._commit(dict(k='msg', m=m))
-            self.condition.notify_all()
-            notify = [r for r in (old, new_owner) if r and r != identity]
-            if notify:
-                text = 'NOTICE: REQUEST #%d (%s) from %s reassigned from %s to %s by %s.' % (
-                    m['seq'], message_id, m['sender'], old, new_owner, identity)
-                notice_id = 'reassign-%d-%d' % (m['seq'], len(m['reassigned']))
-                if self._existing(notice_id, send_digest(identity, ','.join(notify), text)) is None:
-                    self._new_message(notice_id, identity, notify, ','.join(notify), None, text, None,
-                                      send_digest(identity, ','.join(notify), text), now)
-            self._after_change(now)
+            return self._reassign(identity, message_id, new_owner, now)
+
+    def _reassign(self, identity, message_id, new_owner, now):
+        """reassign without the caller checks (the lock is held); ``identity`` sends the NOTICE."""
+        m = self.messages.get(message_id)
+        if m is None:
+            raise NotFound('no active message %s' % message_id)
+        if m['kind'] != 'REQUEST':
+            raise ValueError('only a REQUEST has an owner to reassign')
+        agent = self.agents.get(new_owner) if isinstance(new_owner, str) else None
+        if agent is None or agent.get('released'):
+            raise ValueError('unknown recipient %r: the new owner must be registered' % new_owner)
+        if new_owner == m['sender']:
+            raise ValueError('the sender cannot own its own REQUEST')
+        old = m['owner']
+        if old == new_owner:
             return copy.deepcopy(m)
+        m = copy.deepcopy(m)
+        if old in m['state']:
+            m['state'][old]['reassigned'] = now
+        if new_owner in m['state']:
+            m['state'][new_owner].pop('reassigned', None)
+        else:
+            m['to'].append(new_owner)
+            m['state'][new_owner] = dict(state='queued', queued=now)
+        m['owner'] = new_owner
+        m.setdefault('reassigned', []).append(dict(owner=old, to=new_owner, by=identity, time=now))
+        m['rev'] = self.rev + 1
+        self._commit(dict(k='msg', m=m))
+        self.condition.notify_all()
+        notify = [r for r in (old, new_owner) if r and r != identity]
+        if notify:
+            text = 'NOTICE: REQUEST #%d (%s) from %s reassigned from %s to %s by %s.' % (
+                m['seq'], message_id, m['sender'], old, new_owner, identity)
+            notice_id = 'reassign-%d-%d' % (m['seq'], len(m['reassigned']))
+            if self._existing(notice_id, send_digest(identity, ','.join(notify), text)) is None:
+                self._new_message(notice_id, identity, notify, ','.join(notify), None, text, None,
+                                  send_digest(identity, ','.join(notify), text), now)
+        self._after_change(now)
+        return copy.deepcopy(m)
 
     def reassign_all(self, identity, session, old_owner, new_owner, now=None):
         """Move every unfinished REQUEST owned by ``old_owner`` (live, released or retired) to ``new_owner`` in one
@@ -1241,6 +1272,58 @@ class Journal:
                      for m in owned if m['sender'] != new_owner]
             return dict(moved=moved, skipped=[dict(seq=m['seq'], id=m['id'], reason='sent by %s' % new_owner)
                                               for m in owned if m['sender'] == new_owner])
+
+    # -- automatic retirement (rule 7a) ----------------------------------------------------------------------
+    def _fallback_owner(self, target, sender):
+        """Who takes a silent identity's open REQUEST: its machine hub if registered, else the coordinator(s)."""
+        for name in ['%s-hub' % host_of(target), self.coordinator] + sorted(self.coordinators):
+            agent = self.agents.get(name)
+            if (name not in (target, sender) and agent is not None and not agent.get('released')
+                    and not agent.get('retired')):
+                return name
+        return None
+
+    def sweep(self, retire_after=RETIRE_AFTER_DAYS * 86400, now=None):
+        """Retire every agent identity (user identities excluded) with no alive report or other call for more than
+        ``retire_after`` seconds while this server ran: its open REQUESTs go to <host>-hub when registered, else to
+        the coordinator; history is kept; every active identity gets a NOTICE naming it. Returns the retirements."""
+        now = time.time() if now is None else now
+        done = []
+        with self.condition:
+            users = self.user_identities()
+            for target in sorted(self.agents):
+                agent = self.agents[target]
+                quiet = now - max(agent.get('last_seen') or 0, self.started)
+                if agent.get('retired') or target in users or self._live_lease(target, now) or quiet <= retire_after:
+                    continue
+                owned = sorted((m for m in self.messages.values() if m['kind'] == 'REQUEST'
+                                and m['owner'] == target and not self._complete(m, target, m['state'][target])),
+                               key=lambda m: m['seq'])
+                plan = [(m, self._fallback_owner(target, m['sender'])) for m in owned]
+                if any(owner is None for _m, owner in plan):
+                    print('MAILBOX sweep: %s is silent but has a REQUEST nobody can take; not retired' % target,
+                          file=sys.stderr, flush=True)
+                    continue
+                moved = [(m['seq'], self._reassign(self.coordinator, m['id'], owner, now)['owner'])
+                         for m, owner in plan]
+                days = quiet / 86400
+                self._retire(self.coordinator, target, now, reason='no alive report for %.1f days' % days)
+                done.append(dict(identity=target, last_seen=agent.get('last_seen'), moved=moved))
+                active = [name for name in sorted(self.agents) if name not in users and self._live_lease(name, now)]
+                text = ('NOTICE: identity %s retired automatically (rule 7a): no alive report for %.1f days, last '
+                        'seen %s. Its history is kept%s. To bring it back: retire --undo %s, then register '
+                        '--takeover.' % (target, days, iso(agent.get('last_seen') or 0),
+                                         '; its open REQUESTs were reassigned: ' + ', '.join(
+                                             '#%d to %s' % item for item in moved) if moved else '', target))
+                notice_id = 'retired-%s-%d' % (target, int(now))
+                if active and self._existing(notice_id, send_digest(self.coordinator, ','.join(active), text)) is None:
+                    self._new_message(notice_id, self.coordinator, active, ','.join(active), None, text, None,
+                                      send_digest(self.coordinator, ','.join(active), text), now)
+                print('MAILBOX sweep: retired %s (%.1f days silent; %d REQUEST(s) reassigned)'
+                      % (target, days, len(moved)), file=sys.stderr, flush=True)
+            if done:
+                self._after_change(now)
+        return done
 
     # -- protocol 3 interoperation ---------------------------------------------------------------------------
     def remove(self, seq, peer, copied_digest, now=None):
@@ -1346,7 +1429,24 @@ class Journal:
             return {'ok': True, 'protocol': PROTOCOL, 'messages': len(self.messages), 'last_seq': self.last_seq,
                     'agents': active, 'overdue': len(self.overdue(now)), 'register_gate': self.gate_summary(),
                     'user_identities': sorted(self.user_identities()),
-                    'coordinators': sorted(self.coordinators), 'consent': 1 if consent_supported() else 0}
+                    'coordinators': sorted(self.coordinators), 'consent': 1 if consent_supported() else 0,
+                    'lease': LEASE, 'alive_every': ALIVE_EVERY, 'retire_after_days': self.retire_after / 86400}
+
+
+def start_sweeper(journal, every=SWEEP_EVERY):
+    """Background retirement sweep (rule 7a) every ``every`` seconds; off when journal.retire_after is 0."""
+    def loop():
+        while True:
+            time.sleep(every)
+            try:
+                journal.sweep(journal.retire_after)
+            except Exception as error:  # a failed sweep must never stop the server
+                print('MAILBOX sweep failed: %r' % error, file=sys.stderr, flush=True)
+    if journal.retire_after <= 0:
+        return None
+    thread = threading.Thread(target=loop, name='mailbox-sweep', daemon=True)
+    thread.start()
+    return thread
 
 
 def make_server(host, port, journal, token, artifact_dir=None):
@@ -1462,6 +1562,7 @@ def make_server(host, port, journal, token, artifact_dir=None):
                                         journal.reassign(d.get('identity'), d.get('session'), d.get('id'),
                                                          d.get('to'))),
                 '/consent/use': lambda d: journal.consent_use(d.get('identity'), d.get('session'), d.get('seq')),
+                '/alive': lambda d: journal.alive(d.get('identity'), d.get('session')),
                 '/retire': lambda d: journal.retire(d.get('identity'), d.get('session'), d.get('target'),
                                                     bool(d.get('undo'))),
             }
@@ -1910,10 +2011,13 @@ def mark_done(config, config_path, message_id=None, seq=None):
     return items
 
 
-def watch(config, config_path, once=False, continuous=True):
+def watch(config, config_path, once=False, continuous=True, wait=25, slice_seconds=None):
     """Long-poll this agent's inbox (renewing its lease), print new incoming messages and the acked/done changes
-    of its own REQUESTs. Reloads the private config on every poll; transport outages retry when continuous."""
+    of its own REQUESTs. Reloads the private config on every poll; transport outages retry when continuous.
+    ``wait`` is the long-poll of one call (0..25 s); ``slice_seconds`` returns after about that long even when
+    nothing arrived (the daemon's 10 s slices)."""
     config_path = Path(config_path)
+    end = None if slice_seconds is None else time.monotonic() + slice_seconds
     files = paths(config_path)
     cursor = read_json(files['cursor'], {})
     first = 'rev' not in cursor  # a new watcher does not replay every old closed REQUEST
@@ -1927,8 +2031,10 @@ def watch(config, config_path, once=False, continuous=True):
                 if updated['peer'] != config['peer']:
                     raise Conflict('cannot change peer identity while a watcher is running')
                 config = updated  # Reload endpoint/token on retry; urllib resolves the hostname for each request.
-            data = agent_request(config, config_path, '/inbox',
-                                 query=dict(after_rev=rev, wait=25 if continuous else 0))
+            poll = max(0, min(25, int(wait))) if continuous else 0
+            if end is not None:
+                poll = max(0, min(poll, math.ceil(end - time.monotonic())))
+            data = agent_request(config, config_path, '/inbox', query=dict(after_rev=rev, wait=poll))
             if outage:
                 print('MAILBOX reconnected', file=sys.stderr, flush=True)
             outage = False
@@ -1940,6 +2046,8 @@ def watch(config, config_path, once=False, continuous=True):
             if not outage:
                 print('MAILBOX offline; retrying: ' + str(e), file=sys.stderr, flush=True)
             outage = True
+            if end is not None and time.monotonic() + 3 >= end:
+                return
             time.sleep(3)
             continue
         found = False
@@ -1968,8 +2076,80 @@ def watch(config, config_path, once=False, continuous=True):
         rev = data['rev']
         write_json(files['cursor'], {'rev': rev, 'seen': sorted(seen)})
         write_json(files['track'], tracked_cache)
-        if not continuous or once and found:
+        if not continuous or once and found or end is not None and time.monotonic() >= end:
             return
+
+
+NOTIFY_EVERY = 5  # s: the notifier's poll; each poll renews the lease, an alive report goes at most this often
+NOTIFY_PREVIEW = 100  # characters of the text in a notifier line
+
+
+def send_alive(config, config_path):
+    """One alive report (rule 7a): renews the lease, never a message. None from an older server without /alive
+    (its lease is then renewed by the inbox and collect calls, as before)."""
+    try:
+        return agent_request(config, config_path, '/alive', {})
+    except MailboxError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def notify_line(identity, m):
+    text = ' '.join(str(m.get('text', '')).split())
+    return 'new mail for %s: #%s %s from %s: %s' % (identity, m['seq'], m.get('kind', 'INFO'), m['sender'],
+                                                    text[:NOTIFY_PREVIEW])
+
+
+def notify(config, config_path, every=NOTIFY_EVERY, polls=None, out=None):
+    """The interactive session's notifier (rule 7b): reports alive and long-polls the inbox every few seconds,
+    printing exactly one flushed line per new incoming message (``notify_line``), for a background monitor. The
+    first poll lists what is not archived yet. Never archives, ACKs or marks done: that stays the session's job.
+    Returns 3 with one ``notify ... stopped`` line when the identity belongs to another session or was released
+    or retired (HTTP 409); transport outages are retried. ``polls`` bounds the loop (tests)."""
+    out = out or sys.stdout
+    config_path = Path(config_path)
+    identity = config['peer']
+    seen, rev, alive_at, alive_ok, outage, count = None, 0, 0.0, True, False, 0
+    print('MAILBOX notify armed for %s (every %d s)' % (identity, every), file=sys.stderr, flush=True)
+    while polls is None or count < polls:
+        count += 1
+        try:
+            if config_path.exists():
+                updated = json.loads(config_path.read_text(encoding='utf-8'))
+                if updated.get('peer') != identity:
+                    raise Conflict('the config now names %s, not %s' % (updated.get('peer'), identity))
+                config = updated
+            if alive_ok and time.monotonic() - alive_at >= every:
+                alive_ok = send_alive(config, config_path) is not None
+                alive_at = time.monotonic()
+            data = agent_request(config, config_path, '/inbox', query=dict(after_rev=rev, wait=every))
+            if outage:
+                print('MAILBOX notify for %s reconnected' % identity, file=sys.stderr, flush=True)
+            outage = False
+        except (MailboxError, Conflict) as error:
+            if isinstance(error, Conflict) or error.code == 409:
+                print('MAILBOX notify for %s stopped: identity taken by another session or no longer held '
+                      '(HTTP 409): %s' % (identity, error), file=out, flush=True)
+                return 3
+            raise
+        except (OSError, ValueError) as error:
+            if isinstance(error, urllib.error.HTTPError) and error.code < 500:
+                raise
+            if not outage:
+                print('MAILBOX notify for %s: server unreachable, retrying: %s' % (identity, error),
+                      file=sys.stderr, flush=True)
+            outage = True
+            time.sleep(3)
+            continue
+        current = {m['id'] for m in data['messages']}
+        for m in data['messages']:
+            new = (ORDER[m['entry']['state']] < ORDER['archived']) if seen is None else m['id'] not in seen
+            if new:
+                print(notify_line(identity, m), file=out, flush=True)
+        seen = current
+        rev = data['rev']
+    return 0
 
 
 # -- identity resolution: whoami, claim, unclaim (tools/agent_identity.py) ---------------------------------------------
@@ -2170,7 +2350,11 @@ def main(argv=None):
                        'away, never in all/host groups or overdue; repeat it. Also read from user-identities.json '
                        'next to the journal')
     serve.add_argument('--coordinator', action='append', default=[], metavar='NAME',
-                       help='Identity allowed to reassign REQUESTs (repeat it; default pi-hub and pc-hub)')
+                       help='Identity allowed to reassign REQUESTs (repeat it; default pi-hub and pc-hub); the '
+                       'first one sends the NOTICEs of automatic retirements')
+    serve.add_argument('--retire-after-days', type=float, default=RETIRE_AFTER_DAYS, metavar='DAYS',
+                       help='Retire agent identities with no alive report for this long while the server ran '
+                       '(rule 7a; user identities never); 0 turns the sweep off. Default %(default)s')
     reg = sub.add_parser('register', help='Register this identity and take its exclusive session lease')
     reg.add_argument('--tool', help='claude, codex ... (default: the AGENT part of the identity)')
     reg.add_argument('--takeover', action='store_true', help='Only after the old session is confirmed dead')
@@ -2241,6 +2425,13 @@ def main(argv=None):
     watcher = sub.add_parser('watch')
     watcher.add_argument('--once', action='store_true',
                          help='Exit when a message or a tracked change arrives; re-arm after handling it')
+    watcher.add_argument('--wait', type=int, default=25, help='Long-poll seconds per call (0..25, default 25)')
+    watcher.add_argument('--slice', type=float, help='Return after about this many seconds even when nothing '
+                         'arrived (the daemon uses 10 s slices)')
+    sub.add_parser('alive', help='Report alive once (rule 7a): renews the lease, journaled at most once a minute')
+    notifier = sub.add_parser('notify', help='Interactive session notifier (rule 7b): alive + inbox every few '
+                              'seconds, one line per new message; run it under a background monitor')
+    notifier.add_argument('--every', type=int, default=NOTIFY_EVERY, help='Seconds per poll (1..10, default %(default)s)')
     args = parser.parse_args(argv)
     if args.command == 'whoami':
         return whoami(args)
@@ -2280,11 +2471,17 @@ def main(argv=None):
         return
     config = json.loads(config_path.read_text(encoding='utf-8'))
     if args.command == 'serve':
+        if args.retire_after_days < 0:
+            parser.error('--retire-after-days must be 0 (off) or positive')
         journal = Journal(args.journal, args.allowlist, args.user_identity, coordinators=args.coordinator)
+        journal.retire_after = args.retire_after_days * 86400
         server = make_server(args.bind, args.port, journal, config['token'], args.artifacts)
-        print('MAILBOX protocol %d listening on %s:%s; journal %s; register gate %s; users %s; coordinators %s' % (
-            PROTOCOL, *server.server_address, args.journal, journal.gate_summary(),
-            ','.join(sorted(journal.user_identities())) or 'none', ','.join(sorted(journal.coordinators))),
+        start_sweeper(journal)
+        print('MAILBOX protocol %d listening on %s:%s; journal %s; register gate %s; users %s; coordinators %s; '
+              'lease %d s; retire after %s' % (
+                  PROTOCOL, *server.server_address, args.journal, journal.gate_summary(),
+                  ','.join(sorted(journal.user_identities())) or 'none', ','.join(sorted(journal.coordinators)),
+                  LEASE, '%g days' % args.retire_after_days if args.retire_after_days else 'never (sweep off)'),
             flush=True)
         try:
             server.serve_forever()
@@ -2298,11 +2495,23 @@ def main(argv=None):
         if 'user_identities' in listing:
             print('MAILBOX user identities: %s' % (', '.join(listing['user_identities']) or 'none'))
         for agent in listing['agents']:
-            print('AGENT {identity} {state} tool={tool} cwd={cwd}{context} last={last}{retired}{kindtag}'.format(
+            print('AGENT {identity} {state} tool={tool} cwd={cwd}{context} last={last} alive={alive}{retired}'
+                  '{kindtag}'.format(
                 kindtag=' kind=user' if agent.get('kind') == 'user' else '',
+                alive=iso(agent['last_alive']) if agent.get('last_alive') else 'never',
                 context=''.join(' %s=%s' % (k, agent[k] or '.') for k in CONTEXT_KEYS if k in agent),
                 last=iso(agent['last_seen']), **dict(agent, retired=' RETIRED %s by %s' % (
                     iso(agent['retired']), agent.get('retired_by', '?')) if agent.get('retired') else '')))
+    elif args.command == 'alive':
+        agent = send_alive(config, config_path)
+        if agent is None:
+            print('MAILBOX alive: the server has no /alive (older server); watch and collect renew the lease')
+            return 1
+        print('MAILBOX alive %s %s, lease until %s' % (agent['identity'], agent['state'], iso(agent['lease_expires'])))
+    elif args.command == 'notify':
+        if not 1 <= args.every <= 10:
+            parser.error('--every must be 1..10 seconds (rule 7a: alive at least every 10 s)')
+        return notify(config, config_path, args.every)
     elif args.command == 'retire':
         agent = agent_request(config, config_path, '/retire', dict(target=args.identity, undo=args.undo))
         print('%s %s (state %s)' % (agent['identity'], 'retired' if agent.get('retired') else 'not retired',
@@ -2392,7 +2601,8 @@ def main(argv=None):
         for item in mark_done(config, config_path, args.id, args.seq):
             print('Marked message #%d (%s) done' % (item['seq'], item['id']))
     else:
-        watch(config, config_path, once=getattr(args, 'once', False), continuous=args.command == 'watch')
+        watch(config, config_path, once=getattr(args, 'once', False), continuous=args.command == 'watch',
+              wait=getattr(args, 'wait', 25), slice_seconds=getattr(args, 'slice', None))
 
 
 if __name__ == '__main__':
