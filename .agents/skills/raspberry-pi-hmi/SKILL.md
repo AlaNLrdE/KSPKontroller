@@ -832,6 +832,15 @@ the cockpit layout render test): update them.
   `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu{,/pulseaudio}` in WSL.
 - Render tests with `on_text` only see live-pass text: GameSkin/Apollo bake frame titles into cached art, so
   assert on rows drawn every frame. EVA is `Snapshot::vessel_type == "eva"` (`eva()`), not `nav->eva`.
+- INSTRUMENTS value floor (owner 2026-12-05, R-006): text that carries a value uses `VALUE_FLOOR` (2.2u, canvas.hpp);
+  captions may stay smaller. Skin `orbit_label` hooks must keep units >= VALUE_FLOOR (Steampunk draws those plain:
+  its uppercase, letter-spaced `label()` is wider than `Display::pin_value` measured, so labels ran into pins).
+  To find what is still small, add a temporary, uncommitted `getenv("P2_PROBE")` print of `size_units < 2.19` in
+  `Canvas::text`, run each skin's `--demo --flight-scene instruments`, then `git checkout src/canvas.cpp`.
+  Resource words LOW / CRIT come from `resource_tag()` (cautions.hpp); bars put them in their empty end.
+- A build dir outside the source tree (e.g. ../p2-builds/X): run ctest and render tests with
+  `KSPHMI_APP_DIR=<worktree>/hmi-cpp`, and `ksphmi` from `hmi-cpp/` (assets are relative); otherwise core fails on
+  the demo vessel fixture (18 parts, not 64) and render on `assets/bodies/*.bmp: Parameter 'src' is invalid`.
 - Flight cautions (2026-12-05): one order for every skin's single caution window lives in `include/cautions.hpp`
   (`caution_flags`, `top_caution`, `other_cautions`, `caution_text`, `periapsis_level`, `resource_level`); never
   re-derive a priority in a skin. Fit tests: Steampunk/Apollo `label()` draws one glyph per `c.text`, so `on_text`
