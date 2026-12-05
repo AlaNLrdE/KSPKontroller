@@ -9,8 +9,9 @@ Two places matter: the *tools home* (the KSPKontroller checkout holding Python, 
 and usually build/agent-mailbox/<identity>.json; ``--tools-dir`` or ``AGENT_DAEMON_REPO``, default the checkout
 containing this script) and the *work repo* (``--repo``/``--workdir`` or ``AGENT_DAEMON_WORK_REPO``, default the
 tools home): the headless ``claude -p`` runs there, its Edit and ``git -C`` rules point there, while its mailbox
-commands use absolute tools-home paths. A work repo other than the tools home gets the ``foreign`` profile. The listener long-polls the inbox with ``agent_mailbox.py watch --once`` slices (no model
-calls; the poll also renews the identity's lease), archives with ``collect`` and reads ``pending``.
+commands use absolute tools-home paths. A work repo other than the tools home gets the ``foreign`` profile. The listener long-polls the inbox with ``agent_mailbox.py watch --once`` slices of 10 s (no model
+calls; the poll also renews the identity's lease), reports alive every 10 s from a thread (rule 7a, also during a
+headless run), archives with ``collect`` and reads ``pending`` on new mail and every 120 s.
 
 Wake rule: only a REQUEST, NOTICE or CONSENT addressed to the identity, its host group or ``all`` that no successful run has
 seen starts ``claude -p`` with the identity's closed tool profile (``--permission-mode dontAsk``: anything not
@@ -22,7 +23,9 @@ A run that answers ``needs user`` notifies the user locally (macOS notification,
 coordinator on Linux). After the machine sleeps the loop simply resumes and catches up (collect + pending).
 
 While an interactive session owns the identity it pauses the listener, so only one watcher/collector runs per
-identity (docs/communication.rst "Mailbox listener daemon"). ``pause`` records the holder (host, PID and start
+identity (docs/communication.rst "Mailbox listener daemon"). While paused the daemon keeps running but has no
+watcher and sends no alive report: the session's own notifier (``agent_mailbox.py notify``, rule 7b) does both
+until it stops it and runs ``resume``. ``pause`` records the holder (host, PID and start
 time of the nearest claude/codex ancestor); while paused the listener clears a stale pause (holder exited, PID
 reused, or the identity's lease idle/gone for LEASE_GRACE), tells the coordinator and resumes::
 
@@ -61,6 +64,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import threading
 import time
 
 # AGENT_DAEMON_REPO stays the tools home (on the Pi it is also the work repo); the installer sets both variables.
@@ -73,12 +77,14 @@ WORKSPACE_CONFIGS = Path('run') / 'agent-mailbox'  # <root>/run/agent-mailbox/<h
 HUB_SUFFIX = '-hub'
 MAILBOX = TOOLS / 'tools' / 'agent_mailbox.py'
 REPO_PROFILE = Path('.claude') / 'agent-daemon.json'  # optional per-repo additions, in the work repo's main checkout
-WATCH_SLICE = 120  # s; a watch --once is restarted this often so a pause takes effect
+WATCH_SLICE = 10  # s; one watch --once slice (rule 7b: new mail seen within seconds, a pause takes effect at once)
+ALIVE_EVERY = 10  # s; the alive report (rule 7a), from a thread so a long headless run never silences it
+CYCLE_EVERY = 120  # s; collect + pending without new mail (catch-up), as the old 120 s watch slices did
 PAUSE_POLL = 10
 MAX_FAILURES = 3
 UNHEALTHY_AFTER = 2  # consecutive failed runs
 RUN_TIMEOUT = 20 * 60
-SLEEP_GAP = WATCH_SLICE + 90  # a loop iteration longer than this means the machine slept
+SLEEP_GAP = CYCLE_EVERY + 90  # a loop iteration longer than this means the machine slept
 BACKOFF_MAX = 300  # s; repeated collect failures wait 2, 4, 8 ... up to this
 RELEASED = 'released its registration'  # server 409 after 'register --release': the daemon registers again
 WAKE_KINDS = ('REQUEST', 'NOTICE', 'CONSENT')  # a CONSENT (signed user consent) wakes like a NOTICE
@@ -86,7 +92,8 @@ KINDS = ('REQUEST', 'ACK', 'RESULT', 'NOTICE', 'CONSENT')  # as agent_mailbox.ki
 HOSTS = ('mac', 'pc', 'pi')
 COORDINATOR = 'pi-hub'  # since 2026-12-05 (pi-claude before); config key 'coordinator' overrides it
 BACKUP_COORDINATOR = 'pc-hub'  # informed instead when the identity is the coordinator ('backup_coordinator')
-LEASE_GRACE = 10 * 60  # s; a paused identity's lease idle/gone this long means the pausing session is gone
+LEASE_GRACE = 10 * 60  # s; a paused identity idle/gone this long (no alive, watch or collect) means the pausing
+# session and its notifier are gone. It measures last_seen, so the server's 35 s lease does not change it.
 HOLDER_NAMES = ('claude', 'codex')  # the interactive session process a pause belongs to
 HOLDER_DEPTH = 32
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)  # pythonw on Windows: no console per child
@@ -903,6 +910,58 @@ def collect(config):
     return (r.stderr or r.stdout or 'rc=%s' % r.returncode).strip()[-300:] if r.returncode else None
 
 
+def watch_slice(config):
+    """One watch --once slice of at most WATCH_SLICE s; True when it printed a message or tracked change or failed
+    (the caller then collects at once, which re-registers or backs off)."""
+    try:
+        r = mailbox(config, 'watch', '--once', '--wait', str(WATCH_SLICE), '--slice', str(WATCH_SLICE),
+                    timeout=WATCH_SLICE + 50)
+    except subprocess.TimeoutExpired:
+        return False
+    except OSError as e:
+        log('watch failed: %r' % e)
+        time.sleep(30)
+        return True
+    return bool(r.returncode) or 'MAILBOX' in (r.stdout or '')
+
+
+def cycle_due(found, last_cycle, streak, now=None):
+    """Collect now: new mail, a failed collect to retry (after its backoff) or CYCLE_EVERY without one."""
+    now = time.time() if now is None else now
+    return found or bool(streak) or now - last_cycle >= CYCLE_EVERY
+
+
+def alive_once(mb, config, f):
+    """One alive report unless paused (then the session's notifier reports, rule 7b). Returns 'ok', 'paused',
+    'unsupported' (older server: watch and collect renew the lease) or 'failed: ...'."""
+    if paused_until(f):
+        return 'paused'
+    try:
+        cfg = json.loads(Path(config).read_text(encoding='utf-8'))
+        return 'ok' if mb.send_alive(cfg, config) is not None else 'unsupported'
+    except Exception as e:  # never fatal: the main loop's collect re-registers a released identity
+        return 'failed: %s' % e
+
+
+def heartbeat(config, f, every=ALIVE_EVERY, rounds=None, mb=None):
+    """The daemon's alive reports every ``every`` s while not paused; logs each change of outcome once."""
+    mb = mb or mailbox_module()
+    last, count = 'ok', 0
+    while rounds is None or count < rounds:
+        count += 1
+        result = alive_once(mb, config, f)
+        if result != last and result != 'paused':
+            log('alive report: %s' % result)
+        last = result if result != 'paused' else last
+        time.sleep(every)
+
+
+def start_heartbeat(config, f):
+    thread = threading.Thread(target=heartbeat, args=(config, f), name='alive', daemon=True)
+    thread.start()
+    return thread
+
+
 def backoff(streak):
     """Seconds to wait after `streak` consecutive collect failures (0 when healthy)."""
     return min(BACKOFF_MAX, 2 ** streak) if streak else 0
@@ -1189,7 +1248,9 @@ def run(args):
         identity, WORK, ' (workspace root)' if WORKSPACE is not None else '', TOOLS, config, profile['name']))
     was_paused = False
     last = time.time()
+    last_cycle = 0.0
     streak = 0  # consecutive failed collects: watch returns at once then, so back off instead of spinning
+    start_heartbeat(config, f)  # alive every 10 s while not paused, also during a headless run
     while True:
         if time.time() - last > SLEEP_GAP + (PAUSE_POLL if was_paused else 0):
             log('woke after %.0f s (machine sleep?): catching up' % (time.time() - last))
@@ -1204,19 +1265,17 @@ def run(args):
                 log('stale pause check failed: %r' % e)
                 reason = None
             if not reason:
-                time.sleep(PAUSE_POLL)
+                time.sleep(PAUSE_POLL)  # paused: no watcher and no alive here, the session's notifier does both
                 continue
             clear_stale(config, identity, f, reason)
         if was_paused:
             log('resumed')
             was_paused = False
-        try:
-            mailbox(config, 'watch', '--once', timeout=WATCH_SLICE)
-        except subprocess.TimeoutExpired:
-            pass  # nothing new in this slice; the lease was renewed meanwhile
-        except OSError as e:
-            log('watch failed: %r' % e)
-            time.sleep(30)
+            last_cycle = 0.0  # catch up at once
+        found = watch_slice(config)
+        if not cycle_due(found, last_cycle, streak):
+            continue
+        last_cycle = time.time()
         try:
             ok = cycle(config, identity, f, profile,
                        lambda work: load_profile(work, config, identity, args.profile, args.profile_file,

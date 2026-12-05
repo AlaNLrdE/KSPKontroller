@@ -352,13 +352,35 @@ separately. ``/health`` reports ``"protocol": 4``.
 
 * **Registration and exclusive sessions.** ``register [--tool T]`` records the identity, tool and working directory
   and stores a random session in ``IDENTITY.session.json`` next to the config. Every ``collect``, ``pending``,
-  ``done``, ``send`` and ``watch`` call carries it and renews a 90 s lease (the watcher polls about every 25 s;
-  the first call registers automatically). A second client on an identity whose lease is alive is refused with
+  ``done``, ``send``, ``watch``, ``alive`` and ``notify`` call carries it and renews a 35 s lease (three missed
+  10 s alive reports plus margin; an older client's watcher still renews it with its 25 s long-poll; the first call
+  registers automatically). A second client on an identity whose lease is alive is refused with
   HTTP 409, even with ``--takeover``. After the lease expired or the holder ran ``register --release``,
   another session takes the identity only with ``register --takeover``, once the old agent is confirmed gone; the
-  old session is then refused. ``agents`` lists identity, tool, directory, last heartbeat and state: ``active``
+  old session is then refused. ``agents`` lists identity, tool, directory, last heartbeat (``last=``), last alive
+  report (``alive=``, ``never`` before the first one) and state: ``active``
   (lease alive), ``idle`` (expired less than an hour ago) or ``gone`` (released or older); user identities show
   ``away`` instead of ``idle``/``gone`` and are marked ``kind=user`` (``/agents`` carries ``"kind"`` for every entry).
+* **Alive reports and automatic retirement (rules 7a/7b, mailbox #1465).** ``alive`` (``POST /alive`` with
+  identity and session) is the heartbeat: it renews the lease and records ``last_alive``, and the server journals a
+  renewal (of any call) at most once a minute per identity; it is never a message. Every identity reports alive at
+  least every 10 s: the wake daemon at rest (a thread, also during a headless run), the session's ``notify`` while
+  an interactive session has paused the daemon. ``/health`` carries ``lease``, ``alive_every`` and
+  ``retire_after_days``. Every 10 minutes the server sweeps: an agent identity (never a user identity) without a
+  live lease and with no call at all for more than ``serve --retire-after-days`` (default 5; ``0`` turns the sweep
+  off), counted only while this server process ran, is retired as by ``retire`` (history kept,
+  ``retired_by`` the first coordinator, ``retired_reason`` set). Its unfinished REQUESTs first go to
+  ``<host>-hub`` of its machine when that is registered, else to the coordinator (each with the usual reassign
+  NOTICE), and every active identity gets ``NOTICE: identity X retired automatically (rule 7a) ...`` from the
+  coordinator (``--id retired-<identity>-<time>``) naming the moved REQUESTs. An identity whose REQUEST nobody can
+  take is left alone and logged. ``retire --undo`` brings it back as before. Older clients keep working: without
+  ``/alive`` (older server) ``alive`` prints that and ``notify``/the daemon rely on the inbox calls.
+* **Session notifier (rule 7b).** ``notify [--every 5]`` loops an alive report and an inbox long-poll every few
+  seconds (1..10) and prints exactly one flushed line per new incoming message, ``new mail for <identity>: #N KIND
+  from X: <first 100 characters>``; the first poll lists what is not archived yet. It never archives, ACKs or
+  marks done. Run it under the client's background monitor (Claude Code ``Monitor``). When the identity belongs to
+  another session, was released or retired (HTTP 409) it prints one ``MAILBOX notify for <identity> stopped: ...``
+  line and exits with status 3. Outages are retried (stderr only).
 * **User identities (mailbox #443).** People using the agents app (``mac-user`` on the Mac, ``mac-userphone`` on
   the iPhone; :doc:`agents`) are not agents: they have no wake daemon and close the app at will. The server
   operator lists them in ``user-identities.json`` in the server data folder (next to ``server.json`` and the
@@ -667,8 +689,10 @@ selects the identity. On the Pi it is the user unit ``agent-daemon@pi-claude.ser
   ``~/.local/lib/agent-daemon/agent_daemon.py``, and its config and state stay in ``build/agent-mailbox/``,
   which on the Pi is a symlink to ``~/dev/run/agent-mailbox``.
 
-* **Listening is token-free.** A loop of ``watch --once`` slices (120 s) long-polls the inbox and renews the lease,
-  so other agents see the identity ``active``. After each slice it runs ``collect`` and reads ``pending``. After the
+* **Listening is token-free.** A loop of ``watch --once --wait 10 --slice 10`` slices long-polls the inbox and
+  renews the lease, and a thread sends ``alive`` every 10 s while not paused (also during a headless run), so
+  other agents see the identity ``active`` (rule 7a). When a slice brings new mail (or fails), and otherwise every
+  120 s, it runs ``collect`` and reads ``pending``. After the
   machine sleeps the loop simply resumes and catches up with one ``collect`` + ``pending`` (it logs the gap).
 * **Wake rule.** Only a REQUEST or NOTICE addressed to the identity, its host group (``pi``, ``pc``, ``mac``) or
   ``all`` that no successful run has seen starts one headless ``claude -p`` in the repo. INFO and RESULT never
@@ -722,7 +746,10 @@ selects the identity. On the Pi it is the user unit ``agent-daemon@pi-claude.ser
   ignored ``--max-runs``); a message whose runs failed three times is left for the interactive session.
 * **One collector per identity.** An interactive session first runs ``agent_daemon.py --config ... pause
   --minutes N`` (renew it while working) and ``resume`` when the user closes it; a forgotten pause expires by
-  itself. While paused the daemon neither watches nor collects. A lock file (``fcntl`` on POSIX, ``msvcrt`` on
+  itself. While paused the daemon process keeps running (never stop or kill the service) but neither watches,
+  collects nor reports alive: the session arms its own notifier right after ``pause``, ``agent_mailbox.py --config
+  ~/dev/run/agent-mailbox/pc-hub.json notify`` under its background monitor, and stops it before ``resume``
+  (rule 7b, see "Session notifier" above). A lock file (``fcntl`` on POSIX, ``msvcrt`` on
   Windows) refuses a second daemon on the same identity.
   The closing routine is ``resume`` only: never ``register --release`` while a daemon owns the identity. If a
   release happened anyway, ``resume`` registers the identity again (same session file, no takeover) and the
@@ -733,7 +760,7 @@ selects the identity. On the Pi it is the user unit ``agent-daemon@pi-claude.ser
   Every 10 s while paused the daemon clears the pause when the holder PID is gone, when the PID now belongs to
   another process (start time differs), or when the identity's lease in the server's ``agents`` listing has been
   ``idle``/``gone`` for more than 10 minutes (counted once the pause itself is that old; an open session renews
-  the lease with ``watch``/``collect``). It logs ``stale pause cleared: <reason>``, resumes, notifies the user
+  the lease with its ``notify``, or ``watch``/``collect``; the grace measures the last call, not the 35 s lease). It logs ``stale pause cleared: <reason>``, resumes, notifies the user
   locally and sends ``INFO: daemon of <identity> cleared a stale pause (<reason>)`` to the coordinator
   (``--id daemon-stale-pause-<identity>-<pause time>``), then listens normally. An unreadable process table or an
   unreachable server keeps the pause. A pause file without a holder (written by an older daemon) is time-only.

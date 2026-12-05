@@ -9,6 +9,17 @@ description: Step by step workflow for changing the KSPSerialIO plugin or the Ar
 2. `./ci build_all` (plugin + sketch + HMI compile). `./ci verify` must show no new FAIL.
 3. Commit locally. Push only when the user says so.
 
+## Mailbox session: pause + notifier (rules 7a/7b, 2026-12-05)
+
+Every identity reports alive every 10 s and always has exactly one notifier (agent-bus-handbook rules 7a/7b).
+1. Session start: `python3 tools/agent_daemon.py --workspace ~/dev --config ~/dev/run/agent-mailbox/pc-hub.json
+   pause --minutes 120`, then arm the notifier under a Claude Code Monitor (background, persistent):
+   `python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json notify`. It reports alive and
+   prints one line per new message, `new mail for pc-hub: #N KIND from X: <first 100 chars>`; read it with
+   `pending`/`collect`. Exit status 3 with a `stopped` line means another session holds the identity: stop, report.
+2. Session end: stop the notifier (TaskStop the Monitor), then `agent_daemon.py ... resume`. Never stop or kill the
+   daemon service itself; paused, it keeps no watcher and sends no alive report.
+
 ## Deploy and flash (KSP closed, other session informed)
 
 1. `tasklist | grep -ci KSP_x64` is 0. SendMessage `ksp-workbench-*` and wait for "OK deploy".
@@ -159,7 +170,8 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
 - After each merge run, from the main checkout: plugin build, plugin tests, kspsim tests (venv), `./ci test_hmi`,
   `verify.py --docs-only`; then `deploy_hmi` (Pi-only, no OK needed). `merge_agent.py`'s full verify FAILs on
   `ship report: installed` until the new plugin is installed with KSP closed: expected, not a merge problem.
-- Mailbox waits from a tool shell: run `agent_mailbox.py ... watch --once` as a background task and re-arm it; never
+- Mailbox waits from a tool shell: prefer `notify` under a Monitor (above); a one-off `agent_mailbox.py ... watch
+  --once` runs as a background task and is re-armed; never
   `pkill -f "agent_mailbox.py ... watch"` in the same command line (the pattern matches the shell itself: exit 144).
   A headless peer answers "needs user" for anything visual; ask the user to open that agent's interactive session.
 - Merging an agent branch that conflicts in many files (two new scenes in the same lists): abort and ask the agent
