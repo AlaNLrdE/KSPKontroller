@@ -357,6 +357,18 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
     const double u = c.u;
     const float rad = rnd(.35 * u);
     Rect face = r.inflate(-.5 * u, -.5 * u);
+    if (brass && r.w <= r.h * 1.2 && legend.size() == 1) {
+        // S-021: a square one-character key (MechJeb's - / +) is one large jewel, its legend on the glass.
+        const double radius = r.h * .42, cx = r.centerx(), cy = r.centery();
+        if (art || lit) {
+            c.circle(float(cx), float(cy), float(radius * 1.1), Color{31, 20, 10});
+            c.circle(float(cx), float(cy), float(radius), Color{173, 113, 43});
+            c.circle(float(cx), float(cy), float(radius * .84), lit ? mix(*lit, Color{9, 8, 4}, .3) : Color{42, 39, 29});
+            label(c, legend, std::max(units, float(radius * 1.5 / u)), cx, cy, Anchor::Center, Color{244, 227, 188},
+                  false, 0);
+        }
+        return;
+    }
     if (brass) {
         const double radius = std::min(r.h * .34, r.w * .16), cx = r.x + radius + .3 * u, cy = r.centery();
         if (art || lit) {

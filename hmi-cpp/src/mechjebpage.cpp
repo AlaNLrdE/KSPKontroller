@@ -12,6 +12,7 @@ namespace ksphmi {
 namespace {
 
 constexpr double RH = 4.6, PITCH = 5.5, IN = 4.6, PAD = 1.2;  // row height, row pitch, below a title, inner pad
+constexpr double STEP = 4.8, STEP_HIT = 6.0;  // S-021: stepper keys and their hit areas, square
 
 std::string upper(std::string s) {
     for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
@@ -26,30 +27,33 @@ struct Rows {
     void caption(const std::string& text, float units, double cx, double cy, Anchor a, double room, bool dim = false) {
         l.captions.push_back({text, units, cx, cy, a, room, dim});
     }
-    /// The stepper of `key` at the right of the row; returns where the left part ends.
+    /// The stepper of `key` at the right of the row; returns where the left part ends. Style review S-021: the
+    /// - / + keys are 4.8 x 4.8u (hit area 6 x 6u, mechjeb_hit) and the value keeps its 11u; the unit column is
+    /// gone, the unit follows the label instead ("TURN START ALT  km").
     double stepper(const std::string& key) {
-        const MjField* f = mj_field(key);
-        const double uw = 5.2 * u, bw = 3.8 * u, vw = 11 * u, g = .4 * u;
-        const double ux = x + w - uw;
-        const Rect plus = Rect::f(ux - g - bw, y, bw, RH * u);
+        const double bw = STEP * u, vw = 11 * u, g = .5 * u, top = y + (RH - STEP) / 2 * u;
+        const Rect plus = Rect::f(x + w - bw, top, bw, STEP * u);
         const Rect value = Rect::f(plus.x - g - vw, y, vw, RH * u);
-        const Rect minus = Rect::f(value.x - g - bw, y, bw, RH * u);
+        const Rect minus = Rect::f(value.x - g - bw, top, bw, STEP * u);
         l.items.push_back({MjControl{MjControl::Minus, 0, key}, minus, "-"});
         l.items.push_back({MjControl{MjControl::Value, 0, key}, value, ""});
         l.items.push_back({MjControl{MjControl::Plus, 0, key}, plus, "+"});
-        if (f && *f->unit) caption(f->unit, 1.4f, ux + .5 * u, y + RH * u / 2, Anchor::MidLeft, uw - .6 * u, true);
         return minus.x - .8 * u;
+    }
+    static std::string with_unit(const std::string& label, const MjField* f) {
+        return f && *f->unit ? label + "  " + f->unit : label;
     }
     void number(const std::string& key) {
         const double left = stepper(key);
         const MjField* f = mj_field(key);
-        caption(f ? f->label : key, 1.5f, x, y + RH * u / 2, Anchor::MidLeft, left - x);
+        caption(with_unit(f ? f->label : key, f), 1.5f, x, y + RH * u / 2, Anchor::MidLeft, left - x);
         y += PITCH * u;
     }
     void flag_number(const std::string& flag, const std::string& key) {
         const double left = stepper(key);
         const MjField* f = mj_field(flag);
-        l.items.push_back({MjControl{MjControl::Flag, 0, flag}, Rect::f(x, y, left - x, RH * u), f ? f->label : flag});
+        l.items.push_back({MjControl{MjControl::Flag, 0, flag}, Rect::f(x, y, left - x, RH * u),
+                           with_unit(f ? f->label : flag, mj_field(key))});
         y += PITCH * u;
     }
     void flags(const std::vector<std::string>& keys) {
@@ -99,11 +103,11 @@ struct Rows {
     /// A reported number: its label, a window where the stepper would be and the unit.
     void readout(const std::string& key, const char* label = nullptr) {
         const MjField* f = mj_field(key);
-        const double uw = 5.2 * u, vw = 11 * u + 2 * (3.8 + .4) * u;
-        const Rect face = Rect::f(x + w - uw - .4 * u - vw, y, vw, RH * u);
+        const double vw = 11 * u + 2 * (STEP + .5) * u;  // where a stepper's keys and value would be (S-021)
+        const Rect face = Rect::f(x + w - vw, y, vw, RH * u);
         l.readouts.push_back({face, key, false});
-        if (f && *f->unit) caption(f->unit, 1.4f, x + w - uw + .5 * u, y + RH * u / 2, Anchor::MidLeft, uw - .6 * u, true);
-        caption(label ? label : f ? f->label : key, 1.5f, x, y + RH * u / 2, Anchor::MidLeft, face.x - .8 * u - x);
+        caption(with_unit(label ? label : f ? f->label : key, f), 1.5f, x, y + RH * u / 2, Anchor::MidLeft,
+                face.x - .8 * u - x);
         y += PITCH * u;
     }
     /// A reported text: its label on the left, the text in the rest of the row.
@@ -504,6 +508,12 @@ std::optional<MjControl> mechjeb_hit(const MechJebLayout& l, bool keypad_open, c
     }
     for (const MjItem& i : l.items)
         if (in(i.face)) return i.ctl;
+    // S-021: a stepper key answers within 6 x 6u around it (its face is 4.8u), where nothing else was hit.
+    for (const MjItem& i : l.items)
+        if (i.ctl.kind == MjControl::Minus || i.ctl.kind == MjControl::Plus) {
+            const int grow = int(std::lround(i.face.h * (STEP_HIT / STEP - 1)));
+            if (in(i.face.inflate(grow, grow))) return i.ctl;
+        }
     return std::nullopt;
 }
 
@@ -667,7 +677,17 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 p.lamp(c, item.face, item.legend, lit, art);
                 break;
             }
-            default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;  // Back, Minus, Plus
+            case MjControl::Minus:
+            case MjControl::Plus: {  // S-021: a 3.0u legend on the larger key
+                struct Base {
+                    CockpitPainter& p;
+                    ~Base() { p.legend_base = 0; }
+                } base{p};
+                p.legend_base = 3.0f;
+                p.lamp(c, item.face, item.legend, Lamp::Off, art);
+                break;
+            }
+            default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;  // Back
         }
         // Without MechJeb data the page's controls cannot act: veiled, with no value behind them.
         const bool setting = k.kind != MjControl::Tab && k.kind != MjControl::Back && k.kind != MjControl::Module &&
