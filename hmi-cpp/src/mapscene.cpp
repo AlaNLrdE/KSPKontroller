@@ -1911,10 +1911,12 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         y += 2.6 * u;
         return true;
     };
-    auto row = [&](const std::string& label, const std::string& text, Color color) {
+    // S-006: label | number on the decimal point + unit | countdown right-aligned.
+    const DataColumns columns{x, value_x, value_x + room};
+    auto row = [&](const std::string& label, const std::string& text, Color color, const std::string& when = "") {
         if (y + 2.2 * u > limit) return;
-        data.text(c, label, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
-        data.text(c, text, 1.9f, color, value_x, y, Anchor::MidLeft, room);
+        data_label(c, data, columns, y, label);
+        data_value(c, data, columns, y, text, color, when, color == value ? ink : color);
         y += 2.7 * u;
     };
     if (section("CAMERA")) {
@@ -1938,9 +1940,8 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
     }
     if (!info.events.empty() && section("NEXT EVENTS"))
         for (size_t i = 0; i < info.events.size() && i < 4; ++i)
-            row(info.events[i].label,
-                fmt::countdown(info.events[i].seconds) + (info.events[i].detail.empty() ? "" : "  " + info.events[i].detail),
-                info.events[i].planned ? plan : value);
+            row(info.events[i].label, info.events[i].detail, info.events[i].planned ? plan : value,
+                fmt::countdown(info.events[i].seconds));
     // Review R-034: what each cluster pin holds, after the events: its legend, then all its members' names wrapped
     // over as many 2.2u lines as they need (never cut short while the column has room).
     if (!info.clusters.empty() && section("CLUSTERS"))

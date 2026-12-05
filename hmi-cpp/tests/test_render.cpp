@@ -889,6 +889,29 @@ TEST(segment_text_aligns_right_with_decimal_points_and_separators) {
 // S-001: text sizes are nominal sizes, not cap heights. Every face that letters the shared type ramp must give each
 // tier its cap height (within 8 %) at the Pi's 2520x1680. Crimson Pro (Steampunk figures) has small capitals
 // (0.40 of the size) and is held to its own measured ratio until the owner sets its per-face sizes.
+TEST(data_columns_split_numbers_from_units_and_align_the_decimal_point) {
+    std::string n, unit;
+    CHECK(split_number("250.0 km", n, unit) && n == "250.0" && unit == "km");
+    CHECK(split_number("0.1111", n, unit) && n == "0.1111" && unit.empty());
+    CHECK(split_number("2.50°", n, unit) && n == "2.50" && unit == "°");
+    CHECK(split_number("-12 m/s", n, unit) && n == "-12" && unit == "m/s");
+    CHECK(!split_number("37m 17s", n, unit) && !split_number("--", n, unit) && !split_number("3 of 4", n, unit));
+    // The decimal points of "250.0 km" and "2400.6 m/s" land on one x.
+    Screen screen(1920, 1080, "classic");
+    Canvas& c = *screen.canvas;
+    ClassicCockpitPainter p;
+    std::vector<std::pair<std::string, Rect>> drawn;
+    c.on_text = [&](const std::string& v, const Rect& r) { drawn.push_back({v, r}); };
+    const DataColumns col{10 * c.u, 30 * c.u, 70 * c.u};
+    data_value(c, p, col, 20 * c.u, "250.0 km", theme::VALUE, "T-1:00", theme::VALUE);
+    data_value(c, p, col, 30 * c.u, "2400.6 m/s", theme::VALUE);
+    std::vector<int> points;
+    for (const auto& d : drawn)
+        if (d.first == ".") points.push_back(d.second.x);
+    CHECK(points.size() == 2 && points[0] == points[1]);
+    c.on_text = nullptr;
+}
+
 TEST(type_ramp_cap_heights_meet_their_targets) {
     Screen s(2520, 1680);
     Canvas& c = *s.canvas;

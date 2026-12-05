@@ -1,6 +1,7 @@
 #include "cockpit.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "fmt.hpp"
@@ -284,6 +285,74 @@ std::string shorten_to(CockpitPainter& p, Canvas& c, std::string s, float units,
         s.resize(end);
     }
     return s.empty() ? s : s + "...";
+}
+
+bool split_number(const std::string& value, std::string& number, std::string& unit) {
+    size_t i = 0;
+    if (i < value.size() && (value[i] == '-' || value[i] == '+')) ++i;
+    const size_t digits = i;
+    while (i < value.size() && (std::isdigit(static_cast<unsigned char>(value[i])) || value[i] == ',')) ++i;
+    if (i == digits || !std::isdigit(static_cast<unsigned char>(value[digits]))) return false;
+    if (i < value.size() && value[i] == '.') {
+        ++i;
+        while (i < value.size() && std::isdigit(static_cast<unsigned char>(value[i]))) ++i;
+    }
+    number = value.substr(0, i);
+    size_t j = i;
+    while (j < value.size() && value[j] == ' ') ++j;
+    unit = value.substr(j);
+    for (char ch : unit)  // one unit word: no spaces, no figures ("37m 17s", "3 of 4" are text)
+        if (ch == ' ' || std::isdigit(static_cast<unsigned char>(ch))) return false;
+    return true;
+}
+
+void data_label(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& label) {
+    p.text(c, label, exact_units(DataColumns::LABEL), p.dim_ink(), col.label_x, y, Anchor::MidLeft,
+           col.value_x - col.label_x - c.u);
+}
+
+void data_value(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& value, Color ink,
+                const std::string& countdown, Color countdown_ink) {
+    const double u = c.u;
+    const float number_units = exact_units(DataColumns::NUMBER), small = exact_units(DataColumns::UNIT);
+    double end = col.value_x;
+    std::string number, unit;
+    const bool numeric = split_number(value, number, unit);
+    if (numeric) {
+        // Fixed digit cells: the widest digit's advance, every digit centred in its cell.
+        int cell = 0;
+        for (char d = '0'; d <= '9'; ++d) cell = std::max(cell, p.measure(c, std::string(1, d), number_units));
+        const size_t point = std::min(number.find('.'), number.size());
+        auto width = [&](const std::string& part) {
+            double w = 0;
+            for (char ch : part)
+                w += std::isdigit(static_cast<unsigned char>(ch)) ? cell : p.measure(c, std::string(1, ch), number_units);
+            return w;
+        };
+        // The decimal point sits five digit cells right of value_x; a longer whole part pushes it right.
+        const double dec_x = col.value_x + std::max(5.0 * cell, width(number.substr(0, point)));
+        double x = dec_x - width(number.substr(0, point));
+        for (char ch : number) {
+            const std::string g(1, ch);
+            const double w = std::isdigit(static_cast<unsigned char>(ch)) ? cell : p.measure(c, g, number_units);
+            p.text(c, g, number_units, ink, x + w / 2, y, Anchor::Center);
+            x += w;
+        }
+        end = x;
+        if (!unit.empty()) {
+            const double gap = unit == "°" || unit == "%" ? .1 * u : .5 * u;
+            p.text(c, unit, small, p.dim_ink(), end + gap, y + .15 * u, Anchor::MidLeft);
+            end += gap + p.measure(c, unit, small);
+        }
+    }
+    double countdown_left = col.right;
+    if (!countdown.empty()) {
+        const double room = std::max(4 * u, col.right - std::max(end, col.value_x) - u);
+        p.text(c, countdown, small, countdown_ink, col.right, y, Anchor::MidRight, room);
+        countdown_left = col.right - std::min(room, double(p.measure(c, countdown, small))) - u;
+    }
+    if (!numeric && !value.empty())
+        p.text(c, value, number_units, ink, col.value_x, y, Anchor::MidLeft, countdown_left - col.value_x);
 }
 
 void CockpitPainter::text(Canvas& c, const std::string& s, float units, Color color, double x, double y, Anchor a,

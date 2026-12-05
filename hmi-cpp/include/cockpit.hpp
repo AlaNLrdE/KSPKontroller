@@ -142,6 +142,27 @@ Rect guard_plate(const Canvas& c, const Rect& guard);
 /// `s` shortened with "..." until measure(s, units) fits `room` (unchanged when it already fits).
 std::string shorten_to(CockpitPainter& p, Canvas& c, std::string s, float units, double room);
 
+/// The painter units that draw at `size` text units (the inverse of readable_units, for sizes from the type ramp).
+inline float exact_units(float size) { return size >= 2.8f ? size : std::max(1.4f, size / 1.4f); }
+
+/// "250.0 km" -> number "250.0", unit "km"; "0.1111" -> no unit. False when the value is not a single number with an
+/// optional unit (text, durations such as "37m 17s", "--").
+bool split_number(const std::string& value, std::string& number, std::string& unit);
+
+/// Data columns (style review S-006): label | number on the decimal point + unit | countdown, right-aligned.
+/// Sizes from the type ramp: label 2.2u in the label ink, number 2.6u, unit and countdown 2.2u.
+struct DataColumns {
+    double label_x = 0, value_x = 0, right = 0;
+    static constexpr float LABEL = 2.2f, NUMBER = 2.6f, UNIT = 2.2f, COUNTDOWN = 2.2f;
+};
+/// The label of a row, in the painter's label ink, fitted between label_x and value_x.
+void data_label(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& label);
+/// The value of a row: a number with its decimal point at a fixed x (digits in fixed cells of the widest digit, so
+/// proportional figures do not jitter) and its unit one tier smaller in the label ink, or plain text from value_x;
+/// then `countdown` right-aligned at `right` in `countdown_ink`. Numbers are never shortened (P1-C).
+void data_value(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& value, Color ink,
+                const std::string& countdown = "", Color countdown_ink = Color{});
+
 /// The input state the live pass shows (armed, open guards, feedback); null in the art pass or without clicks.
 struct CockpitView {
     const CockpitInput* input = nullptr;

@@ -106,10 +106,12 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
         y += 3.1 * u;
         return true;
     };
+    // S-006: label | number on the decimal point + unit, as the ORBIT and MAP data columns.
+    const DataColumns columns{x, value_x, right};
     auto row = [&](const std::string& label, const std::string& value, Color ink) {
         if (y + 2.6 * u > limit) return;
-        data.text(c, label, 2.1f, k.text, x, y, Anchor::MidLeft, value_x - x - u);
-        data.text(c, value, 2.3f, ink, value_x, y, Anchor::MidLeft, right - value_x);
+        data_label(c, data, columns, y, label);
+        data_value(c, data, columns, y, value, ink);
         y += 3.3 * u;
     };
     const VesselView* view = s.vessel_view.get();
