@@ -38,6 +38,13 @@ Never commit renders to the repo: they are large, and some states may carry game
 * ksphmi's PNGs are stored almost uncompressed (about 12.7 MB at 2520x1680): recompress losslessly (Pillow
   `save(optimize=True)` about 0.4 MB, `sips -s format png` about 0.5 MB) and check pixels are unchanged.
 * zsh does not split flags kept in a variable: loops over flag sets fail silently; write them as a bash script.
+* Re-rendering a branch after merging main (2026-12-05, P2 on e1aea28): copy `proposals/p2/tools/render_set.sh` and
+  `extra.sh`; their second size is 1280x800 (16:10), so swap in 1600x1200 when a 4:3 set is asked for, and drop the
+  ksp1 `KSPHMI_GAME_ART` block when "no game art" must also exclude the synthetic atlas. Build out of tree with
+  `-DKSPHMI_HIDE_ADDRESSES=ON` so waiting/no-vessel frames carry no address (no redaction step needed).
+  ~480 images, ~680 MB, about 6 min at JOBS=7. Output is `OUT/full/<skin>/` + `OUT/preview/<skin>/`.
+* On the Mac, `python3 tools/verify.py` FAILs `sim: tests` with "module 'krpc' has no attribute 'connect'" when the
+  system Python lacks the kRPC client: an environment gap, not the branch (all `./ci test_hmi` ctests still pass).
 
 ## Privacy
 
