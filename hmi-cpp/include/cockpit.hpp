@@ -94,6 +94,15 @@ public:
     /// Live values in data columns (ORBIT DATA): plain, and planned (maneuver) values.
     virtual Color value_ink() const { return theme::VALUE; }
     virtual Color plan_ink() const { return theme::MANEUVER; }
+    /// The painter for a data column inside `r` (style review S-019). Skins with a data module (Apollo: the charcoal
+    /// module of ORBIT DATA, P1-A) lay it in the art pass and return the module's painter; the default draws nothing
+    /// and returns this painter. Call it in both passes (live with any `r`) and letter the column with the result.
+    virtual CockpitPainter& data_module(Canvas& c, const Rect& r, bool art) {
+        (void)c, (void)r, (void)art;
+        return *this;
+    }
+    /// True for a data module's painter: its values take value_ink() instead of the caption ink.
+    virtual bool in_data_module() const { return false; }
 
     /// A group frame with its title (art).
     virtual void frame(Canvas& c, const Rect& r, const std::string& title) = 0;

@@ -1494,6 +1494,27 @@ TEST(text_tokens_reach_aa_contrast_on_their_surfaces) {
     CHECK(ratio(theme::BAND_INK, theme::BAD) >= 4.5);
 }
 
+// S-019: Apollo letters its data columns on the charcoal module of ORBIT DATA (#0D1010); Steampunk keeps its plate.
+TEST(apollo_data_columns_sit_on_the_charcoal_module) {
+    for (const char* skin : {"apollo", "steampunk"}) {
+        const bool apollo = std::string(skin) == "apollo";
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u;
+        auto module_at = [&](const Rect& frame) {  // a pixel inside the module, clear of any lettering
+            return s.pixel(int(frame.right() - 1.4 * u), int(frame.bottom() - 1.4 * u)) == 0x0D1010;
+        };
+        const double now = monotonic();
+        s.display->set_flight_scene(FlightScene::Docking);
+        s.display->draw(demo(), now);
+        const DockingSceneLayout dl = docking_scene_layout(*s.canvas);
+        CHECK(module_at(dl.approach) == apollo);
+        CHECK(module_at(dl.alignment) == apollo);
+        s.display->set_flight_scene(FlightScene::Vessel);
+        s.display->draw(demo(), now);
+        CHECK(module_at(vessel_scene_layout(*s.canvas).data) == apollo);
+    }
+}
+
 // S-004: a caution / warning tile value also fills its title row with the state colour and a dark mark (triangle /
 // square), so amber among green tiles does not rest on hue alone.
 TEST(caution_tiles_fill_their_title_row_with_a_mark_in_classic_and_game_skins) {

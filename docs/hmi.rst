@@ -2474,6 +2474,12 @@ state before two samples, and resets on a different vessel name/body or UT rewin
 Static art is cached per size/screen. The same materials and heading face extend to
 waiting, facility and editor screens. Select it with Ctrl+2 or ``--skin apollo``.
 
+Data columns sit on one charcoal module (#0D1010, style review S-019): ORBIT DATA (P1-A), DOCKING's PORTS /
+APPROACH / ALIGNMENT ERRORS, VESSEL DATA, the CAMERAS facts and MAP CAMERA's rows. ``CockpitPainter::data_module``
+lays it in the cached scene art and returns the module's painter (labels #EBECE0, values #9BF28B, captions
+#96A294, planned values #F6BE3E); other skins get their own painter back and draw nothing. Text left on the light
+plate uses the plate inks ``theme::PLATE_GOOD`` / ``PLATE_CAUTION`` / ``PLATE_WARNING`` (S-018, at least 4.7:1).
+
 ORBIT retains the inertial view axes, live Cartesian ship position, physically scaled
 body radius, conics and maneuver dashes of the shared renderer. Apollo supplies a separate
 surface-material callback. All three themes select detailed artwork by the snapshot's

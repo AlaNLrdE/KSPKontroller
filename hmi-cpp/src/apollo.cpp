@@ -683,6 +683,7 @@ public:
         c.rounded_rect(r, rnd(.35 * c.u), key_fill());
         text(c, key, float(r.h / c.u * .55), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
     }
+    CockpitPainter& data_module(Canvas& c, const Rect& r, bool art) override;
 };
 
 /// Apollo's ORBIT DATA column: lettering on the charcoal module (#0D1010) the art pass lays inside its frame.
@@ -692,7 +693,17 @@ public:
     Color dim_ink() const override { return Color{150, 162, 148}; }  // section captions
     Color value_ink() const override { return Color{155, 242, 139}; }  // #9BF28B phosphor green
     Color plan_ink() const override { return Color{246, 190, 62}; }    // #F6BE3E amber
+    bool in_data_module() const override { return true; }
 };
+
+/// S-019: Apollo's data columns (DOCKING, VESSEL DATA, CAMERAS facts, MAP CAMERA) sit on the same charcoal module as
+/// ORBIT DATA (cached with the scene art), lettered by CrtDataPainter. Steampunk keeps its plate.
+CockpitPainter& InstrumentCockpitPainter::data_module(Canvas& c, const Rect& r, bool art) {
+    if (brass) return *this;
+    if (art) c.rounded_rect(r, float(.6 * c.u), Color{13, 16, 16});
+    static thread_local CrtDataPainter crt;
+    return crt;
+}
 
 }  // namespace
 

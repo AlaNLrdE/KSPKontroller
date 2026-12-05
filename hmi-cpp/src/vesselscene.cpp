@@ -18,7 +18,7 @@ struct Inks {
     explicit Inks(CockpitPainter& p) {
         text = p.ink(), dim = p.dim_ink();
         const bool light = theme::dark_lettering(text);
-        value = light ? text : theme::VALUE;
+        value = light ? text : p.in_data_module() ? p.value_ink() : theme::VALUE;
         good = light ? theme::PLATE_GOOD : theme::GOOD;
         warn = light ? theme::PLATE_CAUTION : theme::WARN;
         bad = light ? theme::PLATE_WARNING : theme::BAD;
@@ -71,6 +71,8 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
     if (art) {
         p.frame(c, l.view, eva ? "KERBAL" : "VESSEL VIEW");
         p.frame(c, l.data, eva ? "KERBAL DATA" : "VESSEL DATA");
+        // S-019: the data column on the skin's data module (Apollo's charcoal module, as ORBIT DATA).
+        p.data_module(c, Rect::f(l.data.x + .8 * u, l.data.y + 3.2 * u, l.data.w - 1.6 * u, l.data.h - 4.0 * u), true);
         if (!eva) {
             for (int i = 0; i < VESSEL_MODES; ++i)
                 p.lamp(c, l.modes[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), Lamp::Off, true);
@@ -92,21 +94,22 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
                     : l.drawing);
 
     // The data column: sections of label / value rows, as the ORBIT scene's.
-    const Inks k(p);
+    CockpitPainter& data = p.data_module(c, Rect(), false);
+    const Inks k(data);
     const double x = l.data.x + 1.6 * u, value_x = l.data.x + l.data.w * .46, right = l.data.right() - 1.6 * u;
     const double limit = l.data.bottom() - 1.2 * u;
     double y = l.data.y + 6.4 * u;
     auto section = [&](const std::string& title) {
         if (y + 2.6 * u > limit) return false;
         y += .8 * u;
-        p.text(c, title, 1.9f, k.dim, x, y, Anchor::MidLeft, l.data.w - 3 * u);
+        data.text(c, title, 1.9f, k.dim, x, y, Anchor::MidLeft, l.data.w - 3 * u);
         y += 3.1 * u;
         return true;
     };
     auto row = [&](const std::string& label, const std::string& value, Color ink) {
         if (y + 2.6 * u > limit) return;
-        p.text(c, label, 2.1f, k.text, x, y, Anchor::MidLeft, value_x - x - u);
-        p.text(c, value, 2.3f, ink, value_x, y, Anchor::MidLeft, right - value_x);
+        data.text(c, label, 2.1f, k.text, x, y, Anchor::MidLeft, value_x - x - u);
+        data.text(c, value, 2.3f, ink, value_x, y, Anchor::MidLeft, right - value_x);
         y += 3.3 * u;
     };
     const VesselView* view = s.vessel_view.get();
@@ -151,13 +154,13 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             if (!titled && !(titled = section("RESOURCES"))) break;
             if (y + 4.6 * u > limit) break;
             const auto f = r->fraction();
-            p.text(c, labels[i], 1.9f, k.text, x, y, Anchor::MidLeft, value_x - x - u);
-            p.text(c, (r->amount ? amount(*r->amount) : "--") + " / " + amount(*r->capacity) +
+            data.text(c, labels[i], 1.9f, k.text, x, y, Anchor::MidLeft, value_x - x - u);
+            data.text(c, (r->amount ? amount(*r->amount) : "--") + " / " + amount(*r->capacity) +
                           (f ? fmt::str("  %.0f%%", *f * 100) : ""),
                    1.9f, f && *f < .1 ? k.warn : k.value, right, y, Anchor::MidRight, right - value_x);
             const Rect bar = Rect::f(x, y + 1.5 * u, right - x, 1.3 * u);
-            p.bar(c, bar, 0, true);
-            if (f) p.bar(c, bar, *f, false);
+            data.bar(c, bar, 0, true);
+            if (f) data.bar(c, bar, *f, false);
             y += 4.8 * u;
         }
     }

@@ -1885,6 +1885,9 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         p.lamp(c, l.zoom_out, "ZOOM OUT", Lamp::Off, true);
         p.keycap(c, l.follow_key, "Ctrl+6");
         p.keycap(c, l.focus_key, "Ctrl+7");
+        // S-019: the data rows under the buttons on the skin's data module (Apollo's charcoal module, as ORBIT DATA).
+        const double top = l.zoom_in.bottom() + 1.0 * u;
+        p.data_module(c, Rect::f(l.data.x + .8 * u, top, l.data.w - 1.6 * u, l.data.bottom() - 1.0 * u - top), true);
         return;
     }
     const bool follow = !control || control->mode() == MapControl::Mode::Follow;
@@ -1892,25 +1895,26 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
     p.lamp(c, l.free, "FREE", follow ? Lamp::Off : Lamp::White, false);
     const MapFrameInfo info = draw_view ? draw_view(l.viewport) : MapFrameInfo{};
 
-    // The data column.
-    const Color ink = p.ink();
+    // The data column, lettered by the data module's painter (S-019).
+    CockpitPainter& data = p.data_module(c, Rect(), false);
+    const Color ink = data.ink();
     const bool light = theme::dark_lettering(ink);
-    const Color value = light ? ink : theme::VALUE, warn = light ? theme::PLATE_CAUTION : theme::WARN;
-    const Color plan = light ? Color{150, 80, 0} : theme::MANEUVER;
+    const Color value = light ? ink : data.value_ink(), warn = light ? theme::PLATE_CAUTION : theme::WARN;
+    const Color plan = light ? Color{150, 80, 0} : data.plan_ink();
     const double x = l.data.x + 1.6 * u, value_x = l.data.x + l.data.w * .44, room = l.data.right() - 1.2 * u - value_x;
     const double limit = l.data.bottom() - 1.0 * u;
     double y = l.zoom_in.bottom() + 2.4 * u;
     auto section = [&](const std::string& title) {
         if (y + 2.6 * u > limit) return false;
         y += .6 * u;
-        p.text(c, title, 1.6f, p.dim_ink(), x, y, Anchor::MidLeft, l.data.w - 3 * u);
+        data.text(c, title, 1.6f, data.dim_ink(), x, y, Anchor::MidLeft, l.data.w - 3 * u);
         y += 2.6 * u;
         return true;
     };
     auto row = [&](const std::string& label, const std::string& text, Color color) {
         if (y + 2.2 * u > limit) return;
-        p.text(c, label, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
-        p.text(c, text, 1.9f, color, value_x, y, Anchor::MidLeft, room);
+        data.text(c, label, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
+        data.text(c, text, 1.9f, color, value_x, y, Anchor::MidLeft, room);
         y += 2.7 * u;
     };
     if (section("CAMERA")) {
@@ -1942,12 +1946,12 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
     if (!info.clusters.empty() && section("CLUSTERS"))
         for (const MapFrameInfo::Cluster& cl : info.clusters) {
             if (y + 2.2 * u > limit) break;
-            p.text(c, cl.legend, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
+            data.text(c, cl.legend, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
             Font& f = c.font(2.2f);
             std::string line;
             auto flush = [&] {
                 if (line.empty() || y + 2.2 * u > limit) return;
-                p.text(c, line, 2.2f, value, value_x, y, Anchor::MidLeft, room);
+                data.text(c, line, 2.2f, value, value_x, y, Anchor::MidLeft, room);
                 y += 2.9 * u;
                 line.clear();
             };
@@ -1960,8 +1964,8 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
             flush();
         }
     if (y + 6.2 * u <= limit) {
-        p.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, p.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, l.data.w - 3 * u);
-        p.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, p.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, l.data.w - 3 * u);
+        data.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, data.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, l.data.w - 3 * u);
+        data.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, data.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, l.data.w - 3 * u);
     }
     (void)s;
 }

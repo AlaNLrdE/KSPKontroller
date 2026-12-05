@@ -21,9 +21,10 @@ Color shade(Color a, Color b, double t) {
 
 /// Status colours on the panel, darkened on a light painted panel (dark lettering), as the ORBIT scene does.
 struct Inks {
-    Color text, dim, good, warn, bad;
+    Color text, dim, value, good, warn, bad;
     explicit Inks(CockpitPainter& p) {
         text = p.ink(), dim = p.dim_ink();
+        value = p.in_data_module() ? p.value_ink() : text;  // S-019: phosphor values on Apollo's data module
         const bool light = theme::dark_lettering(text);
         good = light ? theme::PLATE_GOOD : theme::GOOD;
         warn = light ? theme::PLATE_CAUTION : theme::WARN;  // S-018 plate inks
@@ -163,13 +164,19 @@ void cell(Canvas& c, CockpitPainter& p, const Rect& r, const std::string& label,
           bool art) {
     const double u = c.u;
     if (art) {
-        p.text(c, label, 1.5f, p.dim_ink(), r.x, r.y + 1.1 * u, Anchor::MidLeft, r.w);
+        // S-019: on a data module the labels are its bright caption ink (#EBECE0), the values phosphor green.
+        p.text(c, label, 1.5f, p.in_data_module() ? p.ink() : p.dim_ink(), r.x, r.y + 1.1 * u, Anchor::MidLeft, r.w);
         return;
     }
     p.text(c, value, 2.5f, ink, r.x, r.y + 3.9 * u, Anchor::MidLeft, r.w);
 }
 
 /// The cells of a frame: `n` cells in two columns below its title.
+/// The data module inside a data frame (S-019): under the frame's title, inside its sides.
+Rect module_of(const Rect& frame, double u) {
+    return Rect::f(frame.x + .8 * u, frame.y + 3.2 * u, frame.w - 1.6 * u, frame.h - 4.0 * u);
+}
+
 Rect cell_at(const Rect& frame, double u, int i) {
     const double x0 = frame.x + 1.6 * u, w = (frame.w - 3.2 * u) / 2, y0 = frame.y + 4.4 * u, h = 6.0 * u;
     return Rect::f(x0 + (i % 2) * w, y0 + (i / 2) * h, w - u, 5.6 * u);
@@ -236,6 +243,8 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     static const char* const approach[] = {"DISTANCE", "CLOSURE", "SAFE SPEED", "AHEAD", "LATERAL X / Y", "DRIFT X / Y"};
     static const char* const alignment[] = {"PITCH", "YAW", "ROLL", "OFF AXIS"};
     paint_ribbon(c, art, FlightScene::Docking, p);
+    // The PORTS / APPROACH / ALIGNMENT ERRORS columns are data: lettered on the skin's data module, if it has one.
+    CockpitPainter& data = p.data_module(c, Rect(), false);
     // PORTS rows: caption x, value x.
     const double px = l.ports.x + 1.6 * u, vx = l.ports.x + 13.0 * u, vroom = l.ports.right() - 1.4 * u - vx;
     const double rows[] = {l.ports.y + 6.0 * u, l.ports.y + 10.6 * u, l.ports.y + 15.2 * u};
@@ -245,23 +254,24 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         p.frame(c, l.ports, "PORTS");
         p.frame(c, l.approach, "APPROACH");
         p.frame(c, l.alignment, "ALIGNMENT ERRORS");
+        for (const Rect* f : {&l.ports, &l.approach, &l.alignment}) p.data_module(c, module_of(*f, u), true);
         static const char* const captions[] = {"OWN", "TARGET", "VESSEL"};
-        for (int i = 0; i < 3; ++i) p.text(c, captions[i], 1.5f, p.dim_ink(), px, rows[i], Anchor::MidLeft, vx - px - u);
-        p.text(c, "chosen in KSP: Control From Here, Set as Target", 1.4f, p.dim_ink(), px, l.ports.bottom() - 2.6 * u,
-               Anchor::MidLeft, l.ports.w - 3.2 * u);
-        for (int i = 0; i < 6; ++i) cell(c, p, cell_at(l.approach, u, i), approach[i], "", p.ink(), true);
-        for (int i = 0; i < 4; ++i) cell(c, p, cell_at(l.alignment, u, i), alignment[i], "", p.ink(), true);
+        for (int i = 0; i < 3; ++i) data.text(c, captions[i], 1.5f, data.in_data_module() ? data.ink() : data.dim_ink(), px, rows[i], Anchor::MidLeft, vx - px - u);
+        data.text(c, "chosen in KSP: Control From Here, Set as Target", 1.4f, data.dim_ink(), px, l.ports.bottom() - 2.6 * u,
+                  Anchor::MidLeft, l.ports.w - 3.2 * u);
+        for (int i = 0; i < 6; ++i) cell(c, data, cell_at(l.approach, u, i), approach[i], "", data.ink(), true);
+        for (int i = 0; i < 4; ++i) cell(c, data, cell_at(l.alignment, u, i), alignment[i], "", data.ink(), true);
         for (size_t i = 0; i < l.lamps.size(); ++i) p.lamp(c, l.lamps[i], lamps[i], Lamp::Off, true);
         return;
     }
-    const Inks k(p);
+    const Inks k(data);
     const Docking* d = s.docking ? &*s.docking : nullptr;
     const std::optional<DockingSolution> sol = d ? solve_docking(*d) : std::nullopt;
     const DockingNotice notice = docking_notice(s);
     // PORTS.
     if (d) {
         std::string own = d->own_name.empty() ? "vessel centre (no docking port)" : d->own_name;
-        Color own_ink = d->own_name.empty() ? k.warn : k.text;
+        Color own_ink = d->own_name.empty() ? k.warn : k.value;
         if (!d->own_name.empty()) {
             own += d->own_controlling ? "  CONTROL" : "  FACING TARGET";
             if (!d->own_state.empty() && d->own_state != "ready") {
@@ -269,32 +279,32 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
                 if (d->own_state != "docked") own_ink = k.warn;
             }
         }
-        p.text(c, own, 2.1f, own_ink, vx, rows[0], Anchor::MidLeft, vroom);
+        data.text(c, own, 2.1f, own_ink, vx, rows[0], Anchor::MidLeft, vroom);
         std::string target = d->target == Docking::Target::None ? "none" : d->target_name;
         if (d->target == Docking::Target::VesselPort) target += "  NEAREST FREE";
         if (d->target == Docking::Target::Vessel) target = "centre of mass (no free port)";
         if (d->target == Docking::Target::Body) target += "  BODY";
-        Color target_ink = d->target == Docking::Target::None || d->target == Docking::Target::Body ? k.dim : k.text;
+        Color target_ink = d->target == Docking::Target::None || d->target == Docking::Target::Body ? k.dim : k.value;
         if (!d->target_state.empty() && d->target_state != "ready") {
             target += "  " + state_name(d->target_state);
             if (d->own_state != "docked") target_ink = k.warn;
         }
-        p.text(c, target, 2.1f, target_ink, vx, rows[1], Anchor::MidLeft, vroom);
-        p.text(c, d->target_vessel.empty() ? "--" : d->target_vessel, 2.1f, d->target_vessel.empty() ? k.dim : k.text,
+        data.text(c, target, 2.1f, target_ink, vx, rows[1], Anchor::MidLeft, vroom);
+        data.text(c, d->target_vessel.empty() ? "--" : d->target_vessel, 2.1f, d->target_vessel.empty() ? k.dim : k.value,
                vx, rows[2], Anchor::MidLeft, vroom);
     }
     // APPROACH and ALIGNMENT ERRORS.
     auto value = [&](const Rect& frame, int i, const std::string& text, Color ink) {
-        cell(c, p, cell_at(frame, u, i), "", text, ink, false);
+        cell(c, data, cell_at(frame, u, i), "", text, ink, false);
     };
     if (sol) {
-        value(l.approach, 0, docking_metres(sol->distance), k.text);
-        value(l.approach, 1, speed(sol->closure, true), sol->too_fast ? k.bad : sol->closure < 0 ? k.warn : k.text);
+        value(l.approach, 0, docking_metres(sol->distance), k.value);
+        value(l.approach, 1, speed(sol->closure, true), sol->too_fast ? k.bad : sol->closure < 0 ? k.warn : k.value);
         value(l.approach, 2, speed(sol->speed_limit), k.dim);
-        value(l.approach, 3, docking_metres(sol->axial, true), sol->axial < 0 ? k.bad : k.text);
-        value(l.approach, 4, docking_metres(sol->x, true) + " / " + docking_metres(sol->y, true), k.text);
+        value(l.approach, 3, docking_metres(sol->axial, true), sol->axial < 0 ? k.bad : k.value);
+        value(l.approach, 4, docking_metres(sol->x, true) + " / " + docking_metres(sol->y, true), k.value);
         auto drift = [](double v) { return std::fabs(v) < .005 ? std::string("0.00") : fmt::str("%+.2f", v); };
-        value(l.approach, 5, drift(sol->vx) + " / " + drift(sol->vy) + " m/s", k.text);
+        value(l.approach, 5, drift(sol->vx) + " / " + drift(sol->vy) + " m/s", k.value);
         // R-032: an error out of the lamps' tolerance is amber, inside it green.
         const auto ang = [&](std::optional<double> v, double limit) {
             return !v ? k.dim : std::fabs(*v) < limit ? k.good : k.warn;
