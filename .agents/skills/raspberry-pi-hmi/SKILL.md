@@ -986,3 +986,21 @@ the cockpit layout render test): update them.
   (`[krpc]` a closed port, `discovery = false`) with `KSPHMI_SOURCE_FILE=T` and `XDG_CACHE_HOME=scratch`; write
   `source = "sim"`, then `"game"` from a background `sleep 20`, `--screenshot X --seconds 32` lands on the waiting
   screen. Start kspsim with `exec` in its subshell or `kill $!` leaves python running on the ports.
+
+## Pin labels in ORBIT and MAP VIEW (2026-12-05, review R-023/R-024/R-034)
+
+- One placer for both: `include/labelplace.hpp` (`LabelPlacer`, `cluster_points`). Reserve every pin/icon (and
+  ORBIT's planet disc square) first, then `place()` each label: first free of right, left, above, below, tested on a
+  0.25u grid (no side-flipping on sub-pixel motion), never hidden (falls back inside the bounds).
+- ORBIT queues pin values (`Display::pin_value` -> `orbit_tags_`) and draws them in `place_orbit_tags()` after all
+  pins: plates first (one opaque batch in `Display::orbit_well`), then text. Each skin's orbit scope must set and
+  restore `orbit_well` (classic PANEL, Apollo CRT #000803 inset / #070A09 scene, Steampunk palette.WELL, ksp1/ksp2
+  `Paint::well`). Text drawn through a skin's `orbit_label` hook is sized with `Canvas::Measure` (text() returns its
+  rect and draws nothing), because hooks change size, case and letter spacing.
+- Planned Ap/Pe pins are hollow (`orbit_pin(..., hollow=true)`): drawn as convex box + tip triangle pieces.
+- MAP VIEW: `Frame::tag` queues marker labels; `place_tags` folds 3+ labelled markers within 4u into a cluster pin
+  ("KERBIN \u00b7N", `MapFrameInfo::clusters`, listed under CLUSTERS in the data column) and plates the rest in the
+  view colour #020306. Markers faded behind a body keep a shadowed caption without a plate: a plate there broke
+  `map_view_lights_the_games_normal_map` (it measures terrain contrast below the vessel).
+- ctest from the build dir fails demo/render tests with `./assets/... Parameter 'src' is invalid` (assets resolve
+  from the cwd): run `ksphmi_tests`, `ksphmi_render_tests` and `tests/test_screenshots.py` from `hmi-cpp/`.
