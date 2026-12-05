@@ -59,7 +59,8 @@ struct MechJebLayout {
 };
 /// The MODULES menu on the left (a third of the width), the module page beside it in columns of groups, the ones
 /// that do not fit on further sheets (user, 2026-12-03). `path`: ascent.path of the report shown (0-2), -1 when
-/// unknown (no per-path settings); only Ascent Guidance uses it. `sheet` wraps to the page's sheet count.
+/// unknown (no per-path settings); only Ascent Guidance uses it. `sheet` wraps to the page's sheet count. On the
+/// touch screen's portrait canvas: page bar, a 3 x 3 module grid, one column of 7.8u rows, PAGE n/m at the bottom.
 MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet = 0);
 
 struct KeypadLayout {

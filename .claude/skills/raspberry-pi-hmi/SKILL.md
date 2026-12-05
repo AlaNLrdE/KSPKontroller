@@ -243,6 +243,14 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   (`display N: desktop mode ..., native ...: setting the native mode`, SDL_WINDOW_FULLSCREEN). (2) SDL2's
   SDL_GetRendererOutputSize answers the selected render target's size: a SIZE_CHANGED re-layout measured the scene
   texture (1080x608) and logged `screen 1080x608` / `608x1080`; always measure with `window_output_size`.
+- Touch screen (2026-12-05, phase 3): flight scenes there draw no header / ribbon (`Canvas::touch_panel`); COCKPIT and
+  MECHJEB in flight get portrait layouts filling 1080x1760 (`cockpit_layout_portrait`, `mechjeb_layout_portrait`)
+  with u = width / 92 (`set_touch_portrait`); main.cpp rebuilds the touch view on flight/non-flight changes (logs
+  `display touch: portrait layout`). Main screen: ribbon + "INSTRUMENTS 1/8" from `Canvas::scene_mask`. Skin art
+  canvases must copy u and the role (`Canvas::same_screen_as`) or the cached art is laid out with h/100.
+  Render: `ksphmi --demo --dual --skin S --flight-scene cockpit|mechjeb [--mechjeb-page P] --screenshot F.png` with an
+  empty XDG_CACHE_HOME; tests `touch_portrait_*`, `touch_screen_*`, `main_screen_ribbon_*` in ksphmi_render_tests.
+  Steampunk lamps with a one-character legend are jewels sized by the narrower side (tall action-group keys).
 - Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
   (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
 

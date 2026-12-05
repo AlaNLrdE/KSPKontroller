@@ -23,6 +23,8 @@ std::string upper(std::string s) {
 struct Rows {
     MechJebLayout& l;
     double u, x, w, y;
+    double tu = 0;  ///< the unit of text-only blocks (STATUS, FLIGHT, ARM's countdown): the screen's u (0 = u)
+    double t() const { return tu > 0 ? tu : u; }
 
     void caption(const std::string& text, float units, double cx, double cy, Anchor a, double room, bool dim = false) {
         l.captions.push_back({text, units, cx, cy, a, room, dim});
@@ -97,8 +99,8 @@ struct Rows {
             l.items.push_back({MjControl{MjControl::Action, k}, Rect::f(a.right() + g + i * (bw + g), y, bw, bh),
                                k >= 0 ? mj_actions()[size_t(k)].legend : names[i]});
         }
-        l.arm_text = Rect::f(x, y + bh + .3 * u, aw + 4 * u, 2.4 * u);
-        y += bh + 3.2 * u;
+        l.arm_text = Rect::f(x, y + bh + .3 * t(), aw + 4 * t(), 2.4 * t());
+        y += bh + 3.2 * t();
     }
     /// A reported number: its label, a window where the stepper would be and the unit.
     void readout(const std::string& key, const char* label = nullptr) {
@@ -119,6 +121,7 @@ struct Rows {
     }
     /// STATUS, MechJeb's text (two lines) and the last refusal.
     void status() {
+        const double u = t();
         caption("STATUS", 1.4f, x, y, Anchor::TopLeft, w, true);
         l.status = Rect::f(x, y + 2 * u, w, 4.6 * u);
         l.notice = Rect::f(x, l.status.bottom() + .2 * u, w, 2.4 * u);
@@ -126,6 +129,7 @@ struct Rows {
     }
     /// FLIGHT: apoapsis, periapsis, altitude and vertical speed from the snapshot.
     void flight() {
+        const double u = t();
         caption("FLIGHT", 1.4f, x, y, Anchor::TopLeft, w, true);
         y += 2.2 * u;
         static const char* const names[4] = {"APOAPSIS  km", "PERIAPSIS  km", "ALTITUDE  km", "VERTICAL  m/s"};
@@ -150,10 +154,15 @@ struct Flow {
     int sheet = 0, col = 0;
     double y = 0;
     std::vector<int> last;  ///< per column, the wanted sheet's last group (index in l.groups), -1 none
+    double in = 0;          ///< from a group's top to its first row (below the frame's title)
+    double tu = 0;          ///< Rows::tu
 
-    Flow(MechJebLayout& layout, double unit, double x0, double width, double top_, double bottom_, int wanted)
-        : l(layout), u(unit), top(top_), bottom(bottom_), g(1.8 * unit), want(wanted), y(top_) {
-        const int n = width >= 3 * 44 * u + 2 * g ? 3 : 2;
+    /// `columns` 0: three when the width allows, else two. `title` > 0: the title band in pixels (else IN units).
+    Flow(MechJebLayout& layout, double unit, double x0, double width, double top_, double bottom_, int wanted,
+         int columns = 0, double title = 0)
+        : l(layout), u(unit), top(top_), bottom(bottom_), g(1.8 * unit), want(wanted), y(top_),
+          in(title > 0 ? title : IN * unit) {
+        const int n = columns > 0 ? columns : width >= 3 * 44 * u + 2 * g ? 3 : 2;
         colw = (width - (n - 1) * g) / n;
         for (int i = 0; i < n; ++i) xs.push_back(x0 + i * (colw + g));
         last.assign(size_t(n), -1);
@@ -164,7 +173,7 @@ struct Flow {
         const size_t ni = l.items.size(), nc = l.captions.size(), nr = l.readouts.size();
         const Rect arm = l.arm_text, status = l.status, notice = l.notice;
         const auto flight = l.flight;
-        Rows r{l, u, xs[size_t(col)] + PAD * u, inner(), y + IN * u};
+        Rows r{l, u, xs[size_t(col)] + PAD * u, inner(), y + in, tu};
         build(r);
         const double h = r.y - y + .4 * u;
         const double x_built = xs[size_t(col)], y_built = y;
@@ -212,8 +221,8 @@ void page_groups(Flow& f, MjPage page, int path) {
                                    mj_action_legend(MjAction::Engage)});
                 l.items.push_back({MjControl{MjControl::Action, int(MjAction::Disengage)}, Rect::f(ix + iw - dw, r.y, dw, bh),
                                    mj_action_legend(MjAction::Disengage)});
-                l.arm_text = Rect::f(ix, r.y + bh + .3 * u, aw + 4 * u, 2.4 * u);
-                r.y += bh + 3.2 * u;
+                l.arm_text = Rect::f(ix, r.y + bh + .3 * r.t(), aw + 4 * r.t(), 2.4 * r.t());
+                r.y += bh + 3.2 * r.t();
                 const double hw = (iw - .8 * u) / 2;
                 l.items.push_back({MjControl{MjControl::Action, int(MjAction::LaunchRendezvous)}, Rect::f(ix, r.y, hw, RH * u),
                                    mj_action_legend(MjAction::LaunchRendezvous)});
@@ -436,8 +445,52 @@ void page_groups(Flow& f, MjPage page, int path) {
 }  // namespace
 
 // ============================================================================================ layout
+namespace {
+
+/// The touch screen's portrait page (two displays, docs/hmi.rst "Two displays"): no ribbon; the page bar on top, the
+/// nine modules in a 3 x 3 grid below it, the module page in one column under them with its rows 1.7 times as tall
+/// (7.8u, at least 90 px: every key a finger target), the sheets beyond the first behind a full-width PAGE n/m key
+/// at the bottom.
+MechJebLayout mechjeb_layout_portrait(const Canvas& c, MjPage page, int path, int sheet) {
+    constexpr double ROW = 1.7;  // the page's row unit, in u
+    const double u = c.u, W = c.w, m = 1.5 * u, H = c.h;
+    const int module = std::clamp(int(page) - 1, 0, MJ_MODULE_COUNT - 1);
+    const double bh = 7.8 * u, gap = .8 * u, menu_h = (IN + PAD) * u + 3 * bh + 2 * gap;
+    const Rect bar = Rect::f(m, m, W - 2 * m, 6 * u);
+    const Rect menu = Rect::f(m, bar.bottom() + 1.2 * u, W - 2 * m, menu_h);
+    const Rect sheet_key = Rect::f(m, H - m - bh, W - 2 * m, bh);
+    const double top = menu.bottom() + 1.5 * u, bottom = sheet_key.y - 1.2 * u;
+    auto build = [&](int want) {
+        MechJebLayout l;
+        l.ribbon = ribbon_layout(c);  // empty tabs on the touch screen
+        l.bar = bar;
+        l.groups.push_back({menu, "MODULES"});
+        const double mx = menu.x + PAD * u, mw = (menu.w - 2 * PAD * u - 2 * gap) / 3, my = menu.y + IN * u;
+        for (int i = 0; i < MJ_MODULE_COUNT; ++i)
+            l.items.push_back({MjControl{MjControl::Module, i},
+                               Rect::f(mx + (i % 3) * (mw + gap), my + (i / 3) * (bh + gap), mw, bh), MJ_MODULES[i].title});
+        Flow f(l, ROW * u, m, W - 2 * m, top, bottom, want, 1, IN * u);
+        f.tu = u;  // STATUS and FLIGHT are text and windows: the screen's own unit
+        page_groups(f, page, page == MjPage::Ascent ? path : -1);
+        l.sheets = f.finish();
+        l.sheet = want;
+        // The control strip already says MECHJEB: the bar names the module only.
+        l.captions.push_back({MJ_MODULES[module].title, 2.2f, l.bar.x + 1.2 * u, double(l.bar.centery()), Anchor::MidLeft,
+                              l.bar.w * .36, false, true});
+        if (l.sheets > 1)
+            l.items.push_back({MjControl{MjControl::Sheet}, sheet_key, fmt::str("PAGE %d/%d  >", want + 1, l.sheets)});
+        return l;
+    };
+    MechJebLayout l = build(std::max(0, sheet));
+    if (sheet < 0 || sheet >= l.sheets) l = build(((sheet % l.sheets) + l.sheets) % l.sheets);
+    return l;
+}
+
+}  // namespace
+
 MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet) {
     if (page == MjPage::Menu) page = MjPage::Ascent;  // the menu is always beside a module page
+    if (c.touch_panel && c.h > c.w) return mechjeb_layout_portrait(c, page, path, sheet);
     const double u = c.u, W = c.w, m = 2.5 * u, g = 1.8 * u;
     const RibbonLayout ribbon = ribbon_layout(c);
     const double bar_y = ribbon.ribbon.bottom() + .6 * u, top = bar_y + 5.8 * u, bottom = c.h - 1.5 * u;
@@ -567,7 +620,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
         // As wide as the bar allows right of PAGE n/m (or of the page title when the module has one sheet).
         double left = l.bar.x + l.bar.w * .385;
         for (const MjItem& item : l.items)
-            if (item.ctl.kind == MjControl::Sheet) left = item.face.right() + 1.0 * u;
+            if (item.ctl.kind == MjControl::Sheet && l.bar.contains(item.face)) left = item.face.right() + 1.0 * u;
         const double room = l.bar.right() - .4 * u - left, h = l.bar.h - .6 * u;
         const double w = std::min(room, p.measure(c, chip, MJ_CHIP_UNITS) + 3.0 * u);
         const Rect face = Rect::f(l.bar.right() - .4 * u - w, l.bar.centery() - h / 2, w, h);
@@ -612,8 +665,10 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 // the only cue): FLYING for the one flying the ship (R-031), RUNNING for one engaged otherwise.
                 auto state_word = [&](const char* word) {
                     const Color ink = shown ? p.face_ink(Lamp::White) : Color{155, 242, 139};  // #9BF28B on dark faces
-                    p.text(c, word, exact_units(2.2f), ink, item.face.right() - 1.0 * u, dy, Anchor::MidRight,
-                           item.face.w * .3);
+                    // The touch screen's narrower module keys: the word in the lower right corner, under the legend.
+                    const bool corner = c.touch_panel && c.h > c.w;
+                    p.text(c, word, exact_units(2.2f), ink, item.face.right() - 1.0 * u,
+                           corner ? item.face.bottom() - 1.3 * u : dy, Anchor::MidRight, item.face.w * .3);
                 };
                 if (art) {
                     c.ring(dx, dy, dr, float(.15 * u), p.dim_ink());
