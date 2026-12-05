@@ -498,6 +498,16 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - SSH from WSL (2026-11-22, #1062): the `ksphmi` alias exists only in Windows OpenSSH's config; WSL's `ssh` says "Could not resolve hostname ksphmi". Use `/mnt/c/Windows/System32/OpenSSH/ssh.exe ksphmi ...`, and for git `GIT_SSH_COMMAND=/mnt/c/Windows/System32/OpenSSH/ssh.exe git push ksphmi:dev/run/xfer/KSPKontroller.git ...` (the Mac<->PC transfer repo on the Pi). Verify with `git ls-remote` afterwards.
 - Kerbal on EVA (2026-12-01, docs/hmi.rst "Kerbal on EVA"): kRPC's vessel axes on a kerbal put the nose at its head and the belly at its face, so Flight.Pitch reads +90 while it stands; re-base with `kerbal_attitude` (quarter turn about the right axis) and `euler`. Draw only what a kerbal has: no stages, side view, SAS/RCS/throttle/node; resources by native name (EVA Propellant). Every skin's static art cache must key on `s.eva()`. `--demo-eva` / `demo_eva()` is the fixture. The live game is read-only for agents: a background `krpc` poll that waits for `VesselType.eva` can capture real data without touching the game.
 
+- Clickable outside COCKPIT (P2, 2026-12-05): INSTRUMENTS' button rows come from `instrument_buttons(c, skin, eva)`
+  (display.cpp, from flight_layout()) and go through `CockpitInput::press` like the panel (R-010); ribbon tabs take
+  clicks in `ribbon_tab_hits(c, skin)`, taller than the art (R-011), checked first in main.cpp. Add a new clickable
+  INSTRUMENTS control there, not as a rect computed inside one skin's draw code.
+- `Rect::inflate(dx, dy)` changes the WHOLE size (pygame): an inset of d per side is `inflate(-2 * d, -2 * d)`.
+- Apollo / Steampunk `label()` letter-spaces text one character at a time: a `Canvas::on_text` hook sees single
+  letters, so text tests join the strings found inside a rect before looking for a legend.
+- ctest from a build dir outside `hmi-cpp/` (e.g. `/Users/alan/wk/devKSP/p2-builds/X`) fails core / render /
+  screenshots with "font not found": run it with `KSPHMI_APP_DIR=<worktree>/hmi-cpp ctest --test-dir <build>`.
+
 ## VESSEL wireframe (2026-12-04, plugin 0.19.10.0, docs/hmi.rst "VESSEL wireframe")
 
 - Vessel Viewer's look: `src/vesselwire.cpp` (core: parser, VV colour rules, spin/tilt projection, `WireRaster` 1 px
