@@ -167,8 +167,23 @@ TEST(label_placer_tries_right_left_above_below_and_never_hides) {
     CHECK(c.bottom() == 185 && c.x == 180);  // above
     const Rect d = p.place(pin, 40, 10, 5);
     CHECK(d.y == 215 && d.x == 180);  // below
-    const Rect e = p.place(pin, 40, 10, 5);  // nothing free: still placed, on the right
-    CHECK(e == a);
+    const Rect e = p.place(pin, 40, 10, 5);  // nothing free: still placed, with its size
+    CHECK(e.w == 40 && e.h == 10);
+    // Something right against every side: one step farther out, on the right.
+    LabelPlacer ring(4, Rect(0, 0, 400, 400));
+    for (const Rect& r : {Rect(212, 190, 4, 30), Rect(184, 190, 4, 30), Rect(180, 184, 40, 4), Rect(180, 212, 40, 4)})
+        ring.reserve(r);
+    CHECK(ring.place(pin, 40, 10, 5).x == 220);
+    // Nothing free: cover a soft area (a planet) rather than a label.
+    LabelPlacer soft(1, Rect(0, 0, 400, 400));
+    soft.reserve(Rect(0, 0, 200, 400), LabelPlacer::SOFT);  // the planet: the left half
+    soft.reserve(Rect(200, 0, 200, 400));                    // labels everywhere on the right
+    CHECK(soft.place(Rect(195, 195, 10, 10), 40, 10, 2).right() <= 200);
+    // Nothing free anywhere: the side that covers the least, never hidden.
+    LabelPlacer full(1, Rect(0, 0, 100, 100));
+    full.reserve(Rect(0, 0, 100, 100));
+    const Rect f = full.place(Rect(45, 45, 10, 10), 20, 10, 2);
+    CHECK(f.w == 20 && f.h == 10);
     // Near the right edge: the right side leaves the bounds, so the label goes left.
     LabelPlacer edge(1, Rect(0, 0, 100, 100));
     const Rect l = edge.place(Rect(80, 40, 10, 10), 30, 10, 2);

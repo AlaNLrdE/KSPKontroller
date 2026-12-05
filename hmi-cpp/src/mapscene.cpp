@@ -348,7 +348,53 @@ void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies,
     std::vector<Pt> points;
     for (const Frame::Tag& t : f.tags) points.push_back(t.at);
     std::vector<bool> clustered(f.tags.size(), false);
-    for (const auto& group : cluster_points(points, 4 * u, 3)) {
+    // Clusters whose 4u neighbourhoods or pins touch merge into one (until none do), so one place never shows two
+    // cluster pins: the members' bounding box grown by 2u, joined with the pin's box above their centre.
+    std::vector<std::vector<size_t>> groups = cluster_points(points, 4 * u, 3);
+    auto region = [&](const std::vector<size_t>& g, Rect& near, Rect& pin_box) {
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, cx = 0, cy = 0;
+        for (size_t i : g) {
+            const Pt q = points[i];
+            x0 = std::min(x0, q.x), y0 = std::min(y0, q.y), x1 = std::max(x1, q.x), y1 = std::max(y1, q.y);
+            cx += q.x / float(g.size()), cy += q.y / float(g.size());
+        }
+        near = Rect::f(x0 - 2 * u, y0 - 2 * u, x1 - x0 + 4 * u, y1 - y0 + 4 * u);
+        const double w = c.text_width(c.font(1.5f), "KERBIN \u00b799") + .9 * u;
+        pin_box = Rect::f(cx - w / 2, cy - 2.6 * u, w, 2.6 * u);
+    };
+    auto inside = [](const Rect& r, Pt q) { return q.x >= r.x && q.x <= r.right() && q.y >= r.y && q.y <= r.bottom(); };
+    for (bool merged = true; merged;) {
+        merged = false;
+        // A lone labelled marker inside a cluster's neighbourhood or under its pin joins it.
+        for (size_t g = 0; g < groups.size() && !merged; ++g) {
+            Rect near, pin_box;
+            region(groups[g], near, pin_box);
+            const Rect grown = pin_box.inflate(4 * u, 4 * u);
+            for (size_t i = 0; i < points.size(); ++i) {
+                bool member = false;
+                for (const auto& other : groups) member = member || std::find(other.begin(), other.end(), i) != other.end();
+                if (!member && (inside(near, points[i]) || inside(grown, points[i]))) {
+                    groups[g].push_back(i);
+                    std::sort(groups[g].begin(), groups[g].end());
+                    merged = true;
+                    break;
+                }
+            }
+        }
+        for (size_t a = 0; a < groups.size() && !merged; ++a)
+            for (size_t b = a + 1; b < groups.size() && !merged; ++b) {
+                Rect na, pa, nb, pb;
+                region(groups[a], na, pa), region(groups[b], nb, pb);
+                const Rect ga = pa.inflate(4 * u, 4 * u), gb = pb.inflate(4 * u, 4 * u);  // pins and their 2u around
+                if (na.collides(nb) || ga.collides(gb) || na.collides(gb) || ga.collides(nb)) {
+                    groups[a].insert(groups[a].end(), groups[b].begin(), groups[b].end());
+                    std::sort(groups[a].begin(), groups[a].end());
+                    groups.erase(groups.begin() + long(b));
+                    merged = true;
+                }
+            }
+    }
+    for (const auto& group : groups) {
         Pt at{0, 0};
         for (size_t i : group) at.x += f.tags[i].at.x / float(group.size()), at.y += f.tags[i].at.y / float(group.size());
         std::string body;
@@ -1892,23 +1938,28 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
             row(info.events[i].label,
                 countdown(info.events[i].seconds) + (info.events[i].detail.empty() ? "" : "  " + info.events[i].detail),
                 info.events[i].planned ? plan : value);
-    // Review R-034: what each cluster pin holds, after the events. With room, every member and its value; on a
-    // shorter column one row per cluster naming its members.
-    if (!info.clusters.empty() && section("CLUSTERS")) {
-        const int room_rows = int((limit - 6.2 * u - y) / (2.7 * u));  // the help lines stay
-        int needed = 0;
-        for (const MapFrameInfo::Cluster& cl : info.clusters) needed += 1 + int(cl.members.size());
+    // Review R-034: what each cluster pin holds, after the events: its legend, then all its members' names wrapped
+    // over as many 2.2u lines as they need (never cut short while the column has room).
+    if (!info.clusters.empty() && section("CLUSTERS"))
         for (const MapFrameInfo::Cluster& cl : info.clusters) {
-            if (needed <= room_rows) {
-                row(cl.legend, fmt::str("%d MARKERS", int(cl.members.size())), value);
-                for (const auto& [name, text] : cl.members) row("  " + name, text.empty() ? "--" : text, value);
-            } else {
-                std::string names;
-                for (const auto& member : cl.members) names += (names.empty() ? "" : ", ") + member.first;
-                row(cl.legend, names, value);
+            if (y + 2.2 * u > limit) break;
+            p.text(c, cl.legend, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
+            Font& f = c.font(2.2f);
+            std::string line;
+            auto flush = [&] {
+                if (line.empty() || y + 2.2 * u > limit) return;
+                p.text(c, line, 2.2f, value, value_x, y, Anchor::MidLeft, room);
+                y += 2.9 * u;
+                line.clear();
+            };
+            for (size_t i = 0; i < cl.members.size(); ++i) {
+                const std::string word = cl.members[i].first + (i + 1 < cl.members.size() ? "," : "");
+                const std::string next = line.empty() ? word : line + " " + word;
+                if (!line.empty() && c.text_width(f, next) > room) flush(), line = word;
+                else line = next;
             }
+            flush();
         }
-    }
     if (y + 6.2 * u <= limit) {
         p.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, p.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, l.data.w - 3 * u);
         p.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, p.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, l.data.w - 3 * u);

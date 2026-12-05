@@ -1048,3 +1048,6 @@ the cockpit layout render test): update them.
   `map_view_lights_the_games_normal_map` (it measures terrain contrast below the vessel).
 - ctest from the build dir fails demo/render tests with `./assets/... Parameter 'src' is invalid` (assets resolve
   from the cwd): run `ksphmi_tests`, `ksphmi_render_tests` and `tests/test_screenshots.py` from `hmi-cpp/`.
+- Draw every icon (vessel, Sun mark) before `place_orbit_tags()`: an icon drawn later lands on a label. The placer
+  tries two farther rings before its fallback, which minimises weighted overlap (planet disc `SOFT`, the rest `HARD`).
+  Integrated with larger text (R-006) the old first-inside fallback put plates on the disc and under the vessel.
