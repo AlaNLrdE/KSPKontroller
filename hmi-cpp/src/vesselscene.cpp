@@ -39,8 +39,16 @@ VesselSceneLayout vessel_scene_layout(const Canvas& c) {
     VesselSceneLayout l;
     l.ribbon = ribbon_layout(c);
     const double data_w = std::max(44.0 * u, W * .34);
-    l.view = Rect::f(m, top, W - 2 * m - 1.8 * u - data_w, bottom - top);
-    l.data = Rect::f(l.view.right() + 1.8 * u, top, data_w, bottom - top);
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas (two displays): the view across the width, larger than in landscape, and
+        // the data below it in two columns as wide as the landscape one (the rows continue at the top of the second).
+        const double ptop = l.ribbon.ribbon.bottom() + 1.6 * u, data_h = 50.0 * u;
+        l.view = Rect::f(m, ptop, W - 2 * m, bottom - ptop - 1.8 * u - data_h);
+        l.data = Rect::f(m, l.view.bottom() + 1.8 * u, W - 2 * m, bottom - l.view.bottom() - 1.8 * u);
+    } else {
+        l.view = Rect::f(m, top, W - 2 * m - 1.8 * u - data_w, bottom - top);
+        l.data = Rect::f(l.view.right() + 1.8 * u, top, data_w, bottom - top);
+    }
     const double bw = std::min(9.0 * u, (l.view.w - 13.0 * u) / VESSEL_MODES), bh = 3.6 * u, by = l.view.y + 5.4 * u;
     for (int i = VESSEL_MODES - 1; i >= 0; --i)
         l.modes[size_t(i)] = Rect::f(l.view.right() - 1.6 * u - bw - (VESSEL_MODES - 1 - i) * (bw + .8 * u), by, bw, bh);
@@ -93,23 +101,35 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
     draw_vessel(eva ? Rect::f(l.view.x + 1.4 * u, l.view.y + 5.4 * u, l.view.w - 2.8 * u, l.view.h - 6.8 * u)
                     : l.drawing);
 
-    // The data column: sections of label / value rows, as the ORBIT scene's.
+    // The data column: sections of label / value rows, as the ORBIT scene's. On the main screen's portrait canvas the
+    // wide panel holds two such columns: the rows continue at the top of the second one.
     CockpitPainter& data = p.data_module(c, Rect(), false);
     const Inks k(data);
-    const double x = l.data.x + 1.6 * u, value_x = l.data.x + l.data.w * .46, right = l.data.right() - 1.6 * u;
+    const bool two = main_portrait(c);
+    const double col_w = two ? l.data.w / 2.0 : l.data.w;
+    double x = l.data.x + 1.6 * u, value_x = l.data.x + col_w * .46, right = l.data.x + col_w - 1.6 * u;
     const double limit = l.data.bottom() - 1.2 * u;
     double y = l.data.y + 6.4 * u;
+    DataColumns columns{x, value_x, right};
+    bool second = false;
+    auto make_room = [&](double need) {  // true when `need` more fits (moving to the second column if there is one)
+        if (y + need <= limit) return true;
+        if (!two || second) return false;
+        second = true;
+        x += col_w, value_x += col_w, right += col_w, y = l.data.y + 6.4 * u;
+        columns = DataColumns{x, value_x, right};
+        return true;
+    };
     auto section = [&](const std::string& title) {
-        if (y + 2.6 * u > limit) return false;
+        if (!make_room(two ? 6.5 * u : 2.6 * u)) return false;  // portrait: a title never ends a column
         y += .8 * u;
-        data.text(c, title, 1.9f, k.dim, x, y, Anchor::MidLeft, l.data.w - 3 * u);
+        data.text(c, title, 1.9f, k.dim, x, y, Anchor::MidLeft, col_w - 3 * u);
         y += 3.1 * u;
         return true;
     };
     // S-006: label | number on the decimal point + unit, as the ORBIT and MAP data columns.
-    const DataColumns columns{x, value_x, right};
     auto row = [&](const std::string& label, const std::string& value, Color ink) {
-        if (y + 2.6 * u > limit) return;
+        if (!make_room(2.6 * u)) return;
         data_label(c, data, columns, y, label);
         data_value(c, data, columns, y, value, ink);
         y += 3.3 * u;
@@ -154,7 +174,7 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
                 if (res.name == names[i]) r = &res;
             if (!r || r->capacity.value_or(0) <= 0) continue;
             if (!titled && !(titled = section("RESOURCES"))) break;
-            if (y + 4.6 * u > limit) break;
+            if (!make_room(4.6 * u)) break;
             const auto f = r->fraction();
             data.text(c, labels[i], 1.9f, k.text, x, y, Anchor::MidLeft, value_x - x - u);
             data.text(c, (r->amount ? amount(*r->amount) : "--") + " / " + amount(*r->capacity) +

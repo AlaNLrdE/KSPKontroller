@@ -5727,7 +5727,7 @@ bool deck_skin(const std::string& skin) { return skin != "classic" && skin != "s
 
 /// The main screen's scenes with a portrait layout, in the order the render tests draw them.
 const std::vector<FlightScene> MAIN_PORTRAIT_SCENES = {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit,
-                                                       FlightScene::Map};
+                                                       FlightScene::Map, FlightScene::Vessel};
 
 /// Each string's smallest drawn height in units (on_text boxes) over a draw of `scene`. MAP VIEW's own labels (pins
 /// placed where the view has room, the same sizes in units on every canvas) are left out: only its panels count.
@@ -5818,6 +5818,9 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
             if (scene == FlightScene::Instruments) zones = {p.band, p.telemetry, p.navball, left, right};
             else if (scene == FlightScene::Orbit) {
                 const OrbitSceneLayout o = orbit_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.view, o.data};
+            } else if (scene == FlightScene::Vessel) {
+                const VesselSceneLayout o = vessel_scene_layout(*s.canvas);
                 zones = {o.ribbon.ribbon, o.view, o.data};
             } else if (scene == FlightScene::Map) {
                 const MapSceneLayout o = map_scene_layout(*s.canvas);
@@ -5995,6 +5998,46 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_ro
                 const auto hit = d.map_hit(x, y);
                 if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a MAP VIEW button");
             }
+            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
+            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+            const auto tab = d.ribbon_tab_hit(x, y);
+            CHECK(tab && *tab == FlightScene::Glance);
+        }
+    }
+}
+
+TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        for (const Rect& r : {l.view, l.data, l.key, l.drawing, l.view3d}) CHECK(screen.contains(r));
+        for (const Rect& r : l.modes) CHECK(l.view.contains(r) && !r.collides(l.view3d) && !r.collides(l.key));
+        CHECK(l.view.y > l.ribbon.ribbon.bottom() && !l.view.collides(l.data) && l.view.contains(l.drawing));
+        CHECK(s.canvas->h - l.data.bottom() <= 2 * s.canvas->u + 1);
+        // the drawing is larger (in units) than the landscape scene's, the buttons as large
+        Screen flat(2520, 1680, skin);
+        const VesselSceneLayout w = vessel_scene_layout(*flat.canvas);
+        CHECK(l.drawing.w / s.canvas->u > w.drawing.w / flat.canvas->u);
+        CHECK(l.drawing.h / s.canvas->u >= w.drawing.h / flat.canvas->u);
+        CHECK(l.modes[0].w / s.canvas->u >= w.modes[0].w / flat.canvas->u - .1);
+        d.set_flight_scene(FlightScene::Vessel);
+        d.draw(demo(30), 2);
+        CHECK(d.vessel_scene_shown());
+        for (const int rotation : {90, 270}) {
+            for (int i = 0; i < VESSEL_MODES; ++i) {
+                const Rect& r = l.modes[size_t(i)];
+                const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
+                const auto hit = d.vessel_hit(x, y);
+                if (!hit || hit->kind != VesselHit::Mode || hit->index != i)
+                    check::fail(__FILE__, __LINE__, sk + ": a click missed a VESSEL mode button");
+            }
+            const auto [vx, vy] = m.tap(l.view3d.centerx(), l.view3d.centery(), rotation);
+            const auto view = d.vessel_hit(vx, vy);
+            CHECK(view && view->kind == VesselHit::View);
             const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
             const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
             const auto tab = d.ribbon_tab_hit(x, y);
