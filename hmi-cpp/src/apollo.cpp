@@ -1999,10 +1999,12 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     constexpr int COLS = 3;
     const int n = std::min(static_cast<int>(dests.size()), MAX_DESTINATIONS);
     const double lamp_gap = .9 * u, lamp_w = (rw - 2.4 * u - (COLS - 1) * lamp_gap) / COLS, lamp_h = 4.0 * u;
-    const double dest_top = top + 1.4 * u, dest_rows = std::max(1, (MAX_DESTINATIONS + COLS - 1) / COLS);
+    // Apollo's frame title is 2.6u since S-017: the lamps start 1u lower to clear it (Steampunk's sits on the rail).
+    const double title_room = brass ? 0 : 1.0 * u;
+    const double dest_top = top + 1.4 * u + title_room, dest_rows = std::max(1, (MAX_DESTINATIONS + COLS - 1) / COLS);
     const double notes_y = dest_top + dest_rows * (lamp_h + lamp_gap) + .2 * u;  // two live lines under the lamps
-    const Rect dest_frame =
-        Rect::f(x1 - .8 * u, top - .9 * u, rw + 1.3 * u, 2.3 * u + dest_rows * (lamp_h + lamp_gap) + 5.0 * u);
+    const Rect dest_frame = Rect::f(x1 - .8 * u, top - .9 * u, rw + 1.3 * u,
+                                    2.3 * u + title_room + dest_rows * (lamp_h + lamp_gap) + 5.0 * u);
     // R-005: out of reach the legend ends with the shortfall ("DUNA ORBIT 5090  -20"), reached it ends with a
     // check mark; both in the art (the key carries them) and on the lit face, beside the approved green / red.
     std::vector<std::string> legends;
@@ -2020,6 +2022,46 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
         return Rect::f(x1 + .4 * u + (i % COLS) * (lamp_w + lamp_gap), dest_top + (i / COLS) * (lamp_h + lamp_gap),
                        lamp_w, lamp_h);
     };
+    // S-027 (Apollo): live legends over cached lamps, up to 2.6u: a check / cross glyph (R-005), the name at the left
+    // and the requirement at the right; the target lamp shows its MARGIN, an unreachable one its shortfall. Lit text
+    // #221A10 (11.2:1 on green, 4.7:1 on red). One size for every lamp: the largest at which all of them fit.
+    struct DestText {
+        std::string name, need;
+        int mark = 0;  // 0 none (pending), 1 check, -1 cross
+    };
+    std::vector<DestText> dest_text;
+    float dest_units = 2.6f;
+    if (!brass) {
+        for (int i = 0; i < n; ++i) {
+            const ReachMark m = reach_mark(mtotal, dests[i].delta_v, pending || !r);
+            DestText t{destination_label(dests[i].key), fmt::str("%.0f", dests[i].delta_v), m.known ? (m.reach ? 1 : -1) : 0};
+            if (target && dests[i].key == target->key && m.known) t.need += "  MARGIN " + margin;
+            else if (m.known && !m.reach) t.need += "  " + m.shortfall;
+            dest_text.push_back(t);
+        }
+        const double face_h = lamp_h - 1.2 * u;
+        dest_units = std::min(2.6f, float(face_h / u * .82));
+        for (const DestText& t : dest_text) {
+            const double room = lamp_w - 2.0 * u - 2.4 * u;  // the face's sides and the glyph
+            while (dest_units > 1.0f && c.text_width(c.font(dest_units), t.name) + 1.2 * u +
+                                            c.text_width(c.font(dest_units), t.need) > room)
+                dest_units -= .05f;
+        }
+    }
+    auto dest_legend = [&](int i, Color ink) {
+        const Rect lr = lamp_rect(i), face = lr.inflate(-2 * u, -1.2 * u);
+        const DestText& t = dest_text[size_t(i)];
+        const double gh = std::min(face.h * .8, 1.6 * u), gx = face.x, cy = face.centery();
+        if (t.mark > 0) c.check_mark(float(gx), float(cy), float(gh), ink);
+        else if (t.mark < 0) {  // a cross: two thick strokes (convex quads)
+            const float w = float(std::max(1.5, .28 * u)), h = float(gh / 2);
+            c.line({float(gx), float(cy - h)}, {float(gx + 2 * h), float(cy + h)}, w, ink);
+            c.line({float(gx), float(cy + h)}, {float(gx + 2 * h), float(cy - h)}, w, ink);
+        }
+        const double x = gx + 2.4 * u;
+        c.text(t.name, dest_units, ink, x, cy, Anchor::MidLeft);
+        c.text(t.need, dest_units, ink, face.right(), cy, Anchor::MidRight);
+    };
     if (art) {
         frame(c, dest_frame, "DESTINATIONS");
         if (n == 0)
@@ -2035,14 +2077,21 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
                 } else
                     c.rounded_rect(lr.inflate(.75 * u, .75 * u), rnd(.6 * u), palette.INK);
             }
-            lamp(c, lr, legends[i], legend_units, true, nullptr, checks[i]);
+            if (brass) lamp(c, lr, legends[i], legend_units, true, nullptr, checks[i]);
+            else lamp(c, lr, "", legend_units, true, nullptr, false);  // the legend is live (S-027)
         }
     } else {
         if (d_.on_vab_panel) d_.on_vab_panel("destinations", dest_frame);
         for (int i = 0; i < n && !pending; ++i) {
             Color lit = mtotal >= dests[i].delta_v ? palette.L_GREEN : palette.L_RED;
-            lamp(c, lamp_rect(i), legends[i], legend_units, false, &lit, checks[i]);
+            if (brass) lamp(c, lamp_rect(i), legends[i], legend_units, false, &lit, checks[i]);
+            else {
+                lamp(c, lamp_rect(i), "", legend_units, false, &lit, false);
+                dest_legend(i, Color{34, 26, 16});  // #221A10
+            }
         }
+        if (!brass && (pending || !r))
+            for (int i = 0; i < n; ++i) dest_legend(i, palette.LAMP_LEGEND);
         const double room = rw - .8 * u;
         const std::string basis = "MISSION \xCE\x94V " + (pending ? std::string("-----") : clamp_dv(mtotal)) +
                                   " m/s  \xC2\xB7  " + mission_basis(*r, mission);
