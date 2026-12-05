@@ -156,6 +156,14 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
   When extending the hardware suite, update `verify.check_board` too and propagate a nonzero test-process
   exit code: otherwise its older passing cases can hide a failure of the new case.
 
+- CAMERAS copies and mods (0.19.33.0): a copy camera inherits every *shared material* a mod fills from the game's
+  camera. Scatterer's scaled-mode atmosphere (`SkyNode.scaledDepthBufferScatteringMaterial`: `_CameraToWorld`,
+  `currentVP`, `_scaledAtmosphereScreenBounds`) drew a seam that followed the flight camera; `CameraSeamFix` re-aims
+  it per copy render and restores it. EVE's raymarched clouds, scatterer's ocean / local scattering / screen copy
+  add per-camera components through `OnWillRenderObject` and are fine. In the `layers alone` line, Camera 00's
+  coverage high above a planet is the vessel itself, not terrain. Mod IL without decompilers: `tools/managed-inspect`
+  (`dotnet build il -o <scratch>`, `IL_ALL=1 dotnet <scratch>/il.dll <dll> Type.Method`).
+
 ## Parallel agents changing the plugin (2026-12-04)
 
 - The harness refused `isolation: worktree` here (".git entry belongs to the folder" check under the repo tool):

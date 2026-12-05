@@ -123,6 +123,7 @@
     <Compile Include="MechJebObjects.cs" />
     <Compile Include="CameraFormat.cs" />
     <Compile Include="CameraStream.cs" />
+    <Compile Include="CameraSeamFix.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Target Name="CheckKspReferences" BeforeTargets="ResolveAssemblyReferences">

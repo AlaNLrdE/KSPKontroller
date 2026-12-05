@@ -546,6 +546,21 @@ Camera channel
   is drawn over the galaxy layer: an 8 x 8 grid of GL quads (``Hidden/Internal-Colored``, alpha-blended), colour from
   the body's ``AtmosphereFromGround.waveLength`` (scattering ~ 1 / wavelength^4: Kerbin blue, Duna red), brighter at
   the horizon, faded by daylight (Sun elevation) and by altitude through ``atmosphereDepth``.
+* Seam across the planet (0.19.33.0, user 2026-12-05: in daylight over Kerbin a straight line with clouds and
+  atmospheric tint on one side, plain olive planet on the other, moving with the flight camera). In scaled mode
+  (``SkyNode.inScaledSpace``, PQS inactive) scatterer draws the atmosphere as a screen-space pass,
+  ``ScaledDepthBufferScatteringContainer.scaledDepthScatteringMR`` with the shared
+  ``SkyNode.scaledDepthBufferScatteringMaterial``, whose ``_CameraToWorld``, ``currentVP`` and
+  ``_scaledAtmosphereScreenBounds`` ``SkyNode.UpdateGraphicsUniforms`` computes from its own camera (the game's
+  ``Camera ScaledSpace``). The ScaledSpace copy drew it with the game camera's rays and rectangle. ``CameraSeamFix``
+  (by reflection, no reference to Scatterer.dll): **follow** (default) sets the three values for the copy right before
+  its render (scatterer's own ``UpdateScreenBounds``) and writes the saved values back after it; **exclude** switches
+  that renderer off for the copy's render only (fallback when members are missing or a call throws); **off** leaves
+  it alone. Forced with ``CameraCloudSeamFix`` = ``follow`` / ``exclude`` / ``off`` in the Hmi assembly's PluginData
+  ``config.xml`` (``GameData/KSPSerialIO/Plugins/PluginData/KSPSerialIO.Hmi/config.xml``, ``<string
+  name="CameraCloudSeamFix">exclude</string>``). KSP.log says once which path runs: ``cameras: cloud seam fix:
+  follow|exclude|off (reason)``. EVE's 2D cloud ``HalfSphere`` and its raymarched volumetrics were checked and
+  are per camera already (``DeferredRaymarchedRendererNotifier`` gives every camera its own renderer).
 * Diagnosis for the next session: once per setup ``cameras: layers alone; GalaxyCamera covers N% mean R G B,
   <path> HDR|LDR clear <flags> near far mask, command buffers N, components [...]; ...``: each copied layer rendered
   alone into a 64 x 36 target cleared to magenta (coverage = pixels it drew) and what scatterer / EVE / Parallax / TUFX
