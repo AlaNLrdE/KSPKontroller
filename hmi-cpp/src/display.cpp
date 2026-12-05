@@ -1244,25 +1244,21 @@ void Display::header(const Snapshot& snap, double now) {
         c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
         c_.text(find_view(snap.scene)->subtitle, 3.0, LABEL, 2.5 * u, top + 5.4 * u);
     }
-    std::string status;
-    Color color;
-    if (stale(snap, now)) {
+    // One link vocabulary in every skin (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, LIVE / CONNECTED.
+    const LinkStatus link = link_status(snap, now);
+    const Level level = link_status_level(link);
+    std::string status = link_status_text(link, snap, now);
+    Color color = level == Level::Bad ? BAD : level == Level::Warn ? WARN : GOOD;
+    if (link == LinkStatus::NoData) {
         const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
-        status = caution_text(fmt::str("NO DATA %ds", static_cast<int>(now - snap.received)), other_cautions(flags)),
-        color = WARN;
-    } else if (snap.state == State::Flight) {
+        status = caution_text(status, other_cautions(flags));
+    } else if (link == LinkStatus::Live) {
         // The top caution of the shared order replaces LIVE (owner, 2026-12-05), PE SURF red, with the count of the
         // other active ones; the tiles keep their own colours and notes.
         const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
         const Caution top = top_caution(flags);
-        if (top == Caution::None)
-            status = "LIVE", color = GOOD;
-        else
+        if (top != Caution::None)
             status = caution_text(caution_legend(top), other_cautions(flags)), color = caution_red(top) ? BAD : WARN;
-    } else if (snap.state == State::NoVessel) {
-        status = "CONNECTED", color = GOOD;  // the link is up; the centre of the screen says not in flight
-    } else {
-        status = "OFFLINE", color = BAD;
     }
     Rect r = c_.text(status, 3.4, color, w - 2.5 * u, top + 0.6 * u, Anchor::TopRight);
     c_.circle(static_cast<float>(r.x - 1.6 * u), static_cast<float>(r.centery()), static_cast<float>(0.9 * u), color);
@@ -1280,6 +1276,9 @@ void Display::waiting(const Snapshot& snap, double now) {
             std::max(1.0f, static_cast<float>(static_cast<int>(0.25 * u))), GRID);
     c_.circle(static_cast<float>(cx + 11 * u * std::cos(ang)), static_cast<float>(cy - 12 * u + 11 * u * std::sin(ang)),
               static_cast<float>(1.2 * u), ACCENT);
+    // The caption every skin's waiting screen carries (R-035): 2.2u LABEL #7A8CA4, its top 2u below the orbit ring
+    // (ring bottom at cy - 1u), clear of the moon's 1.2u dot and above the 8u headline at cy + 4u.
+    c_.text("LINK SEARCH / ILLUSTRATION", 2.2, LABEL, cx, cy + 1 * u, Anchor::MidTop);
     bool no_vessel = snap.state == State::NoVessel;
     const bool sim = !snap.source_label.empty();
     c_.text(no_vessel ? "Not in flight" : sim ? "Waiting for the simulator" : "Waiting for KSP", 8, VALUE, cx, cy + 4 * u,
@@ -1375,7 +1374,8 @@ void Display::vab_report(const Snapshot& snap) {
     c_.text(pending ? "--" : dv_text(total), 8, pending ? WARN : VALUE, px, dvp.y + 4.2 * u);
     c_.text(pending ? "vacuum --" : "vacuum " + dv_text(vac), 2.4, LABEL, px, dvp.y + 14 * u);
     const std::string mission_text = pending ? "MISSION \xCE\x94v --" : "MISSION \xCE\x94v " + dv_text(mtotal);
-    c_.text(mission_text, fit_units(c_, mission_text, 2.4f, pw * .5), total_color, pr, dvp.y + 14 * u, Anchor::TopRight);
+    // R-038: MISSION is a requirement, not a warning: the normal value colour; only the margin is red / green.
+    c_.text(mission_text, fit_units(c_, mission_text, 2.4f, pw * .5), VALUE, pr, dvp.y + 14 * u, Anchor::TopRight);
     if (target) {
         const std::string want = "TARGET  " + destination_label(target->key) + "  " + dv_text(target->delta_v) +
                                  (choice.from_app ? "  \xC2\xB7 from KSP \xCE\x94v app" : "  \xC2\xB7 from config");
@@ -1486,12 +1486,24 @@ void Display::vab_report(const Snapshot& snap) {
         const bool reach = !pending && mtotal >= d.delta_v;
         if (target && d.key == target->key) outline(c_, cell.inflate(.3 * u, .2 * u), line, ACCENT);
         c_.circle(float(cell.x + 1.4 * u), float(cell.centery()), float(.8 * u), pending ? MUTED : reach ? GOOD : BAD);
+        // R-005: beside the green / red dot, a check mark (1.4u, above the 1.9u digits' cap height) when reached,
+        // else the shortfall in red ("5090  -20"); the name shrinks to fit, never cut.
+        const ReachMark mark = reach_mark(mtotal, d.delta_v, pending);
+        double right = cell.right() - .6 * u;
+        if (mark.known && mark.reach) {
+            const float h = float(1.4 * u), cw = Canvas::check_mark_width(h);
+            c_.check_mark(float(right - cw), float(cell.centery()), h, GOOD);
+            right -= cw + .6 * u;
+        } else if (mark.known) {
+            const Rect m = c_.text(mark.shortfall, 1.9, BAD, right, cell.centery(), Anchor::MidRight);
+            right = m.x - 1.0 * u;
+        }
         const std::string value = fmt::str("%.0f", d.delta_v);
         const double vw = c_.text_width(c_.font(1.9f), value);
-        c_.text(value, 1.9, LABEL, cell.right() - .6 * u, cell.centery(), Anchor::MidRight);
+        c_.text(value, 1.9, LABEL, right, cell.centery(), Anchor::MidRight);
         const std::string name = destination_label(d.key);
-        c_.text(name, fit_units(c_, name, 2.1f, cell.w - 3.2 * u - vw - 1.2 * u), pending || reach ? VALUE : LABEL,
-                cell.x + 2.8 * u, cell.centery(), Anchor::MidLeft);
+        c_.text(name, fit_units(c_, name, 2.1f, right - vw - 1.2 * u - (cell.x + 2.8 * u)),
+                pending || reach ? VALUE : LABEL, cell.x + 2.8 * u, cell.centery(), Anchor::MidLeft);
     }
 
     // ---- right: vehicle summary

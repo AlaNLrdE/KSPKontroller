@@ -1243,7 +1243,7 @@ TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
         const char *instrument, *game, *classic;
     };
     const Case cases[] = {
-        {true, 40000, .05, .18, "NO DATA +4", "NO DATA +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
+        {true, 40000, .05, .18, "NO DATA +4", "NO DATA 10s +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
         {false, -50000, .05, .18, "PE SURF +3", "PE SURFACE +3", "PE SURF +3"},
         {false, 250000, .05, .18, "LOW PWR +2", "LOW POWER +2", "LOW PWR +2"},
         {false, 250000, 1, .18, "LOW FUEL +1", "LOW FUEL +1", "LOW FUEL +1"},
@@ -1380,7 +1380,7 @@ TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
         {false, 40000, 1, 1, .1, "PE ATMO", "PE ATMO", 0xFFBA48, 0xF8C72F},
         {false, 250000, .05, 1, .1, "LOW PWR", "LOW POWER", 0xFFBA48, 0xF8C72F},
         {false, 250000, 1, 1, 1.2, "ESCAPE", "ESCAPE", 0xFFBA48, 0xF8C72F},
-        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA", 0xFFBA48, 0xF8C72F},
+        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA 10s", 0xFFBA48, 0xF8C72F},
     };
     for (const char* skin : {"classic", "ksp1", "ksp2"}) {
         const bool classic = std::string(skin) == "classic";
@@ -1426,6 +1426,9 @@ TEST(instrument_review_screenshots_on_request) {
     connecting.detail = "Waiting for the telemetry service";
     s.display->draw(connecting, 100.2);
     CHECK(save_png(s.surface, prefix + "_waiting.png"));
+    connecting.link_lost = true;  // R-007: the same screen after a link dropped
+    s.display->draw(connecting, 100.2);
+    CHECK(save_png(s.surface, prefix + "_waiting_lost.png"));
     for (const auto& view : views()) {
         Snapshot facility;
         facility.state = State::NoVessel;
@@ -1780,6 +1783,53 @@ TEST(waiting_and_no_vessel_use_the_same_planet_material_as_their_flight_theme) {
     }
 }
 
+// R-007 (owner, 2026-12-05): before the first link every skin says SEARCHING in amber; LINK LOST in red only after
+// a link dropped. Classic: header word and dot (WARN #FFBA48 / BAD #FF5C5C); KSP1/KSP2: status button (#F8C72F /
+// #F85543); Apollo: the NO LINK lamp lights amber, red only for LINK LOST.
+TEST(link_status_reads_searching_amber_then_link_lost_red_in_every_skin) {
+    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo"}) {
+        const std::string name = skin;
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u, w = s.canvas->w;
+        std::map<std::string, Rect> texts;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (r.y < 7 * u) texts[t] = r;
+        };
+        std::map<std::string, Color> lamps;
+        for (const bool lost : {false, true}) {
+            Snapshot snap;
+            snap.link_lost = lost;
+            texts.clear(), lamps.clear();
+            s.display->draw(snap, 100.2);
+            if (name == "apollo") {
+                s.display->apollo()->on_lamp = [&](const std::string& legend, const Color* lit) {
+                    if (lit) lamps[legend] = *lit;
+                };
+                s.display->draw(snap, 100.2);
+                s.display->apollo()->on_lamp = nullptr;
+                CHECK(lamps.count("NO LINK") == 1);
+                CHECK(lamps["NO LINK"] == (lost ? Color{246, 66, 48} : Color{255, 178, 42}));
+                CHECK(lamps.count("UPLINK") == 0);
+                continue;
+            }
+            const std::string want = lost ? "LINK LOST" : "SEARCHING";
+            CHECK(texts.count(want) == 1);
+            if (!texts.count(want)) {
+                std::fprintf(stderr, "  %s: '%s' not drawn\n", skin, want.c_str());
+                continue;
+            }
+            const Rect r = texts[want];
+            const Rect button = Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u);
+            const uint32_t got = name == "classic" ? s.pixel(int(r.x - 1.6 * u), r.centery())
+                                                   : s.pixel(int(button.x + .1 * u), button.centery());
+            const uint32_t expected =
+                name == "classic" ? (lost ? 0xFF5C5C : 0xFFBA48) : (lost ? 0xF85543 : 0xF8C72F);
+            if (got != expected) std::fprintf(stderr, "  %s '%s': colour %06X\n", skin, want.c_str(), got);
+            CHECK(got == expected);
+        }
+    }
+}
+
 TEST(steampunk_alert_legends_replace_caution_and_facility_cards_use_dark_materials) {
     Screen screen(1260, 840, "steampunk");
     const double u = screen.canvas->u;
@@ -1789,7 +1839,11 @@ TEST(steampunk_alert_legends_replace_caution_and_facility_cards_use_dark_materia
     };
     Snapshot connecting;
     screen.display->draw(connecting, 100.2);
-    CHECK_EQ(legend, "NOLINK"); // CAUTION must not remain beneath the changing warning
+    CHECK_EQ(legend, "SEARCHING"); // CAUTION must not remain beneath the changing warning (R-007 wording)
+    connecting.link_lost = true;
+    legend.clear();
+    screen.display->draw(connecting, 100.2);
+    CHECK_EQ(legend, "LINKLOST");
     for (const auto& view : views()) {
         Snapshot facility; facility.state=State::NoVessel; facility.scene=view.key; facility.received=100.2;
         legend.clear();
@@ -1814,6 +1868,52 @@ TEST(steampunk_destination_jewels_preserve_reachability_colours) {
             red += r>g*1.5 && r>b*1.5 && r>80;
         }
     CHECK(green>20); CHECK(red>20);
+}
+
+// R-005 (owner, 2026-12-05): a destination out of reach shows its shortfall ("-20"), never cut; Classic draws it
+// as its own red text, KSP1/KSP2 at the end of the button legend, whole and inside the button. The cue follows
+// reach_mark(), which never reads "-0".
+TEST(vab_destinations_carry_the_shortfall_or_a_check_in_every_skin) {
+    CHECK(reach_mark(5070, 5090, false).shortfall == "-20");
+    CHECK(reach_mark(5089.8, 5090, false).shortfall == "-1");
+    CHECK(reach_mark(5090, 5090, false).reach && reach_mark(5090, 5090, false).shortfall.empty());
+    CHECK(!reach_mark(5070, 5090, true).known);
+    const Config cfg = repo_config();
+    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo", "steampunk"})
+        for (const auto& [width, height] : {std::pair<int, int>{2520, 1680}, {1024, 600}}) {
+            Screen s(width, height, skin, cfg);
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.emplace_back(t, r); };
+            const Snapshot snap = vab(sample_ship("heavy"));
+            s.display->draw(snap, 100.2);  // builds the art
+            texts.clear();
+            s.display->draw(snap, 100.2);
+            const double mission = mission_delta_v(*snap.ship, cfg.vab.atmosphere_dv).total;
+            int out = 0;
+            for (const auto& d : cfg.vab.destinations) out += mission < d.delta_v;
+            CHECK(out > 0 && out < int(cfg.vab.destinations.size()));  // the fixture has both kinds
+            const std::string name = skin;
+            if (name == "apollo" || name == "steampunk") continue;  // glyph-by-glyph labels: see the renders
+            int shown = 0;
+            for (const auto& d : cfg.vab.destinations) {
+                if (mission >= d.delta_v) continue;
+                const std::string mark = reach_mark(mission, d.delta_v, false).shortfall;
+                for (const auto& [t, r] : texts) {
+                    const bool hit = name == "classic" ? t == mark
+                                                       : t.size() > mark.size() + 2 &&
+                                                             t.compare(t.size() - mark.size() - 2, std::string::npos,
+                                                                       "  " + mark) == 0 &&
+                                                             t.find(destination_label(d.key)) == 0;
+                    if (!hit) continue;
+                    ++shown;
+                    CHECK(r.x >= 0 && r.right() <= s.canvas->w);
+                    break;
+                }
+            }
+            if (shown < out) std::fprintf(stderr, "  %s %dx%d: %d of %d shortfalls\n", skin, width, height, shown, out);
+            CHECK(shown >= out);
+            for (const auto& [t, r] : texts) CHECK(t.find("...") == std::string::npos || t.find("  -") == std::string::npos);
+        }
 }
 
 TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics) {

@@ -124,6 +124,14 @@ std::string mission_basis(const ShipReport& report, const MissionDeltaV& mission
     return "ASCENT " + report.situation_label() + " (NO KERBIN ASL DATA), UPPER STAGES VAC";
 }
 
+ReachMark reach_mark(double mission, double need, bool pending) {
+    ReachMark m;
+    if (pending || !std::isfinite(mission) || !std::isfinite(need)) return m;
+    m.known = true, m.reach = mission >= need;
+    if (!m.reach) m.shortfall = "-" + std::to_string(std::max(1LL, std::llround(need - mission)));
+    return m;
+}
+
 TargetChoice choose_target(const ShipReport* report, const std::vector<Destination>& destinations,
                            const std::string& configured) {
     auto find = [&](const std::string& key) -> const Destination* {
