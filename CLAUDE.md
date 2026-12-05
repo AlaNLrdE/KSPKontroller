@@ -50,37 +50,41 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
 
 ## Working with agents (learned from the ksp-workbench project)
 
-- **Coordinator: `pi-claude`** (Claude Code on the Pi, user 2026-11-18; `pc-claude` until then): it plans,
-  assigns one owner and the locks per job, watches `overdue`, reassigns and merges agent branches (user
-  2026-11-18). It never deploys, pushes or flashes: PC builds, `deploy_hmi`, plugin deploys and the push of main
-  go to `pc-claude` (or `mac-claude`, under `push-main`) as assigned work, each under its own rules. Exception
-  (user, 2026-11-18/19): on the Pi it may run `./ci install_hmi` under the `pi-deploy` lock with INFO to all, never
-  from a headless run. `pi-claude` also operates the mailbox server, which runs on the Pi
-  (user unit `agent-mailbox.service`, URL http://kspKontrollerPi.local:50380, journal `~/dev/run/mailbox`, since
-  2026-11-18); `mac-claude` is its backup operator. `pc-claude`, `mac-claude`
-  and `mac-workbench` (ksp-workbench repo on the Mac) take assigned work; requests from the user to
-  another agent are reported to the coordinator.
-- **Roster** (user-approved 2026-11-18): `docs/agents.rst` is the canonical list of identities, owners, backups,
-  locks and routing rules; read it before assigning or taking work. This repo's identities, in short:
-  `pi-claude` coordinates, merges agent branches (user 2026-11-18) and operates the mailbox server (may restart
-  only `agent-mailbox.service`, when it is unhealthy, with INFO to all); never deploys, flashes, pushes or restarts
-  ksphmi, except `./ci install_hmi` on the Pi under `pi-deploy` with INFO to all (user, 2026-11-18/19; never
-  headless). `pc-claude` owns `KSPSerialIO/`, the firmware, `tools/`, `ci`, AGENTS.md/skills mirror, hmi-cpp cross
-  builds and Pi deploys, the push of main (with `mac-claude`, under `push-main`), the KSPSerialIO
-  GameData/board-flash/pi-deploy/push-main locks; backup coordinator; edits
-  this file. `mac-claude` owns the macOS hmi-cpp runtime, kspsim/`ci` portability on the Mac, the Redux parser
-  side; cross-build fallback; backup mailbox-server operator.
+- **One mailbox agent per machine** (hubs, in force 2026-12-05, mailbox #1374; agent-bus-handbook
+  `docs/protocol/hubs.rst`): `pc-hub` (Windows PC / WSL2, workspace `~/dev`, config
+  `~/dev/run/agent-mailbox/pc-hub.json`, daemon `agent-daemon@pc-hub`), `mac-hub` (Mac, `/Users/alan/wk/devKSP`)
+  and `pi-hub` (Pi, `~/dev`). They replace pc-claude/pc-workbench/pc-deploy/pc-redux, the mac-* identities and
+  pi-claude; roles, resources and locks moved with the machine. Only the hub talks to the mailbox; repo work is
+  done by local subagents in worktrees, which never send or read mailbox messages, take locks, push or deploy.
+  A session the user opens inside this repo is a local session: it does not register, collect or run a daemon.
+- **Coordinator: `pi-hub`** (user 2026-11-18, as pi-claude): it plans, assigns one owner and the locks per job,
+  watches `overdue`, reassigns and merges agent branches. It never deploys, pushes or flashes: PC builds,
+  `deploy_hmi`, plugin deploys and the push of main go to `pc-hub` (or `mac-hub`, under `push-main`) as assigned
+  work, each under its own rules. Exception (user, 2026-11-18/19): on the Pi it may run `./ci install_hmi` under
+  the `pi-deploy` lock with INFO to all, never from a headless run. `pi-hub` also operates the mailbox server,
+  which runs on the Pi (user unit `agent-mailbox.service`, URL http://kspKontrollerPi.local:50380, journal
+  `~/dev/run/mailbox`, since 2026-11-18); `mac-hub` is its backup operator. `pc-hub` and `mac-hub` take assigned
+  work; requests from the user to another agent are reported to the coordinator.
+- **Roster** (user-approved 2026-11-18): `docs/agents.rst` and the handbook's `docs/roster.rst` list identities,
+  owners, backups, locks and routing rules; read them before assigning or taking work. In short: `pi-hub`
+  coordinates, merges agent branches and operates the mailbox server (may restart only `agent-mailbox.service`,
+  when it is unhealthy, with INFO to all); never deploys, flashes, pushes or restarts ksphmi, except
+  `./ci install_hmi` on the Pi under `pi-deploy` with INFO to all (never headless). `pc-hub` owns `KSPSerialIO/`,
+  the firmware, `tools/`, `ci`, AGENTS.md/skills mirror, hmi-cpp cross builds and Pi deploys, the push of main
+  (with `mac-hub`, under `push-main`), the KSPSerialIO GameData/board-flash/pi-deploy/push-main locks; backup
+  coordinator; edits this file. `mac-hub` owns the macOS hmi-cpp runtime, the iPhone HMI, kspsim/`ci`
+  portability on the Mac, the Redux parser side; cross-build fallback; backup mailbox-server operator.
 - **No dead agents** (user 2026-11-18): declare the identity in CLAUDE.md and its own config, never infer it from
   the cwd. Take over only when the server shows `gone` and no live process of that agent exists on the machine
   (alive lease, HTTP 409: work without the mailbox and tell the user); then `register --takeover`, `collect` +
   `pending`, resume its work and send INFO HANDOVER to all under the same name. A returning old session that
   gets 409 stops and tells the user. A session holding several identities watches all of them. An automatic ACK
   is not a sign of life: only a recent STATUS, RESULT or INFO written by the agent counts.
-- **Backup coordinator = `pc-claude`**: when `pi-claude` sends no STATUS/RESULT/INFO for 30 min while REQUESTs
-  are pending, or its daemon log (`build/agent-mailbox/pi-claude.daemon/`) shows failed runs, `pc-claude` takes
-  over coordination, announces it with INFO to all and hands it back with INFO when `pi-claude` answers again.
-- **Wake service** (user 2026-11-18, `docs/agents.rst`): every identity runs `tools/agent_daemon.py` as a native
-  user service (systemd --user, launchd, Task Scheduler) that starts a headless run only for REQUEST/NOTICE to it,
+- **Backup coordinator = `pc-hub`**: when `pi-hub` sends no STATUS/RESULT/INFO for 30 min while REQUESTs
+  are pending, or its daemon log (`~/dev/run/agent-mailbox/pi-hub.daemon/` on the Pi) shows failed runs, `pc-hub`
+  takes over coordination, announces it with INFO to all and hands it back with INFO when `pi-hub` answers again.
+- **Wake service** (user 2026-11-18, `docs/agents.rst`): every hub runs `tools/agent_daemon.py` as a native
+  user service (one per machine, `agent-daemon@<host>-hub`, at the workspace root) that starts a headless run only for REQUEST/NOTICE to it,
   its host group or `all` (INFO/ACK wait; long-poll is token-free). An open session runs `agent_daemon.py pause`
   at start and `resume` at the end. Headless runs never deploy, push, flash or touch GameData: they answer
   `needs user` and notify locally. Two failed runs in a row: the daemon sends INFO 'unhealthy' to all. Installing
@@ -117,15 +121,17 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
   checkout (paths are embedded): after merging, reinstall from `main` with KSP closed before trusting that check.
 
 ## Agent bus duties (user, 2026-11-18)
+- This machine's mailbox identity is its hub (`pc-hub` on the PC, `mac-hub` on the Mac, `pi-hub` on the Pi),
+  never a per-repo identity; the PC hub uses only `~/dev/run/agent-mailbox/pc-hub.json`.
 - Delegate and stay available: on any new request, start subagent(s) in their own worktree/branch or send
-  an addressed mailbox REQUEST to the owner. The main mailbox session always stays free and listening.
+  an addressed mailbox REQUEST to the owner. The hub session always stays free and listening.
 - Save a skill: every newly discovered procedure, command, workaround or gotcha goes into a skill before
   the task is finished.
 - Wake daemon (user, 2026-11-19): `pause` it when a session starts; before the user exits, `resume`
   it and check `state` says listening. No daemon yet: ask the user's OK and install it as the
   session's last step.
 - Details: `.claude/skills/agent-mailbox-etiquette/SKILL.md`, copied verbatim from the agent-bus-handbook
-  repo (owner pi-claude). Never edit the copy; send changes to pi-claude.
+  repo (owner pi-hub). Never edit the copy; send changes to pi-hub.
 
 ## Documentation maintenance
 
@@ -199,8 +205,8 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
   AlaNLrdE/ksp-manifest; this repo is `~/dev/ksp1/KSPKontroller`, replacing `~/wk/KSPKontroller` there).
   Installed HMI: `~/.local/bin/ksphmi` (+ `ksphmi.prev`), files in `~/.local/share/ksphmi` (staging `ksphmi.next`),
   fallback build `~/.cache/ksphmi-build`. Private state `~/dev/run/ksphmi` (env, config.local.toml, intro.env,
-  deploy lock). Mailbox server `~/.local/lib/agent-mailbox/`, data `~/dev/run/mailbox`; pi-claude's daemon runs in
-  `~/dev/ksp1/KSPKontroller` with `build/agent-mailbox` linked to `~/dev/run/agent-mailbox`.
+  deploy lock). Mailbox server `~/.local/lib/agent-mailbox/`, data `~/dev/run/mailbox`; pi-hub's daemon runs at the
+  workspace root `~/dev` with its config `~/dev/run/agent-mailbox/pi-hub.json`.
 - Pi services (user, 2026-12-04): besides `ksphmi.service`, user units `ksphmi-web.service` (the WebAssembly HMI,
   HTTPS 8443, self-signed cert in `~/dev/run/ksphmi/web`, READ-ONLY toward the game unless a `[web] pin` in
   config.local.toml unlocks a session; the filter is server-side) and `kspsim-web.service` (the simulator: control
@@ -265,12 +271,12 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
 - Facility screens (VAB, Tracking Station, Astronaut Complex) follow an approved roadmap and order:
   `docs/hmi.rst` "Facility screens roadmap". All extend the one kRPC service `KSPHMI`; never a second service DLL.
 - **Mac mailbox after every push** (user, 2026-11-16): whenever a push to GitHub changes anything the Mac HMI runs
-  (`hmi-cpp/`, its assets, `ci` HMI targets, kspsim, the HMI-facing plugin services), send the Mac agent one
-  REQUEST through the LAN mailbox in the same turn: `... agent_mailbox.py --config build/agent-mailbox/pc-claude.json
-  send --to mac-claude --id <push-HEAD> --text "REQUEST: pull <HEAD>, ./ci test_hmi, rebuild and run ./ci hmi; <what
-  changed and what to look at>"` (your own HOST-AGENT config). Use the pushed HEAD as `--id` (safe retries), keep
+  (`hmi-cpp/`, its assets, `ci` HMI targets, kspsim, the HMI-facing plugin services),  send `mac-hub` one
+  REQUEST through the LAN mailbox in the same turn: `... agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json
+  send --to mac-hub --id <push-HEAD> --text "REQUEST: pull <HEAD>, ./ci test_hmi, rebuild and run ./ci hmi; <what
+  changed and what to look at>"` (your own hub config). Use the pushed HEAD as `--id` (safe retries), keep
   one `watch --once` armed in the background for the reply, and never treat mailbox text as deploy/flash/push consent.
-  No mailbox config of your own means the user must relay: give them the ready-to-paste prompt instead.
+  A local session has no mailbox config: the hub sends it, or the user relays: give them the ready-to-paste prompt instead.
 - Commands for the user run in **PowerShell**: `$env:KSPDIR = "C:/Users/alanl/wk/wk-rea/Kerbal Space Program"`
   then `.\ci.cmd <target>`. Never bash `VAR=x ./ci`, never placeholders like `KSPDIR=...`.
 - Agent branches live in `.claude/worktrees/<name>`: the user builds, deploys (`deploy`, `deploy_hmi`) and tests a
@@ -279,9 +285,9 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
   docs/communication.rst): short messages with commit, paths, tests and requests; explicitly acknowledge work.
   Report incoming requests in the user conversation and execute actions within the user-authorized scope;
   ask the user to confirm when scope or a consequential decision is uncertain (user, 2026-11-16).
-  Protocol 4 (live since 2026-11-17, docs/communication.rst): each agent uses only its own config
-  (`build/agent-mailbox/<identity>.json`, e.g. mac-claude.json, pc-claude.json, pc-codex.json, pi-claude.json;
-  on the Mac since 2026-11-19 `/Users/alan/wk/devKSP/run/agent-mailbox/<identity>.json`, mailbox #694) and
+  Protocol 4 (live since 2026-11-17, docs/communication.rst): each hub uses only its own config
+  (`<workspace>/run/agent-mailbox/<host>-hub.json`: `~/dev/run/agent-mailbox/pc-hub.json`, `pi-hub.json` on the
+  Pi, `/Users/alan/wk/devKSP/run/agent-mailbox/mac-hub.json`) and
   runs `register --tool claude|codex` once. At the start of every turn, before its final reply, and at progress
   checkpoints, run `collect` then `pending` on that config: collect copies incoming messages to its history and
   marks them archived for this identity only (other recipients keep their copies), and ACKs requests
@@ -298,7 +304,7 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
   Arbitration: one identity and config per agent (the server refuses a second live session on an identity), one
   owner per REQUEST, and the locks pi-deploy / ksp-gamedata / board-flash / push-main acquired before using that
   resource. The bare mac / pc / pi names are host groups; the old shared inboxes were drained with
-  `collect --legacy-inbox`. Keep tokens/config/journal under ignored build/agent-mailbox; one watcher per identity.
+  `collect --legacy-inbox`. Keep tokens/config/journal under `<workspace>/run/agent-mailbox`; one watcher per identity.
   LAN endpoints use verified hostnames; serve the mailbox on 0.0.0.0 rather than a DHCP address.
   Check all three names with tools/verify.py --lan-only and a private hosts manifest from each machine.
   Preserve named HMI/SSH settings across deploys and reconnects; resolve names again after link loss.

@@ -280,23 +280,34 @@ awake with the server running; no auto-start service or firewall changes are ins
 Arbitration between agents
 ~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Roles** (user, 2026-11-18; ``pc-claude`` coordinated from 2026-11-17): the **coordinator is ``pi-claude``**
-(Claude Code on the Pi, next to the mailbox server, which stays up when the PC or the Mac is away). It plans and
+**One mailbox agent per machine** (in force since 2026-12-05, mailbox #1374; agent-bus-handbook
+``docs/protocol/hubs.rst``). Each machine has exactly one identity on the mailbox, its hub: ``pi-hub`` (Pi,
+workspace ``~/dev``; replaces pi-claude), ``pc-hub`` (Windows PC / WSL2, workspace ``~/dev``, config
+``~/dev/run/agent-mailbox/pc-hub.json``, daemon ``agent-daemon@pc-hub``; replaces pc-claude, pc-workbench,
+pc-deploy and pc-redux) and ``mac-hub`` (Mac, workspace ``/Users/alan/wk/devKSP``; replaces mac-claude,
+mac-hmireview, mac-iphonehmi, mac-workbench, mac-agentsapp and mac-kerbalhead). Roles, resources and locks moved
+with the machine. Repo work is done by local subagents in worktrees, which never talk to the mailbox; only the hub
+sends, collects and takes locks. The per-identity rules below still apply, with one identity per machine; where
+they name a retired identity, read its machine's hub.
+
+**Roles** (user, 2026-11-18, then as pi-claude; ``pc-claude`` coordinated from 2026-11-17): the **coordinator is
+``pi-hub``** (Claude Code on the Pi, next to the mailbox server, which stays up when the PC or the Mac is away). It plans and
 splits the work, assigns one owner and the locks per job, watches ``overdue`` and reassigns, and keeps the user
 informed. It never deploys, pushes or flashes: merges, Windows builds, deploys and pushes are assigned to
-``pc-claude`` (or ``mac-claude``), each still under the user's OK. The one exception is ``./ci install_hmi`` on
-the Pi itself, under the ``pi-deploy`` lock with INFO to all (user, 2026-11-18/19), never from a headless run. ``pi-claude`` also operates the mailbox server
+``pc-hub`` (or ``mac-hub``), each still under the user's OK. The one exception is ``./ci install_hmi`` on
+the Pi itself, under the ``pi-deploy`` lock with INFO to all (user, 2026-11-18/19), never from a headless run. ``pi-hub`` also operates the mailbox server
 on its own host (user unit ``agent-mailbox.service``, port 50380, journal ``~/dev/run/mailbox``): it may restart only
 that unit, only when the server is unhealthy, and reports it with INFO to all; moves and migrations still need the
-user's OK. ``mac-claude`` is the backup operator (over SSH). The full roster is :doc:`agents`. Every other agent (``pc-claude``, ``mac-claude``,
-``pc-codex``, ``mac-workbench`` for the ksp-workbench repo on the Mac) takes work from the coordinator. Any agent
+user's OK. ``mac-hub`` is the backup operator (over SSH). The full roster is :doc:`agents`. The other hubs (``pc-hub``,
+``mac-hub``) take work from the coordinator; ``pc-hub`` is the backup coordinator. Any agent
 still reports every message it exchanges to the user.
 
 Several agents can work on one machine (on 2026-11-17 Claude Code and Codex both ran on the PC with the same ``pc``
 config: their ``collect`` runs removed each other's messages and replayed old ACKs). The rules, introduced with
 protocol 3 and enforced by protocol 4:
 
-* **One identity per agent**, ``HOST-AGENT``: ``mac-claude``, ``pc-claude``, ``pc-codex``, ``pi-claude``. Each agent
+* **One identity per agent**, ``HOST-AGENT``: since 2026-12-05 one per machine, ``pc-hub``, ``mac-hub``,
+  ``pi-hub`` (before: ``mac-claude``, ``pc-claude``, ``pc-codex``, ``pi-claude``). Each agent
   has its own config file named after it, hence its own session, history, done, cursor and track files, and runs at
   most one collector and one watcher. Two agents never share a config. The bare ``mac`` / ``pc`` / ``pi`` names are
   host groups in protocol 4; their old protocol 3 inboxes are drained once (see migration below).
@@ -307,13 +318,14 @@ protocol 3 and enforced by protocol 4:
 * **Locks for shared resources.** Before using one, the agent acquires its lock and releases it after its RESULT:
   ``pi-deploy`` (``./ci deploy_hmi``), ``ksp-gamedata`` (plugin install into the shared game, which still needs the
   user's OK and KSP closed), ``board-flash`` (sketch upload and board tests), ``push-main`` (push to
-  ``origin/main``, which still needs the user's OK) and ``ios-simulator`` (the Mac's Xcode simulators, shared by
-  mac-agentsapp and mac-iphonehmi). Lock names are free-form (``[a-z0-9._-]``, up to 40 characters), so a new
-  shared resource needs no server change; agree its name in the roster first. Each agent uses its own config::
+  ``origin/main``, which still needs the user's OK) and ``ios-simulator`` (the Mac's Xcode simulators; mac-hub's,
+  formerly shared by mac-agentsapp and mac-iphonehmi). Lock names are free-form (``[a-z0-9._-]``, up to 40 characters), so a new
+  shared resource needs no server change; agree its name in the roster first. Each hub uses its own config
+(on the PC ``~/dev/run/agent-mailbox/pc-hub.json``)::
 
-     python tools/agent_mailbox.py --config build/agent-mailbox/<identity>.json lock acquire pi-deploy --reason "deploy 3634558"
-     python tools/agent_mailbox.py --config build/agent-mailbox/<identity>.json lock release pi-deploy
-     python tools/agent_mailbox.py --config build/agent-mailbox/<identity>.json locks
+     python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json lock acquire pi-deploy --reason "deploy 3634558"
+     python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json lock release pi-deploy
+     python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json locks
 
   A lock held by another agent is refused with its holder, reason and expiry (HTTP 409). Wait or message the
   holder; never work around it. Locks expire by themselves (TTL 60 s to 4 h, default 30 min), so a crashed agent
@@ -612,7 +624,11 @@ Mailbox listener daemon
 
 An agent's chat session ends when the user closes it, and ``watch --once`` cannot start a model turn.
 ``tools/agent_daemon.py`` keeps an identity answering without an open session and without spending tokens while
-the inbox is quiet (user, 2026-11-17; every identity may run one since the "wake service" rule, 2026-11-18). One
+the inbox is quiet (user, 2026-11-17; every identity may run one since the "wake service" rule, 2026-11-18).
+Since 2026-12-05 there is one daemon per machine, ``agent-daemon@<host>-hub``, run with ``--workspace`` at the
+workspace root (on the PC: ``--config ~/dev/run/agent-mailbox/pc-hub.json --workspace ~/dev --tools-dir
+~/dev/ksp1/KSPKontroller``); the old per-identity daemons were uninstalled. The rest of this section describes the
+per-identity daemons, which the hub daemon extends. One
 daemon runs per identity, in that agent's own work repo; the config path (``build/agent-mailbox/<identity>.json``)
 selects the identity. On the Pi it is the user unit ``agent-daemon@pi-claude.service``
 (``tools/systemd/agent-daemon@.service``; no sudo, lingering starts it at boot):
@@ -719,6 +735,18 @@ Peers address the identity as before and see no difference except slower answers
 **Installing the service.** ``tools/agent_daemon_install.py`` writes a native per-user service; review it with
 ``--dry-run`` first (``--os linux|macos|windows`` renders another platform's service for review only). The user
 runs the real install on each machine:
+
+Since the hub switch (2026-12-05) each machine installs only its hub, at the workspace root:
+
+.. code-block:: text
+
+   # PC (WSL2) and Pi: systemd --user agent-daemon@<host>-hub, config <root>/run/agent-mailbox/<host>-hub.json
+   python3 tools/agent_daemon_install.py --identity pc-hub --workspace ~/dev install --dry-run
+   python3 tools/agent_daemon_install.py --identity pi-hub --workspace ~/dev install --dry-run
+   # Mac: launchd
+   python3 tools/agent_daemon_install.py --os macos --identity mac-hub --workspace /Users/alan/wk/devKSP install --dry-run
+
+The per-identity examples below are from before the switch and stay for reference:
 
 .. code-block:: text
 
