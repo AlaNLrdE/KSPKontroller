@@ -421,6 +421,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   name lists every adapter (even WSL vEthernet): judge from the Pi (`getent hosts PC.local`) or -Status.
   PowerShell variables are case-insensitive: `$rules` overwrote `$Rules` in the first draft of that script.
   Git Bash `sed -i` rewrites CRLF files as LF: edit docs with Python only.
+- Pi IP changed after a reboot (2026-12-05: .56 -> .48 via DHCP): Windows kept the old address for
+  kspKontrollerPi.local, so `ssh ksphmi` and ping failed while the Pi was up. Find the Pi by its MAC
+  (DC-A6-32-E8-F2-4C) with PowerShell `Get-NetNeighbor`, connect by IP with `-o HostKeyAlias=kspKontrollerPi.local`;
+  the name resolves again shortly after. A DHCP reservation in the router avoids it. Replugging the
+  15.6in monitor's HDMI can reboot the Pi; with no monitor at boot ksphmi falls back to fbdev 1024x768.
 - Dual-homed PC (2026-11-18): a PC on Ethernet and Wi-Fi answers its mDNS name with one address at a time, so
   the endpoint flipped (.17 <-> .29); getent returns one address, so picking among answers cannot help. Set the
   PC's Ethernet MAC as `[krpc] prefer_mac` in ~/dev/run/ksphmi/config.local.toml (never .../env: deploy_hmi rewrites
