@@ -584,7 +584,8 @@ left button (tap = click, drag = MAP VIEW drag), other fingers only pinch (``SDL
 ``SDL_HINT_TOUCH_MOUSE_EVENTS=0`` and, once a touch screen is known, drops mouse events marked
 ``SDL_TOUCH_MOUSEID`` (Windows' own emulation), so a tap is never two clicks. A macOS trackpad is an indirect device
 and keeps acting as the mouse. At start and every 2 s (panels plugged later; SDL adds them through udev) each new
-device is logged once: ``touch device: <name> (id N)``. Tests: ``touch_*`` in ``ksphmi_tests``.
+device is logged once: ``touch device: <name> (id N)``. Tests: ``touch_*`` in ``ksphmi_tests``. With two displays the
+fingers belong to the touch screen and are turned through its rotation (see "Two displays").
 
 **Mouse on the Pi.** A USB mouse also works: under SDL KMSDRM SDL reads it through evdev. The full-screen HMI hides the cursor; moving the mouse shows it until 3 s without motion. The fbdev
 fallback output has no SDL input events: there the panel is operated with the engraved keys. On KSP 2 Redux the
@@ -2270,6 +2271,91 @@ every marker distance. The golden body from the KSP2 workbench's spec is ``hmi-c
 (``./ci sim --redux-orbit`` answers KSP2ORB1 from the simulated orbit, :doc:`simulator`).
 ``KSPHMI_REDUX_PORT`` moves the UDP port for loopback tests only.
 
+Two displays
+------------
+
+User decisions 2026-12-05 (phases 1 and 2 of the plan implemented; the portrait redesign of every scene is later).
+The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portrait:
+
+* **Touch screen**, board HDMI0 = DRM connector ``HDMI-A-1``: the 15.6in 1920x1080 touch panel (wch.cn
+  27c0:0859, hid-multitouch), turned 90 degrees to a 1080x1920 canvas. It shows COCKPIT and MECHJEB plus a
+  **control strip** along the bottom: ``<`` / ``>`` step the main screen's scene, its name opens a picker of
+  every main-screen scene (one row each, just above the strip), and COCKPIT / MECHJEB pick the touch screen's own
+  scene. Buttons are at least 90 px (about 12 mm); while the picker is open any press outside a row closes it.
+  While playing this panel is the only way to operate the Pi.
+* **Main screen**, board HDMI1 = ``HDMI-A-2``: the BOE 2520x1680 (3:2, no touch), turned 90 degrees to a
+  1680x2520 canvas. Every other flight scene (INSTRUMENTS, CAMERAS, ORBIT, DOCKING, VESSEL, CONTRACTS, MAP VIEW,
+  GLANCE, DESCENT, EVA) and the facility / editor screens. The keyboard (Ctrl+"+" / Ctrl+"-") and the numpad
+  remote (``*`` ``/`` and the other remote keys) act on it.
+
+With exactly one monitor connected nothing changes: one screen, every scene, the landscape layouts. Until the
+portrait layouts exist each scene is drawn with today's landscape layout fitted across the portrait width
+(letterboxed: 1080x608 on the touch screen above the strip, 1680x1120 centred on the main screen). A ribbon tab
+or a COCKPIT / MechJeb button that names a scene switches the screen that lists it. Outside flight the touch
+screen draws the same waiting / facility screen as the main one (at its idle rate) with the strip below.
+
+Settings (``hmi-cpp/config.toml``; override in ``~/dev/run/ksphmi/config.local.toml``)::
+
+   [display]
+   dual = "auto"            # auto: two screens on the Pi console when both connectors are connected
+                            # on: always (desktop: two windows); off: one screen whatever is connected
+   [display.touch]
+   connector = "HDMI-A-1"   # DRM connector name, or an SDL display index "0", "1"
+   rotation = 90            # 90 | 270 (0 = not turned): clockwise turn of the picture on the panel
+   scale = 1.0              # render scale 0.25-1 of the scene (the GPU stretches it)
+   idle_fps = 10            # full redraws per second while untouched (0 = [display] fps)
+   scenes = "cockpit,mechjeb"
+   size = "1920x1080"       # panel size for off-screen frames and desktop windows only
+   [display.main]
+   connector = "HDMI-A-2"
+   rotation = 90
+   scale = 1.0              # e.g. 0.75 if the GPU runs short
+   idle_fps = 0
+   scenes = ""              # "" = every flight scene the touch screen does not list
+   size = "2520x1680"
+
+If a monitor is mounted the other way round, set that screen's ``rotation = 270``.
+
+**How it works** (``hmi-cpp/src/main.cpp`` ``Screen`` / ``open_screens``, ``dualscreen.hpp``,
+``controlstrip.hpp``). ``dual = "auto"`` takes two screens only on a console (no ``DISPLAY`` /
+``WAYLAND_DISPLAY``), with an SDL output, when both connectors read ``connected`` in ``/sys/class/drm``. SDL 2.32's
+KMSDRM driver (checked in its source) opens the first DRM card with a connected connector and adds one SDL display per
+connected connector in ``drmModeGetResources`` order (connector id: ``HDMI-A-1`` 35, ``HDMI-A-2`` 44 on the Pi);
+displays have no names, so ``pick_display`` takes the connector's position and checks it against that display's
+size, falling back to the one display whose size is the connector's preferred mode (the first line of its sysfs
+``modes``). KMSDRM keeps one GBM/EGL surface and CRTC per window and page-flips each window on its own, so each
+screen is a full-screen SDL window with its own GL renderer (its own Canvas, Display, skin caches and textures). The
+log names the choice: ``display touch: connector HDMI-A-1 -> SDL display 0 (connector order, size matches)``. Any
+failure (fewer displays, no GPU renderer, a window that does not open) falls back to one screen as before.
+
+Each screen's Display draws into a render-target texture of the scene's size times ``scale``
+(``Canvas::set_screen``: ``set_target(nullptr)`` inside the painters returns to that texture, not to the window).
+Before present, ``Screen::compose`` clears the window and copies the scene texture, and on the touch screen the
+strip overlay (a transparent canvas-sized texture repainted only when the strip changes), with
+``SDL_RenderCopyExF`` turned by ``rotation`` degrees about the destination centre (``panel_dest``). Fingers arrive
+in panel (landscape) coordinates, normalised 0..1; ``finger_to_canvas(nx, ny, pw, ph, rotation)``
+(``touchinput.hpp``) turns them back: with 90 the canvas's top-left corner is the panel's top-right corner. A press
+on the strip acts there; elsewhere it is scaled into the scene's own pixels and handled as on one screen. Each
+start logs ``display <name>: <w>x<h> rot <deg> scale <s>`` and the scene rectangle; the per-minute ``perf`` line
+is per screen (``perf (touch): ...``). ``SIGUSR1`` saves ``ksphmi-shot-touch.png`` and ``ksphmi-shot-main.png``
+(what each panel scans out, turned).
+
+**Testing without the Pi.** ``ksphmi --demo --dual`` opens two portrait desktop windows side by side (mouse clicks
+on the strip work); ``--dual-rotated`` opens windows shaped like the panels with the pictures turned as on the
+Pi. ``ksphmi --demo --dual --screenshot out.png`` writes ``out-touch.png`` (1080x1920) and ``out-main.png``
+(1680x2520) off-screen. ``SDL_VIDEODRIVER=dummy`` runs the window path headless. Tests: ``touch_finger_on_a_panel_turned_*``
+and ``dual_screen_*`` in ``ksphmi_tests``, ``dual_screen_*`` in ``ksphmi_render_tests`` (the turned copy on the
+software renderer, the strip painter, the screen texture; ``KSPHMI_SHOTS`` saves the strip and picker), and
+``tests/test_screenshots.py`` (both portrait frames from the CLI with an empty ``XDG_CACHE_HOME``).
+
+**Cost and open points.** Phase 1 draws fewer pixels than one 2520x1680 screen (1680x1120 + 1080x608 scenes),
+plus one full-panel textured copy per screen and frame and one strip overlay copy; each window waits for its own
+page flip, so two windows at 60 Hz still allow the 30 fps loop. The touch screen redraws at ``idle_fps`` while
+nobody touches it (an interaction, a held cockpit control, a popup or MechJeb activity draws every tick). Every
+skin's static art exists once per screen (GPU memory roughly doubles for it). Not verified on the Pi at the time of
+writing: KMSDRM with two windows on the V3D (first modeset of the second CRTC, flip pacing), the real touch
+orientation on the mounted panel (``rotation = 270`` if it is reversed), and GPU time with both screens.
+
 Settings
 --------
 
@@ -2287,7 +2373,7 @@ when the Pi resolves it to the address the SSH session comes from, so a DHCP cha
 redeploy; otherwise to the PC's address as the Pi sees it, or to ``HMI_KRPC_ADDRESS`` if set. The HMI resolves
 the name again at every reconnect (user, 2026-11-16: Mac, PC and Pi reach each other by name). Options: ``--demo --demo-eva --address --windowed --desktop --monitor auto|N --size WxH
 --screenshot FILE --seconds S --config FILE --fps N --bench N [--bench-anim] --offscreen --skin NAME
---layer-cache auto|on|off --no-audio`` (``ksphmi --help``). ``--bench N --bench-anim`` keeps one sample and turns only the attitude, so it times
+--layer-cache auto|on|off --no-audio --dual --dual-rotated`` (``ksphmi --help``). ``--bench N --bench-anim`` keeps one sample and turns only the attitude, so it times
 NavBall-only frames (full frames when the cache is off).
 
 **PC on Ethernet and Wi-Fi (prefer_mac).** A PC connected both ways announces its mDNS name with one address
