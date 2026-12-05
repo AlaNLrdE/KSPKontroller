@@ -124,7 +124,7 @@ pi-claude (reviewed 2026-11-18)
   for ``./ci install_hmi``. Host of the installed HMI (``~/.local/bin/ksphmi``, ``~/.local/share/ksphmi``,
   state in ``~/dev/run/ksphmi``).
 - Can: plan, assign one owner and the locks per job, watch ``overdue``, reassign (the server allows
-  ``reassign`` only to the ``serve --coordinator`` identities, default pi-claude); merge agent branches into
+  ``reassign`` only to the ``serve --coordinator`` identities, default pi-hub and pc-hub); merge agent branches into
   KSPKontroller main with ``tools/merge_agent.py`` (user 2026-11-18); read-only Pi/ksphmi diagnostics; Python
   tests and edits in its own worktrees; measurements scheduled by the user. In an interactive session,
   ``./ci install_hmi`` on the Pi (native build from ``~/dev``, install, restart ksphmi) under the ``pi-deploy``
@@ -357,8 +357,8 @@ mac-workbench chat).
 3. Closed headless allowlist: read, diagnose, tests, worktree edits, mailbox replies. Never deploy, push,
    flash or touch GameData; anything that needs the user is answered ``needs user`` and left pending.
 4. Notify the user locally on ``needs user``: macOS notification, Windows toast, Pi: INFO to the coordinator
-   (config key ``coordinator``, the coordinator's own daemon informs the backup; the defaults in ``tools/agent_daemon.py`` are still
-   ``pi-claude``/``pc-claude``, not yet ``pi-hub``/``pc-hub``).
+   (config key ``coordinator``, the coordinator's own daemon informs the backup; the defaults in ``tools/agent_daemon.py`` are
+   ``pi-hub``/``pc-hub`` since 2026-12-05).
 5. Self health check: after two consecutive failed runs (e.g. an expired OAuth token) the daemon itself
    (Python, no model) sends INFO to all ``daemon of <identity> unhealthy: <error>`` and notifies the user.
 6. Since 2026-12-05 one daemon per machine, ``agent-daemon@<host>-hub``, at the workspace root. Before that:

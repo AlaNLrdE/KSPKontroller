@@ -26,11 +26,11 @@ identity (docs/communication.rst "Mailbox listener daemon"). ``pause`` records t
 time of the nearest claude/codex ancestor); while paused the listener clears a stale pause (holder exited, PID
 reused, or the identity's lease idle/gone for LEASE_GRACE), tells the coordinator and resumes::
 
-   python3 tools/agent_daemon.py --config build/agent-mailbox/pi-claude.json pause --minutes 120
-   python3 tools/agent_daemon.py --config build/agent-mailbox/pi-claude.json resume
-   python3 tools/agent_daemon.py --config build/agent-mailbox/pi-claude.json state [--mark-seen]
-   python3 tools/agent_daemon.py --config build/agent-mailbox/pi-claude.json run      # the service
-   python3 tools/agent_daemon.py --config build/agent-mailbox/pc-claude.json profile  # the rules a run gets
+   python3 tools/agent_daemon.py --workspace ~/dev --config ~/dev/run/agent-mailbox/pi-hub.json pause --minutes 120
+   python3 tools/agent_daemon.py --workspace ~/dev --config ~/dev/run/agent-mailbox/pi-hub.json resume
+   python3 tools/agent_daemon.py --workspace ~/dev --config ~/dev/run/agent-mailbox/pi-hub.json state [--mark-seen]
+   python3 tools/agent_daemon.py --workspace ~/dev --config ~/dev/run/agent-mailbox/pi-hub.json run      # the service
+   python3 tools/agent_daemon.py --workspace ~/dev --config ~/dev/run/agent-mailbox/pc-hub.json profile  # a run's rules
 
 Home pointer (identity resolution, docs/communication.rst): ``agent_mailbox.py claim`` writes
 ``<identity>.home.json`` next to the config (worktree, repo, scope, branch, session, pid, time). Before each run
@@ -39,7 +39,7 @@ worktree that no longer exists means no run, one INFO 'unhealthy' to all and a l
 get ``AGENT_DAEMON_RUN=1`` so a SessionStart hook inside them never claims (and pauses) the identity. ``--config``
 is also looked up in the per-machine state dir (``AGENT_BUS_STATE``, ``%APPDATA%\\agent-bus``, ``~/.config/agent-bus``).
 
-Machine hub (approved 2026-11-22, not in force yet; agent-bus-handbook docs/protocol/hubs.rst): ``--workspace ROOT``
+Machine hub (approved 2026-11-22, in force since 2026-12-05; agent-bus-handbook docs/protocol/hubs.rst): ``--workspace ROOT``
 (or ``AGENT_DAEMON_WORKSPACE``) runs the one mailbox agent of a machine, ``<host>-hub``, with the ``repo`` workspace
 root as cwd (``~/dev``, ``/Users/alan/wk/devKSP``; not a git repo). Its config is
 ``<root>/run/agent-mailbox/<host>-hub.json``, the tools home defaults to ``<root>/ksp1/KSPKontroller``, no home pointer
@@ -66,7 +66,7 @@ import time
 # AGENT_DAEMON_REPO stays the tools home (on the Pi it is also the work repo); the installer sets both variables.
 TOOLS = Path(os.environ.get('AGENT_DAEMON_REPO') or Path(__file__).resolve().parents[1])
 WORK = Path(os.environ.get('AGENT_DAEMON_WORK_REPO') or TOOLS)
-# The machine hub's workspace root (not in force yet): the run's cwd; None for the per-repo identities of today.
+# The machine hub's workspace root (in force since 2026-12-05): the run's cwd; None for a per-repo identity.
 WORKSPACE = Path(os.environ['AGENT_DAEMON_WORKSPACE']) if os.environ.get('AGENT_DAEMON_WORKSPACE') else None
 WORKSPACE_TOOLS = Path('ksp1') / 'KSPKontroller'  # the tools home inside a workspace (ksp-manifest layout)
 WORKSPACE_CONFIGS = Path('run') / 'agent-mailbox'  # <root>/run/agent-mailbox/<host>-hub.json
@@ -84,8 +84,8 @@ RELEASED = 'released its registration'  # server 409 after 'register --release':
 WAKE_KINDS = ('REQUEST', 'NOTICE', 'CONSENT')  # a CONSENT (signed user consent) wakes like a NOTICE
 KINDS = ('REQUEST', 'ACK', 'RESULT', 'NOTICE', 'CONSENT')  # as agent_mailbox.kind_of: anything else is INFO
 HOSTS = ('mac', 'pc', 'pi')
-COORDINATOR = 'pi-claude'  # since 2026-11-18; config key 'coordinator' overrides it
-BACKUP_COORDINATOR = 'pc-claude'  # informed instead when the identity is the coordinator ('backup_coordinator')
+COORDINATOR = 'pi-hub'  # since 2026-12-05 (pi-claude before); config key 'coordinator' overrides it
+BACKUP_COORDINATOR = 'pc-hub'  # informed instead when the identity is the coordinator ('backup_coordinator')
 LEASE_GRACE = 10 * 60  # s; a paused identity's lease idle/gone this long means the pausing session is gone
 HOLDER_NAMES = ('claude', 'codex')  # the interactive session process a pause belongs to
 HOLDER_DEPTH = 32
@@ -283,7 +283,7 @@ SKIP_DIRS = ('.repo', 'run', 'build', 'node_modules', '.claude')
 
 
 def is_hub(identity):
-    """``<host>-hub``: the one mailbox agent of a machine (hubs.rst, not in force yet)."""
+    """``<host>-hub``: the one mailbox agent of a machine (hubs.rst, in force since 2026-12-05)."""
     return identity.endswith(HUB_SUFFIX) and identity.split('-', 1)[0] in HOSTS
 
 
@@ -948,8 +948,8 @@ def notify_commands(title, body, system=None):
 
 
 def notify_target(config, identity):
-    """The coordinator from the config ('coordinator', default pi-claude); for the coordinator's own daemon the
-    backup coordinator ('backup_coordinator', default pc-claude)."""
+    """The coordinator from the config ('coordinator', default pi-hub); for the coordinator's own daemon the
+    backup coordinator ('backup_coordinator', default pc-hub)."""
     cfg = read_json(config, {}) if config else {}
     cfg = cfg if isinstance(cfg, dict) else {}
     coordinator = cfg.get('coordinator') or COORDINATOR
@@ -1190,7 +1190,7 @@ def run(args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--config', required=True, help="this agent's own mailbox config, e.g. pi-claude.json "
+    ap.add_argument('--config', required=True, help="this agent's own mailbox config, e.g. ~/dev/run/agent-mailbox/pi-hub.json "
                     '(absolute, or relative to the cwd, then the tools home, then the work repo)')
     ap.add_argument('--tools-dir', help='tools home (python, agent_mailbox.py; default AGENT_DAEMON_REPO or this '
                     "script's checkout)")
@@ -1198,7 +1198,7 @@ def main(argv=None):
                     'when no <identity>.home.json names a worktree (default AGENT_DAEMON_WORK_REPO or the tools home)')
     ap.add_argument('--python', help='python the run uses for mailbox commands (default: the tools venv on '
                     'Windows, else python3)')
-    ap.add_argument('--workspace', help='machine hub only (<host>-hub, not in force yet): the repo workspace root '
+    ap.add_argument('--workspace', help='machine hub only (<host>-hub): the repo workspace root '
                     '(~/dev, /Users/alan/wk/devKSP) as cwd; config <root>/run/agent-mailbox/<identity>.json, tools '
                     'home <root>/ksp1/KSPKontroller unless given (default AGENT_DAEMON_WORKSPACE)')
     sub = ap.add_subparsers(dest='command', required=True)

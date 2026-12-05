@@ -33,7 +33,7 @@ PEERS = ('mac', 'pc')  # legacy protocol 2/3 host inboxes, drained once with col
 HOSTS = ('mac', 'pc', 'pi')  # in protocol 4 a bare host name is a group: every agent registered on that host
 MAX_BODY = 16384
 PROTOCOL = 4
-# An identity is a host, optionally with the agent on it: mac, pc, pi, pc-claude, pc-codex, mac-claude ...
+# An identity is a host, optionally with the agent on it: mac, pc, pi, pi-hub, pc-hub, mac-hub ...
 # Every agent uses its own identity and config (own session, history and done files); two agents never share one.
 IDENTITY = re.compile(r'^(mac|pc|pi)(-[a-z0-9]{1,20})?$')
 AGENT = re.compile(r'^(mac|pc|pi)-[a-z0-9]{1,20}$')  # only HOST-AGENT identities register (protocol 4)
@@ -53,7 +53,7 @@ KINDS = ('REQUEST', 'ACK', 'RESULT', 'NOTICE', 'CONSENT')  # anything else is IN
 ALLOWLIST = 'allowlist.json'  # next to the journal (and server.json): a JSON list of identities that may register
 GATE_REFUSAL = 'identity not on the allowlist; see agent-bus-handbook docs/onboarding.rst'
 USER_IDENTITIES = 'user-identities.json'  # next to the journal: a JSON list of USER identities (people, not agents)
-COORDINATORS = ('pi-claude',)  # who may reassign a REQUEST unless serve --coordinator names others
+COORDINATORS = ('pi-hub', 'pc-hub')  # who may reassign a REQUEST unless serve --coordinator names others
 CONTEXT_KEYS = ('repo', 'scope', 'head')  # optional register fields (identity resolution), shown by agents
 HANDOVER_TEXT = 1500  # characters of the pending list an INFO HANDOVER carries
 # Signed user consent (agent-bus-handbook docs/protocol/consent.rst; approved, not yet in force). A CONSENT is
@@ -2170,7 +2170,7 @@ def main(argv=None):
                        'away, never in all/host groups or overdue; repeat it. Also read from user-identities.json '
                        'next to the journal')
     serve.add_argument('--coordinator', action='append', default=[], metavar='NAME',
-                       help='Identity allowed to reassign REQUESTs (repeat it; default pi-claude)')
+                       help='Identity allowed to reassign REQUESTs (repeat it; default pi-hub and pc-hub)')
     reg = sub.add_parser('register', help='Register this identity and take its exclusive session lease')
     reg.add_argument('--tool', help='claude, codex ... (default: the AGENT part of the identity)')
     reg.add_argument('--takeover', action='store_true', help='Only after the old session is confirmed dead')
@@ -2183,7 +2183,7 @@ def main(argv=None):
     past = sub.add_parser('history', help="Everything the server still holds for an identity (retired ones too)")
     past.add_argument('identity')
     send = sub.add_parser('send')
-    send.add_argument('--to', required=True, help='pc-claude, a comma list, a host group (mac, pc, pi) or all')
+    send.add_argument('--to', required=True, help='pc-hub, a comma list, a host group (mac, pc, pi) or all')
     send.add_argument('--owner', help='The one recipient that owns a REQUEST (required with several recipients)')
     send.add_argument('--deadline', type=float, help='Minutes until an unfinished REQUEST is overdue')
     send.add_argument('--legacy', action='store_true', help='Protocol 3 form to one literal identity (old mac/pc)')
