@@ -220,6 +220,10 @@ struct WindowSpec {
     std::string title = "KSP HMI";
     bool window = false;          ///< a plain desktop window of w x h at (x, y) instead of full screen
     int x = 0, y = 0, w = 0, h = 0;
+    /// Full screen on the Pi console: the connector's native (preferred, first in sysfs) mode. KMSDRM's desktop mode
+    /// is whatever the console left on the CRTC (fbcon drove the 2520x1680 BOE at 1920x1080 with two monitors), so a
+    /// different native mode is set explicitly. 0 x 0: the desktop mode.
+    int mode_w = 0, mode_h = 0;
 };
 
 /// Where frames go: an SDL window (GPU renderer when available; kmsdrm on the Pi console), the Linux
@@ -394,10 +398,21 @@ private:
             if (spec_->window) want_w = spec_->w, want_h = spec_->h;
         }
         Uint32 flags = SDL_WINDOW_ALLOW_HIGHDPI;
+        bool mode_switch = false;
         if (fullscreen) {
-            flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
             SDL_DisplayMode mode;
             if (SDL_GetDesktopDisplayMode(monitor, &mode) == 0) want_w = mode.w, want_h = mode.h;
+            SDL_DisplayMode native{};
+            if (spec_ && spec_->mode_w > 0 && spec_->mode_h > 0 && (spec_->mode_w != want_w || spec_->mode_h != want_h))
+                mode_switch = native_mode(monitor, spec_->mode_w, spec_->mode_h, native);
+            if (mode_switch) {
+                log::info(LOG, fmt::str("display %d: desktop mode %dx%d, native %dx%d@%d: setting the native mode", monitor,
+                                        want_w, want_h, native.w, native.h, native.refresh_rate));
+                flags |= SDL_WINDOW_FULLSCREEN;  // a real mode change; KMSDRM picks the mode closest to the window size
+                want_w = native.w, want_h = native.h;
+            } else {
+                flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+            }
         }
         if (desktop_fill) {
             flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -416,6 +431,11 @@ private:
         if (spec_ && spec_->window) x = spec_->x, y = spec_->y;
         window_ = SDL_CreateWindow(spec_ ? spec_->title.c_str() : "KSP HMI", x, y, want_w, want_h, flags);
         if (!window_) return why = std::string("SDL window: ") + SDL_GetError(), false;
+        if (mode_switch) {
+            SDL_DisplayMode native{};
+            if (native_mode(monitor, want_w, want_h, native) && SDL_SetWindowDisplayMode(window_, &native) != 0)
+                log::warning(LOG, std::string("native display mode: ") + SDL_GetError());
+        }
         renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
         if (!renderer_) {
             if (need_gpu) return why = std::string("no GPU renderer: ") + SDL_GetError(), false;
@@ -427,7 +447,7 @@ private:
         SDL_GetRendererInfo(renderer_, &info);
         accelerated_ = (info.flags & SDL_RENDERER_ACCELERATED) != 0;
         if (need_gpu && !accelerated_) return why = std::string("only a software renderer (") + info.name + ")", false;
-        SDL_GetRendererOutputSize(renderer_, &w_, &h_);
+        window_output_size(renderer_, &w_, &h_);
         dw_ = w_, dh_ = h_;
         measure();
         if (fullscreen) SDL_ShowCursor(SDL_DISABLE), hide_cursor_ = true;
@@ -435,12 +455,23 @@ private:
         return true;
     }
 
+    /// The display's mode of exactly w x h (the highest refresh rate SDL lists first); false when it has none.
+    static bool native_mode(int display, int w, int h, SDL_DisplayMode& out) {
+        for (int i = 0, n = SDL_GetNumDisplayModes(display); i < n; ++i) {
+            SDL_DisplayMode m{};
+            if (SDL_GetDisplayMode(display, i, &m) == 0 && m.w == w && m.h == h) return out = m, true;
+        }
+        return false;
+    }
+
     /// Drawable size and safe area (safearea.hpp) -> canvas size, and the renderer viewport at the insets' offset.
     /// Zero insets (every platform but iOS) never touch the viewport. SDL resets the viewport to the whole
     /// drawable on every SIZE_CHANGED, so a non-zero inset is applied again on each call. True when changed.
     bool measure() {
         int dw = 0, dh = 0;
-        if (SDL_GetRendererOutputSize(renderer_, &dw, &dh) != 0 || dw <= 0 || dh <= 0) return false;
+        // The window's pixels, never the selected render target's (a dual screen's scene texture stays selected
+        // between frames: measuring it fed the scene's size back in as the panel's and turned it twice).
+        if (!window_output_size(renderer_, &dw, &dh) || dw <= 0 || dh <= 0) return false;
         asked_ = safe_insets();
         SafeInsets s = asked_;
         s.left = std::max(0, s.left), s.top = std::max(0, s.top);
@@ -578,6 +609,29 @@ struct Screen {
         copy(scene_tex, layout.scene);
         if (overlay_tex) copy(overlay_tex, Box{0, 0, layout.w, layout.h});
     }
+
+    /// Dual, after compose(): the portrait canvas as the viewer sees it (scene and strip, not turned) saved as PNG.
+    /// The live USR1 shot: the panel's back buffer would be the turned picture.
+    bool save_canvas(const std::string& path) {
+        SDL_Renderer* r = out->renderer();
+        SDL_Texture* t = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, layout.w, layout.h);
+        SDL_Surface* img = SDL_CreateRGBSurfaceWithFormat(0, layout.w, layout.h, 32, SDL_PIXELFORMAT_ARGB8888);
+        bool ok = t && img && SDL_SetRenderTarget(r, t) == 0;
+        if (ok) {
+            SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+            SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+            SDL_RenderClear(r);
+            const SDL_Rect scene{layout.scene.x, layout.scene.y, layout.scene.w, layout.scene.h};
+            SDL_RenderCopy(r, scene_tex, nullptr, &scene);
+            if (overlay_tex) SDL_RenderCopy(r, overlay_tex, nullptr, nullptr);
+            ok = SDL_RenderReadPixels(r, nullptr, SDL_PIXELFORMAT_ARGB8888, img->pixels, img->pitch) == 0;
+            SDL_SetRenderTarget(r, nullptr);
+            ok = ok && save_png(img, path);
+        }
+        if (img) SDL_FreeSurface(img);
+        if (t) SDL_DestroyTexture(t);
+        return ok;
+    }
 };
 
 /// "shot.png" -> "shot-touch.png".
@@ -687,6 +741,8 @@ std::vector<std::unique_ptr<Screen>> open_screens(const Config& cfg, const Args&
                 const std::string& want = s->role == Screen::Role::Touch ? d.touch.connector : d.main.connector;
                 std::string why;
                 s->spec.display = pick_display(want, connected, sizes, &why);
+                for (const DrmConnector& c : connected)
+                    if (c.name == want && !c.modes.empty()) s->spec.mode_w = c.modes.front().first, s->spec.mode_h = c.modes.front().second;
                 log::info(LOG, fmt::str("display %s: connector %s -> SDL display %d (%s)", s->name.c_str(), want.c_str(),
                                         s->spec.display, why.c_str()));
                 ok = ok && s->spec.display >= 0;
@@ -1641,8 +1697,11 @@ int run(int argc, char** argv) {
                 if (s.dual()) s.compose();
                 double t1 = monotonic(), c1 = thread_cpu();
                 if (shot) {  // before present: the back buffer is undefined after a page flip
-                    const std::string path = dual ? screen_file(live_shot_path(), s.name) : live_shot_path();
-                    if (s.out->screenshot(path)) log::info(LOG, "live screenshot: " + path);
+                    // Dual: the main screen keeps ksphmi-shot.png (what the diagnostics read), the touch screen
+                    // ksphmi-shot-touch.png, both as un-turned portrait canvases.
+                    const bool touch_shot = s.role == Screen::Role::Touch;
+                    const std::string path = touch_shot ? screen_file(live_shot_path(), s.name) : live_shot_path();
+                    if (s.dual() ? s.save_canvas(path) : s.out->screenshot(path)) log::info(LOG, "live screenshot: " + path);
                     else log::warning(LOG, "live screenshot failed: " + std::string(SDL_GetError()));
                 }
                 s.out->present();

@@ -3346,6 +3346,64 @@ TEST(dual_screen_control_strip_paints_its_buttons_and_picker) {
     SDL_FreeSurface(surface);
 }
 
+TEST(dual_screen_control_strip_stays_on_the_portrait_canvas) {
+    // The touch screen's strip is laid out from the final portrait canvas: every button whole, >= 90 px, its label
+    // inside it, at the real 1080x1920 and at the 608x1080 a twice-turned layout once produced (Pi, 2026-12-05).
+    for (const auto& [pw, ph] : {std::pair<int, int>{1920, 1080}, std::pair<int, int>{1080, 608}}) {
+        const ScreenLayout l = screen_layout(pw, ph, 90, 1.0, true);
+        CHECK(l.w == ph && l.h == pw);
+        SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, l.w, l.h, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer* r = SDL_CreateSoftwareRenderer(surface);
+        {
+            Canvas c(r, l.w, l.h, false);
+            ControlStrip strip;
+            strip.layout(l.strip, l.picker, scenes_except({FlightScene::Cockpit, FlightScene::MechJeb}));
+            std::map<std::string, Rect> texts;
+            c.on_text = [&](const std::string& t, const Rect& at) { texts[t] = at; };
+            paint_control_strip(c, strip, StripView{FlightScene::Orbit, FlightScene::MechJeb});
+            c.flush();
+            using B = ControlStrip::Button;
+            for (int i = 0; i < ControlStrip::BUTTONS; ++i) {
+                const Box b = strip.button(static_cast<B>(i));
+                CHECK(b.w >= 90 && b.h >= 90);
+                CHECK(b.x >= 0 && b.y >= 0 && b.x + b.w <= l.w && b.y + b.h <= l.h);
+                if (i > 0) CHECK(strip.button(static_cast<B>(i - 1)).x + strip.button(static_cast<B>(i - 1)).w <= b.x);
+            }
+            for (const auto& [text, at] : texts) CHECK(at.x >= 0 && at.right() <= l.w && at.bottom() <= l.h);
+            CHECK(texts.count("COCKPIT") && texts.count("MECHJEB"));
+        }
+        SDL_DestroyRenderer(r);
+        SDL_FreeSurface(surface);
+    }
+}
+
+TEST(dual_screen_relayout_measures_the_window_not_the_scene_texture) {
+    // Between frames a dual screen keeps its scene texture selected. A SIZE_CHANGED re-layout must measure the
+    // panel (landscape), never that texture, so the portrait canvas comes out the same each time.
+    SDL_Surface* panel = SDL_CreateRGBSurfaceWithFormat(0, 1920, 1080, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* r = SDL_CreateSoftwareRenderer(panel);
+    int w = 0, h = 0;
+    CHECK(window_output_size(r, &w, &h) && w == 1920 && h == 1080);
+    const ScreenLayout first = screen_layout(w, h, 90, 1.0, true);
+    CHECK(first.w == 1080 && first.h == 1920 && first.scene_px_w == 1080 && first.scene_px_h == 608);
+    SDL_Texture* scene = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, first.scene_px_w,
+                                           first.scene_px_h);
+    {
+        Canvas c(r, first.scene_px_w, first.scene_px_h, false);
+        c.set_screen(scene);  // as build_view leaves it
+        int tw = 0, th = 0;
+        SDL_GetRendererOutputSize(r, &tw, &th);
+        CHECK(tw == 1080 && th == 608);  // the trap: SDL2 answers the target's size
+        CHECK(window_output_size(r, &w, &h) && w == 1920 && h == 1080);
+        CHECK(SDL_GetRenderTarget(r) == scene);  // and the scene texture stays selected
+        const ScreenLayout again = screen_layout(w, h, 90, 1.0, true);
+        CHECK(again.w == first.w && again.h == first.h && again.scene == first.scene && again.strip == first.strip);
+    }
+    SDL_DestroyTexture(scene);
+    SDL_DestroyRenderer(r);
+    SDL_FreeSurface(panel);
+}
+
 TEST(dual_screen_scene_canvas_draws_into_its_own_screen_texture) {
     // Canvas::set_screen: set_target(nullptr) (the layer cache, map caches) returns to the scene texture, never to
     // the window, so a whole Display frame lands in it.

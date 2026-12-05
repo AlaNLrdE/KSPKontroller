@@ -90,9 +90,12 @@ void ControlStrip::layout(const Box& strip, const Box& picker, const std::vector
     strip_ = strip, picker_ = picker, scenes_ = main_scenes;
     const int m = std::max(4, strip.h / 10), gap = std::max(4, strip.h / 13);
     const int bh = std::max(1, strip.h - 2 * m);
-    const int arrow = bh;
-    const int tab = std::max(bh, strip.w / 5);
-    const int name = std::max(bh, strip.w - 2 * m - 2 * arrow - 2 * tab - 4 * gap);
+    // Five buttons and five gaps (the wider one between the two groups counts twice) across the strip's width.
+    const int room = std::max(5, strip.w - 2 * m - 5 * gap);
+    int arrow = bh;
+    int tab = std::max(bh, strip.w / 5);
+    int name = std::max(bh, room - 2 * arrow - 2 * tab);
+    if (2 * arrow + 2 * tab + name > room) arrow = tab = name = room / 5;  // a narrow canvas: equal shares, all on it
     int x = strip.x + m;
     const int y = strip.y + m;
     auto place = [&](Button b, int w) {
