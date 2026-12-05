@@ -258,6 +258,15 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   Render: `ksphmi --demo --dual --skin S --flight-scene cockpit|mechjeb [--mechjeb-page P] --screenshot F.png` with an
   empty XDG_CACHE_HOME; tests `touch_portrait_*`, `touch_screen_*`, `main_screen_ribbon_*` in ksphmi_render_tests.
   Steampunk lamps with a one-character legend are jewels sized by the narrower side (tall action-group keys).
+- Touch screen outside flight (2026-12-05, docs/hmi.rst "Facility commands"): no control strip (it and its picker
+  exist only in flight); `facilitytouch.hpp` panel over the whole 1080x1920 canvas in every skin (KSC keys, editor
+  pages + craft, or a status), no header and no popup. Keys -> `Command::GoFacility` -> `KrpcSource::go_one` ->
+  UDP 50002 `KSPHMI/1 GO <nonce> <target>[ confirm]`; plugin acts only with `HmiSceneCommands` = 1 in its config.xml
+  (an answer `disabled` shows FACILITY KEYS ARE OFF). Editor pages reuse the board's SAS / RCS step (KSPHMI.Press).
+  Without the game: `ksphmi --demo --dual --demo-scene space_center|vab|... [--demo-editor actions|crew]`; the
+  run's PNG needs `LD_LIBRARY_PATH` / `KSPHMI_FONT` from `hmi_env` (build/hmi-cpp-deps) when SDL2 is not installed.
+  A new skin screen kind must be keyed in ApolloSkin::key_for / GameSkin::draw or the cached art of the last
+  screen stays under it. Render tests compare on_text output with spaces removed (letter-spaced skins draw glyph runs).
 - Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
   (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
 

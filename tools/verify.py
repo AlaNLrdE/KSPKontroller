@@ -829,6 +829,35 @@ def check_hmi_context(ctx):
            "UDP 50002 rule present" if "50002" in out else "missing KSP HMI scene context rule (UDP 50002)")
 
 
+def check_facility_command(ctx):
+    """The touch screen's facility command (plugin 0.19.34.0, docs/hmi.rst "Facility commands"): the plugin
+    (HmiSceneCommand + HmiFacilityCommands), the HMI (scenes.cpp, facilitytouch.cpp) and kspsim (facility.py) use the
+    same "KSPHMI/1 GO" text and target names, all three test the shared fixture, and the shipped config.xml keeps the
+    command off (HmiSceneCommands 0: the game stays read-only until the user enables it)."""
+    plugin = read(os.path.join(ROOT, "KSPSerialIO", "KSPSerialIO", "HmiSceneCommand.cs"))
+    game = read(os.path.join(HMI_PLUGIN_DIR, "HmiFacilityCommands.cs"))
+    hmi = read(os.path.join(HMI_DIR, "src", "scenes.cpp")) + read(os.path.join(HMI_DIR, "src", "facilitytouch.cpp"))
+    sim = read(os.path.join(ROOT, "tools", "kspsim", "facility.py"))
+    fixture = os.path.join(HMI_DIR, "tests", "data", "facility_command_v1.txt")
+    targets = ("space_center", "vab", "sph", "launchpad", "runway", "tracking_station", "mission_control",
+               "astronaut_complex", "research", "administration")
+    problems = []
+    for what, ok in (("request prefix in plugin, HMI and kspsim", all("KSPHMI/1 GO " in t for t in (plugin, hmi, sim))),
+                     ("every target named in plugin, HMI and kspsim",
+                      all('"%s"' % n in t for n in targets for t in (plugin, hmi, sim))),
+                     ("the game side uses the stock click paths",
+                      all(k in game for k in ("OnLeftClick()", "exitBtn.onClick.Invoke()", "LeaveBtn.onClick.Invoke()",
+                                              "KSC_FACILITIES", "Unsaved("))),
+                     ("shared fixture tested by plugin and kspsim", os.path.isfile(fixture) and
+                      "facility_command_v1.txt" in read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "SceneCommandTests.cs")) and
+                      "facility_command_v1.txt" in read(os.path.join(ROOT, "tools", "kspsim", "test_kspsim.py"))),
+                     ("shipped config.xml keeps it off", '<int name="HmiSceneCommands">0</int>' in read(REPO_CONFIG))):
+        if not ok:
+            problems.append(what)
+    report("FAIL" if problems else "PASS", "hmi: facility command contract",
+           "; ".join(problems) if problems else "KSPHMI/1 GO on UDP 50002: plugin, HMI and kspsim agree; off by default")
+
+
 def check_hmi_cpp_layout(ctx):
     """hmi-cpp keeps .cpp sources in src/ and .hpp/.h headers in include/, nothing else in either."""
     bad = []
@@ -1597,7 +1626,7 @@ def check_board(ctx):
 
 
 CHECKS = [check_protocol_sizes, check_pins, check_baud, check_versions, check_config_defaults, check_ci_deploy, check_firmware_receiver, check_firmware_matrix, check_button_events, check_plugin_receiver, check_plugin_connection, check_plugin_safety, check_no_direct_debug_log,
-          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_hmi_cpp_layout, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
+          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_facility_command, check_hmi_cpp_layout, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
 
 
 def main():
