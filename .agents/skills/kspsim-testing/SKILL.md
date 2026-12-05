@@ -116,3 +116,21 @@ want COM5 and port 50000 (it checks).
 - Browser HMI (2026-12-04): `./ci test_hmi_web` drives kspsim (KrpcServer on ephemeral ports) through
   `hmi-cpp/web/ksphmi_web.py --no-tls` with the wasm HMI in Node; the service maps the HMI's fixed context port 50002
   to `--context-port`. Set `KSPSIM_PYTHON` to a python with krpc (a worktree has no build/venv of its own).
+- Standard library only (2026-12-04): kspsim's kRPC codec is `tools/kspsim/krpcproto.py` (KRPC.proto, proto3), not
+  krpc's `KRPC_pb2`; any python3 >= 3.9 runs it (the Pi has no krpc/protobuf). krpc stays a test dependency
+  (`KrpcProtoTest` compares bytes with `KRPC_pb2`; `WebControlTest` runs kspsim with `python -S` to prove it).
+- Coverage audit: run the native `ksphmi` against each scenario and read `KrpcServer.stats` ("Service.Procedure" ->
+  calls, errors, last error; the control page's "What kspsim served"). An error row is a gap. Native ksphmi from WSL
+  needs `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu(:.../pulseaudio)` and its context port is
+  fixed at 50002 (start the server with `context_port=50002` or facility screens never appear).
+- Scenarios (`tools/kspsim/scenarios.py`, `--scenario`, window box, web page): `scenarios.apply(sim, name)` resets the
+  world then sets it up; new ones via `scenarios.register(...)` (`docking`, `cameras` reserved in `HOOKS` for their
+  agents). World state lives on `Simulator` (vessel_type, crew, target_body, descent_report (text or callable),
+  map_fixture, remote, paused, rails_warp, fleet, career); `sim.after(s, label, fn)` schedules events (contracts).
+- KSPHMIBodies is synthetic (`bodies.py`): Look hashes are FNV-1a of the RGB, detail hashes FNV-1a of the PNG (the
+  HMI checks them). Descent tiles must carry the report's `terrain=` signature or the HMI drops them
+  (`scenarios.descent_text` writes 51a51a51, `terrain.SIGNATURE`).
+- Web control page: `--web-port P` (`webcontrol.py`, `/api/state`, `POST /api/action` same-origin JSON). On the Pi:
+  `./ci deploy_sim_web [--install]` -> `kspsim-web.service` (8090, kRPC 50010/50011, context 50012), browser HMI via
+  `https://<pi>:8443/?game=sim` (ksphmi_web.py `/ws/sim/`, no PIN for the simulator). Test the deploy locally with a
+  fake home: `script -qec "HOME=DIR HMI_HOST=local ./ci deploy_sim_web" /dev/null` (the target needs a tty).

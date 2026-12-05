@@ -1266,3 +1266,223 @@ class ReduxOrbitTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _free_ports(n: int, udp_too: bool = False) -> list:
+    """n consecutive-free-looking ports from the OS (bound and released; good enough for local tests)."""
+    import socket
+    socks, ports = [], []
+    for _ in range(n):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        socks.append(s)
+        ports.append(s.getsockname()[1])
+    for s in socks:
+        s.close()
+    return ports
+
+
+class KrpcProtoTest(unittest.TestCase):
+    """kspsim's stdlib kRPC codec (krpcproto.py) writes what the generated KRPC_pb2 writes and reads it back."""
+
+    def test_round_trips_and_generated_bytes(self):
+        from kspsim.krpcproto import K
+        from kspsim.krpcserver import services_message
+        r = K.Response()
+        r.results.add(value=b"\x01")
+        r.results.add().error.CopyFrom(K.Error(service="S", name="N", description="d"))
+        r.results.add(is_null=True)
+        back = K.Response()
+        back.ParseFromString(r.SerializeToString())
+        self.assertEqual(back, r)
+        self.assertTrue(back.results[1].HasField("error") and not back.results[0].HasField("error"))
+        self.assertEqual(back.results[1].error.description, "d")
+        call = K.ProcedureCall(service="SpaceCenter", procedure="get_UT")
+        call.arguments.add(position=1, value=b"ab")
+        parsed = K.ProcedureCall()
+        parsed.ParseFromString(call.SerializeToString())
+        self.assertEqual((parsed.procedure, parsed.arguments[0].position, parsed.arguments[0].value), ("get_UT", 1, b"ab"))
+        try:
+            from krpc.schema import KRPC_pb2 as G  # the generated classes, where krpc is installed (the venv)
+        except ImportError:
+            self.skipTest("no krpc package to compare with")
+        for msg, typ in ((services_message(True), G.Services), (r, G.Response), (call, G.ProcedureCall)):
+            g = typ()
+            g.ParseFromString(msg.SerializeToString())
+            self.assertEqual(g.SerializeToString(), msg.SerializeToString(), typ.__name__)
+        u = K.StreamUpdate()
+        u.results.add(id=7).result.CopyFrom(K.ProcedureResult(value=b"zz"))
+        g = G.StreamUpdate()
+        g.ParseFromString(u.SerializeToString())
+        self.assertEqual((g.results[0].id, g.results[0].result.value), (7, b"zz"))
+        s = G.Procedure(name="P", game_scenes=[1, 2])
+        k = K.Procedure()
+        k.ParseFromString(s.SerializeToString())
+        self.assertEqual(list(k.game_scenes), [1, 2])
+
+
+class BodiesTest(unittest.TestCase):
+    """KSPHMIBodies' synthetic art in the plugin's formats (hmi-cpp's parsers' rules)."""
+
+    def test_formats(self):
+        import base64
+        from kspsim import bodies
+        b = bodies.Bodies()
+        words = b.list().split()
+        self.assertEqual(words[:3], ["v1", "64", "32"])
+        for item in words[3:]:
+            name, _, hash_ = item.rpartition("=")
+            look = b.look(name).split()
+            self.assertEqual((look[0], look[3]), ("v1", hash_))
+            self.assertEqual(len(base64.b64decode(look[4])), 64 * 32 * 3)
+        self.assertEqual(b.look("Jool"), "")
+        for item in b.details().split()[1:]:
+            name, _, info = item.rpartition("=")
+            name = name.replace("%23", "#").replace("%3A", ":")
+            size, hash_, total = info.split(":")
+            part = b.detail_part(name, hash_, 0).split()
+            data = base64.b64decode(part[4])
+            self.assertEqual((part[0], part[1], int(part[2]), len(data)), ("v2", hash_, int(total), int(total)), name)
+            self.assertEqual(bodies.fnv1a(data), hash_)
+            self.assertTrue(data.startswith(b"\x89PNG"))
+        self.assertEqual(b.detail_part("Kerbin", "00000000", 0), "")
+        relief = b.relief("Mun").split()
+        self.assertEqual(relief[:4], ["v1", "relief", "Mun", "128"])
+        self.assertEqual(len(base64.b64decode(relief[7])), 128 * 64 * 2)
+        self.assertEqual(b.relief("Sun"), "v1 none")
+        clouds = b.clouds(10.0).splitlines()
+        self.assertEqual(clouds[0], "v1 clouds 10")
+        self.assertEqual(len(clouds[1].split()), 4 + 4 + 9 + 4)
+        art = b.game_art()
+        atlas = next(line.split() for line in art.splitlines() if line.startswith("atlas "))
+        part = b.game_art_part(atlas[1], atlas[4], 0).split()
+        self.assertEqual(len(base64.b64decode(part[4])), int(atlas[5]))
+
+
+class ScenarioTest(unittest.TestCase):
+    """Every registered scenario loads, and the ones with a feature set it up."""
+
+    def test_every_scenario(self):
+        from kspsim import scenarios
+        from kspsim.krpcserver import KrpcServer, path_events
+        sim = Simulator("orbit")
+        sim.server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        for name in scenarios.names():
+            scenarios.apply(sim, name)
+            self.assertEqual(sim.scenario_name, name)
+        self.assertIn("docking", scenarios.HOOKS)
+        scenarios.apply(sim, "mun_transfer")
+        r = sim.reported()
+        self.assertTrue(r["node_enabled"] and r["target_enabled"])
+        pos, vel = physics.maneuver_state(r)
+        self.assertIn("soi", path_events(sim.ut + r["node_time"], pos, vel))
+        scenarios.apply(sim, "descent")
+        self.assertTrue(scenarios.descent_text(sim).startswith("v1 source=path "))
+        self.assertIn(" terrain=51a51a51 ", scenarios.descent_text(sim))
+        scenarios.apply(sim, "eva")
+        self.assertEqual(sim.vessel_type, "eva")
+        scenarios.apply(sim, "contracts")
+        self.assertEqual([label for _, label in sim.pending_events()],
+                         ["contract 2101 completed", "contract 2103 failed"])
+        scenarios.apply(sim, "tracking_station")
+        self.assertEqual((sim.scene, len(sim.fleet), sim.pending_events()), ("tracking_station", 6, []))
+        with self.assertRaises(ValueError):
+            scenarios.apply(sim, "no_such")
+
+
+class WebControlTest(unittest.TestCase):
+    """kspsim headless with its web control page, as kspsim-web.service runs it on the Pi: a separate python
+    WITHOUT site-packages (-S: no krpc / protobuf, as on the Pi), driven over HTTP; the stock krpc client checks
+    what the scenario switch changed in the kRPC answers and the UDP context."""
+
+    def test_headless_kspsim_switches_scenarios_from_the_web(self):
+        import json
+        import socket
+        import subprocess
+        import tempfile
+        import urllib.error
+        import urllib.request
+        try:
+            import krpc
+        except ImportError:
+            self.skipTest("needs the krpc client (the venv)")
+        rpc, stream, context, web = _free_ports(4)
+        tmp = tempfile.mkdtemp(prefix="kspsim-web-")
+        proc = subprocess.Popen(
+            [sys.executable, "-S", "-m", "kspsim", "--no-board", "--headless", "--seconds", "60", "--status-period", "30",
+             "--address", "127.0.0.1", "--rpc-port", str(rpc), "--stream-port", str(stream), "--context-port",
+             str(context), "--web-port", str(web), "--web-host", "127.0.0.1", "--scenario", "orbit"],
+            cwd=os.path.dirname(HERE), env=dict(os.environ, KSPSIM_LOG=os.path.join(tmp, "kspsim.log")),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        base = "http://127.0.0.1:%d" % web
+
+        def state():
+            with urllib.request.urlopen(base + "/api/state", timeout=5) as r:
+                return json.load(r)
+
+        def post(body, headers=None):
+            req = urllib.request.Request(base + "/api/action", json.dumps(body).encode(),
+                                         dict({"Content-Type": "application/json"}, **(headers or {})))
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        def context_reply():
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(2)
+                s.sendto(b"KSPHMI/1", ("127.0.0.1", context))
+                return s.recvfrom(256)[0].decode()
+
+        conn = None
+        try:
+            for _ in range(100):
+                try:
+                    first = state()
+                    break
+                except OSError:
+                    if proc.poll() is not None:
+                        self.fail("kspsim exited: " + proc.stderr.read().decode()[-2000:])
+                    time.sleep(0.1)
+            else:
+                self.fail("the control page never answered")
+            self.assertEqual((first["scenario"], first["krpc"]["rpc_port"]), ("orbit", rpc))
+            with urllib.request.urlopen(base + "/", timeout=5) as r:
+                self.assertIn(b"kspsim control", r.read())
+            conn = krpc.connect(name="web-test", address="127.0.0.1", rpc_port=rpc, stream_port=stream)
+            self.assertEqual(conn.space_center.active_vessel.name, "Orbiter")
+
+            self.assertEqual(post({"action": "scenario", "value": "mun_transfer"})[0], 200)
+            s = state()
+            self.assertEqual((s["scenario"], s["target"], s["node"] is not None), ("mun_transfer", True, True))
+            self.assertEqual(conn.space_center.active_vessel.name, "Mun Lander")
+            self.assertEqual(conn.space_center.target_body.name, "Mun")
+            self.assertEqual(len(conn.space_center.active_vessel.control.nodes), 1)
+            self.assertEqual(post({"action": "remote", "key": "steps", "value": 1})[0], 200)
+            self.assertTrue(conn.ksphmi_flight.remote_keys().startswith("v1 steps=1 "))
+            self.assertEqual(post({"action": "contract", "id": "2102", "value": "failed"})[0], 200)
+            self.assertIn(" id=2102 state=failed ", conn.ksphmi_flight.contracts())
+
+            self.assertEqual(post({"action": "scenario", "value": "tracking_station"})[0], 200)
+            self.assertEqual(context_reply(), "KSPHMI/1 tracking_station")
+            self.assertEqual(len(conn.space_center.vessels), 6)
+            names = [row["name"] for row in state()["served"]]
+            self.assertIn("KSPHMIFlight.RemoteKeys", names)
+            self.assertIn("web-test", [c["name"] for c in state()["clients"]])
+
+            self.assertEqual(post({"action": "scenario", "value": "nope"})[0], 400)
+            self.assertEqual(post({"action": "pause", "value": True}, {"Origin": "http://evil.example"})[0], 403)
+            self.assertEqual(post({"action": "pause", "value": True}, {"Content-Type": "text/plain"})[0], 415)
+            self.assertFalse(state()["paused"])
+            self.assertEqual(post({"action": "pause", "value": True})[0], 200)
+            self.assertTrue(conn.krpc.paused)
+        finally:
+            if conn is not None:
+                conn.close()
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            proc.stderr.close()

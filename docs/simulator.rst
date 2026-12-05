@@ -26,7 +26,14 @@ Running it
    ./ci sim --node 250,900       # a 250 m/s prograde maneuver node 900 s ahead (the HMI's dashed orbit)
    ./ci sim --scene vab --ship heavy  # start in the VAB with a sample editor ship (KSPHMI service)
    ./ci sim --redux-orbit        # also answer KSP 2 Redux's KSP2ORB1 orbit report on UDP 50003
+   ./ci sim --scenario mun_transfer --web-port 8090   # an HMI scenario and the web control page
    ./ci test_sim                 # tests, also part of ./ci verify
+   ./ci deploy_sim_web --install # kspsim on the Raspberry Pi as kspsim-web.service (see below)
+
+kspsim is **standard library only**: its kRPC wire codec is ``tools/kspsim/krpcproto.py`` (the KRPC.proto
+messages, proto3 encoding), not the krpc package's generated ``KRPC_pb2`` and ``google.protobuf``. Any
+``python3`` 3.9 or later runs it, the Pi's own included; the krpc package stays a test dependency (the stock
+client drives the stand-in in ``test_kspsim.py``, which also checks byte equality with ``KRPC_pb2``).
 
 The first time Python listens on the LAN, Windows asks whether to allow it: allow it on **private** networks,
 or the Pi cannot connect.
@@ -152,7 +159,7 @@ other than 0/1, a path or stage out of range) or ``ok``. Actions change ``ascent
 timed launches also start a 30 s ``t_minus``, which ``abort_timed_launch`` clears). ``MechJebSim.set_state``
 switches to ``missing`` or ``nocore`` (then every call answers ``unavailable``).
 
-Not modelled: other bodies and sphere of influence changes, torque from RCS or reaction wheels (one fixed
+Not modelled: flight around other bodies (the Mun and Minmus are targets, encounters and Tracking Station entries only) and sphere of influence changes, torque from RCS or reaction wheels (one fixed
 rotation rate), real targets (``target_*`` values only), electric charge use beyond a slow drain. A maneuver node has a fixed UT (it
 counts down) and prograde / normal / radial-out delta-v; its ``Node.orbit`` is the reported state coasted to
 the node by 3D Kepler propagation (``physics.propagate3``) plus that delta-v along KSP's node axes.
@@ -182,3 +189,110 @@ the board still receives a neutral 5 Hz heartbeat: SAS advances and RCS reverses
 axes and action-group levels leave simulated flight controls unchanged. A new serial link seeds retained bits
 instead of treating them as presses. Reports include sample named stage components, actions, seats and inventory
 data shared with ``hmi-cpp/tests/data/editor_report_v1.txt``. The scene switch resets the input baseline.
+
+
+HMI coverage
+------------
+
+Every procedure the HMI calls (``hmi-cpp/src/telemetry.cpp`` and ``krpc.cpp``) is answered, with synthetic data or
+the shared fixtures in ``hmi-cpp/tests/data``, never the game's own art or saves. The control page's *What kspsim
+served* table lists every procedure called with its call and error counts (``KrpcServer.stats``): an error there
+is a gap to fill. The audit of 2026-12-04 (native ``ksphmi`` against each scenario and scene) found these missing
+and added them:
+
+==========================  ==============================================================================
+Service                     Added
+==========================  ==============================================================================
+KRPC                        ``Paused`` (the stream-silence probe; the control page pauses the clock)
+SpaceCenter                 ``Stage`` TWR, burn time, start/end mass, thrust and Isp (STAGING); ``Satellites``
+                            (Mun, Minmus) and both moons' bodies and orbits; ``Vessel.Type``, ``Crew``,
+                            ``CrewCount`` and ``CrewMember`` trait/experience (EVA kerbal card); ``Camera.Mode``
+                            (the map key); warp mode and rails/physics factors with their setters (the , . /
+                            keys); outside flight too: ``UT``, ``Funds``, ``Science``, ``Reputation``,
+                            ``ContractManager.ActiveContracts`` and ``Vessels`` (a synthetic six-vessel fleet for
+                            the Tracking Station)
+KSPHMIFlight                ``RemoteKeys`` / ``SceneSteps`` (the numpad remote, pressed from the control page);
+                            ``Descent`` live from the flight model in the descent scenario (fixture fields, the
+                            synthetic terrain's signature so ``TerrainTile`` tiles belong to it); ``MapView`` /
+                            ``MapCamera`` pick a fixture per scenario (pad, suborbital, Mun)
+KSPHMIBodies (new)          ``Revision``, ``List``, ``Look`` (64 x 32 procedural colour maps), ``Details`` /
+                            ``DetailPart`` (256 x 128 PNGs, Kerbin's sea as the gloss alpha, ``BODY#normal`` maps,
+                            one ``Kerbin#clouds:synthetic-clouds`` layer), ``Relief`` (128 x 64 heights),
+                            ``Clouds``, ``GameArt`` / ``GameArtPart`` (the atlases of
+                            ``tools/gameart/synthetic_atlas.py``, ``game_art_v1.txt``); ``tools/kspsim/bodies.py``
+==========================  ==============================================================================
+
+Already served before: KSPHMI (editor report, ``Press``), the rest of KSPHMIFlight (contracts with
+``finish_contract``, terrain tiles, vessel shape/state, wireframe, 3D model, MechJeb report/settings/actions,
+throttle and keyboard axes), the SpaceCenter flight subset, maneuver nodes, Mun encounters and the UDP 50002
+scene context. Not modelled: a Sun above Kerbin (Kerbin is the root body), real terrain or art.
+
+Scenarios
+---------
+
+``tools/kspsim/scenarios.py`` holds ready-made situations; ``--scenario NAME`` starts in one and the window's *HMI
+scenario* box and the web control page switch at runtime. Each first resets the world (no node, no target, a ship
+with Jebediah, all contracts active, no pending events, 1x warp, running), then sets up:
+
+=====================  ========================================================================================
+``pad``                Kerbal X on the pad, engines off (the pad's MAP VIEW fixture)
+``ascent``             full throttle off the pad; the launch guidance flies toward orbit
+``orbit``              80 x 250 km orbit (the default)
+``mun_transfer``       100 km circular orbit, the Mun targeted, an ~841 m/s prograde node placed so the coast
+                       meets the Mun's sphere (ORBIT's encounter, closest approach, SOI change)
+``descent``            suborbital fall: live ``Descent`` report and synthetic ``TerrainTile`` ground (DESCENT)
+``eva``                Valentina Kerman on EVA by the pad (the kerbal card)
+``contracts``          orbit; contract 2101 completes after 8 s and 2103 fails after 16 s (the HMI's popups)
+``suborbital``,        the flight model's other starts, without a descent report
+``escape``
+``space_center``,      facility scenes (UDP context): the Space Center, the VAB with the Kerbal X editor report,
+``vab``,               the Tracking Station (career values, fleet, Mun and Minmus) and the Astronaut Complex
+``tracking_station``,
+``astronaut_complex``
+=====================  ========================================================================================
+
+Other modules add their own with ``scenarios.register(name, title, apply, group="flight", hmi_scene=...,
+description=...)``; ``apply(sim)`` runs after the reset. The names ``docking`` (DOCKING scene) and ``cameras``
+(CAMERAS scene) are reserved for that (``scenarios.HOOKS``); the control page lists them as not installed until
+their modules register them.
+
+Web control page
+----------------
+
+``--web-port PORT`` (``--web-host``, default all interfaces) serves ``tools/kspsim/webcontrol.py``, a standard
+library HTTP page without external scripts: scenarios, pause/resume, time warp, scene, throttle, STAGE, SAS/RCS
+and the other game flags, SAS mode, the Mun as target, a maneuver node, contract completion or failure, the HMI's
+numpad remote (scene steps, side/system views, skins 1-5, map keys), the VAB ship; and what is going on: the
+vessel, pending events, the kRPC clients connected (name, address, calls, streams) and every procedure served.
+``GET /api/state`` and ``POST /api/action`` (``{"action": ..., "value": ...}``) are the same as JSON for scripts.
+POSTs must be same-origin JSON. There is no PIN: the page drives the simulator only, never the game; use
+``--web-host 127.0.0.1`` where the LAN must not reach it. It links to the browser HMI on the simulator
+(``--hmi-url``, default ``https://{host}:8443/?game=sim``).
+
+On the Pi: kspsim-web.service
+-----------------------------
+
+The simulator also runs on the Raspberry Pi as a user unit, beside the Pi's own HMI (which keeps following the
+game PC) and its other web services (8080 TV control, 8443 ``ksphmi-web``, 50380 mailbox):
+
+.. code-block:: bash
+
+   ./ci deploy_sim_web --install   # once: copy, check, install and enable tools/systemd/kspsim-web.service
+   ./ci deploy_sim_web             # later updates (interactive only, under the Pi's deploy lock)
+
+* Code: ``tools/kspsim`` and ``hmi-cpp/tests/data`` in the repository's layout under ``~/.local/lib/kspsim``
+  (``kspsim.next`` is loaded with the Pi's ``python3`` and every scenario applied before it replaces the old copy,
+  kept as ``kspsim.prev``). Log ``~/dev/run/kspsim/kspsim.log`` (``KSPSIM_LOG``) and the journal
+  (``journalctl _SYSTEMD_USER_UNIT=kspsim-web.service``).
+* Ports: control page **8090**, kRPC **50010/50011**, scene context **UDP 50012**, never the game's 50000-50002.
+  Nothing on the Pi needs installing: no krpc or protobuf package.
+* Links: ``http://kspKontrollerPi.local:8090/`` (control page) and ``https://kspKontrollerPi.local:8443/?game=sim``
+  (the browser HMI on the simulator).
+* ``?game=sim`` makes ``ksphmi_web.py`` (``--sim-address``, ``--sim-ports``, ``--sim-web-port``; ``--no-sim``
+  refuses it) report the simulator's ports in ``/api/session`` and bridge the page's ``/ws/sim/tcp/PORT`` and
+  ``/ws/sim/udp/PORT`` sockets to kspsim instead of the game PC; the HMI's fixed context port 50002 maps to 50012.
+  **Decision (2026-12-04): a simulator session is not read-only and needs no PIN**, because its commands only
+  reach kspsim; the game PC's read-only rules and PIN are unchanged, and ``/ws/`` never reaches the simulator nor
+  ``/ws/sim/`` the game. The page's badge then reads *SIMULATOR* and opens the control page.
+* A desktop HMI (Mac, PC) can follow the Pi's simulator too with ``[krpc] address`` the Pi and ``rpc_port = 50010``,
+  ``stream_port = 50011``; its scene context still asks 50002, so facility screens need the browser HMI.

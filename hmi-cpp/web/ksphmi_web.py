@@ -6,12 +6,15 @@ headers SharedArrayBuffer needs, and bridges the page's WebSockets to the game P
 
   /ws/tcp/<port>  one TCP connection to the game PC: kRPC RPC (50000) or stream (50001)
   /ws/udp/<port>  datagrams to and from the game PC: KSPSerialIO's scene context (50002)
+  /ws/sim/...     the same, to the simulator on the Pi (kspsim-web.service, --sim-ports: kRPC 50010/50011,
+                  context 50012) instead of the game PC: the page asks for it with https://<pi>:8443/?game=sim
 
 Only those ports are bridged, always to the game PC this service picked (the address the page asks for is
 ignored). Access is READ-ONLY by default: on the RPC connection every kRPC request is decoded and any call that is
 not a known read-only procedure (getters, orbit maths, the KSPHMI reports) is refused with a kRPC error and logged.
 A page unlocks control for its own session with the PIN of ``[web] pin`` in the Pi's config.local.toml
-(POST /api/unlock); without a PIN control can never be unlocked. Standard library only (asyncio, ssl).
+(POST /api/unlock); without a PIN control can never be unlocked. A simulator session (?game=sim) is not read-only
+and needs no PIN: its commands only reach kspsim, never the game. Standard library only (asyncio, ssl).
 
   ksphmi_web.py [--host 0.0.0.0] [--port 8443] [--root DIR] [--state DIR] [--game ADDRESS] [--no-tls]
 """
@@ -45,6 +48,22 @@ MAX_WEBSOCKETS = 48
 UNLOCK_FAILURES = 5            # wrong PINs per address before a lockout
 UNLOCK_LOCKOUT = 300.0         # seconds
 HMI_CONTEXT_PORT = 50002       # the scene-context port the HMI asks for (scenes.hpp)
+
+
+class Target:
+    """Where a page's sockets go: the game PC (read-only unless unlocked) or the simulator (control allowed)."""
+
+    def __init__(self, host: str, rpc: int, stream: int, context: int, sim: bool = False):
+        self.host, self.rpc, self.stream, self.context, self.sim = host, rpc, stream, context, sim
+
+    @property
+    def tcp_ports(self) -> set[int]:
+        return {self.rpc, self.stream}
+
+    @property
+    def udp_ports(self) -> set[int]:
+        # The HMI always asks for the context on 50002; it goes to this target's context port.
+        return {HMI_CONTEXT_PORT, self.context}
 
 # ---------------------------------------------------------------------------------------------------------------
 # Settings
@@ -423,9 +442,16 @@ class Service:
         return self.discovered or address, rpc, stream
 
     def ports(self) -> tuple[set[int], set[int]]:
-        _, rpc, stream = self.game()
-        # The HMI always asks for the context on 50002; it goes to --context-port (another one only in tests).
-        return {rpc, stream}, {HMI_CONTEXT_PORT, self.args.context_port}
+        t = self.target(False)
+        return t.tcp_ports, t.udp_ports
+
+    def target(self, sim: bool) -> Target:
+        """The game PC, or the simulator (--sim-address / --sim-ports) for a ?game=sim page."""
+        if sim:
+            rpc, stream, context = self.args.sim_ports
+            return Target(self.args.sim_address, rpc, stream, context, sim=True)
+        address, rpc, stream = self.game()
+        return Target(address, rpc, stream, self.args.context_port)
 
     async def discover(self) -> None:
         """Broadcast the scene-context request (as the HMI does) and keep the first PC that answers."""
@@ -451,7 +477,9 @@ class Service:
         finally:
             sock.close()
 
-    async def connect_game(self, port: int):
+    async def connect_game(self, port: int, target: Target | None = None):
+        if target is not None and target.sim:
+            return await asyncio.wait_for(asyncio.open_connection(target.host, port), 5)
         host = self.game()[0]
         try:
             return await asyncio.wait_for(asyncio.open_connection(host, port), 5)
@@ -490,11 +518,11 @@ class Service:
                     return
                 if length:
                     body = await reader.readexactly(length)
-                path = target.split("?", 1)[0]
+                path, _, query = target.partition("?")
                 if headers.get("upgrade", "").lower() == "websocket":
                     await self.websocket(reader, writer, path, headers, peer)
                     return
-                keep = await self.http(writer, method, path, headers, body, peer)
+                keep = await self.http(writer, method, path, headers, body, peer, query)
                 if not keep or headers.get("connection", "").lower() == "close":
                     return
         except (ConnectionError, OSError, asyncio.IncompleteReadError, ssl.SSLError):
@@ -540,9 +568,9 @@ class Service:
                 return self.sessions.get(v)
         return None
 
-    async def http(self, writer, method: str, path: str, headers: dict, body: bytes, peer: str) -> bool:
+    async def http(self, writer, method: str, path: str, headers: dict, body: bytes, peer: str, query: str = "") -> bool:
         if path.startswith("/api/"):
-            return await self.api(writer, method, path, headers, body, peer)
+            return await self.api(writer, method, path, headers, body, peer, query)
         if method not in ("GET", "HEAD"):
             await self.respond(writer, 405, b"method not allowed\n")
             return True
@@ -586,7 +614,7 @@ class Service:
         await writer.drain()
         return True
 
-    async def api(self, writer, method: str, path: str, headers: dict, body: bytes, peer: str) -> bool:
+    async def api(self, writer, method: str, path: str, headers: dict, body: bytes, peer: str, query: str = "") -> bool:
         session = self.session_of(headers)
         if path == "/api/session" and method == "GET":
             extra = []
@@ -594,10 +622,16 @@ class Service:
                 session = self.sessions.new()
                 extra.append(("Set-Cookie", f"ksphmi_web={session.token}; Path=/; HttpOnly; SameSite=Strict"
                               + ("; Secure" if self.tls else "")))
-            address, rpc, stream = self.game()
-            info = {"read_only": not session.unlocked, "pin_configured": bool(self.settings.pin()),
+            sim = "game=sim" in query.split("&") and self.args.sim_ports is not None
+            t = self.target(sim)
+            info = {"read_only": not (sim or session.unlocked), "pin_configured": bool(self.settings.pin()),
                     "unlocked_seconds": max(0, int(session.unlocked_until - time.time())),
-                    "game": address, "rpc_port": rpc, "stream_port": stream, "context_port": self.args.context_port}
+                    "game": t.host, "rpc_port": t.rpc, "stream_port": t.stream, "context_port": t.context,
+                    "simulator": sim}
+            if sim:
+                host = headers.get("host", "").rsplit(":", 1)[0] if not headers.get("host", "").endswith("]") \
+                    else headers.get("host", "")
+                info["control_page"] = f"http://{host or 'localhost'}:{self.args.sim_web_port}/"
             await self.respond(writer, 200, json.dumps(info).encode(), "application/json", extra)
             return True
         if method != "POST" or path not in ("/api/unlock", "/api/lock"):
@@ -647,7 +681,7 @@ class Service:
     # --- WebSocket bridges -------------------------------------------------------------------------------------
 
     async def websocket(self, reader, writer, path: str, headers: dict, peer: str) -> None:
-        m = re.fullmatch(r"/ws/(tcp|udp)/(\d{1,5})", path)
+        m = re.fullmatch(r"/ws/(sim/)?(tcp|udp)/(\d{1,5})", path)
         key = headers.get("sec-websocket-key", "")
         if not m or not key or headers.get("sec-websocket-version") != "13":
             await self.respond(writer, 400, b"bad websocket request\n")
@@ -656,9 +690,12 @@ class Service:
             LOG.warning("websocket from %s refused: origin %s", peer, headers.get("origin"))
             await self.respond(writer, 403, b"forbidden\n")
             return
-        kind, port = m.group(1), int(m.group(2))
-        tcp_ports, udp_ports = self.ports()
-        if port not in (tcp_ports if kind == "tcp" else udp_ports):
+        if m.group(1) and self.args.sim_ports is None:
+            await self.respond(writer, 403, b"no simulator (--no-sim)\n")
+            return
+        target = self.target(bool(m.group(1)))
+        kind, port = m.group(2), int(m.group(3))
+        if port not in (target.tcp_ports if kind == "tcp" else target.udp_ports):
             LOG.warning("websocket from %s refused: %s port %d is not bridged", peer, kind, port)
             await self.respond(writer, 403, b"port not bridged\n")
             return
@@ -669,10 +706,11 @@ class Service:
         game = None
         if kind == "tcp":
             try:
-                game = await self.connect_game(port)
+                game = await self.connect_game(port, target)
             except (OSError, asyncio.TimeoutError) as e:
-                LOG.info("game %s:%d unreachable for %s: %s", self.game()[0], port, peer, str(e) or "timed out")
-                await self.respond(writer, 502, b"game unreachable\n")
+                LOG.info("%s %s:%d unreachable for %s: %s", "simulator" if target.sim else "game", target.host, port,
+                         peer, str(e) or "timed out")
+                await self.respond(writer, 502, b"simulator unreachable\n" if target.sim else b"game unreachable\n")
                 return
         accept = ws_accept(key)
         writer.write(("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -682,9 +720,9 @@ class Service:
         self.sockets += 1
         try:
             if kind == "tcp":
-                await self.bridge_tcp(ws, game, port, session, peer)
+                await self.bridge_tcp(ws, game, port, session, peer, target)
             else:
-                await self.bridge_udp(ws, port, session, peer)
+                await self.bridge_udp(ws, port, session, peer, target)
         finally:
             self.sockets -= 1
             await ws.close()
@@ -692,11 +730,13 @@ class Service:
     def unlocked(self, session: Session | None) -> bool:
         return bool(session and session.unlocked)
 
-    async def bridge_tcp(self, ws: WebSocket, game, port: int, session: Session | None, peer: str) -> None:
+    async def bridge_tcp(self, ws: WebSocket, game, port: int, session: Session | None, peer: str,
+                         target: Target | None = None) -> None:
+        target = target or self.target(False)
         g_reader, g_writer = game
-        _, rpc_port, _ = self.game()
-        rpc = port == rpc_port
-        who = f"{peer} session {session.tag if session else '-'}"
+        rpc = port == target.rpc
+        free = target.sim  # the simulator: control allowed without the PIN (it never reaches the game)
+        who = f"{peer} session {session.tag if session else '-'}" + (" (simulator)" if free else "")
         # Replies must reach the page in request order: refused requests wait behind forwarded ones.
         pending: list[bytes | None] = []  # None = a forwarded request whose reply is due; bytes = our refusal
         lock = asyncio.Lock()
@@ -728,7 +768,7 @@ class Service:
                     if not rpc:
                         continue  # a stream connection carries nothing from the client after its handshake
                     calls = [Call(v) for n, w, v in fields(message) if n == 1 and w == 2]
-                    if self.unlocked(session) or all(read_only(c) for c in calls):
+                    if free or self.unlocked(session) or all(read_only(c) for c in calls):
                         async with lock:
                             pending.append(None)
                         g_writer.write(varint(len(message)) + message)
@@ -780,7 +820,9 @@ class Service:
                 t.cancel()
             g_writer.close()
 
-    async def bridge_udp(self, ws: WebSocket, port: int, session: Session | None, peer: str) -> None:
+    async def bridge_udp(self, ws: WebSocket, port: int, session: Session | None, peer: str,
+                         target: Target | None = None) -> None:
+        target = target or self.target(False)
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[bytes] = asyncio.Queue(maxsize=64)
 
@@ -789,8 +831,7 @@ class Service:
                 if not queue.full():
                     queue.put_nowait(data)
 
-        transport, _ = await loop.create_datagram_endpoint(Datagrams,
-                                                           remote_addr=(self.game()[0], self.args.context_port))
+        transport, _ = await loop.create_datagram_endpoint(Datagrams, remote_addr=(target.host, target.context))
 
         async def page_to_game() -> None:
             while True:
@@ -798,7 +839,7 @@ class Service:
                 if data is None:
                     return
                 # The context channel answers one query; nothing else goes to the plugin from a locked page.
-                if data != b"KSPHMI/1" and not self.unlocked(session):
+                if data != b"KSPHMI/1" and not (target.sim or self.unlocked(session)):
                     LOG.warning("refused a UDP %d datagram from %s (read-only)", port, peer)
                     continue
                 transport.sendto(data)
@@ -859,6 +900,9 @@ async def serve(args: argparse.Namespace) -> None:
     LOG.info("serving %s on %s://%s:%d; game PC %s (kRPC %d/%d, context UDP %d); PIN %s; read-only by default",
              service.root, "http" if args.no_tls else "https", args.host, args.port, address, rpc, stream,
              args.context_port, "configured" if service.settings.pin() else "not configured (control stays locked)")
+    if args.sim_ports:
+        LOG.info("?game=sim pages: the simulator on %s (kRPC %d/%d, context UDP %d), control without the PIN",
+                 args.sim_address, *args.sim_ports)
     if not (service.root / "index.html").is_file():
         LOG.warning("%s has no index.html: build and copy the bundle (./ci build_hmi_web, ./ci deploy_hmi_web)",
                     service.root)
@@ -877,9 +921,22 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--game", default="", help="game PC address (default: KSPHMI_KRPC_ADDRESS, then the configs)")
     p.add_argument("--context-port", type=int, default=50002)
     p.add_argument("--unlock-minutes", type=float, default=120)
+    p.add_argument("--sim-address", default="127.0.0.1", help="the simulator for ?game=sim pages (kspsim-web.service)")
+    p.add_argument("--sim-ports", default="50010,50011,50012",
+                   help="the simulator's kRPC RPC, stream and context UDP ports (kspsim-web.service)")
+    p.add_argument("--sim-web-port", type=int, default=8090, help="the simulator's control page (linked from the page)")
+    p.add_argument("--no-sim", action="store_true", help="refuse ?game=sim pages")
     p.add_argument("--no-tls", action="store_true", help="plain HTTP (tests on localhost only)")
     p.add_argument("-v", "--verbose", action="store_true")
     args = p.parse_args(argv)
+    if args.no_sim:
+        args.sim_ports = None
+    else:
+        try:
+            args.sim_ports = tuple(int(x) for x in args.sim_ports.split(","))
+            assert len(args.sim_ports) == 3
+        except (ValueError, AssertionError):
+            p.error("--sim-ports takes RPC,STREAM,CONTEXT (three port numbers)")
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s", stream=sys.stderr)
     if args.no_tls and not ipaddress.ip_address(socket.gethostbyname(args.host)).is_loopback:
