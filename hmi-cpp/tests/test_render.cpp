@@ -42,6 +42,7 @@
 #include "orbitart.hpp"
 #include "navball.hpp"
 #include "scenes.hpp"
+#include "steampunk.hpp"
 #include "segments.hpp"
 #include "steamdials.hpp"
 #include "shipreport.hpp"
@@ -2268,9 +2269,33 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
             d.set_flight_scene(FlightScene::Instruments);
             d.draw(demo(30), 2);
             s.canvas->on_text = nullptr;
+            const std::string label = scene_indicator_label();
+            CHECK_EQ(label, "INSTRUMENTS 1/9");  // the scene's name and its position among the flight scenes
             for (const auto& [t, r] : texts)
-                if (t != "INSTRUMENTS" && r.collides(si.box))
+                if (t != label && r.collides(si.box))
                     check::fail(__FILE__, __LINE__, std::string(skin) + ": text under the scene indicator: " + t);
+            // The label is 3.2u (owner, 2026-12-05) and fits between the arrows in this skin's typeface and size.
+            // Apollo and Steampunk bake it into cached art, so paint it again here, in the skin's face, with the hook on.
+            std::optional<Rect> drawn;
+            int full = 0;
+            {
+                const std::string sk = skin;
+                TypefaceScope face(*s.canvas, sk == "apollo"      ? flight_deck_font()
+                                              : sk == "steampunk" ? steam_font(false)
+                                              : sk == "classic"   ? s.canvas->font_path()
+                                                                  : game_skin_font(sk == "ksp2"));
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    if (t == label) drawn = r;
+                };
+                paint_scene_indicator(*s.canvas, si, {Color{0, 0, 0}, Color{40, 40, 40}, Color{255, 255, 255}, Color{255, 255, 255}},
+                                      label);
+                s.canvas->on_text = nullptr;
+                full = s.canvas->text_width(s.canvas->font(SCENE_INDICATOR_UNITS), label);
+            }
+            CHECK(drawn.has_value());
+            if (drawn && (drawn->w < full - 1 || drawn->x < si.prev.right() + .3 * c.u || drawn->right() > si.next.x - .3 * c.u ||
+                          !si.box.contains(*drawn)))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(c.h) + ": label not 3.2u or not between the arrows");
             CHECK(d.scene_step_hit(si.prev.centerx(), si.prev.centery()) == -1);
             CHECK(d.scene_step_hit(si.next.centerx(), si.next.centery()) == 1);
             CHECK(!d.scene_step_hit(si.box.centerx(), si.box.centery()));  // the name itself is not a button

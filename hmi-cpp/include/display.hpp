@@ -38,11 +38,12 @@ struct FlightLayout {
 };
 FlightLayout flight_layout(const Canvas& c, bool flight_deck = false);
 
-/// INSTRUMENTS has no scene ribbon: a discreet "<  INSTRUMENTS  >" indicator lets touch and mouse users step to the
+/// INSTRUMENTS has no scene ribbon: a discreet "<  INSTRUMENTS 1/9  >" indicator lets touch and mouse users step to the
 /// previous / next flight scene (the same step as Ctrl+- / Ctrl++). Each skin places it where its INSTRUMENTS layout
 /// has room (Classic: header centre; Apollo: the header's name plate; Steampunk: above ORBIT / VESSEL; KSP1 / KSP2:
 /// the header's left label), and each arrow is a square touch target as tall as the indicator (at least 4.3u, about
 /// 9 mm on the Pi's 15" screen).
+constexpr float SCENE_INDICATOR_UNITS = 3.2f;
 struct SceneIndicator {
     Rect box, prev, next;
 };
@@ -52,7 +53,10 @@ std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x
 struct SceneIndicatorStyle {
     Color fill, arrow_fill, arrow_ink, ink;
 };
-/// Draws the indicator: opaque rounded rects, two convex triangles and the scene's name fitted between the arrows.
+/// The indicator's text: the scene's name and its position among the flight scenes, "INSTRUMENTS 1/9".
+std::string scene_indicator_label();
+/// Draws the indicator: opaque rounded rects, two convex triangles and the label, 3.2u (owner, 2026-12-05), between
+/// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& style, const std::string& name);
 
 /// Colours of the VESSEL schematic and legend, per skin.

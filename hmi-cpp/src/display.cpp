@@ -194,12 +194,12 @@ SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
     const double u = c.u, W = c.w;
     Rect box;
     if (skin == "apollo") box = Rect::f(1.2 * u, 1.0 * u, W * .19 - 1.6 * u, 4.4 * u);  // the header's name plate
-    else if (skin == "ksp1" || skin == "ksp2") box = Rect::f(1.3 * u, 1.0 * u, std::min(W * .32 - 1.3 * u, 30 * u), 4.3 * u);
+    else if (skin == "ksp1" || skin == "ksp2") box = Rect::f(1.3 * u, 1.0 * u, std::min(W * .32 - 1.3 * u, 33 * u), 4.3 * u);
     else if (skin == "steampunk") {
         const FlightLayout l = flight_layout(c);  // the free band between the header and ORBIT / VESSEL
-        const double w = std::min(30 * u, double(l.vessel.right() - l.orbit.x));
+        const double w = std::min(32 * u, double(l.vessel.right() - l.orbit.x));
         box = Rect::f((l.orbit.x + l.vessel.right()) / 2 - w / 2, l.orbit.y - 5.4 * u, w, 4.4 * u);
-    } else box = Rect::f(W / 2 - 15 * u, 3.0 * u, 30 * u, 4.6 * u);  // classic: the header's free centre
+    } else box = Rect::f(W / 2 - 17 * u, 3.0 * u, 34 * u, 4.6 * u);  // classic: the header's free centre
     SceneIndicator si;
     si.box = box;
     const double a = std::min(double(box.h), box.w / 4.0);
@@ -218,6 +218,11 @@ std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x
     return std::nullopt;
 }
 
+std::string scene_indicator_label() {
+    return std::string(ctl_legend(Ctl::TabInstruments)) +
+           fmt::str(" %d/%d", static_cast<int>(FlightScene::Instruments) + 1, FLIGHT_SCENES);
+}
+
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& st, const std::string& name) {
     const double u = c.u;
     c.rounded_rect(si.box, float(.6 * u), st.fill);
@@ -230,8 +235,8 @@ void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndic
                   st.arrow_ink, false);
     }
     const double room = si.next.x - si.prev.right() - 1.2 * u;
-    float units = float(std::min(2.6, si.box.h / u * .5));
-    while (units > 1.4f && c.text_width(c.font(units), name) > room) units -= .05f;
+    float units = SCENE_INDICATOR_UNITS;
+    while (units > 2.6f && c.text_width(c.font(units), name) > room) units -= .05f;
     c.text(name, units, st.ink, si.box.centerx(), si.box.centery(), Anchor::Center);
 }
 
@@ -1015,7 +1020,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     else if (snap.state == State::Flight) {
         flight(snap);
         paint_scene_indicator(c_, scene_indicator(c_, "classic"), {Color{26, 30, 34}, Color{48, 56, 66}, ACCENT, VALUE},
-                              ctl_legend(Ctl::TabInstruments));
+                              scene_indicator_label());
     } else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
         paint_tracking_station(c_, true, snap, painter, now, 12.0 * c_.u);
