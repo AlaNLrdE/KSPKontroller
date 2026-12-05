@@ -8,8 +8,7 @@
 namespace ksphmi {
 std::string editor_mode_label(const std::string& mode) {
     if (mode == "actions") return "ACTION GROUPS";
-    if (mode == "crew") return "CREW";
-    if (mode == "cargo") return "CARGO";
+    if (mode == "crew" || mode == "cargo") return "CREW & CARGO";  // one page since S-030
     return "CONSTRUCTION";
 }
 
@@ -80,10 +79,13 @@ EditorPage editor_page(const ShipReport& r) {
         if (p.right.empty()) p.right.push_back({r.selected_group.empty() ? "NO GROUP SELECTED" : "NO PART ACTIONS ASSIGNED", "", "Select a group in KSP", false});
         p.right.insert(p.right.begin(), {destination_label(r.selected_group), "", "Selected action group", false});
         p.metrics = {{"GROUPS", "17"}, {"ASSIGNED", std::to_string(assigned)}, {"ACTIONS", std::to_string(r.actions.size())}, {"FLIGHT INPUTS", "2"}};
-    } else if (r.editor_mode == "crew") {
+    } else {
+        // Style review S-030 (owner Q7): KSP's CREW and CARGO editor screens share one page, both sparse alone. KPI row:
+        // assigned, free seats, stored items, cargo mass; left the seat manifest then the complement, right the stored
+        // parts then each inventory's capacity. Both lists keep their own 8 s paging.
         size_t assigned = 0, pilots = 0, engineers = 0, scientists = 0;
-        p.left_title = "SEAT MANIFEST";
-        p.right_title = "CREW COMPLEMENT";
+        p.left_title = "SEAT MANIFEST  \xC2\xB7  COMPLEMENT";
+        p.right_title = "STORED PARTS  \xC2\xB7  INVENTORY";
         for (const auto& s : r.manifest) {
             if (!s.name.empty()) {
                 ++assigned;
@@ -95,34 +97,30 @@ EditorPage editor_page(const ShipReport& r) {
                 s.name.empty() ? "Free seat" : s.role + " / LEVEL " + std::to_string(s.level), false});
         }
         if (p.left.empty()) p.left.push_back({"NO CREW CAPACITY", "", "Add a crewed part in KSP", false});
-        p.right = {{"PILOTS", std::to_string(pilots), "", false}, {"ENGINEERS", std::to_string(engineers), "", false},
-                   {"SCIENTISTS", std::to_string(scientists), "", false}};
-        p.metrics = {{"ASSIGNED", std::to_string(assigned)}, {"CAPACITY", std::to_string(r.manifest.size())},
-                     {"FREE SEATS", std::to_string(r.manifest.size() - assigned)}, {"PILOTS", std::to_string(pilots)}};
-    } else {
+        for (const auto& [role, count] : {std::pair<const char*, size_t>{"PILOTS", pilots}, {"ENGINEERS", engineers},
+                                          {"SCIENTISTS", scientists}})
+            p.left.push_back({role, std::to_string(count), "", false});
         size_t quantity = 0;
-        double mass = 0, volume = 0;
-        bool mass_known = true, volume_known = true;
-        p.left_title = "STORED PARTS";
-        p.right_title = "INVENTORY CAPACITY";
+        double mass = 0;
+        bool mass_known = true;
+        for (const auto& c : r.cargo) {
+            quantity += c.quantity;
+            std::string owner = c.inventory;
+            for (const auto& i : r.inventories) if (i.key == c.inventory) owner = i.part;
+            p.right.push_back({c.name, "x" + std::to_string(c.quantity), owner + " / SLOT " + std::to_string(c.slot + 1) +
+                " / " + value(c.mass, 1000, "kg") + " / " + value(c.volume, 1, "L"), false});
+        }
+        if (r.cargo.empty())
+            p.right.push_back({r.inventories.empty() ? "NO INVENTORIES" : "EMPTY INVENTORIES", "", "Stored parts appear here", false});
         for (const auto& i : r.inventories) {
             p.right.push_back({i.part, std::to_string(i.slots) + " SLOTS", "VOLUME " + capacity(i.volume, i.volume_capacity, 1, "L"),
                 i.volume && i.volume_capacity && *i.volume_capacity >= 0 && *i.volume > *i.volume_capacity});
             p.right.push_back({"MASS", capacity(i.mass, i.mass_capacity, 1000, "kg"), "", i.mass && i.mass_capacity && *i.mass_capacity >= 0 && *i.mass > *i.mass_capacity});
             if (i.mass) mass += *i.mass; else mass_known = false;
-            if (i.volume) volume += *i.volume; else volume_known = false;
         }
-        for (const auto& c : r.cargo) {
-            quantity += c.quantity;
-            std::string owner = c.inventory;
-            for (const auto& i : r.inventories) if (i.key == c.inventory) owner = i.part;
-            p.left.push_back({c.name, "x" + std::to_string(c.quantity), owner + " / SLOT " + std::to_string(c.slot + 1) +
-                " / " + value(c.mass, 1000, "kg") + " / " + value(c.volume, 1, "L"), false});
-        }
-        if (p.left.empty()) p.left.push_back({r.inventories.empty() ? "NO INVENTORIES" : "EMPTY INVENTORIES", "", "Stored parts appear here", false});
-        if (p.right.empty()) p.right.push_back({"NO INVENTORY CAPACITY", "", "Add an inventory part in KSP", false});
-        p.metrics = {{"ITEMS", std::to_string(quantity)}, {"MASS kg", mass_known ? fmt::str("%.1f", mass * 1000) : "--"},
-                     {"VOLUME L", volume_known ? fmt::str("%.1f", volume) : "--"}, {"INVENTORIES", std::to_string(r.inventories.size())}};
+        if (r.inventories.empty()) p.right.push_back({"NO INVENTORY CAPACITY", "", "Add an inventory part in KSP", false});
+        p.metrics = {{"ASSIGNED", std::to_string(assigned)}, {"FREE SEATS", std::to_string(r.manifest.size() - assigned)},
+                     {"ITEMS", std::to_string(quantity)}, {"CARGO kg", mass_known ? fmt::str("%.1f", mass * 1000) : "--"}};
     }
     return p;
 }

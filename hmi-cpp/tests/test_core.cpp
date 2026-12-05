@@ -3812,19 +3812,28 @@ TEST(editor_report_contract_and_page_models) {
     report->selected_group = "sas";
     actions = editor_page(*report);
     CHECK_EQ(actions.right[1].detail, "Toggle stability assist");
+    // S-030: CREW and CARGO are one page in either KSP screen.
     report->editor_mode = "crew";
     auto crew = editor_page(*report);
-    CHECK_EQ(crew.metrics[0].second, "1");
-    CHECK_EQ(crew.metrics[2].second, "2");
+    CHECK_EQ(crew.title, "CREW & CARGO");
+    CHECK_EQ(crew.metrics[0].second, "1");   // assigned
+    CHECK_EQ(crew.metrics[1].second, "2");   // free seats
+    CHECK_EQ(crew.metrics[2].second, "3");   // items
+    CHECK_EQ(crew.metrics[3].second, "22.0");  // cargo kg
+    CHECK_EQ(crew.left.size(), size_t(3 + 3));  // three seats, then the complement
     report->editor_mode = "cargo";
     auto cargo = editor_page(*report);
-    CHECK_EQ(cargo.metrics[0].second, "3");
-    CHECK_EQ(cargo.metrics[1].second, "22.0");
-    CHECK_EQ(cargo.metrics[2].second, "84.0");
+    CHECK_EQ(cargo.metrics.size(), crew.metrics.size());
+    CHECK_EQ(cargo.right.size(), crew.right.size());
+    auto inventory_detail = [&](const char* text) {
+        for (const auto& row : editor_page(*report).right)
+            if (row.detail.find(text) != std::string::npos) return true;
+        return false;
+    };
     report->inventories[0].volume_capacity = -1;
-    CHECK(editor_page(*report).right[0].detail.find("NO LIMIT") != std::string::npos);
+    CHECK(inventory_detail("NO LIMIT"));
     report->inventories[0].volume_capacity.reset();
-    CHECK(editor_page(*report).right[0].detail.find("UNKNOWN") != std::string::npos);
+    CHECK(inventory_detail("UNKNOWN"));
     CHECK(parse_ship_report(golden_ship_report())->editor_mode == "construction");
     CHECK(rejects(golden_ship_report() + "editor=invalid,\n", "bad editor"));
     CHECK(rejects(golden_ship_report() + "seat=1,Pod,0,A,Pilot,NaN\n", "bad seat"));

@@ -308,10 +308,11 @@ std::string context(const Snapshot& s) {
     return s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
 }
 void mode_strip(Paint& p, const Rect& r, const std::string& mode) {
-    static const char* keys[] = {"construction", "actions", "crew", "cargo"};
-    static const char* labels[] = {"BUILD", "ACTIONS", "CREW", "CARGO"};
-    for (int i = 0; i < 4; ++i)
-        p.button(Rect::f(r.x + i * r.w / 4.0, r.y, r.w / 4.0 - .6 * p.u, r.h), labels[i], mode == keys[i], p.green);
+    // S-030: three editor pages; CREW & CARGO lit on either of KSP's two screens.
+    static const char* labels[] = {"BUILD", "ACTIONS", "CREW & CARGO"};
+    const int shown = mode == "actions" ? 1 : mode == "crew" || mode == "cargo" ? 2 : 0;
+    for (int i = 0; i < 3; ++i)
+        p.button(Rect::f(r.x + i * r.w / 3.0, r.y, r.w / 3.0 - .6 * p.u, r.h), labels[i], i == shown, p.green);
 }
 struct OrbitScope {
     Display& d;

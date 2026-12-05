@@ -1810,7 +1810,7 @@ void ApolloSkin::editor(Canvas& c, bool art, const Snapshot& s) {
         const PageSlice slice = page_slice(rows.size(), 10, s.received);
         for (size_t i = slice.begin; i < slice.end; ++i) {
             const auto& row = rows[i];
-            const double y = box.y + 3.2 * u + (i - slice.begin) * 6 * u;
+            const double y = box.y + 4.2 * u + (i - slice.begin) * 6 * u;  // below the 2.6u frame title (S-017)
             const double label_room = row.value.empty() ? room : room * .52;
             label(c, row.label, std::min(2.0f, fit(c, {row.label}, 2.0f, label_room)), left, y, Anchor::TopLeft,
                   row.warning ? palette.L_AMBER : palette.INK, false);
