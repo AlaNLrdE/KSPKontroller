@@ -19,9 +19,11 @@ public:
     explicit LabelPlacer(int grid = 1, const Rect& bounds = Rect()) { reset(grid, bounds); }
     void reset(int grid, const Rect& bounds = Rect());
     /// Forget what was reserved; grid and bounds stay.
-    void clear() { taken_.clear(); }
-    /// An area labels must keep clear of (a pin, an icon, a label drawn by other means).
-    void reserve(const Rect& r);
+    void clear() { taken_.clear(), weight_.clear(); }
+    /// An area labels must keep clear of (a pin, an icon, a label drawn by other means). `weight` ranks it for the
+    /// never-hidden fallback: a label then covers what weighs least (a planet's disc: SOFT) rather than a pin or label.
+    static constexpr int HARD = 100, SOFT = 1;
+    void reserve(const Rect& r, int weight = HARD);
     /// Inside the bounds and clear of everything reserved (on the snapped grid).
     bool free(const Rect& r) const;
     /// A w x h rectangle `gap` pixels right of, left of, above or below `anchor` (the first free one), reserved.
@@ -33,10 +35,12 @@ public:
 
 private:
     Rect snap(const Rect& r) const;
+    long overlap(const Rect& r) const;  ///< area of r (snapped) over what is reserved
     bool inside(const Rect& r) const;
     int grid_ = 1;
     Rect bounds_;
     std::vector<Rect> taken_;  // snapped
+    std::vector<int> weight_;
 };
 
 /// Groups of at least `min_size` points chained within `radius` pixels of each other (single linkage), each in

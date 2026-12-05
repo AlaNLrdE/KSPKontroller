@@ -9,6 +9,7 @@ void LabelPlacer::reset(int grid, const Rect& bounds) {
     grid_ = std::max(1, grid);
     bounds_ = bounds;
     taken_.clear();
+    weight_.clear();
 }
 
 namespace {
@@ -26,8 +27,8 @@ bool LabelPlacer::inside(const Rect& r) const {
     return bounds_.w <= 0 || bounds_.h <= 0 || bounds_.contains(r);
 }
 
-void LabelPlacer::reserve(const Rect& r) {
-    if (r.w > 0 && r.h > 0) taken_.push_back(snap(r));
+void LabelPlacer::reserve(const Rect& r, int weight) {
+    if (r.w > 0 && r.h > 0) taken_.push_back(snap(r)), weight_.push_back(weight);
 }
 
 bool LabelPlacer::free(const Rect& r) const {
@@ -44,20 +45,34 @@ std::vector<Rect> LabelPlacer::candidates(const Rect& anchor, int w, int h, int 
             Rect(cx - w / 2, anchor.y - gap - h, w, h), Rect(cx - w / 2, anchor.bottom() + gap, w, h)};
 }
 
+long LabelPlacer::overlap(const Rect& r) const {
+    const Rect s = snap(r);
+    long area = 0;
+    for (size_t i = 0; i < taken_.size(); ++i) {
+        const Rect c = s.clip(taken_[i]);
+        area += long(c.w) * long(c.h) * weight_[i];
+    }
+    return area;
+}
+
 Rect LabelPlacer::place(const Rect& anchor, int w, int h, int gap) {
     const std::vector<Rect> options = candidates(anchor, w, h, gap);
-    const Rect* at = nullptr;
-    for (const Rect& r : options)
-        if (free(r)) {
-            at = &r;
-            break;
-        }
-    if (!at)  // never hidden: the first side inside the bounds, even over another label
-        for (const Rect& r : options)
-            if (inside(r)) {
-                at = &r;
-                break;
+    // The four sides at the given gap, then twice more each a half label height farther out.
+    const int step = std::max(grid_, h / 2);
+    for (int ring = 0; ring < 3; ++ring)
+        for (const Rect& r : candidates(anchor, w, h, gap + ring * step))
+            if (free(r)) {
+                reserve(r);
+                return r;
             }
+    // Never hidden: the side (at the given gap) inside the bounds that covers the least, in the fixed order on ties.
+    const Rect* at = nullptr;
+    long least = 0;
+    for (const Rect& r : options)
+        if (inside(r)) {
+            const long a = overlap(r);
+            if (!at || a < least) at = &r, least = a;
+        }
     Rect chosen = at ? *at : options.front();
     if (!at && bounds_.w > 0 && bounds_.h > 0) {  // none inside: the right-hand one, pushed into the bounds
         chosen.x = std::max(bounds_.x, std::min(chosen.x, bounds_.right() - chosen.w));

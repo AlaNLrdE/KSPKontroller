@@ -2120,7 +2120,7 @@ void Display::orbit_contents(const Rect& rect, const Snapshot& s) {
     const double shown = shown_body_radius(radius * scale, std::fabs(rp) * scale, u);
     if (orbit_body) orbit_body(fx, fy, shown);
     else orbit_art_->body(c_, s.body, fx, fy, shown, orbit_crt);
-    orbit_labels_.reserve(Rect::f(fx - shown, fy - shown, 2 * shown, 2 * shown));
+    orbit_labels_.reserve(Rect::f(fx - shown, fy - shown, 2 * shown, 2 * shown), LabelPlacer::SOFT);
     if(orbit_body) orbit_text(s.body, 2.8, VALUE, fx, fy, Anchor::Center);
     else orbit_text(s.body, 1.8, VALUE, rect.right()-2*u, rect.y+6*u, Anchor::MidRight);
 
@@ -2134,9 +2134,9 @@ void Display::orbit_contents(const Rect& rect, const Snapshot& s) {
         Pt v = to_screen(r_now, s.true_anomaly);
         const double k = (orbit_detail ? 1.25 : 1.0) * 1.6 * u;
         orbit_labels_.reserve(Rect::f(v.x - k, v.y - k, 2 * k, 2 * k));
-        place_orbit_tags();
         vessel_icon(v, s.vessel_type);
         last_vessel_marker = v;
+        place_orbit_tags();
     }
 }
 
@@ -2404,7 +2404,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     if (orbit_body) orbit_body(cx, cy, shown);
     else orbit_art_->body(c_, s.body, cx, cy, shown, orbit_crt);
     // Pin labels keep off the planet's disc as well (its bounding square): a plate over it hides the body.
-    orbit_labels_.reserve(Rect::f(cx - shown, cy - shown, 2 * shown, 2 * shown));
+    orbit_labels_.reserve(Rect::f(cx - shown, cy - shown, 2 * shown, 2 * shown), LabelPlacer::SOFT);
     if(orbit_body) orbit_text(s.body, 2.8, VALUE, cx, cy, Anchor::Center);
     else orbit_text(s.body, 1.8, VALUE, rect.right()-2*u, rect.y+6*u, Anchor::MidRight);
     // Moons (or planets) where they are now, with a faint sphere of influence and their name.
@@ -2483,12 +2483,25 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     for (const Encounter* e : {current_encounter, planned_encounter})
         if (e) encounter_patch(*e, point, scale, reach, rect, true);
     target_marks(s, point, scale, cx);
-    place_orbit_tags();
     // The white ring followed during docking: never from true anomaly, attitude, target velocity, or the changing
-    // periapsis direction.
+    // periapsis direction. Drawn before the labels (its area is reserved): no icon over a label.
     Pt position = point(state.position);
     vessel_icon(position, s.vessel_type);
     last_vessel_marker = position;
+    // The Sun's mark on the plot's edge is drawn below with the overlays: reserve it now, as every icon.
+    if (s.sun_direction) {
+        auto [dx, dy] = state.project(*s.sun_direction);
+        const double length = std::hypot(dx, dy);
+        if (length > .15) {
+            dx /= length, dy /= length;
+            const Rect edge = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
+            const double margin = 2.2 * u, hx = edge.w / 2.0 - margin, hy = edge.h / 2.0 - margin;
+            const double k = std::min(std::fabs(dx) > 1e-9 ? hx / std::fabs(dx) : 1e300, std::fabs(dy) > 1e-9 ? hy / std::fabs(dy) : 1e300);
+            const double sx = edge.x + edge.w / 2.0 + dx * k, sy = edge.y + edge.h / 2.0 - dy * k;
+            orbit_labels_.reserve(Rect::f(sx - 1.3 * u, sy - 1.3 * u, 2.6 * u, 2.6 * u));
+        }
+    }
+    place_orbit_tags();
 
     // Overlays in the plot's corners: rendezvous block (top left), scale bar (bottom left), view mode (bottom right),
     // the Sun's direction on the plot's edge.
