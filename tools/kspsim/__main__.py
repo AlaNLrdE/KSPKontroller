@@ -6,6 +6,7 @@
     ./ci sim --headless          no window, status lines in the console
     ./ci sim --sas normal        start with SAS on in that mode (the vessel slews to it)
     ./ci sim --redux-orbit       also answer KSP 2 Redux's KSP2ORB1 orbit report on UDP 50003 (no KSP2HMI snapshot)
+    ./ci sim --no-cameras        no camera channel on TCP 50004 (the CAMERAS scene then says NO CAMERA LINK)
 """
 from __future__ import annotations
 
@@ -98,6 +99,9 @@ def main(argv=None) -> int:
                     help="ignore the board's throttle axis (engine off unless the window's slider says otherwise)")
     ap.add_argument("--redux-orbit", action="store_true",
                     help="answer KSP2ORB1 (KSP 2 Redux orbit report v1) on UDP 50003 from the simulated orbit")
+    ap.add_argument("--camera-port", type=int, default=50004, help="camera channel TCP port (default 50004)")
+    ap.add_argument("--no-cameras", action="store_true",
+                    help="do not serve the camera channel (synthetic CAMERAS frames on TCP 50004)")
     ap.add_argument("--docking", action="store_true",
                     help="target a docking port on 'Demo Station' approaching the vessel's own port (the HMI's "
                          "DOCKING scene; tools/kspsim/docking.py)")
@@ -129,6 +133,15 @@ def main(argv=None) -> int:
         from .redux import ReduxOrbitServer
         redux = ReduxOrbitServer(sim, args.address)
         redux.start()
+    cameras = None
+    if not args.no_krpc and not args.no_cameras:
+        from .cameras import CameraServer
+        cameras = CameraServer(args.address, args.camera_port)
+        try:
+            cameras.start()
+        except OSError as e:
+            logging.getLogger("kspsim").warning("camera channel not served: %s", e)
+            cameras = None
     if server:
         sim.listeners.append(lambda scene: server.stop() if scene == "closed" else server.start())
         server.start()
@@ -166,6 +179,8 @@ def main(argv=None) -> int:
             server.stop()
         if redux:
             redux.stop()
+        if cameras:
+            cameras.stop()
         sim.stop()
     return 0
 

@@ -118,6 +118,8 @@ public:
     void set_contracts(bool shown) override;
     void set_map(bool shown) override;
     void set_docking(bool shown) override;
+    /// The kRPC fallback's address (KSP 1): the CAMERAS channel's host; "" without the fallback.
+    std::string game_address() override;
 
 protected:
     void run() override;

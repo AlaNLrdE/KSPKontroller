@@ -42,7 +42,7 @@ public:
     std::function<void(const std::string&, const Color*)> on_lamp;
 
 private:
-    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, DOCKING_SCENE };
+    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE };
     struct Key {
         int w = 0, h = 0, screen = -1;
         std::string scene;
@@ -80,6 +80,7 @@ private:
     void docking(Canvas& c, bool art, const Snapshot& s);
     void vessel_scene(Canvas& c, bool art, const Snapshot& s);
     void map_scene(Canvas& c, bool art, const Snapshot& s, double now);
+    void cameras_scene(Canvas& c, bool art, const Snapshot& s, double now);
     /// The shared ORBIT drawing inside `well` with this skin's planet material and lettering.
     void orbit_view(Canvas& c, const Rect& well, const Snapshot& s);
 

@@ -16,6 +16,7 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\TerrainFormat.cs" Link="TerrainFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MapViewFormat.cs" Link="MapViewFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\BodyLookFormat.cs" Link="BodyLookFormat.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\CameraFormat.cs" Link="CameraFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\CloudFormat.cs" Link="CloudFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\GameArtFormat.cs" Link="GameArtFormat.cs" />
   </ItemGroup>

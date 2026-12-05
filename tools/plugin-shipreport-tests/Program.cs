@@ -299,6 +299,7 @@ internal static partial class Program
         BodyLooks(root);
         Clouds(root);
         GameArt(root);
+        Cameras(root);
         // A comma decimal separator must not leak into the report.
         Thread.CurrentThread.CurrentCulture = new CultureInfo("es-MX");
         string golden = File.ReadAllText(Path.Combine(root, "hmi-cpp", "tests", "data", "ship_report_v1.txt")).Replace("\r\n", "\n");
@@ -336,7 +337,7 @@ internal static partial class Program
         MechJeb(root);
 
         Console.WriteLine(failures == 0
-            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, vessel wire, vessel model, MechJeb, MechJeb bridge, contracts, terrain tiles, map view, body looks, game art"
+            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, vessel wire, vessel model, MechJeb, MechJeb bridge, contracts, terrain tiles, map view, body looks, game art, camera channel"
             : failures + " failures");
         return failures == 0 ? 0 : 1;
     }

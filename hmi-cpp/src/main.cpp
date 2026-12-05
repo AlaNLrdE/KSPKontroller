@@ -25,6 +25,7 @@
 #include "gputextures.hpp"
 #include "audioout.hpp"
 #include "bootstate.hpp"
+#include "camerafeed.hpp"
 #include "canvas.hpp"
 #include "config.hpp"
 #include "display.hpp"
@@ -76,6 +77,7 @@ struct Args {
     bool orbit_side = false, orbit_system = false;
     std::string map_camera;  ///< --map-camera
     std::string map_report;  ///< --map-report
+    int demo_cameras = 3;    ///< --demo-cameras: synthetic cameras of the demo vessel (0: none)
     double seconds = 1.5;
     int fps = 0, bench = 0;
 };
@@ -93,6 +95,7 @@ void usage(FILE* out) {
                  "  --demo-eva         simulated kerbal on EVA (walking on Duna), no game needed\n"
                  "  --demo-tracking    simulated Tracking Station (a career fleet), no game needed\n"
                  "  --demo-descent     simulated Mun landing (the DESCENT view), no game needed\n"
+                 "  --demo-cameras N   with a demo: N synthetic cameras on the CAMERAS scene (default 3, 0 = none)\n"
                  "  --address HOST     kRPC server address (overrides the settings, disables discovery)\n"
                  "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1 or ksp2\n"
                  "  --windowed         window instead of full screen (development on a PC)\n"
@@ -115,7 +118,7 @@ void usage(FILE* out) {
                  "  --vessel-view V    first VESSEL view of FUEL / HEAT / STATE: 3d or wire (Ctrl+7 or numpad Enter switch outside\n"
                  "                     MAP VIEW; overrides [display] vessel_view)\n"
                  "  --vessel-spin DEG  hold the VESSEL drawing's spin at DEG degrees (offline renders of a dumped vessel)\n"
-                 "  --flight-scene S   first flight scene: instruments, cockpit, mechjeb, orbit, docking, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --flight-scene S   first flight scene: instruments, cameras, cockpit, mechjeb, orbit, docking, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
                  "                     (degrees; FOCUS vessel, body or target), e.g. free,-40,25,30000,body\n"
@@ -168,6 +171,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--orbit-side") a.orbit_side = true;
         else if (k == "--map-camera") value(a.map_camera);
         else if (k == "--map-report") value(a.map_report);
+        else if (k == "--demo-cameras") value(v), a.demo_cameras = std::stoi(v);
         else if (k == "--orbit-system") a.orbit_system = true;
         else if (k == "--no-audio") a.no_audio = true;
         else if (k == "--bench-anim") a.bench_anim = true;
@@ -616,6 +620,17 @@ int run(int argc, char** argv) {
                             source ? source->name() : "bench",
                             cfg.loaded.empty() ? "defaults" : cfg.loaded.front().c_str()));
     if (source) source->start();
+    // The CAMERAS scene's feed (camerafeed.hpp): synthetic with a demo, else the plugin's camera channel on the game
+    // PC (the kRPC link's address), connected only while the scene shows.
+    std::unique_ptr<CameraFeed> cameras;
+    if (source && (args.demo || cfg.source == "demo")) {
+        cameras = std::make_unique<DemoCameraFeed>(args.demo_cameras, cfg.cameras.width, cfg.cameras.height);
+    } else if (source) {
+        CameraFeedOptions co;
+        co.port = cfg.cameras.port, co.fps = cfg.cameras.fps, co.width = cfg.cameras.width, co.height = cfg.cameras.height;
+        Source* link = source.get();
+        cameras = std::make_unique<TcpCameraFeed>([link] { return link->game_address(); }, co);
+    }
     int code = 0;
     {
         Output out(cfg, args, want_w, want_h);
@@ -660,6 +675,8 @@ int run(int argc, char** argv) {
         bool map_dragging = false;  // a drag that started on the MAP VIEW turns its camera
         int map_drag_x = 0, map_drag_y = 0, touch_fingers = 0;
         double map_input_at = -1e9;  // last camera input
+        std::shared_ptr<const CameraFeedState> camera_state_drawn;  // the CAMERAS feed state of the last full frame
+        double camera_drawn_at = -1e9;
         if (!parse_flight_scene(scene_name)) log::warning(LOG, "unknown flight scene '" + scene_name + "', using instruments");
         CockpitInput cockpit_input;  // clicks on the cockpit panel: armed STAGE, open guards, sent/rejected lamps
         MechJebInput mechjeb_input;  // the MechJeb scene: page (kept while the HMI runs), ARM, keypad, sent/rejected
@@ -745,10 +762,17 @@ int run(int argc, char** argv) {
             };
             if (r.orbit_side) toggle_orbit(orbit_side, true);
             if (r.orbit_system) toggle_orbit(orbit_system, false);
-            // Ctrl+7 is MAP VIEW's focus on that scene and the VESSEL 3D / wire switch everywhere else.
-            const bool vessel_view = r.vessel_view && scene != FlightScene::Map;
+            // Ctrl+7 is MAP VIEW's focus on that scene, the next camera on CAMERAS (Ctrl+6 the previous one) and the
+            // VESSEL 3D / wire switch everywhere else.
+            const bool on_cameras = scene == FlightScene::Cameras;
+            const bool vessel_view = r.vessel_view && scene != FlightScene::Map && !on_cameras;
             const int map_focus = scene == FlightScene::Map ? r.map_focus : 0;
-            if (r.map_follow || map_focus) {
+            if (on_cameras && (r.map_follow || r.map_focus)) {
+                const int n = r.map_focus - (r.map_follow ? 1 : 0) - r.camera_back;
+                if (cameras && n) cameras->step(n);
+                log::info(LOG, fmt::str("CAMERAS: camera %+d", n));
+                last = nullptr;  // redraw now
+            } else if (r.map_follow || map_focus) {
                 if (r.map_follow) map_control.toggle_mode();
                 for (int i = 0; i < map_focus; ++i) map_control.next_focus();
                 log::info(LOG, std::string("MAP VIEW camera: ") +
@@ -906,6 +930,18 @@ int run(int argc, char** argv) {
                             map_input_at = tick;
                             last = nullptr;
                         }
+                        if (const auto cm = right ? std::nullopt : display->cameras_hit(x, y)) {
+                            if (cm->kind == CamerasHit::Tab) {
+                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(cm->index)));
+                                set_scene(static_cast<FlightScene>(cm->index));
+                            } else if (cameras) {
+                                if (cm->kind == CamerasHit::Pick) cameras->pick(cm->index);
+                                else cameras->step(cm->kind == CamerasHit::Prev ? -1 : 1);
+                                log::info(LOG, std::string("click: camera ") + (cm->kind == CamerasHit::Pick ? fmt::str("%d", cm->index + 1)
+                                                                                  : cm->kind == CamerasHit::Prev ? "previous" : "next"));
+                            }
+                            last = nullptr;
+                        }
                         if (const auto dh = right ? std::nullopt : display->docking_hit(x, y)) {
                             log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(dh->index)));
                             set_scene(static_cast<FlightScene>(dh->index));
@@ -1002,12 +1038,14 @@ int run(int argc, char** argv) {
                     log::info(LOG, std::string("numpad remote: skin ") + toggles.skin);
                 }
                 // Numpad 6 / 7: MAP VIEW's FOLLOW GAME / FREE (an even number of presses cancels out) and focus.
+                // On CAMERAS numpad 6 / 7 step the camera back / on (one per press), like Ctrl+6 / Ctrl+7 there.
                 if (const int n = map_remote.step(k.map, tick)) {
-                    log::info(LOG, fmt::str("numpad remote: MAP VIEW follow / free x%d", n));
-                    toggles.map_follow = n % 2 != 0;
+                    log::info(LOG, fmt::str("numpad remote: %s x%d", scene == FlightScene::Cameras ? "previous camera" : "MAP VIEW follow / free", n));
+                    if (scene == FlightScene::Cameras) toggles.map_follow = true, toggles.camera_back = n - 1;
+                    else toggles.map_follow = n % 2 != 0;
                 }
                 if (const int n = focus_remote.step(k.focus, tick)) {
-                    log::info(LOG, fmt::str("numpad remote: MAP VIEW focus x%d", n));
+                    log::info(LOG, fmt::str("numpad remote: %s x%d", scene == FlightScene::Cameras ? "next camera" : "MAP VIEW focus", n));
                     toggles.map_focus = n;
                 }
                 // Numpad Enter: the VESSEL 3D switch like Ctrl+7 (an even number of presses cancels out); not on MAP
@@ -1039,6 +1077,19 @@ int run(int argc, char** argv) {
             const bool map = display->map_scene(*snap);
             if (!map) map_dragging = false;
             const bool map_due = map;
+            // CAMERAS: the feed streams only while the scene shows; a full frame for each new picture and four times a
+            // second for the frame age (the picture is one streaming texture, updated only when it changes).
+            const bool camera_scene = display->cameras_scene(*snap);
+            bool camera_due = false;
+            if (cameras) {
+                cameras->set_active(camera_scene);
+                const auto feed = cameras->latest();
+                display->set_cameras(feed);
+                if (camera_scene) {
+                    camera_due = feed != camera_state_drawn || tick - camera_drawn_at >= .25;
+                    if (camera_due) camera_state_drawn = feed, camera_drawn_at = tick;
+                }
+            }
             if (mechjeb) mechjeb_input.update(*snap, tick);
             else if (mechjeb_input.busy(tick) || mechjeb_input.keypad().is_open()) mechjeb_input.reset();
             // Redraw on new data; animated or ageing screens (waiting, stale counter) and the spinning VESSEL drawing
@@ -1047,7 +1098,7 @@ int run(int argc, char** argv) {
             const bool shot = shot_signal != 0;
             bool full = shot || snap != last || snap->state != State::Flight || stale(*snap, tick) ||
                         (panel && cockpit_input.busy(tick)) || (mechjeb && mechjeb_input.busy(tick)) ||
-                        display->popup_busy() || map_due || display->vessel_spinning();
+                        display->popup_busy() || map_due || camera_due || display->vessel_spinning();
             bool anim = !full && snap->state == State::Flight && display->navball().animating();
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
             if (full || anim) {

@@ -747,7 +747,7 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 
 ## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW, DOCKING; 2026-12-03/04)
 
-A new scene in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
+A new scene (CONTRACTS, VESSEL, MAP VIEW, CAMERAS) in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
 `Ctl::Tab*` (cockpitinput.hpp/.cpp: name, parse, legend, press), `ribbon_layout` (tabs are computed from
 `FLIGHT_SCENES`), a `paint_X_scene(art, live)` + layout + hit file, `Display::X_scene/X_shown/X_hit`, the Classic
 draw branch, `GameSkin` (art key + paint branch), `ApolloSkin` (`Screen` enum, `key_for`, both build/draw branches
@@ -789,6 +789,31 @@ the cockpit layout render test): update them.
   New groups go into `page_groups`, the ARM / ENGAGE group first. Any rect a group sets (arm_text, status,
   notice, flight) must be restored when the group lands on another sheet; Flow does this for those four.
 
+## CAMERAS scene (2026-12-04, plugin 0.19.26.0, docs/hmi.rst "CAMERAS scene")
+
+- Files: `camerafeed.hpp/.cpp` (core: format v1 parsers, RGB565/zlib decode, `CameraSelection` by id, `TcpCameraFeed`
+  thread, `DemoCameraFeed`, `synthetic_camera_frame`), `camerascene.hpp/.cpp` (layout, hits, painter), plugin
+  `CameraFormat.cs` (plain) + `CameraStream.cs` (`CameraServer` TCP 50004 + `CameraStreamer`), kspsim `cameras.py`.
+  Four copies of the format: plugin, HMI, kspsim, fixture `tests/data/camera_stream_v1.txt`
+  (`KSPHMI_WRITE_FIXTURES=1` on the plugin tests rewrites it).
+- Its own TCP channel, not kRPC and not the telemetry thread: `main.cpp` owns the feed, `set_active(scene shown)` every
+  tick; the feed connects only then (host = `Source::game_address()`: KrpcSource `target()`, Redux forwards to its kRPC
+  fallback). The Display gets `set_cameras(feed->latest())`; one streaming ARGB8888 texture (`camera_image`), uploaded
+  only when the `shared_ptr` frame changes, freed by `release_unused`. Frames drawn per new picture + 4 Hz, not every tick.
+- Keys: on CAMERAS Ctrl+6 / Ctrl+7 and numpad 6 / 7 (the remote's `map=` / `focus=` counts) step the camera; no numpad
+  key was free (install `settings.cfg`: + - . are KSP's; * / 0-9 Enter are the remote's), so no plugin key change.
+- kRPC `DockingCamera` (GameData/kRPC/KRPC.DockingCamera.dll) only wraps the DockingCamKURS / OLDD mod
+  (`OLDD_camera_.API`, strings in the DLL): `Available` is false without it. RPM's camera recipe read with
+  `build/managed-inspect` (`JSI.FlyingCamera.*`: camera names GalaxyCamera, Camera ScaledSpace, Camera VE Underlay /
+  Overlay, Camera 01 (skipped on D3D from KSP 1.9), Camera 00, FXCamera; culling mask & ~(1<<16|1<<20)).
+- Which part is "a camera" on a save: grep the vessel's block in `saves/<game>/persistent.sfs` for `MODULE name`
+  (the user's "Elios light" has only a claw: ModuleGrappleNode). Game-side cost: KSP.log `cameras perf:` line.
+- Offline checks: `ksphmi --demo --flight-scene cameras [--demo-cameras 0]`; end to end against kspsim on spare ports
+  (other agents' kspsim may hold 50000/50004): `python -m kspsim --headless --no-board --address 127.0.0.1 --rpc-port
+  50120 --stream-port 50121 --camera-port 50124` and a `--config` TOML with `[krpc]` those ports, `discovery = false`
+  and `[cameras] port = 50124`. A `timeout`-wrapped kspsim keeps its ports until it exits: pick new ports per run.
+- Measured offline (two real KSP screenshots scaled): RGB565 640x360 = 450 KB, zlib-1 83-157 KB (CPython deflate
+  2.5-4.7 ms, inflate 1.1-1.6 ms); 480x270 48-94 KB. The plugin's game-frame cost is not measured yet.
 ## DOCKING scene (2026-12-04, docs/hmi.rst "DOCKING scene")
 
 - DPAI's concept (NavyFish's mod, not installed: never copy its code or art) between ORBIT and VESSEL. Core

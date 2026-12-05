@@ -484,6 +484,11 @@ void ReduxSource::set_map(bool shown) {
     if (krpc_) krpc_->set_map(shown);
 }
 
+std::string ReduxSource::game_address() {
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    return krpc_ ? krpc_->game_address() : "";
+}
+
 void ReduxSource::set_docking(bool shown) {
     // Docking ports are read from KSP 1 through the kRPC fallback; KSP 2 has none.
     std::lock_guard<std::mutex> lock(input_mutex_);

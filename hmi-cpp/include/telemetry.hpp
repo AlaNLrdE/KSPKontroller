@@ -66,6 +66,9 @@ public:
     virtual void set_map(bool) {}
     /// Whether the DOCKING scene is on screen (display thread): the docking ports are read only then.
     virtual void set_docking(bool) {}
+    /// The game PC's address the link uses (any thread; "" without a KSP 1 kRPC link): the CAMERAS scene's channel
+    /// (camerafeed.hpp) connects to the same host.
+    virtual std::string game_address() { return ""; }
 
 protected:
     explicit Source(const char* name);
@@ -466,6 +469,7 @@ public:
     void set_contracts(bool shown) override;
     void set_map(bool shown) override;
     void set_docking(bool shown) override;
+    std::string game_address() override { return target(); }
 
 protected:
     void run() override;

@@ -24,6 +24,7 @@
 #endif
 
 #include "bootstate.hpp"
+#include "camerafeed.hpp"
 #include "bodylooks.hpp"
 #include "check.hpp"
 #include "cockpitinput.hpp"
@@ -3653,7 +3654,11 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK_EQ(kb.held(5).throttle, 0);  // a chord: this Ctrl press never ramps the throttle down
     kb.up(ctrl, 5);
     CHECK_EQ(kb.down(KeyEvent{Key::Plus}, 6).flight_scene, 0);  // "+" alone is not a KSP flight key
-    CHECK(step_scene(FlightScene::Instruments, 1) == FlightScene::Cockpit);
+    CHECK(step_scene(FlightScene::Instruments, 1) == FlightScene::Cameras);  // user order, 2026-12-04
+    CHECK(step_scene(FlightScene::Cameras, 1) == FlightScene::Cockpit);
+    CHECK(step_scene(FlightScene::Cockpit, -1) == FlightScene::Cameras);
+    CHECK(parse_flight_scene("cameras") == FlightScene::Cameras);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Cameras)), "cameras");
     CHECK(step_scene(FlightScene::Cockpit, 1) == FlightScene::MechJeb);
     CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Orbit);
     CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Docking);  // DOCKING between ORBIT and VESSEL
@@ -4098,7 +4103,7 @@ TEST(mechjeb_clicks_send_settings_and_wait_for_the_report) {
     CHECK(in.press({MjControl::Plus, 0, "ascent.altitude"}, none, 6).commands.empty());
     CHECK(in.press({MjControl::Flag, 0, "ascent.force_roll"}, mechjeb_snapshot("v=1 rev=1 mj=missing\n"), 6).commands.empty());
     // the tabs change the scene; the page is kept by reset()
-    CHECK(in.press({MjControl::Tab, 1}, s, 7).scene == FlightScene::Cockpit);
+    CHECK(in.press({MjControl::Tab, 2}, s, 7).scene == FlightScene::Cockpit);
     in.reset();
     CHECK(in.page() == MjPage::Ascent && !in.busy(7));
     in.press({MjControl::Arm}, s, 7);
@@ -5335,6 +5340,209 @@ TEST(map_keys_and_numpad_counts) {
     const KeyResult warp = kb.down(KeyEvent{Key::Period}, 0);
     CHECK(warp.vessel_real == 0 && warp.commands.size() == 1 && warp.commands[0].kind == Command::WarpUp);
 }
+
+// ================================================================================================ CAMERAS scene
+
+TEST(camera_stream_v1_parses_the_shared_fixture) {
+    // tests/data/camera_stream_v1.txt: written by the plugin's CameraFormat (tools/plugin-shipreport-tests), read by
+    // kspsim's camera server too. List, then one frame header line, then one status line.
+    const std::string text = read_data("camera_stream_v1.txt");
+    const size_t frame = text.find("v1 frame ");
+    CHECK(frame != std::string::npos);
+    const auto list = parse_camera_list(text.substr(0, frame));
+    CHECK(list.has_value());
+    if (!list) return;
+    CHECK_EQ(list->vessel, "Kerbal X");
+    CHECK_EQ(list->cameras.size(), size_t(3));
+    CHECK_EQ(list->cameras[0].id, "4100200300:dock:0");
+    CHECK_EQ(list->cameras[0].name, "Docking port");
+    CHECK_EQ(list->cameras[0].part, "Clamp-O-Tron Docking Port");
+    CHECK_EQ(list->cameras[1].kind, "claw");
+    CHECK_EQ(list->cameras[2].part, "JSI External Radial-mount Camera");
+    CHECK(std::fabs(list->cameras[2].fov - 60) < 1e-9);
+    CHECK_EQ(camera_kind_label("rpm"), "RPM CAMERA");
+    std::istringstream rest(text.substr(frame));
+    std::string head, status;
+    std::getline(rest, head);
+    std::getline(rest, status);
+    const auto h = parse_camera_frame_header(head);
+    CHECK(h.has_value());
+    if (h) {
+        CHECK_EQ(h->id, "4100200300:dock:0");
+        CHECK(h->seq == 7 && h->w == 4 && h->h == 2 && !h->zlib && h->age_ms == 12 && h->bytes == 16);
+        CHECK(std::fabs(h->render_ms - 1.25) < 1e-9);
+    }
+    const auto st = parse_camera_status(status);
+    CHECK(st && st->state == "paused" && st->reason == "not in flight");
+    // Rejected: another version, a count that does not match, odd sizes and formats.
+    CHECK(!parse_camera_list("v2 cameras=0 vessel=x\n"));
+    CHECK(!parse_camera_list("v1 cameras=2 vessel=x\ncam id=a kind=dock\n"));
+    CHECK(parse_camera_list("v1 cameras=0 vessel=\n")->cameras.empty());
+    CHECK(!parse_camera_frame_header("v1 frame id=a seq=1 w=4 h=2 fmt=jpeg bytes=16"));
+    CHECK(!parse_camera_frame_header("v1 frame id=a seq=1 w=0 h=2 fmt=rgb565 bytes=16"));
+    CHECK_EQ(camera_request("4100200300:dock:0", 8, 640, 360, true), "v1 want id=4100200300%3Adock%3A0 fps=8 w=640 h=360 z=1\n");
+}
+
+TEST(camera_pixels_decode_rgb565_and_zlib) {
+    const std::vector<uint32_t> argb = {0xffff0000u, 0xff00ff00u, 0xff0000ffu, 0xffffffffu};
+    const std::string raw = encode_rgb565(argb);
+    CHECK_EQ(raw.size(), size_t(8));
+    CHECK((unsigned char)raw[0] == 0x00 && (unsigned char)raw[1] == 0xf8);  // red, little-endian
+    CameraFrameHeader h;
+    h.w = 2, h.h = 2, h.bytes = raw.size();
+    std::vector<uint32_t> out;
+    CHECK(decode_camera_pixels(h, raw, out));
+    CHECK(out == argb);  // the pure colours survive 5-6-5 exactly
+    std::string why;
+    h.bytes = 6;
+    CHECK(!decode_camera_pixels(h, raw.substr(0, 6), out, &why) && !why.empty());
+#ifdef KSPHMI_HAVE_ZLIB
+    const std::vector<uint32_t> picture = synthetic_camera_frame(64, 36, "dock", 3.0);
+    const std::string plain = encode_rgb565(picture);
+    std::string packed(compressBound(uLong(plain.size())), '\0');
+    uLongf n = uLongf(packed.size());
+    CHECK(compress2(reinterpret_cast<Bytef*>(&packed[0]), &n, reinterpret_cast<const Bytef*>(plain.data()), uLong(plain.size()), 1) == Z_OK);
+    packed.resize(n);
+    CameraFrameHeader z;
+    z.w = 64, z.h = 36, z.zlib = true, z.bytes = packed.size();
+    std::vector<uint32_t> back;
+    CHECK(decode_camera_pixels(z, packed, back));
+    CameraFrameHeader p;
+    p.w = 64, p.h = 36, p.bytes = plain.size();
+    std::vector<uint32_t> direct;
+    CHECK(decode_camera_pixels(p, plain, direct) && back == direct);
+    packed[packed.size() / 2] ^= 0x55;
+    CHECK(!decode_camera_pixels(z, packed, back, &why));
+#endif
+}
+
+TEST(camera_selection_keeps_the_camera_by_id) {
+    CameraList list;
+    list.cameras = {{"a", "dock", "A", "", 60}, {"b", "claw", "B", "", 60}, {"c", "rpm", "C", "", 60}};
+    CameraSelection sel;
+    CHECK_EQ(sel.apply(list), 0);
+    CHECK_EQ(sel.step(list, 1), 1);
+    CHECK_EQ(sel.step(list, -2), 2);  // wraps
+    CHECK_EQ(sel.step(list, 4), 0);
+    CHECK_EQ(sel.pick(list, 2), 2);
+    list.cameras.erase(list.cameras.begin());  // a part lost: "c" moves up, still chosen
+    CHECK_EQ(sel.apply(list), 1);
+    list.cameras.pop_back();  // the chosen camera gone: the first one
+    CHECK_EQ(sel.apply(list), 0);
+    CHECK_EQ(sel.id(), "b");
+    CHECK_EQ(sel.step(CameraList{}, 1), -1);
+}
+
+TEST(demo_camera_feed_frames_only_while_active) {
+    DemoCameraFeed feed(3, 160, 90);
+    auto s = feed.latest();
+    CHECK(s->listed && s->list.cameras.size() == 3 && s->selected == 0 && !s->frame);  // not shown: no frame made
+    feed.set_active(true);
+    s = feed.latest();
+    CHECK(s->frame && s->frame->w == 160 && s->frame->pixels.size() == size_t(160 * 90));
+    feed.step(-1);
+    CHECK_EQ(feed.latest()->current()->kind, "rpm");
+    DemoCameraFeed none(0);
+    none.set_active(true);
+    CHECK(none.latest()->list.cameras.empty() && !none.latest()->frame && none.latest()->selected == -1);
+}
+
+#if !defined(_WIN32)
+TEST(tcp_camera_feed_streams_from_the_channel_and_stops_when_hidden) {
+    // A one-shot stand-in for the plugin: list, a frame for the camera asked for, and the HMI's "v1 stop" when the
+    // scene is left. The HMI only connects while active.
+    net::socket_t lfd = net::open_socket(SOCK_STREAM);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(lfd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    listen(lfd, 2);
+    socklen_t len = sizeof a;
+    getsockname(lfd, reinterpret_cast<sockaddr*>(&a), &len);
+    const int port = ntohs(a.sin_port);
+    std::atomic<bool> got_stop{false}, accepted{false};
+    std::mutex asked_mutex;
+    std::string asked;  ///< every want line (asked_mutex)
+    std::thread server([&] {
+        net::socket_t c = ::accept(lfd, nullptr, nullptr);
+        if (c < 0) return;
+        accepted = true;
+        auto send_all = [&](const std::string& m) { net::send_some(c, m.data(), m.size()); };
+        send_all(camera_message('L', read_data("camera_stream_v1.txt").substr(0, read_data("camera_stream_v1.txt").find("v1 frame "))));
+        std::string in;
+        char buf[512];
+        while (true) {
+            const long n = net::recv_some(c, buf, sizeof buf);
+            if (n <= 0) break;
+            in.append(buf, size_t(n));
+            size_t eol;
+            while ((eol = in.find('\n')) != std::string::npos) {
+                const std::string line = in.substr(0, eol);
+                in.erase(0, eol + 1);
+                if (line.rfind("v1 want ", 0) == 0) {
+                    {
+                        std::lock_guard<std::mutex> lock(asked_mutex);
+                        asked += line + "\n";
+                    }
+                    const std::string px = encode_rgb565(synthetic_camera_frame(32, 18, "claw", 1));
+                    send_all(camera_message('F', "v1 frame id=4100200301%3Aclaw%3A0 seq=5 w=32 h=18 fmt=rgb565 render=2.50 age=4 bytes=" +
+                                                     std::to_string(px.size()) + "\n" + px));
+                } else if (line == "v1 stop") {
+                    got_stop = true;
+                }
+            }
+        }
+        net::close_socket(c);
+    });
+    CameraFeedOptions o;
+    o.port = port, o.width = 32, o.height = 18, o.retry_seconds = 0.2;
+    {
+        TcpCameraFeed feed([] { return std::string("127.0.0.1"); }, o);
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        CHECK(!accepted);  // hidden: no connection
+        feed.set_active(true);
+        double end = monotonic() + 5;
+        while (monotonic() < end && !(feed.latest()->listed)) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(feed.latest()->listed && feed.latest()->list.cameras.size() == 3);
+        feed.step(1);  // the claw
+        auto asked_for_claw = [&] {
+            std::lock_guard<std::mutex> lock(asked_mutex);
+            return asked.find("id=4100200301%3Aclaw%3A0 fps=8 w=32 h=18") != std::string::npos;
+        };
+        end = monotonic() + 5;
+        while (monotonic() < end && !(feed.latest()->frame && asked_for_claw())) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        const auto s = feed.latest();
+        CHECK(s->frame && s->frame->id == "4100200301:claw:0" && s->frame->w == 32 && s->frame->seq == 5);
+        CHECK(s->link == CameraFeedState::Link::Linked && s->current() && s->current()->kind == "claw");
+        CHECK(asked_for_claw());
+        feed.set_active(false);
+        end = monotonic() + 5;
+        while (monotonic() < end && !got_stop) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        CHECK(got_stop);
+    }
+    server.join();
+    net::close_socket(lfd);
+}
+
+TEST(tcp_camera_feed_reports_a_refused_channel) {
+    net::socket_t lfd = net::open_socket(SOCK_STREAM);  // a free port nobody listens on
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(lfd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    socklen_t len = sizeof a;
+    getsockname(lfd, reinterpret_cast<sockaddr*>(&a), &len);
+    CameraFeedOptions o;
+    o.port = ntohs(a.sin_port), o.retry_seconds = 0.2;
+    TcpCameraFeed feed([] { return std::string("127.0.0.1"); }, o);
+    feed.set_active(true);
+    const double end = monotonic() + 5;
+    while (monotonic() < end && feed.latest()->link != CameraFeedState::Link::Unreachable)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    CHECK(feed.latest()->link == CameraFeedState::Link::Unreachable && !feed.latest()->problem.empty());
+    net::close_socket(lfd);
+}
+#endif
 
 // ------------------------------------------------------------------------------------------------ game art (0.19.23.0)
 TEST(game_art_fixture_parses_and_decodes_the_synthetic_atlases) {

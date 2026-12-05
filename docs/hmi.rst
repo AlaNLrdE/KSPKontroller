@@ -95,20 +95,21 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
        KSP's map view) and never ramps the throttle
    * - Ctrl+6 / Ctrl+7
      - :ref:`MAP VIEW <hmi-map-view>`: FOLLOW GAME / FREE camera, next focus (vessel, its body, the target); Ctrl+7
-       steps the focus only on MAP VIEW and is the VESSEL 3D / wire switch on every other scene
+       steps the focus only on MAP VIEW and is the VESSEL 3D / wire switch on every other scene; on
+       :ref:`CAMERAS <hmi-cameras>` Ctrl+6 / Ctrl+7 are the previous / next camera
    * - Ctrl+0
      - VESSEL drawing: next mode, REAL, WIRE, FUEL, HEAT, STATE (``--vessel-mode M`` picks the first one;
        ``--vessel-heat`` = ``--vessel-mode heat``)
    * - Ctrl+"."
      - VESSEL drawing: REAL; pressed again, back to the mode before (numpad ``.`` on the game PC does the same; the
        HMI never sends it to KSP, plain ``.`` stays warp up)
-   * - Ctrl+7 (outside MAP VIEW)
+   * - Ctrl+7 (outside MAP VIEW and CAMERAS)
      - VESSEL drawing's 3D switch: the :ref:`3D model <hmi-vessel-model>` or the wireframe for FUEL / HEAT / STATE
        (``--vessel-view 3d|wire`` picks the first one; only when the 3D view is available). REAL is always 3D and
        WIRE always the wireframe: there the switch is ignored (logged) and its lamp dark. Numpad Enter on the game
        PC does the same (plugin 0.19.17.0)
    * - Ctrl+"+" / Ctrl+"-"
-     - next / previous flight scene: instruments, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
+     - next / previous flight scene: instruments, :ref:`CAMERAS <hmi-cameras>`, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
        :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>`,
        :ref:`CONTRACTS <hmi-contracts>` or :ref:`MAP VIEW <hmi-map-view>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
        the chord never ramps the throttle
@@ -132,7 +133,8 @@ connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``
 (unbound in KSP 1, except numpad ``.``, KSP's default NAVBALL_TOGGLE, which the remote leaves alone; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
 ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
 Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
-(plugin 0.19.14.0: ``map=N focus=N`` in the report), numpad Enter flips the VESSEL 3D switch like Ctrl+7 outside MAP VIEW
+(plugin 0.19.14.0: ``map=N focus=N`` in the report; on CAMERAS they step the camera back / on, one per press, no
+plugin change: every other numpad key already has a job in ``settings.cfg`` or the remote), numpad Enter flips the VESSEL 3D switch like Ctrl+7 outside MAP VIEW
 (plugin 0.19.17.0: ``view=N``; KSP 1 binds nothing to ``KeypadEnter``, checked in the install's ``settings.cfg``;
 on MAP VIEW it is logged and ignored, as Ctrl+7 is the focus there), and
 numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
@@ -1200,6 +1202,60 @@ and WIRE, or when there is no 3D view to offer); a click on it, Ctrl+7 or numpad
 the wireframe and back. Test ``vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe`` (``KSPHMI_SHOTS``:
 ``SKIN_vessel_scene_3d_MODE.png`` and ``SKIN_vessel_panel_3d.png``).
 
+.. _hmi-cameras:
+
+CAMERAS scene
+-------------
+
+What the vessel's cameras see (user, 2026-12-04; scene order INSTRUMENTS, CAMERAS, COCKPIT PANEL, ...): the second
+flight scene, one numpad ``*`` (or Ctrl+"+", or its ribbon tab) from INSTRUMENTS; ``--flight-scene cameras`` /
+``[display] flight_scene``. Plugin 0.19.26.0 (``CameraStreamer``, :doc:`plugin` "Camera channel").
+
+* **Which cameras.** Every camera of the active vessel the plugin knows: RasterPropMonitor's
+  ``JSIExternalCameraSelector`` parts (``ExtCam1`` ..., the camera object RPM puts under ``cameraContainer``),
+  HullcamVDS ``MuMechModuleHullCamera`` parts (its ``cameraTransformName`` / ``cameraForward`` / ``cameraUp`` /
+  ``cameraPosition``, when installed), docking ports (``ModuleDockingNode.nodeTransform``, looking out of the port)
+  and claws (``ModuleGrappleNode.nodeTransform``). The user's "Elios light" (TerranArmada save) has no RPM or Hullcam
+  part: its camera is the claw. kRPC's own ``DockingCamera`` service was not used: it only wraps the DockingCamKURS
+  (OLDD) mod's camera parts, which this install does not have, so ``DockingCamera.Available`` is false here.
+* **How.** The plugin renders the chosen camera only while the HMI asks for it (the scene is shown): copies of KSP's
+  flight cameras (``GalaxyCamera``, ``Camera ScaledSpace``, the EVE ``Camera VE Underlay/Overlay``, ``Camera 01``
+  where KSP still has it, ``Camera 00``, ``FXCamera``: RasterPropMonitor's ``FlyingCamera`` recipe, IVA layers
+  16 / 20 hidden) draw into a RenderTexture at the asked size, ``AsyncGPUReadback`` brings it back without stalling
+  Unity (``ReadPixels`` where the GPU cannot), and a pool thread turns it into RGB565 + zlib. Scatterer / TUFX /
+  EVE effects attached to the main camera as command buffers are not copied (as in RPM's monitors).
+* **Transport.** Its own TCP connection to the game PC (the kRPC address, ``[cameras] port``, default 50004), not
+  kRPC: a frame never waits behind telemetry, telemetry never behind frames, and the plugin's rate limit gives
+  backpressure (a frame waits in one slot until the last one is written; no queue, so a slow link lowers the frame
+  rate instead of adding latency). The HMI connects only while the scene shows and sends ``v1 stop`` when it is
+  left. Format v1 in ``camerafeed.hpp`` / ``CameraFormat.cs``; shared fixture ``tests/data/camera_stream_v1.txt``.
+* **Cost.** ``[cameras]`` fps 8, 640 x 360 by default (the plugin clamps to 1-15 fps, 64 x 36 - 960 x 540). Measured
+  offline on two real KSP screenshots scaled to 640 x 360: RGB565 is 450 KB raw, 83-157 KB with zlib level 1
+  (deflate 2.5-4.7 ms in CPython's zlib, inflate 1.1-1.6 ms), so about 0.7-1.3 MB/s at 8 fps; 480 x 270 is 48-94 KB.
+  The game-side cost (the extra scene render, ~ a camera's draw calls) is logged by the plugin once a minute while
+  streaming: ``cameras perf: N frames ..., render X ms (max Y), read-back, encode, KB per frame, KB/s sent; game frame
+  A ms with a render, B ms without``. Not yet measured in the game (it was closed while this was written): read that
+  line before raising the defaults.
+* **Screen.** The picture large on the left, letterboxed on black, with ``n/N  name`` on it, ``SWITCHING CAMERA...``
+  until the new camera's first frame and ``FRAME n s OLD`` past two seconds. On the right PREV / NEXT (key caps
+  Ctrl+6 / Ctrl+7; numpad 6 / 7 through the remote; a touch on the picture is NEXT), the camera list (a click picks
+  one; pages of rows keep the chosen camera shown), and PART, KIND, FIELD, FRAME AGE (green, amber past 1 s), RATE
+  (received fps and the asked rate), SIZE (frame size and KB per frame), GAME RENDER (the plugin's render time on
+  Unity's thread; amber past 8 ms) and LINK. Empty states: ``NO CAMERA LINK`` (refused / timed out: plugin older than
+  0.19.26.0 or the port blocked), ``CONNECTING TO THE CAMERAS...``, ``NO CAMERAS ON THIS VESSEL``, ``WAITING FOR THE
+  FIRST FRAME`` / ``CAMERA PAUSED`` (the plugin's status reason), ``NO CAMERAS IN KSP 2``. The browser HMI has no
+  camera channel (its web service relays kRPC and the context only): it shows ``NO CAMERA LINK``.
+* **Texture.** One streaming ARGB8888 texture of the frame's size (``Display::camera_image``, through
+  ``gpu::create``), updated only when the frame changes (the frame is held by ``shared_ptr``, so a new frame can never
+  reuse an old address), freed by ``release_unused`` when the scene is left. The frame loop draws a full frame for
+  each new picture and four times a second for the frame age, not every tick.
+* **Demo and simulator.** ``--demo`` shows three synthetic cameras (``--demo-cameras N``, 0 = none: the empty
+  state); kspsim serves the channel with synthetic frames on TCP 50004 (``--camera-port``, ``--no-cameras``).
+  Tests: ``camera_stream_v1_parses_the_shared_fixture``, ``camera_pixels_decode_rgb565_and_zlib``,
+  ``camera_selection_keeps_the_camera_by_id``, ``tcp_camera_feed_streams_from_the_channel_and_stops_when_hidden``
+  (core), ``cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture`` (render; ``KSPHMI_SHOTS=DIR``
+  writes ``SKIN_cameras.png``), kspsim ``CameraChannelTest`` and the plugin's ``Cameras`` format test.
+
 .. _hmi-contracts:
 
 CONTRACTS scene
@@ -1317,7 +1373,7 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   faces stand kilometres above the true surface and its outline leaves the halo's circle. So Kerbin is drawn
   however low the camera is (user, 2026-12-04, on the pad: "no Kerbin at all").
   A body drawn 40 px or more in radius gets the game's **detail look** (plugin 0.19.20.0, see
-  :ref:`hmi-body-looks`; user, 2026-12-04: "in MAP VIEW Kerbin looks horrible, in the game it looks perfect"):
+  :ref:`body looks <hmi-body-looks>`; user, 2026-12-04: "in MAP VIEW Kerbin looks horrible, in the game it looks perfect"):
   ``want_body_detail`` asks the telemetry thread for it, ``BodyDetailPoller`` serves it from the disk cache or
   downloads it, and the sphere is textured from it (up to 2048 x 1024 instead of the 512 x 256 look). When its
   colour map carries the oceans' mask the water gets KSP's soft sun glint: a Blinn-Phong highlight per vertex
