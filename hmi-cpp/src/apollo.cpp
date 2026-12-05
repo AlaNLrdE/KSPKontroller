@@ -197,6 +197,20 @@ void steam_title(Canvas& c, const Rect& r, const std::string& title) {
     label(c, title, units, r.centerx(), y + h / 2, Anchor::Center, palette.INK, false, .07f);
 }
 
+// Where bezel() puts its title (Steampunk: the whole name plate), measured as bezel() does: the DESCENT chips in the
+// ORBIT title row start right of it.
+Rect bezel_title_extent(Canvas& c, const Rect& r, const std::string& title) {
+    if (title.empty()) return Rect();
+    const double u = c.u;
+    if (brass) {  // steam_art is set only while the art is built; brass holds in both passes
+        const float units = fit(c, {title}, 1.7f, r.w - 2.5 * u);
+        const double width = spaced_width(c, title, units) + 2.2 * u;
+        return Rect::f(r.centerx() - width / 2, r.y - .25 * u, width, 2.1 * u);
+    }
+    const double h = c.font(1.7f).height();
+    return Rect::f(r.x + 2.6 * u, r.y + 1.3 * u - h / 2, spaced_width(c, title, 1.7f), h);
+}
+
 // A slotted screw head.
 void screw(Canvas& c, double x, double y, double r, double angle) {
     c.circle(float(x), float(y), float(r * 1.25), Color{86, 88, 89});
@@ -1157,8 +1171,10 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
               .08f);
         return;
     }
-    // 2.6u here: at 3.4u the chip would cover the centred ORBIT plaque of this narrower panel.
-    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - 2.2 * u, 2.0 * u), 2.6f);
+    // 2.6u here, starting right of the centred ORBIT plate and shrinking to the room left (it read "OI" under the
+    // chips at 2520x1680 and vanished at 1024x768, 2026-12-05).
+    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - 2.2 * u, 2.0 * u), 2.6f,
+                                  bezel_title_extent(c, orbit, "ORBIT"));
     orbit_view(c, orbit_well, s);
 }
 

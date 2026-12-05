@@ -950,6 +950,13 @@ the cockpit layout render test): update them.
   `-Wc++11-narrowing`); GCC (PC, Pi, cross builds) only warns, so a PC-built commit can break the Mac build.
   Write `double(rect.x)`. From the Mac, reach the Pi as `ssh ksphmi` (its alias sets the Pi's user), never the
   bare `kspKontrollerPi.local`, which logs in with the Mac's user and is refused.
+- DESCENT title-row chips (BURN m:ss / IMPACT m:ss, `Display::descent_title_chips`): every skin passes its panel
+  title's extent to `DescentTitleScope` (4th argument; Classic uses the rect `c_.text` returns for "DESCENT"); the
+  chips start .8u right of it, shrink to the room left (down to 1.4u), then drop IMPACT, never overflow. Measure a
+  title the way its painter draws it (`bezel_title_extent`, `Paint::group_title`). Steampunk's plate is centred:
+  test `brass`, not `steam_art` (set only while the art is built, so the live pass took the left-label branch).
+  Test: `descent_chips_never_cover_the_panel_title` (5 skins x 5 sizes, panel and scene). Art passes draw on their
+  own Canvas, so `on_text` in render tests sees live text only (Classic's title), not cached art titles.
 
 ## HMI in the browser (2026-12-04, docs/hmi.rst "HMI in the browser")
 

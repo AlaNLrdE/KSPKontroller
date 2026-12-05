@@ -99,6 +99,11 @@ struct Paint {
                    {float(r.right() - .3 * u), float(r.bottom() - .25 * u)}, 1, {10, 12, 15});
         }
     }
+    /// Where group() letters `title` (its widest: group() may only shrink it).
+    Rect group_title(const Rect& r, const std::string& title) {
+        const double w = std::min(double(c.text_width(c.font(3.0f), title)), r.w - 2.3 * u);
+        return Rect::f(r.x + 1.15 * u, r.y + .7 * u, w, 2.6 * u);
+    }
     void group(const Rect& r, const std::string& title) {
         box(r);
         const Rect bar = Rect::f(r.x + .7 * u, r.y + .7 * u, r.w - 1.4 * u, 3.4 * u);
@@ -727,7 +732,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
 void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     Paint p(c, redux_);
     OrbitScope scope(d_);
-    const DescentTitleScope title(d_, Rect::f(r.x, r.y + .7 * c.u, r.w - 1.2 * c.u, 3.4 * c.u));
+    const DescentTitleScope title(d_, Rect::f(r.x, r.y + .7 * c.u, r.w - 1.2 * c.u, 3.4 * c.u), 3.4f,
+                                  p.group_title(r, "ORBIT"));
     d_.panel_titles = false;
     d_.orbit_crt = false;
     // The map view's colours (KSP 1 captures, 2026-12-01): magenta target orbit and mark, encounter patches in warm
