@@ -2337,8 +2337,12 @@ in panel (landscape) coordinates, normalised 0..1; ``finger_to_canvas(nx, ny, pw
 (``touchinput.hpp``) turns them back: with 90 the canvas's top-left corner is the panel's top-right corner. A press
 on the strip acts there; elsewhere it is scaled into the scene's own pixels and handled as on one screen. Each
 start logs ``display <name>: <w>x<h> rot <deg> scale <s>`` and the scene rectangle; the per-minute ``perf`` line
-is per screen (``perf (touch): ...``). ``SIGUSR1`` saves ``ksphmi-shot-touch.png`` and ``ksphmi-shot-main.png``
-(what each panel scans out, turned).
+is per screen (``perf (touch): ...``). ``SIGUSR1`` saves both portrait canvases as the viewer sees them (not
+turned): the main screen's as ``ksphmi-shot.png`` (the name single-screen diagnostics already read) and the touch
+screen's as ``ksphmi-shot-touch.png``. Each full-screen window asks for its connector's native mode (the first in
+``/sys/class/drm/*/modes``) when KMSDRM's desktop mode differs: with two monitors the console left the 2520x1680
+panel at 1920x1080. Sizes are always measured on the window, never on the selected render target (SDL2's
+``SDL_GetRendererOutputSize`` answers the target's size).
 
 **Testing without the Pi.** ``ksphmi --demo --dual`` opens two portrait desktop windows side by side (mouse clicks
 on the strip work); ``--dual-rotated`` opens windows shaped like the panels with the pictures turned as on the

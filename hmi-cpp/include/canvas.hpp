@@ -250,4 +250,9 @@ private:
     std::map<std::tuple<std::string, int, bool>, std::unique_ptr<Font>> fonts_;
 };
 
+/// The window's (or software surface's) own pixel size, whatever render target is selected. SDL2's
+/// SDL_GetRendererOutputSize answers the selected target texture's size instead: measured while a dual screen's
+/// scene texture was the target, it turned a 1920x1080 panel into a 1080x608 "window" (Pi, 2026-12-05).
+bool window_output_size(SDL_Renderer* renderer, int* w, int* h);
+
 }  // namespace ksphmi

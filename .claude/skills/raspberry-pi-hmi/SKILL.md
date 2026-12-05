@@ -234,8 +234,15 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   `Screen::compose` copies it turned with `SDL_RenderCopyExF`; fingers go through `finger_to_canvas(nx, ny, pw, ph,
   rot)`. The evdev touch has no window: never route fingers by `tfinger.windowID` on KMSDRM.
 - Without the Pi: `ksphmi --demo --dual` (two portrait windows), `--dual-rotated` (panel-shaped, turned),
-  `--dual --screenshot F.png` -> `F-touch.png` + `F-main.png`; `SDL_VIDEODRIVER=dummy` + `pkill -USR1` gives the turned
-  live shots `ksphmi-shot-touch.png` / `-main.png` headless.
+  `--dual --screenshot F.png` -> `F-touch.png` + `F-main.png` (PC check: 1080x1920 + 1680x2520).
+- Live shots in dual mode (USR1): the un-turned portrait canvases, main = `ksphmi-shot.png` (1680x2520, as before),
+  touch = `ksphmi-shot-touch.png` (1080x1920): `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat
+  $XDG_RUNTIME_DIR/ksphmi-shot.png' > main.png` and the same with `ksphmi-shot-touch.png`.
+- Gotchas fixed 2026-12-05 (journal of the first Pi run): (1) KMSDRM's desktop mode is the CRTC's current mode, and
+  fbcon drove the BOE at 1920x1080 with both monitors on: each window now asks for its connector's first sysfs mode
+  (`display N: desktop mode ..., native ...: setting the native mode`, SDL_WINDOW_FULLSCREEN). (2) SDL2's
+  SDL_GetRendererOutputSize answers the selected render target's size: a SIZE_CHANGED re-layout measured the scene
+  texture (1080x608) and logged `screen 1080x608` / `608x1080`; always measure with `window_output_size`.
 - Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
   (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
 
@@ -421,7 +428,7 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   binary's mtime, the perf line in the journal); if the new HMI is running, kill only that ssh process and send
   the INFO by hand (the script exits 143 and skips it). Run long deploys with `run_in_background`.
 - Checking what the user sees (2026-12-04): Pi live screenshot `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat
-  $XDG_RUNTIME_DIR/ksphmi-shot.png' > F` (2520x1680; downscale with `convert -resize 1260x840`, crop details); the Pi
+  $XDG_RUNTIME_DIR/ksphmi-shot.png' > F` (2520x1680 single, 1680x2520 portrait main canvas in dual mode; downscale with `convert -resize 1260x840`, crop details); the Pi
   journal's perf line now carries `textures N, MB M (peak, target sizes, failed)`, and GPU memory per process is in
   `/proc/$(pgrep -x ksphmi)/fdinfo/*` (`drm-total-memory`; v3d BOs count as "shared" RAM in `free`). Live game data:
   the venv krpc client at the WSL default gateway (`ip route | awk '/default/{print $3}'`), read-only; dump

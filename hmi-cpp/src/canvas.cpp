@@ -601,4 +601,12 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
     return r;
 }
 
+bool window_output_size(SDL_Renderer* renderer, int* w, int* h) {
+    SDL_Texture* target = SDL_GetRenderTarget(renderer);
+    if (target) SDL_SetRenderTarget(renderer, nullptr);
+    const bool ok = SDL_GetRendererOutputSize(renderer, w, h) == 0;
+    if (target) SDL_SetRenderTarget(renderer, target);  // its clip is gone: Canvas::set_target applies it again
+    return ok;
+}
+
 }  // namespace ksphmi
