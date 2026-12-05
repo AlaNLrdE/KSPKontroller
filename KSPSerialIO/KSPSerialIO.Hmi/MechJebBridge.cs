@@ -126,11 +126,14 @@ namespace KSPSerialIO.Hmi
 
         internal static Type VesselExtensions
         {
-            get
-            {
-                Resolve();
-                return coreType != null ? coreType.Assembly.GetType("MuMech.VesselExtensions", false) : null;
-            }
+            get { return MuMechType("VesselExtensions"); }
+        }
+
+        /// <summary>A type of MechJeb's assembly ("OrbitExtensions" -> MuMech.OrbitExtensions), or null.</summary>
+        internal static Type MuMechType(string name)
+        {
+            Resolve();
+            return coreType != null ? coreType.Assembly.GetType("MuMech." + name, false) : null;
         }
 
         private static object Core(Vessel v)
@@ -161,6 +164,7 @@ namespace KSPSerialIO.Hmi
                 case MechJebMap.Info: return new MechJebInfo(core);
                 case MechJebMap.Planner: return new MechJebPlanner(core);
                 case MechJebMap.Hmi: return new MechJebHmi(core);
+                case MechJebMap.Rdv: return new MechJebRendezvous(core);
             }
             if (name.StartsWith("MechJebModule", StringComparison.Ordinal)) return Call(core, "GetComputerModule", name);
             return Get(core, name, false);

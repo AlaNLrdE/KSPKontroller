@@ -823,6 +823,49 @@ class KrpcTest(unittest.TestCase):
             conn.close()
             server.stop()
 
+    def test_mechjeb_rendezvous_planner(self):
+        """The Rendezvous Planner keys and buttons (plugin MechJebRendezvous): auto-warp is the node executor's,
+        each button replaces all nodes, and MechJeb's messages are the refusals without a target or in another SOI."""
+        from kspsim.mechjeb import MechJebSim, NO_TARGET, OTHER_SOI
+
+        mj = MechJebSim()
+        report = mj.report()
+        for line in ("rendezvous.autowarp=1", "rendezvous.phasing_altitude=200000", "rendezvous.planner_error=",
+                     "rendezvous.same_soi=1", "rendezvous.target_pe=99800", "rendezvous.relative_inclination=0.42",
+                     "rendezvous.closest_approach_in=1520.5", "rendezvous.closest_approach_separation=8420.3"):
+            self.assertIn("\n%s\n" % line, report)
+        self.assertEqual(mj.set("rendezvous.autowarp", "0"), "ok")
+        self.assertIn("\nnode.autowarp=0\n", mj.report())  # one member, two keys
+        self.assertEqual(mj.set("node.autowarp", "1"), "ok")
+        self.assertIn("\nrendezvous.autowarp=1\n", mj.report())
+        self.assertEqual(mj.set("rendezvous.autowarp", "2"), "invalid value")
+        self.assertEqual(mj.set("rendezvous.closest_approach_in", "5"), "read only")
+        self.assertEqual(mj.set("rendezvous.phasing_altitude", "350000"), "ok")
+        self.assertIn("\nrendezvous.phasing_altitude=350000\n", mj.report())
+        self.assertEqual(mj.action("rendezvous.establish_orbit"), "ok")  # Ap 82.3 km below 350 km: raise + circularize
+        self.assertIn("\nnode.count=2\n", mj.report())
+        self.assertEqual(mj.set("rendezvous.phasing_altitude", "81000"), "ok")
+        self.assertEqual(mj.action("rendezvous.establish_orbit"), "ok")  # between Pe and Ap: one circularization
+        self.assertIn("\nnode.count=1\n", mj.report())
+        for action in ("rendezvous.align_planes", "rendezvous.hohmann", "rendezvous.match_velocities",
+                       "rendezvous.get_closer"):
+            self.assertEqual(mj.action(action), "ok", action)
+            report = mj.report()
+            self.assertIn("\nnode.count=1\n", report)
+            self.assertIn("\nnode.next_dv=", report)
+        self.assertEqual(mj.action("rendezvous.remove_nodes"), "ok")
+        report = mj.report()
+        self.assertIn("\nnode.count=0\n", report)
+        self.assertNotIn("node.next_in", report)
+        mj.values["rendezvous.same_soi"] = "0"
+        rev = mj.revision
+        self.assertEqual(mj.action("rendezvous.hohmann"), "unavailable")
+        self.assertEqual(mj.revision, rev + 1)
+        self.assertIn("\nrendezvous.planner_error=%s\n" % OTHER_SOI.replace(" ", "%20"), mj.report())
+        del mj.values["target.name"]
+        self.assertEqual(mj.action("rendezvous.get_closer"), "unavailable")
+        self.assertIn("\nrendezvous.planner_error=%s\n" % NO_TARGET.replace(" ", "%20"), mj.report())
+
     def test_krpc_client_end_to_end(self):
         krpc = krpc_client(self)
         from kspsim.krpcserver import KrpcServer

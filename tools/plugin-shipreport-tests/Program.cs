@@ -217,13 +217,18 @@ internal static partial class Program
         var conditional = new List<string>();
         foreach (MechJebFormat.KeyInfo k in MechJebFormat.Keys) if (k.Conditional) conditional.Add(k.Key);
         Check(string.Join(",", conditional.ToArray()) == "ascent.t_minus,node.next_in,node.next_dv,node.burn_time," +
-              "landing.target_lat,landing.target_lon,target.name,target.distance,target.speed", "MechJeb conditional keys");
+              "landing.target_lat,landing.target_lon,rendezvous.same_soi,rendezvous.target_pe,rendezvous.target_ap," +
+              "rendezvous.orbit_pe,rendezvous.orbit_ap,rendezvous.relative_inclination,rendezvous.closest_approach_in," +
+              "rendezvous.closest_approach_separation,target.name,target.distance,target.speed", "MechJeb conditional keys");
         var readOnly = new List<string>();
         foreach (MechJebFormat.KeyInfo k in MechJebFormat.Keys) if (k.ReadOnly) readOnly.Add(k.Key);
         Check(string.Join(",", readOnly.ToArray()) ==
               "ascent.enabled,ascent.status,ascent.t_minus,ascent.classic.auto_turn_start_altitude," +
               "node.enabled,node.state,node.count,node.next_in,node.next_dv,node.burn_time,maneuver.time_refs,maneuver.error," +
-              "landing.enabled,landing.status,landing.target_set,rendezvous.enabled,rendezvous.status,docking.enabled," +
+              "landing.enabled,landing.status,landing.target_set,rendezvous.enabled,rendezvous.status," +
+              "rendezvous.planner_error,rendezvous.same_soi,rendezvous.target_pe,rendezvous.target_ap,rendezvous.orbit_pe," +
+              "rendezvous.orbit_ap,rendezvous.relative_inclination,rendezvous.closest_approach_in," +
+              "rendezvous.closest_approach_separation,docking.enabled," +
               "docking.status,target.name,target.distance,target.speed,translatron.mode,translatron.active_speed," +
               "spaceplane.enabled,spaceplane.status,spaceplane.runway_name,airplane.enabled", "MechJeb read-only keys");
         Check(MechJebFormat.Find("ascent.status").Kind == MechJebFormat.Kind.Text && MechJebFormat.Find("nope") == null,
@@ -287,9 +292,9 @@ internal static partial class Program
               MechJebFormat.Parse(number, "", out v) == "invalid value" && MechJebFormat.Parse(number, null, out v) == "invalid value",
               "MechJeb invalid numbers");
         Check(MechJebFormat.Parse(status, "anything", out v) == "ok" && v == 0, "MechJeb text parse");
-        Check(MechJebFormat.Actions.Length == 31 && MechJebFormat.Actions[0] == "ascent.engage" &&
-              MechJebFormat.Actions[5] == "all.disengage" && MechJebFormat.Actions[30] == "airplane.disengage" &&
-              new HashSet<string>(MechJebFormat.Actions).Count == 31, "MechJeb actions");
+        Check(MechJebFormat.Actions.Length == 37 && MechJebFormat.Actions[0] == "ascent.engage" &&
+              MechJebFormat.Actions[5] == "all.disengage" && MechJebFormat.Actions[36] == "airplane.disengage" &&
+              new HashSet<string>(MechJebFormat.Actions).Count == 37, "MechJeb actions");
     }
 
     private static int Main(string[] args)

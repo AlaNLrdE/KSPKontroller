@@ -760,6 +760,22 @@ found with ``GetComputerModule`` (``MechJebModuleRendezvousAutopilot``, ``...Doc
        ``max_closing_speed`` (m/s)
      - ``MechJebModuleRendezvousAutopilot``: ``Enabled``, ``status``, ``desiredDistance``, ``maxPhasingOrbits``,
        ``maxClosingSpeed``
+   * - ``rendezvous.autowarp`` (plugin 0.19.35.0)
+     - ``Node.Autowarp``: both rendezvous windows' Auto-warp toggle writes the node executor's flag, so it is
+       ``node.autowarp`` under a second name (a write to either changes both)
+   * - ``rendezvous.phasing_altitude`` (m, the planner's "Establish new orbit at N km")
+     - ``MechJebModuleRendezvousGuidance.phasingOrbitAltitude`` (private ``EditableDoubleMult``, km on screen,
+       metres in ``.Val``)
+   * - ``rendezvous.planner_error`` (RO text), ``rendezvous.same_soi`` (RO, only with a target),
+       ``rendezvous.target_pe`` / ``target_ap``, ``orbit_pe`` / ``orbit_ap`` (m), ``relative_inclination``
+       (degrees), ``closest_approach_in`` (s), ``closest_approach_separation`` (m) (RO, only with a target in the
+       vessel's SOI)
+     - ``Rdv`` (``MechJebRendezvous``), computed as ``MechJebModuleRendezvousGuidance.WindowGUI`` does: the window
+       shows them only while ``Target.NormalTargetExists`` and ``TargetOrbit.referenceBody`` is the vessel's;
+       ``TargetOrbit.PeA`` / ``ApA``, the vessel's ``orbit.PeA`` / ``ApA``,
+       ``OrbitExtensions.RelativeInclination(orbit, target)``, ``NextClosestApproachTime(orbit, target, now) - now``,
+       ``Separation(orbit, target, that time)``; now is ``core.VesselState.time``. ``planner_error`` keeps the last
+       planner action's refusal until the next success
    * - ``docking.enabled``, ``docking.status`` (RO), ``speed_limit``, ``force_roll`` / ``roll``,
        ``override_safe_distance`` / ``safe_distance``, ``override_target_size`` / ``target_size``
      - ``MechJebModuleDockingAutopilot``: ``Enabled``, ``status``, ``speedLimit``, ``forceRol`` / ``rol``,
@@ -790,7 +806,20 @@ found with ``GetComputerModule`` (``MechJebModuleRendezvousAutopilot``, ``...Doc
 its Create), ``maneuver.replace`` (in place of the last one, as its Change), ``maneuver.remove_all``
 (``VesselExtensions.RemoveAllManeuverNodes``); ``landing.land_target`` (``LandAtPositionTarget``; needs a target),
 ``landing.land_somewhere``, ``landing.stop``, ``landing.target_ksc`` (``SetTargetKSC``); ``rendezvous.engage`` /
-``docking.engage`` (their window module added as a user; need a target), ``*.disengage``; ``translatron.off``,
+``docking.engage`` (their window module added as a user; need a target), ``*.disengage``; the Rendezvous
+Planner's buttons, each with ``MechJebModuleRendezvousGuidance``'s own calls and arguments (``OrbitalManeuverCalculator``,
+then ``VesselExtensions.RemoveAllManeuverNodes`` and ``PlaceManeuverNode``): ``rendezvous.align_planes``
+(``DeltaVAndTimeToMatchPlanesAscending`` when ``AscendingNodeExists``, else ``...Descending``),
+``rendezvous.establish_orbit`` (radius = ``phasing_altitude`` + body radius: below the apoapsis radius
+``DeltaVToChangeApoapsis`` at now + 30 s and ``DeltaVToCircularize`` at the next patch's apoapsis; above the
+periapsis radius the same with the periapsis; otherwise ``DeltaVToCircularize`` at ``NextTimeOfRadius``),
+``rendezvous.hohmann`` (``DeltaVAndTimeForHohmannTransfer(orbit, target, now, NaN, false, false, true, true)``, its
+first burn), ``rendezvous.match_velocities`` (``DeltaVToMatchVelocities`` at the next closest approach),
+``rendezvous.get_closer`` (``DeltaVToInterceptAtTime(orbit, now, target, 100, 10, true)``, placed now),
+``rendezvous.remove_nodes``. Without a target or with the target in another SOI they answer ``unavailable`` and
+``rendezvous.planner_error`` holds MechJeb's own message ("Select a target to rendezvous with." / "Rendezvous target
+must be in the same sphere of influence."); an exception from MechJeb's calculator leaves its message there;
+``translatron.off``,
 ``keep_orbital``, ``keep_surface``, ``keep_vertical``, ``direct`` (``SetMode``), ``translatron.exec`` (the target
 speed becomes the active one), ``translatron.panic`` (``PanicSwitch``: kills the burn and stages away);
 ``spaceplane.autoland`` (the chosen runway, ``Autoland``), ``spaceplane.off``; ``airplane.engage`` /

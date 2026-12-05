@@ -45,13 +45,15 @@ namespace KSPSerialIO.Hmi
         public const string Node = "Node", Landing = "Landing", Target = "Target", Airplane = "Airplane";
         public const string Rendezvous = "MechJebModuleRendezvousAutopilot", Docking = "MechJebModuleDockingAutopilot",
             Translatron = "MechJebModuleTranslatron", Spaceplane = "MechJebModuleSpaceplaneAutopilot",
-            SpaceplaneGuidance = "MechJebModuleSpaceplaneGuidance", SmartAss = "MechJebModuleSmartASS";
-        public const string Info = "Info", Planner = "Planner", Hmi = "Hmi";
+            SpaceplaneGuidance = "MechJebModuleSpaceplaneGuidance", SmartAss = "MechJebModuleSmartASS",
+            RendezvousGuidance = "MechJebModuleRendezvousGuidance";
+        // Rdv: the Rendezvous Planner window's readouts (MechJebRendezvous), computed as its WindowGUI does.
+        public const string Info = "Info", Planner = "Planner", Hmi = "Hmi", Rdv = "Rdv";
 
         /// <summary>Every module name an entry may use (tests).</summary>
         public static readonly string[] Modules = {
             Ascent, Settings, Thrust, Staging, Node, Landing, Target, Airplane, Rendezvous, Docking, Translatron,
-            Spaceplane, SpaceplaneGuidance, SmartAss, Info, Planner, Hmi };
+            Spaceplane, SpaceplaneGuidance, SmartAss, RendezvousGuidance, Info, Planner, Hmi, Rdv };
 
         private static Entry E(string key, string module, params string[] members)
         {
@@ -173,6 +175,20 @@ namespace KSPSerialIO.Hmi
             E("rendezvous.desired_distance", Rendezvous, "desiredDistance"),
             E("rendezvous.max_phasing_orbits", Rendezvous, "maxPhasingOrbits"),
             E("rendezvous.max_closing_speed", Rendezvous, "maxClosingSpeed"),
+            // Both rendezvous windows' Auto-warp toggle is the node executor's (MechJebModuleRendezvousAutopilotWindow
+            // and MechJebModuleRendezvousGuidance both write core.Node.Autowarp): node.autowarp under another name.
+            E("rendezvous.autowarp", Node, "Autowarp"),
+            // The planner window's "Establish new orbit at [N] km" (private EditableDoubleMult, km display, SI .Val).
+            E("rendezvous.phasing_altitude", RendezvousGuidance, "phasingOrbitAltitude"),
+            E("rendezvous.planner_error", Rdv, "Error"),
+            W(E("rendezvous.same_soi", Rdv, "SameSoi"), "HasTarget"),
+            W(E("rendezvous.target_pe", Rdv, "TargetPe"), "Ready"),
+            W(E("rendezvous.target_ap", Rdv, "TargetAp"), "Ready"),
+            W(E("rendezvous.orbit_pe", Rdv, "OrbitPe"), "Ready"),
+            W(E("rendezvous.orbit_ap", Rdv, "OrbitAp"), "Ready"),
+            W(E("rendezvous.relative_inclination", Rdv, "RelativeInclination"), "Ready"),
+            W(E("rendezvous.closest_approach_in", Rdv, "ClosestApproachIn"), "Ready"),
+            W(E("rendezvous.closest_approach_separation", Rdv, "ClosestApproachSeparation"), "Ready"),
             E("docking.enabled", Docking, "Enabled"),
             E("docking.status", Docking, "status"),
             E("docking.speed_limit", Docking, "speedLimit"),

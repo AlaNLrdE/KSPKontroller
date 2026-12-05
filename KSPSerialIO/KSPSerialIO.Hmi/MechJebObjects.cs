@@ -430,6 +430,207 @@ namespace KSPSerialIO.Hmi
     }
 
     /// <summary>
+    /// MechJeb 2.15.3's Rendezvous Planner window (MechJebModuleRendezvousGuidance.WindowGUI, read from its IL): the
+    /// readouts it shows and its node buttons, with the same calls and arguments. The window shows them only while
+    /// core.Target.NormalTargetExists and the target orbits the vessel's body; otherwise it shows one of two messages,
+    /// which the actions return as their error (rendezvous.planner_error). Times use core.VesselState.time.
+    /// </summary>
+    public sealed class MechJebRendezvous
+    {
+        public const string NoTarget = MechJebFormat.RendezvousNoTarget, OtherSoi = MechJebFormat.RendezvousOtherSoi;
+
+        /// <summary>The last planner action's refusal, until the next success (rendezvous.planner_error).</summary>
+        public static string LastError = "";
+
+        private readonly object core;
+        private readonly Vessel vessel;
+        private readonly Orbit target;
+        private readonly Type orbitExt;
+
+        public bool HasTarget { get; private set; }
+        public bool SameSoi { get; private set; }
+        public bool Ready { get { return HasTarget && SameSoi && orbitExt != null; } }
+        public string Error { get { return LastError; } }
+
+        public MechJebRendezvous(object core)
+        {
+            this.core = core;
+            vessel = FlightGlobals.ActiveVessel;
+            orbitExt = MechJebBridge.MuMechType("OrbitExtensions");
+            object controller = MechJebBridge.Get(core, MechJebMap.Target, false);
+            HasTarget = vessel != null && controller != null &&
+                        MechJebBridge.Get(controller, "NormalTargetExists", false) as bool? == true;
+            if (!HasTarget) return;
+            target = MechJebBridge.Get(controller, "TargetOrbit", false) as Orbit;
+            SameSoi = target != null && vessel.orbit != null && target.referenceBody == vessel.orbit.referenceBody;
+        }
+
+        private Orbit Own { get { return vessel.orbit; } }
+
+        /// <summary>MechJeb's VesselState.time (the UT of its last physics frame), else the game clock.</summary>
+        private double Now
+        {
+            get
+            {
+                object state = MechJebBridge.Get(core, "VesselState", false);
+                object t = state != null ? MechJebBridge.Get(state, "time", false) : null;
+                return t != null ? MechJebMember.ToDouble(t) : Planetarium.GetUniversalTime();
+            }
+        }
+
+        private double OrbitCall(string name, params object[] args)
+        {
+            return MechJebMember.ToDouble(MechJebBridge.Call(null, orbitExt, name, args));
+        }
+
+        // "Target orbit: PeA x ApA" and "Current orbit: PeA x ApA" (Orbit.PeA / ApA, metres above the surface).
+        public double? TargetPe { get { return Ready ? target.PeA : (double?)null; } }
+        public double? TargetAp { get { return Ready ? target.ApA : (double?)null; } }
+        public double? OrbitPe { get { return Ready ? Own.PeA : (double?)null; } }
+        public double? OrbitAp { get { return Ready ? Own.ApA : (double?)null; } }
+
+        /// <summary>OrbitExtensions.RelativeInclination(orbit, target), degrees.</summary>
+        public double? RelativeInclination
+        {
+            get { return Ready ? OrbitCall("RelativeInclination", Own, target) : (double?)null; }
+        }
+
+        private double ClosestApproachTime()
+        {
+            return OrbitCall("NextClosestApproachTime", Own, target, Now);
+        }
+
+        /// <summary>NextClosestApproachTime(orbit, target, now) - now, seconds.</summary>
+        public double? ClosestApproachIn
+        {
+            get { return Ready ? ClosestApproachTime() - Now : (double?)null; }
+        }
+
+        /// <summary>Separation(orbit, target, closest approach time), metres.</summary>
+        public double? ClosestApproachSeparation
+        {
+            get { return Ready ? OrbitCall("Separation", Own, target, ClosestApproachTime()) : (double?)null; }
+        }
+
+        /// <summary>A planner button: "ok", or "unavailable" with LastError set (MechJeb's message or exception).</summary>
+        public string Act(string action)
+        {
+            if (!HasTarget) return Fail(NoTarget);
+            if (!SameSoi) return Fail(OtherSoi);
+            Type calc = MechJebBridge.MuMechType("OrbitalManeuverCalculator");
+            Type ext = MechJebBridge.VesselExtensions;
+            if (calc == null || ext == null || orbitExt == null) return Fail("MechJeb has no OrbitalManeuverCalculator");
+            try
+            {
+                Run(action, calc, ext);
+            }
+            catch (Exception e)
+            {
+                while (e is TargetInvocationException && e.InnerException != null) e = e.InnerException;
+                return Fail(e.Message);
+            }
+            LastError = "";
+            return "ok";
+        }
+
+        private void Place(Type ext, Vector3d dv, double ut, Orbit patch = null)
+        {
+            MechJebBridge.Call(null, ext, "PlaceManeuverNode", vessel, patch ?? Own, dv, ut);
+        }
+
+        private void RemoveAll(Type ext)
+        {
+            MechJebBridge.Call(null, ext, "RemoveAllManeuverNodes", vessel);
+        }
+
+        private void Run(string action, Type calc, Type ext)
+        {
+            Orbit o = Own;
+            double now = Now;
+            switch (action)
+            {
+                case "rendezvous.align_planes":
+                {
+                    bool ascending = (bool)MechJebBridge.Call(null, orbitExt, "AscendingNodeExists", o, target);
+                    var args = new object[] { o, target, now, 0.0 };
+                    var dv = (Vector3d)MechJebBridge.Call(null, calc,
+                        ascending ? "DeltaVAndTimeToMatchPlanesAscending" : "DeltaVAndTimeToMatchPlanesDescending", args);
+                    RemoveAll(ext);
+                    Place(ext, dv, (double)args[3]);  // the out burnUT
+                    break;
+                }
+                case "rendezvous.establish_orbit":
+                {
+                    object guidance = MechJebBridge.Module(core, MechJebMap.RendezvousGuidance);
+                    if (guidance == null) throw new InvalidOperationException("no Rendezvous Planner");
+                    double radius = MechJebMember.ToDouble(MechJebBridge.Get(guidance, "phasingOrbitAltitude")) +
+                                    o.referenceBody.Radius;
+                    RemoveAll(ext);
+                    if (o.ApR < radius)
+                    {
+                        double ut = now + 30;
+                        Place(ext, (Vector3d)MechJebBridge.Call(null, calc, "DeltaVToChangeApoapsis", o, ut, radius), ut);
+                        Orbit next = vessel.patchedConicSolver.maneuverNodes[0].nextPatch;
+                        double at = OrbitCall("NextApoapsisTime", next, ut);
+                        Place(ext, (Vector3d)MechJebBridge.Call(null, calc, "DeltaVToCircularize", next, at), at, next);
+                    }
+                    else if (o.PeR > radius)
+                    {
+                        double ut = now + 30;
+                        Place(ext, (Vector3d)MechJebBridge.Call(null, calc, "DeltaVToChangePeriapsis", o, ut, radius), ut);
+                        Orbit next = vessel.patchedConicSolver.maneuverNodes[0].nextPatch;
+                        double at = OrbitCall("NextPeriapsisTime", next, ut);
+                        Place(ext, (Vector3d)MechJebBridge.Call(null, calc, "DeltaVToCircularize", next, at), at, next);
+                    }
+                    else
+                    {
+                        double at = OrbitCall("NextTimeOfRadius", o, now, radius);
+                        Place(ext, (Vector3d)MechJebBridge.Call(null, calc, "DeltaVToCircularize", o, at), at);
+                    }
+                    break;
+                }
+                case "rendezvous.hohmann":
+                {
+                    object tuple = MechJebBridge.Call(null, calc, "DeltaVAndTimeForHohmannTransfer", o, target, now,
+                                                      double.NaN, false, false, true, true);
+                    var dv = (Vector3d)tuple.GetType().GetField("Item1").GetValue(tuple);
+                    var ut = (double)tuple.GetType().GetField("Item2").GetValue(tuple);
+                    RemoveAll(ext);
+                    Place(ext, dv, ut);
+                    break;
+                }
+                case "rendezvous.match_velocities":
+                {
+                    double ut = ClosestApproachTime();
+                    var dv = (Vector3d)MechJebBridge.Call(null, calc, "DeltaVToMatchVelocities", o, ut, target);
+                    RemoveAll(ext);
+                    Place(ext, dv, ut);
+                    break;
+                }
+                case "rendezvous.get_closer":
+                {
+                    object tuple = MechJebBridge.Call(null, calc, "DeltaVToInterceptAtTime", o, now, target, 100.0, 10.0, true);
+                    var dv = (Vector3d)tuple.GetType().GetField("Item1").GetValue(tuple);
+                    RemoveAll(ext);
+                    Place(ext, dv, now);
+                    break;
+                }
+                case "rendezvous.remove_nodes":
+                    RemoveAll(ext);
+                    break;
+                default:
+                    throw new ArgumentException(action);
+            }
+        }
+
+        private static string Fail(string why)
+        {
+            LastError = why;
+            return "unavailable";
+        }
+    }
+
+    /// <summary>
     /// The phase 2 actions of KSPHMIFlight.MechJebAction, each the call MechJeb 2.15.3's own window makes (read from
     /// its IL, docs/hmi.rst "MechJeb scene"): autopilots are engaged by adding their window module as a user and
     /// disengaged by removing it (clearing the users if another one keeps it on). Replies as MechJebSet.
@@ -535,6 +736,13 @@ namespace KSPSerialIO.Hmi
                 case "rendezvous.disengage":
                     Release(Module(core, MechJebMap.Rendezvous), Window(core, "MechJebModuleRendezvousAutopilotWindow"));
                     return "ok";
+                case "rendezvous.align_planes":
+                case "rendezvous.establish_orbit":
+                case "rendezvous.hohmann":
+                case "rendezvous.match_velocities":
+                case "rendezvous.get_closer":
+                case "rendezvous.remove_nodes":
+                    return new MechJebRendezvous(core).Act(action);
                 case "docking.disengage":
                     Release(Module(core, MechJebMap.Docking), Window(core, "MechJebModuleDockingGuidance"));
                     return "ok";

@@ -18,7 +18,10 @@ READ_ONLY = {"ascent.enabled", "ascent.status", "ascent.t_minus", "ascent.classi
              "maneuver.time_refs", "maneuver.error", "landing.enabled", "landing.status", "landing.target_set",
              "rendezvous.enabled", "rendezvous.status", "docking.enabled", "docking.status", "target.name",
              "target.distance", "target.speed", "translatron.mode", "translatron.active_speed", "spaceplane.enabled",
-             "spaceplane.status", "spaceplane.runway_name", "airplane.enabled"}
+             "spaceplane.status", "spaceplane.runway_name", "airplane.enabled", "rendezvous.planner_error",
+             "rendezvous.same_soi", "rendezvous.target_pe", "rendezvous.target_ap", "rendezvous.orbit_pe",
+             "rendezvous.orbit_ap", "rendezvous.relative_inclination", "rendezvous.closest_approach_in",
+             "rendezvous.closest_approach_separation"}
 # Reported only while armed (MechJeb's TimedLaunch): absent from the fixture, inserted after ascent.status.
 T_MINUS, T_MINUS_AFTER = "ascent.t_minus", "ascent.status"
 # 0/1 settings: anything else is an invalid value.
@@ -27,7 +30,8 @@ FLAGS = {"ascent.classic.auto", "ascent.force_roll", "ascent.limit_aoa", "ascent
          "ascent.autodeploy_antennas", "ascent.skip_circularization", "thrust.limit_q", "thrust.limit_overheat",
          "thrust.limit_acceleration", "thrust.limit_throttle", "thrust.limit_min_throttle", "thrust.smooth_throttle",
          "thrust.prevent_flameout", "thrust.prevent_unstable_ignition", "thrust.differential_throttle",
-         "staging.hot_staging", "staging.drop_solids", "staging.autostaging_once", "node.autowarp", "node.rcs_only",
+         "staging.hot_staging", "staging.drop_solids", "staging.autostaging_once", "node.autowarp", "rendezvous.autowarp",
+         "node.rcs_only",
          "node.kill_roll", "landing.deploy_gears", "landing.deploy_chutes", "landing.rcs_adjustment",
          "docking.force_roll", "docking.override_safe_distance", "docking.override_target_size", "translatron.kill_h",
          "spaceplane.brake_on_landing", "airplane.heading_hold", "airplane.altitude_hold", "airplane.vspeed_hold",
@@ -38,13 +42,25 @@ INTEGERS = {"ascent.path": (0, 2), "ascent.last_stage": (0, 99), "staging.autost
             "landing.limit_chutes_stage": (0, 99), "spaceplane.runway": (0, 1), "smartass.target": (0, 22)}
 # Ranges the plugin's own objects check (MechJebHmi), else "invalid value".
 RANGES = {"landing.target_lat": (-90, 90), "landing.target_lon": (-180, 180)}
+# One MechJeb member behind two keys: both rendezvous windows' Auto-warp is the node executor's (core.Node.Autowarp).
+ALIASES = {"rendezvous.autowarp": "node.autowarp", "node.autowarp": "rendezvous.autowarp"}
+# The Rendezvous Planner's buttons (MechJebModuleRendezvousGuidance) and its messages (MechJebFormat.Rendezvous*).
+RENDEZVOUS_PLANNER = ("rendezvous.align_planes", "rendezvous.establish_orbit", "rendezvous.hohmann",
+                      "rendezvous.match_velocities", "rendezvous.get_closer", "rendezvous.remove_nodes")
+NO_TARGET = "Select a target to rendezvous with."
+OTHER_SOI = "Rendezvous target must be in the same sphere of influence."
+# (next node in s, its delta-v in m/s) after each planner button, plausible for the fixture's orbits.
+PLANNER_NODES = {"rendezvous.align_planes": (1210.0, 14.6), "rendezvous.establish_orbit": (30.0, 98.3),
+                 "rendezvous.hohmann": (845.0, 61.2), "rendezvous.match_velocities": (1520.5, 18.4),
+                 "rendezvous.get_closer": (0.0, 4.2)}
 RUNWAYS = ("KSC Runway 09", "Island Airfield 09")
 ACTIONS = ("ascent.engage", "ascent.disengage", "ascent.launch_rendezvous", "ascent.launch_target_plane",
            "ascent.abort_timed_launch", "all.disengage",
            "node.execute_one", "node.execute_all", "node.abort",
            "maneuver.create", "maneuver.replace", "maneuver.remove_all",
            "landing.land_target", "landing.land_somewhere", "landing.stop", "landing.target_ksc",
-           "rendezvous.engage", "rendezvous.disengage", "docking.engage", "docking.disengage",
+           "rendezvous.engage", "rendezvous.disengage") + RENDEZVOUS_PLANNER + (
+           "docking.engage", "docking.disengage",
            "translatron.off", "translatron.keep_orbital", "translatron.keep_surface", "translatron.keep_vertical",
            "translatron.direct", "translatron.exec", "translatron.panic",
            "spaceplane.autoland", "spaceplane.off", "airplane.engage", "airplane.disengage")
@@ -138,6 +154,8 @@ class MechJebSim:
                 return "invalid value"  # not offered by the current operation
             before = dict(v)
             v[key] = number_text(number)
+            if key in ALIASES:
+                v[ALIASES[key]] = v[key]
             if key == "maneuver.operation":
                 v["maneuver.time_refs"] = TIME_REFS[int(number)]
                 v["maneuver.time_ref"] = TIME_REFS[int(number)].split(",")[0]
@@ -212,6 +230,8 @@ class MechJebSim:
             kind = action.split(".")[0]
             v[kind + ".enabled"] = "1"
             v[kind + ".status"] = "Planning to match planes" if kind == "rendezvous" else "Moving to docking start"
+        elif action in RENDEZVOUS_PLANNER:
+            return self._planner(action)
         elif action in ("rendezvous.disengage", "docking.disengage"):
             kind = action.split(".")[0]
             v[kind + ".enabled"], v[kind + ".status"] = "0", ""
@@ -229,6 +249,33 @@ class MechJebSim:
             v["airplane.enabled"] = "1"
         elif action == "airplane.disengage":
             v["airplane.enabled"] = "0"
+        return "ok"
+
+    def _planner(self, action: str) -> str:
+        """A Rendezvous Planner button (lock held): MechJeb's preconditions and messages, then the nodes it places
+        (every button but Remove ALL nodes first removes all nodes; Establish new orbit places two when it raises the
+        apoapsis or lowers the periapsis to the phasing altitude, else one)."""
+        v = self.values
+        why = NO_TARGET if "target.name" not in v else OTHER_SOI if v.get("rendezvous.same_soi") != "1" else ""
+        if why:
+            if v.get("rendezvous.planner_error") != why:
+                v["rendezvous.planner_error"] = why
+                self.revision += 1  # the refusal is in the report, like the plugin's
+            return "unavailable"
+        v["rendezvous.planner_error"] = ""
+        for k in ("node.next_in", "node.next_dv", "node.burn_time"):
+            v.pop(k, None)
+        nodes = 0
+        if action != "rendezvous.remove_nodes":
+            nodes = 1
+            if action == "rendezvous.establish_orbit":
+                radius = float(v["rendezvous.phasing_altitude"])
+                if float(v["rendezvous.orbit_ap"]) < radius or float(v["rendezvous.orbit_pe"]) > radius:
+                    nodes = 2
+            next_in, dv = PLANNER_NODES[action]
+            v["node.next_in"], v["node.next_dv"] = number_text(next_in), number_text(dv)
+            v["node.burn_time"] = "%ds" % max(1, round(dv / 4.5))
+        v["node.count"] = str(nodes)
         return "ok"
 
     def _phase2_stop_all(self) -> None:
