@@ -345,6 +345,8 @@ public:
     /// The DESCENT view (descent.hpp) of the last ORBIT drawing: set while the vessel comes down, which replaces the
     /// orbit drawing (not the SYSTEM zoom) in the panel and the ORBIT scene; the scene's data column lists it.
     std::optional<Descent> last_descent;
+    /// The rect of the last ORBIT drawing, panel or scene (tests).
+    Rect last_orbit_rect;
     /// Where the DESCENT view put the vessel, the impact cross and the burn mark (tests).
     std::optional<Pt> last_impact_marker, last_burn_marker;
     /// The DESCENT view drew its ground map (the ORBIT scene, with a located report).

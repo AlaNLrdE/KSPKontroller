@@ -2555,8 +2555,10 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             std::set<std::string> seen;
+            std::vector<std::pair<std::string, Rect>> placed;
             s.canvas->on_text = [&](const std::string& t, const Rect& r) {
                 seen.insert(t);
+                placed.push_back({t, r});
                 if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
             };
             const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
@@ -2580,12 +2582,28 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
                 return false;
             };
             CHECK(clock_tag("IMPACT ") && clock_tag("BURN "));
+            // ... and so do the plot's own labels: "T-1:05", never "T-1m 05s" (owner, 2026-12-05)
+            auto plot_mmss = [&](const Rect& plot) {
+                bool any = false;
+                for (const auto& [t, r] : placed) {
+                    if (!plot.contains(r)) continue;
+                    const size_t at = t.find("T-");
+                    if (at == std::string::npos) continue;
+                    any = true;
+                    if (t.find(':', at) == std::string::npos || t.find("m ", at) != std::string::npos ||
+                        (t.back() == 's' && std::isdigit(static_cast<unsigned char>(t[t.size() - 2]))))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": countdown not m:ss: " + t);
+                }
+                return any;
+            };
+            CHECK(lettered || plot_mmss(s.display->last_orbit_rect));
             CHECK(lettered || (has("LANDING") && has("Midland Craters") && has("TERRAIN, NO DRAG")));
             s.display->set_flight_scene(FlightScene::Orbit);
-            seen.clear();
+            seen.clear(), placed.clear();
             s.display->draw(snap, monotonic());
             CHECK(s.display->last_descent_map && s.display->last_impact_marker);
             CHECK(lettered || (has("IMPACT IN") && has("SUICIDE BURN") && has("BURN TIME")));
+            CHECK(lettered || plot_mmss(orbit_scene_layout(*s.canvas).view));
             // The ground map (user, 2026-12-04): relief from the terrain tiles over the whole map, the impact's and
             // the ship's positions labelled as such, the site's slope, a scale bar, the waypoints, the biomes.
             CHECK(s.display->last_descent_terrain_cover == 100);

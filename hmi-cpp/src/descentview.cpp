@@ -26,8 +26,9 @@ namespace {
 
 constexpr Color EARTH{120, 92, 62}, EARTH_EDGE{176, 140, 96}, SEA{30, 84, 140}, SEA_EDGE{70, 150, 220};
 
+/// "T-1:05": m:ss like the title row's BURN / IMPACT chips (fmt::mmss).
 std::string countdown(double seconds) {
-    return std::isfinite(seconds) && seconds >= 0 ? "T-" + fmt::duration(seconds) : "--";
+    return std::isfinite(seconds) && seconds >= 0 ? "T-" + fmt::mmss(seconds) : "--";
 }
 
 double wrap180(double lon) {
@@ -101,7 +102,7 @@ void Display::descent_profile(const Rect& area, const Snapshot& s, const Descent
     if (d.radar)
         orbit_text("RADAR " + fmt::distance(*d.radar), small, MUTED, badge.right() + 1.6 * u, badge_y, Anchor::MidLeft);
     if (path.size() < 2) {
-        orbit_text("T-IMPACT " + fmt::duration(d.impact_in), big, VALUE, area.centerx(), area.centery(), Anchor::Center);
+        orbit_text("T-IMPACT " + fmt::mmss(d.impact_in), big, VALUE, area.centerx(), area.centery(), Anchor::Center);
         return;
     }
 
@@ -571,7 +572,7 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
         const double dx = b.x - a.x, dy = b.y - a.y, len = std::max(1e-3, std::hypot(dx, dy));
         const float nx = float(-dy / len * .8 * u), ny = float(dx / len * .8 * u);
         c_.line({a.x - nx, a.y - ny}, {a.x + nx, a.y + ny}, float(std::max(1.5, .25 * u)), orbit_ink(VALUE));
-        place(fmt::duration(t), 1.5f, VALUE, a.x, a.y, 1.3 * u);
+        place(fmt::mmss(t), 1.5f, VALUE, a.x, a.y, 1.3 * u);
     }
     // Landmarks in view: the Space Center, launch sites, contract waypoints.
     for (const DescentSite& site : s.descent ? s.descent->sites : std::vector<DescentSite>{}) {

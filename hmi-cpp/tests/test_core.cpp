@@ -317,6 +317,16 @@ TEST(format_duration_uses_kerbin_days) {
     CHECK_EQ(fmt::duration(2.5), "2s");  // Python round(): half to even
 }
 
+TEST(format_countdown_as_minutes_and_seconds) {
+    CHECK_EQ(fmt::mmss(65), "1:05");
+    CHECK_EQ(fmt::mmss(5), "0:05");
+    CHECK_EQ(fmt::mmss(600), "10:00");
+    CHECK_EQ(fmt::mmss(3723), "1:02:03");
+    CHECK_EQ(fmt::mmss(59.6), "1:00");
+    CHECK_EQ(fmt::mmss(-3), "0:00");
+    CHECK_EQ(fmt::mmss(NAN), "--");
+}
+
 TEST(format_clock_and_situation) {
     CHECK_EQ(fmt::clock(0), "Y1 D001 00:00:00");
     CHECK_EQ(fmt::clock(6 * 3600 * 426 + 6 * 3600 + 61), "Y2 D002 00:01:01");

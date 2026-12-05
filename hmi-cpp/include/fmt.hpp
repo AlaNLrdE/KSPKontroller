@@ -25,6 +25,9 @@ Odometer odometer(double m, int digits = 7);
 std::string speed(double ms);
 /// Seconds as "45s", "12m 03s", "2h 05m", "3d 4h" (KSP days are 6 h unless day_hours says 24).
 std::string duration(double s, int day_hours = 6);
+/// A countdown as a clock: "1:05", "12:00", "1:02:03" past an hour (rounded to the second, negative reads 0:00);
+/// "--" when not finite. The DESCENT title-row chips and the DESCENT plot's labels use it.
+std::string mmss(double s);
 /// Universal time as the KSP calendar date "Y1 D001 00:00:00".
 std::string clock(double ut, int day_hours = 6, int year_days = 426);
 std::string degrees(double v);

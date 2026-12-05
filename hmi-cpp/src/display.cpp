@@ -1937,6 +1937,7 @@ void Display::orbit_line(const std::vector<Pt>& points, bool closed, float width
 }
 
 void Display::orbit(const Rect& rect, const Snapshot& s) {
+    last_orbit_rect = rect;
     const double u = c_.u;
     if (panel_titles) panel(c_, rect);
     last_descent = descent(s, descent_active_);
@@ -1974,10 +1975,7 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
 
 void Display::descent_title_chips(const Rect& row, const Descent& d) {
     const double u = c_.u;
-    auto clock = [](double t) {
-        const long long s = std::llround(std::max(0.0, t));
-        return s >= 3600 ? fmt::str("%lld:%02lld:%02lld", s / 3600, s / 60 % 60, s % 60) : fmt::str("%lld:%02lld", s / 60, s % 60);
-    };
+    const auto clock = [](double t) { return fmt::mmss(t); };
     std::vector<std::pair<std::string, Color>> parts;
     if (d.burn) {
         if (!d.burn->possible) parts.push_back({"CANNOT STOP", BAD});
