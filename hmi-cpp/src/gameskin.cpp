@@ -12,6 +12,7 @@
 
 #include "audio.hpp"
 #include "cockpit.hpp"
+#include "facilitytouch.hpp"
 #include "mechjebpage.hpp"
 #include "config.hpp"
 #include "display.hpp"
@@ -421,6 +422,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     }
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
     if (d_.cockpit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cockpit";
+    if (touch_panel_shown(c, s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + touch_panel_key(s);
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
     if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
     if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
@@ -458,6 +460,11 @@ void GameSkin::draw(const Snapshot& s, double now) {
 }
 void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     if (art) c.clear(Paint(c, redux_).bg);
+    if (touch_panel_shown(c, s)) {  // the touch screen outside flight (facilitytouch.hpp)
+        GameCockpitPainter painter(c, redux_);
+        paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now}, painter);
+        return;
+    }
     if (!bare_flight(c, s)) header(c, art, s, now);
     if (d_.cockpit_scene(s)) {
         GameCockpitPainter painter(c, redux_);

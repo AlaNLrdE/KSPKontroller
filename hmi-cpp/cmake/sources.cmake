@@ -63,6 +63,7 @@ set(KSPHMI_UI_SOURCES
   src/contractpopup.cpp
   src/contractscene.cpp
   src/controlstrip.cpp
+  src/facilitytouch.cpp
   src/glancescene.cpp
   src/descentview.cpp
   src/dockingscene.cpp

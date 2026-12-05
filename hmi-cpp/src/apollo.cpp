@@ -3,6 +3,7 @@
 #include "gputextures.hpp"
 #include "audio.hpp"
 #include "cockpit.hpp"
+#include "facilitytouch.hpp"
 #include "mechjebpage.hpp"
 #include "resource_ui.hpp"
 
@@ -864,7 +865,9 @@ std::pair<int, int> stage_rows(const Snapshot& s) {
 ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
     Key k;
     k.w = d_.w(), k.h = d_.h();
-    if (d_.cockpit_scene(s)) {
+    if (touch_panel_shown(d_.canvas(), s)) {
+        k.screen = TOUCH_PANEL, k.scene = touch_panel_key(s);
+    } else if (d_.cockpit_scene(s)) {
         k.screen = COCKPIT;  // the panel art depends on the screen size only
     } else if (d_.mechjeb_scene(s)) {
         k.screen = MECHJEB, k.scene = d_.mechjeb_key(s);  // the page and the ascent path's rows
@@ -929,7 +932,9 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
             if (steampunk_ || key.screen != FLIGHT) decoration = std::make_unique<SteampunkArt>(art, !steampunk_);
             ArtScope artwork(decoration.get());
             if ((steampunk_ || key.screen != FLIGHT) && !bare_flight(art, s)) header(art, true, s, 0, key.screen);
-            if (key.screen == FLIGHT)
+            if (key.screen == TOUCH_PANEL)
+                touch_panel(art, true, s, 0);
+            else if (key.screen == FLIGHT)
                 flight(art, true, s);
             else if (key.screen == COCKPIT)
                 cockpit(art, true, s, 0);
@@ -968,6 +973,11 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
 void ApolloSkin::cockpit(Canvas& c, bool art, const Snapshot& s, double now) {
     InstrumentCockpitPainter painter;
     paint_cockpit(c, art, s, CockpitView{d_.cockpit_input(), now}, painter);
+}
+
+void ApolloSkin::touch_panel(Canvas& c, bool art, const Snapshot& s, double now) {
+    InstrumentCockpitPainter painter;
+    paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now}, painter);
 }
 
 void ApolloSkin::mechjeb(Canvas& c, bool art, const Snapshot& s, double now) {
@@ -1053,6 +1063,11 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
         c.clear(palette.GREY_BOTTOM);
     if (flight_deck_) flight_deck_->on_lamp = on_lamp;
     if ((steampunk_ || key.screen != FLIGHT) && !bare_flight(c, s)) header(c, false, s, now, key.screen);
+    if (key.screen == TOUCH_PANEL) {  // the touch screen outside flight: no popup over its keys
+        touch_panel(c, false, s, now);
+        c.flush();
+        return;
+    }
     if (key.screen == FLIGHT)
         flight(c, false, s);
     else if (key.screen == COCKPIT)

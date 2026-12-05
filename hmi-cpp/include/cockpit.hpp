@@ -22,8 +22,12 @@ namespace ksphmi {
 
 /// Whether the screen `c` draws on shows flight scene `s` (Canvas::scene_mask).
 inline bool shows_scene(const Canvas& c, FlightScene s) { return (c.scene_mask >> static_cast<int>(s)) & 1u; }
-/// A flight scene drawn on the touch screen of two displays: no skin header and no ribbon (Canvas::touch_panel).
-inline bool bare_flight(const Canvas& c, const Snapshot& s) { return c.touch_panel && s.state == State::Flight; }
+/// The touch screen of two displays draws no skin header and no ribbon (Canvas::touch_panel): in flight its scenes
+/// under the control strip, outside flight its own portrait panel (facilitytouch.hpp).
+inline bool bare_flight(const Canvas& c, const Snapshot& s) {
+    (void)s;
+    return c.touch_panel;
+}
 
 /// The touch screen's portrait canvas is this many units wide: 1u = 1080 / 92 = 11.7 px, about 2.1 mm on the 15.6 in
 /// 1920x1080 panel, as 1u is on the main screen (2520x1680, 15 in), so the type ramp reads the same on both.

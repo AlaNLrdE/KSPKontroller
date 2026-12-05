@@ -48,6 +48,7 @@
 #include "orbitart.hpp"
 #include "navball.hpp"
 #include "scenes.hpp"
+#include "facilitytouch.hpp"
 #include "steampunk.hpp"
 #include "segments.hpp"
 #include "steamdials.hpp"
@@ -3065,6 +3066,160 @@ TEST(touch_portrait_cockpit_renders_inside_its_groups_and_taps_hit_in_every_skin
                         check::fail(__FILE__, __LINE__, std::string(skin) + ": a tap missed " + ctl_legend(id));
                 }
             }
+        }
+    }
+}
+
+namespace {
+/// The touch screen outside flight: the whole portrait canvas (no control strip), as main.cpp lays it out.
+struct TouchPanelScreen {
+    ScreenLayout layout;
+    Screen screen;
+    explicit TouchPanelScreen(const std::string& skin, int rotation = 90)
+        : layout(screen_layout(1920, 1080, rotation, 1.0, false, true)), screen(layout.scene_px_w, layout.scene_px_h, skin) {
+        set_touch_portrait(*screen.canvas);
+    }
+};
+}  // namespace
+
+TEST(touch_panel_outside_flight_has_no_strip_and_places_every_key_finger_sized) {
+    const ScreenLayout sl = screen_layout(1920, 1080, 90, 1.0, false, true);
+    CHECK(sl.strip.w == 0 && sl.scene == (Box{0, 0, 1080, 1920}));  // no control strip outside flight
+    TouchPanelScreen t("classic");
+    const Canvas& c = *t.screen.canvas;
+    const Rect screen(0, 0, c.w, c.h);
+    for (const TouchPanel kind : {TouchPanel::Ksc, TouchPanel::Editor, TouchPanel::Status}) {
+        const TouchPanelLayout l = touch_panel_layout(c, kind);
+        CHECK(screen.contains(l.title) && screen.contains(l.notice) && l.notice.contains(l.notice_lamp));
+        for (size_t i = 0; i < l.buttons.size(); ++i) {
+            const Rect& r = l.buttons[i].r;
+            const std::string name = touch_key_legend(l.buttons[i].key);
+            if (!screen.contains(r)) check::fail(__FILE__, __LINE__, "key outside the screen: " + name);
+            if (r.w < 90 || r.h < 90) check::fail(__FILE__, __LINE__, "key smaller than a finger: " + name);
+            CHECK(!r.collides(l.notice) && !r.collides(l.title));
+            for (size_t j = i + 1; j < l.buttons.size(); ++j)
+                if (r.collides(l.buttons[j].r)) check::fail(__FILE__, __LINE__, "keys overlap: " + name);
+            bool grouped = l.buttons[i].key == TouchKey::SpaceCenter;
+            for (const TouchGroup& g : l.groups) grouped = grouped || g.r.contains(r);
+            if (!grouped) check::fail(__FILE__, __LINE__, "key outside its group: " + name);
+        }
+        for (const TouchGroup& g : l.groups) CHECK(screen.contains(g.r));
+    }
+    // Every KSC building plus SPACE CENTER; the editor's three pages plus SPACE CENTER; none while waiting.
+    CHECK(touch_panel_layout(c, TouchPanel::Ksc).buttons.size() == 10);
+    CHECK(touch_panel_layout(c, TouchPanel::Editor).buttons.size() == 4);
+    CHECK(touch_panel_layout(c, TouchPanel::Status).buttons.empty());
+    // Which panel: the Space Center, its dialogs and the Tracking Station; the VAB / SPH; anything else a status.
+    for (const char* scene : {"space_center", "mission_control", "astronaut_complex", "research", "administration",
+                              "tracking_station"})
+        CHECK(touch_panel_kind(demo_facility(scene)) == TouchPanel::Ksc);
+    CHECK(touch_panel_kind(demo_facility("vab")) == TouchPanel::Editor && touch_panel_kind(demo_facility("sph")) == TouchPanel::Editor);
+    Snapshot waiting;
+    CHECK(touch_panel_kind(waiting) == TouchPanel::Status);
+    waiting.state = State::NoVessel, waiting.scene = "mainmenu";
+    CHECK(touch_panel_kind(waiting) == TouchPanel::Status);
+}
+
+TEST(touch_panel_keys_follow_the_place_and_send_the_facility_command) {
+    TouchPanelScreen t("classic");
+    const Canvas& c = *t.screen.canvas;
+    const Snapshot ksc = demo_facility("space_center");
+    const TouchPanelLayout l = touch_panel_layout(c, TouchPanel::Ksc);
+    for (const TouchButton& b : l.buttons) {
+        const auto hit = touch_panel_hit(l, ksc, b.r.centerx(), b.r.centery());
+        CHECK(hit && *hit == b.key);  // at the Space Center every key acts
+        CHECK(touch_key_current(b.key, ksc) == (b.key == TouchKey::SpaceCenter));
+    }
+    const Snapshot mc = demo_facility("mission_control");
+    for (const TouchButton& b : l.buttons) {  // inside a dialog: only SPACE CENTER (and the dialog itself, lit)
+        const bool acts = b.key == TouchKey::SpaceCenter || b.key == TouchKey::MissionControl;
+        CHECK(touch_key_enabled(b.key, mc) == acts);
+        CHECK(touch_key_current(b.key, mc) == (b.key == TouchKey::MissionControl));
+    }
+    FacilityInput in;
+    in.update(ksc, 0);
+    auto cmds = in.press(TouchKey::Vab, ksc, 1);
+    CHECK(cmds.size() == 1 && cmds[0].kind == Command::GoFacility && cmds[0].key == "vab" && cmds[0].value == 0);
+    CHECK(in.pending(1.5) && *in.pending(1.5) == TouchKey::Vab && in.busy(1.5));
+    CHECK(in.press(TouchKey::Vab, ksc, 1.2).empty());  // the answer is on its way
+    Snapshot answered = ksc;
+    answered.facility_reply = FacilityReply{1, "vab", "ok", ""};
+    in.update(answered, 1.4);
+    CHECK(!in.pending(1.5) && in.notice(1.5) && in.notice(1.5)->text == "OPENING VAB" && in.notice(1.5)->lamp == Lamp::Green);
+    // The editor: unsaved changes answer "unsaved"; a second SPACE CENTER confirms.
+    Snapshot vab = demo_facility("vab");
+    vab.facility_reply = answered.facility_reply;
+    cmds = in.press(TouchKey::SpaceCenter, vab, 10);
+    CHECK(cmds.size() == 1 && cmds[0].key == "space_center" && cmds[0].value == 0);
+    vab.facility_reply = FacilityReply{2, "space_center", "unsaved", ""};
+    in.update(vab, 10.3);
+    CHECK(in.notice(10.4) && in.notice(10.4)->lamp == Lamp::Amber);
+    cmds = in.press(TouchKey::SpaceCenter, vab, 12);
+    CHECK(cmds.size() == 1 && cmds[0].value == 1);  // confirm
+    cmds = in.press(TouchKey::SpaceCenter, vab, 30);
+    CHECK(cmds.empty() || cmds[0].value == 0);
+    // Editor pages: the board's SAS / RCS step, BUILD -> ACTIONS -> CREW & CARGO.
+    FacilityInput pages;
+    cmds = pages.press(TouchKey::PageActions, vab, 40);
+    CHECK(cmds.size() == 1 && cmds[0].kind == Command::ToggleSas);
+    cmds = pages.press(TouchKey::PageCrew, vab, 50);
+    CHECK(cmds.size() == 1 && cmds[0].kind == Command::ToggleRcs);  // two forward = one back
+    CHECK(pages.press(TouchKey::PageBuild, vab, 60).empty());  // already there
+    CHECK(pages.press(TouchKey::PageActions, demo_facility("sph"), 70).empty());  // the SPH has no pages
+    // A reply seen before any press is not news; a missing answer reads as such.
+    FacilityInput fresh;
+    fresh.update(answered, 0);
+    CHECK(!fresh.notice(0.1));
+    CHECK(facility_reply_text(FacilityReply{3, "vab", "disabled", ""}).find("HmiSceneCommands") != std::string::npos);
+    CHECK(facility_reply_text(FacilityReply{3, "vab", "no_reply", ""}).find("NO ANSWER") == 0);
+}
+
+TEST(touch_panel_renders_in_every_skin_without_header_popup_or_strip) {
+    // KSPHMI_SHOTS=DIR saves touch_<skin>_<scene>.png.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        for (const char* scene : {"space_center", "mission_control", "tracking_station", "vab", "sph", "", "mainmenu"}) {
+            TouchPanelScreen t(skin);
+            Screen& s = t.screen;
+            Display& d = *s.display;
+            FacilityInput input;
+            d.set_facility_input(&input);
+            Snapshot snap = std::string(scene).empty() ? Snapshot{} : demo_facility(scene);
+            if (std::string(scene) == "mainmenu") snap = Snapshot{}, snap.state = State::NoVessel, snap.scene = "mainmenu";
+            snap.server = "kRPC 192.168.1.20:50000";
+            const TouchPanel kind = touch_panel_kind(snap);
+            const TouchPanelLayout l = touch_panel_layout(*s.canvas, kind);
+            input.update(snap, 0);
+            if (!l.buttons.empty()) input.press(l.buttons.front().key, snap, .5);  // a pending key and its line
+            std::vector<std::string> texts;
+            const double u = s.canvas->u;
+            s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                texts.push_back(text);
+                if (!Rect(0, 0, s.canvas->w, s.canvas->h).contains(r))
+                    check::fail(__FILE__, __LINE__, std::string(skin) + " " + scene + ": text off screen: " + text);
+                if (r.h < PORTRAIT_TEXT_MIN_U * u)
+                    check::fail(__FILE__, __LINE__, std::string(skin) + " " + scene + ": text too small: " + text);
+            };
+            d.draw(snap, 1.0);
+            d.draw(snap, 1.1);
+            s.canvas->on_text = nullptr;
+            // Letter-spaced skins draw a word glyph by glyph: compare the text drawn, spaces left out.
+            std::string drawn;
+            for (const auto& t2 : texts)
+                for (char ch : t2)
+                    if (ch != ' ') drawn += ch;
+            auto has = [&](std::string want) {
+                want.erase(std::remove(want.begin(), want.end(), ' '), want.end());
+                return drawn.find(want) != std::string::npos;
+            };
+            // The live pass's titles (key legends are cached art in most skins).
+            if (kind == TouchPanel::Ksc) CHECK(has("KERBAL SPACE CENTER") && has("ASKING KSP: SPACE CENTER"));
+            if (kind == TouchPanel::Editor)
+                CHECK(has(std::string(scene) == "vab" ? "VEHICLE ASSEMBLY BUILDING" : "SPACEPLANE HANGAR") && has("PARTS"));
+            if (kind == TouchPanel::Status) CHECK(has(std::string(scene) == "mainmenu" ? "MAIN MENU" : "LINK SEARCH"));
+            CHECK(!has("KSP KONTROLLER") || kind == TouchPanel::Status);  // no skin header outside the status title
+            CHECK(!d.popup_hit(s.canvas->w / 2, s.canvas->h / 2));       // no popup over the keys
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/touch_" + skin + "_" + (*scene ? scene : "waiting") + ".png"));
         }
     }
 }
