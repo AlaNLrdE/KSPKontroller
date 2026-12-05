@@ -159,11 +159,8 @@ internal static partial class Program
         VesselModelFormat.MeshText(VesselModelFormat.Decimate(can, 1000), out k2);
         Check(k1 == k2, "decimation is deterministic");
         AtlasTank();
-        // Vessel budget: the cap per mesh.
-        Check(VesselModelFormat.MeshBudget(new[] { 100, 5000 }) == VesselModelFormat.MeshTriangleBudget, "small vessel: per-mesh budget");
-        int cap = VesselModelFormat.MeshBudget(Enumerable.Repeat(6000, 40).ToArray());
-        Check(cap == 1500, "40 big meshes share the vessel budget: " + cap);
-        Check(VesselModelFormat.MeshBudget(Enumerable.Repeat(6000, 2000).ToArray()) == VesselModelFormat.MinMeshTriangles, "never below the minimum");
+        ClosedSurfaces();
+        BudgetDistribution();
         Check(VesselModelFormat.Empty(5) == "v=1 rev=5 parts=0 instances=0 meshes=0 textures=0 tris=0\n", "empty manifest");
         Check(VesselModelCache.Mesh("nope") == "" && VesselModelCache.Texture(null) == "", "unknown keys read empty");
         var mi = new ModelInstance { Part = 2, Mesh = "00000000000000aa" };
@@ -181,7 +178,7 @@ internal static partial class Program
     /// side's) and no side triangle may stretch across the atlas, where it would show the atlas's other islands or its
     /// black gaps. Also times a 60 000-triangle mesh (that runs on a pool thread in the game).
     /// </summary>
-    private static void AtlasTank()
+    private static ModelMesh TankMesh()
     {
         const int sides = 64, rings = 40;
         const double radius = 1.25, height = 20;
@@ -229,6 +226,14 @@ internal static partial class Program
         }
         var tank = new ModelMesh { Positions = pos.ToArray(), Normals = nrm.ToArray(), Uvs = uv.ToArray() };
         tank.Submeshes.Add(tris.ToArray());
+        return tank;
+    }
+
+    private static void AtlasTank()
+    {
+        const int panels = 4;
+        const double height = 20;
+        ModelMesh tank = TankMesh();
         ModelMesh cut = VesselModelFormat.Decimate(tank, 160);
         int kept = VesselModelFormat.TriangleCount(cut);
         double worstVertex = 0, worstTriangle = 0;
@@ -251,8 +256,7 @@ internal static partial class Program
             if (Math.Abs(cut.Normals[3 * t[i] + 1]) < 0.5f) worstTriangle = Math.Max(worstTriangle, u1 - u0);
         }
         Check(kept <= 160 && kept >= 40, "atlas tank decimated to its budget: " + VesselModelFormat.TriangleCount(tank) + " -> " + kept);
-        // A merged vertex sits at its cell's position with its own UV: off by up to a cell (here about a third of a
-        // panel), never by a whole island.
+        // A kept vertex has its own UV (edge collapse) or, after clustering, one off by up to a cell; never a whole island.
         Check(worstVertex < 0.2, "decimated vertices keep a UV of their own place (worst " + worstVertex.ToString("F3") + ")");
         Check(worstTriangle < 0.3, "no decimated side triangle stretches across the atlas (widest u span " + worstTriangle.ToString("F3") + ")");
 
@@ -266,5 +270,168 @@ internal static partial class Program
         VesselModelFormat.MeshText(small, out key);
         Console.WriteLine("vessel model: decimating + encoding " + VesselModelFormat.TriangleCount(can) + " triangles -> " +
                           VesselModelFormat.TriangleCount(small) + " took " + clock.Elapsed.TotalMilliseconds.ToString("F1") + " ms (.NET)");
+    }
+
+
+    /// <summary>A UV sphere as Unity holds it: a seam column (u = 0 and 1 at the same places), one pole vertex per
+    /// column, smooth normals, outward winding.</summary>
+    private static ModelMesh UvSphere(int columns, int rows, double radius)
+    {
+        var pos = new List<float>();
+        var nrm = new List<float>();
+        var uv = new List<float>();
+        var tris = new List<int>();
+        for (int r = 0; r <= rows; ++r)
+            for (int c = 0; c <= columns; ++c)
+            {
+                double th = Math.PI * r / rows, ph = 2 * Math.PI * (c % columns) / columns;
+                double x = Math.Sin(th) * Math.Cos(ph), y = Math.Cos(th), z = Math.Sin(th) * Math.Sin(ph);
+                if (r == 0 || r == rows) { x = 0; z = 0; }
+                pos.AddRange(new[] { (float)(radius * x), (float)(radius * y), (float)(radius * z) });
+                nrm.AddRange(new[] { (float)x, (float)y, (float)z });
+                uv.AddRange(new[] { (float)c / columns, 1f - (float)r / rows });
+            }
+        for (int r = 0; r < rows; ++r)
+            for (int c = 0; c < columns; ++c)
+            {
+                int a = r * (columns + 1) + c, b = a + 1, d = a + columns + 1, e = d + 1;
+                if (r > 0) tris.AddRange(new[] { a, b, d });
+                if (r < rows - 1) tris.AddRange(new[] { b, e, d });
+            }
+        var m = new ModelMesh { Positions = pos.ToArray(), Normals = nrm.ToArray(), Uvs = uv.ToArray() };
+        m.Submeshes.Add(tris.ToArray());
+        return m;
+    }
+
+    /// <summary>Open (border) edges after welding equal positions: each undirected edge must be used once each way.</summary>
+    private static int OpenEdges(ModelMesh m)
+    {
+        var place = new Dictionary<string, int>();
+        var wid = new int[m.VertexCount];
+        for (int i = 0; i < m.VertexCount; ++i)
+        {
+            string k = (Math.Round(m.Positions[3 * i] * 1e4) + 0.0) + ":" + (Math.Round(m.Positions[3 * i + 1] * 1e4) + 0.0) + ":" + (Math.Round(m.Positions[3 * i + 2] * 1e4) + 0.0);
+            int w;
+            if (!place.TryGetValue(k, out w)) { w = place.Count; place[k] = w; }
+            wid[i] = w;
+        }
+        var uses = new Dictionary<long, int>();
+        foreach (int[] s in m.Submeshes)
+            for (int t = 0; t + 2 < s.Length; t += 3)
+                for (int k = 0; k < 3; ++k)
+                {
+                    long e = (long)wid[s[t + k]] * 1000000 + wid[s[t + (k + 1) % 3]];
+                    int c; uses.TryGetValue(e, out c); uses[e] = c + 1;
+                }
+        int open = 0;
+        foreach (var pair in uses)
+        {
+            int back;
+            uses.TryGetValue((pair.Key % 1000000) * 1000000 + pair.Key / 1000000, out back);
+            if (pair.Value != 1 || back != 1) ++open;
+        }
+        return open;
+    }
+
+    /// <summary>
+    /// Quadric edge collapse (0.19.31.0): a closed sphere with a UV seam and the closed atlas tank stay closed (no
+    /// holes: every welded edge used once each way), keep their size, and the sphere's seam keeps u = 0 on one side
+    /// and u = 1 on the other (no vertex gets the other side's UV). An engine bell (open, double-walled lathe)
+    /// keeps its open rims.
+    /// </summary>
+    private static void ClosedSurfaces()
+    {
+        ModelMesh sphere = UvSphere(48, 32, 1.0);
+        Check(OpenEdges(sphere) == 0, "the test sphere is closed");
+        foreach (int budget in new[] { 1200, 400, 120 })
+        {
+            string method;
+            ModelMesh cut = VesselModelFormat.Decimate(sphere, budget, out method);
+            int kept = VesselModelFormat.TriangleCount(cut), open = OpenEdges(cut);
+            double rmin = double.MaxValue, rmax = 0;
+            for (int i = 0; i < cut.VertexCount; ++i)
+            {
+                double r = Math.Sqrt(cut.Positions[3 * i] * cut.Positions[3 * i] + cut.Positions[3 * i + 1] * cut.Positions[3 * i + 1] +
+                                     cut.Positions[3 * i + 2] * cut.Positions[3 * i + 2]);
+                rmin = Math.Min(rmin, r); rmax = Math.Max(rmax, r);
+            }
+            Check(method == "qem" && kept <= budget && kept > budget / 3 && open == 0 && rmin > 0.99 && rmax < 1.01,
+                  "sphere " + VesselModelFormat.TriangleCount(sphere) + " -> " + kept + " (budget " + budget + ", " + method + ") stays closed: " +
+                  open + " open edges");
+            // Seam: a vertex on the seam meridian (z == 0, x > 0) has u 0 or 1, its own side's.
+            int[] t = cut.Submeshes[0];
+            bool sides = true;
+            for (int i = 0; i + 2 < t.Length; i += 3)
+            {
+                double zsum = 0;
+                foreach (int k in new[] { t[i], t[i + 1], t[i + 2] }) zsum += cut.Positions[3 * k + 2];
+                foreach (int k in new[] { t[i], t[i + 1], t[i + 2] })
+                {
+                    if (Math.Abs(cut.Positions[3 * k + 2]) > 1e-6 || cut.Positions[3 * k] <= 1e-6) continue;
+                    float u = cut.Uvs[2 * k];
+                    if (zsum > 1e-6 && u != 0f) sides = false;  // triangle on the +z side starts at u = 0
+                    if (zsum < -1e-6 && u != 1f) sides = false;
+                }
+            }
+            Check(sides, "sphere seam keeps each side's UV at budget " + budget);
+        }
+        // The atlas tank of AtlasTank is closed too (caps share the rim places).
+        string m2;
+        ModelMesh tank = TankMesh();
+        ModelMesh small = VesselModelFormat.Decimate(tank, 200, out m2);
+        Check(OpenEdges(tank) == 0 && OpenEdges(small) == 0 && VesselModelFormat.TriangleCount(small) <= 200,
+              "atlas tank stays closed: " + VesselModelFormat.TriangleCount(small) + " triangles, " + OpenEdges(small) + " open edges, " + m2);
+        // An engine bell: outer and inner wall joined at the lip (a hard edge), open at the throat and the exit.
+        WireMesh bellWire = Lathe(0, 0, 64, false, Enumerable.Range(0, 40).SelectMany(i => new[] { 0.3 + 0.9 * Math.Pow(i / 39.0, 1.6), -i * 0.05 }).ToArray());
+        double[] o;
+        ModelMesh bell = ToModel(bellWire, out o);
+        int bellOpen = OpenEdges(bell);
+        ModelMesh bellCut = VesselModelFormat.Decimate(bell, 600, out m2);
+        Check(VesselModelFormat.TriangleCount(bellCut) <= 600 && OpenEdges(bellCut) <= bellOpen,
+              "engine bell keeps its rims only: " + bellOpen + " -> " + OpenEdges(bellCut) + " open edges, " + VesselModelFormat.TriangleCount(bellCut) +
+              " triangles, " + m2);
+    }
+
+    /// <summary>
+    /// The vessel budget by visual importance (0.19.31.0): a big flat-walled tank, a curved engine bell placed six
+    /// times, and 150 bolts. The bolts are dropped, the bell gets more triangles than the tank per instance, the placed
+    /// total fits, and a mesh shared by instances is counted once per placement but measured once.
+    /// </summary>
+    private static void BudgetDistribution()
+    {
+        ModelMesh tank = TankMesh();  // 20 m tall, 2.5 m wide
+        WireMesh bellWire = Lathe(0, 0, 96, false, Enumerable.Range(0, 60).SelectMany(i => new[] { 0.3 + 0.9 * Math.Pow(i / 59.0, 1.6), -i * 0.04 }).ToArray());
+        double[] o;
+        ModelMesh bell = ToModel(bellWire, out o);
+        ModelMesh bolt = UvSphere(16, 8, 0.05);
+        var meshes = new List<MeshDemand>();
+        foreach (var x in new[] { Tuple.Create("tank", tank, 1, 20.2), Tuple.Create("bell", bell, 6, 3.4), Tuple.Create("bolt", bolt, 150, 0.1) })
+        {
+            var curve = new ErrorCurve();
+            bool reached;
+            MeshSimplifier.Simplify(x.Item2, 0, curve, out reached);
+            meshes.Add(new MeshDemand { Name = x.Item1, Triangles = VesselModelFormat.TriangleCount(x.Item2), Instances = x.Item3, Size = x.Item4, Curve = curve });
+        }
+        Check(meshes[0].Curve.Floor < 300 && meshes[0].Curve.TrianglesAt(0) < meshes[0].Triangles,
+              "tank curve: flat rings go for free (" + meshes[0].Triangles + " -> " + meshes[0].Curve.TrianglesAt(0) + " at no error, floor " + meshes[0].Curve.Floor + ")");
+        double error = VesselModelFormat.Allocate(meshes, 25, 0);
+        Check(error == 0 && meshes[2].Budget == 0, "small vessel: everything fits at no error, bolts below the size threshold dropped (" + meshes[2].Budget + ")");
+        // A tight budget: scale the bell's instances up to 40 (a cluster) so the total cannot fit unsimplified.
+        meshes[1].Instances = 40;
+        meshes[2].Size = 0.5;  // bigger greebles: kept, but few triangles
+        error = VesselModelFormat.Allocate(meshes, 25, 0);
+        long placed = 0;
+        foreach (MeshDemand d in meshes) placed += (long)d.Budget * d.Instances;
+        Console.WriteLine("vessel model budget: error " + (error * 1000).ToString("F1") + " mm, tank " + meshes[0].Budget + "/" + meshes[0].Triangles +
+                          ", bell " + meshes[1].Budget + "/" + meshes[1].Triangles + " x40, greeble " + meshes[2].Budget + "/" + meshes[2].Triangles + " x150, placed " + placed);
+        Check(error > 0 && placed <= VesselModelFormat.VesselTriangleBudget && placed > VesselModelFormat.VesselTriangleBudget / 2,
+              "the placed total fits the vessel budget: " + placed);
+        Check(meshes[1].Budget > meshes[0].Budget && meshes[2].Budget < meshes[1].Budget / 4,
+              "curved bell gets more than the flat tank, greebles few: tank " + meshes[0].Budget + ", bell " + meshes[1].Budget + ", greeble " + meshes[2].Budget);
+        // Sticky: the same error is kept while it fits and uses three quarters of the budget (staging reuses meshes).
+        meshes[2].Instances = 140;
+        double again = VesselModelFormat.Allocate(meshes, 25, error);
+        Check(again == error, "staging keeps the previous error while it fits");
+        Check(VesselModelFormat.BudgetAt(new MeshDemand { Triangles = 5, Instances = 1, Size = 10 }, 0, 25) == 5, "a tiny mesh keeps all it has");
     }
 }

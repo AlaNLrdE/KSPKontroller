@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Text;
 using System.Threading;
 using UnityEngine;
 using Debug = UnityEngine.Debug;
@@ -18,16 +19,18 @@ namespace KSPSerialIO.Hmi
         public Material[] Materials;
     }
 
-    /// <summary>Work for a pool thread: a mesh copied out of Unity (decimated, then encoded) or a texture read back
-    /// (encoded); the result's key, text and triangle count, or the error. Only `Done` is shared, set last.</summary>
+    /// <summary>Work for a pool thread: a mesh copied out of Unity, measured (Curve: MeshSimplifier's error curve, the
+    /// copy kept for the decimation that follows) or decimated to Budget and encoded; or a texture read back (encoded);
+    /// the result's key, text and triangle count, or the error. Only `Done` is shared, set last.</summary>
     internal sealed class ModelJob
     {
         public ModelMesh Mesh;
+        public ErrorCurve Curve;
         public int Budget;
         public int Width, Height;
         public byte[] Rgb;
         public string Name = "";
-        public string Key, Text;
+        public string Key, Text, Method = "";
         public int Triangles;
         public string Error;
         public double WorkMs;
@@ -39,11 +42,19 @@ namespace KSPSerialIO.Hmi
             var clock = Stopwatch.StartNew();
             try
             {
-                if (Mesh != null)
+                if (Curve != null)
                 {
-                    ModelMesh m = VesselModelFormat.Decimate(Mesh, Budget);
+                    bool reached;
+                    MeshSimplifier.Simplify(Mesh, 0, Curve, out reached);
+                }
+                else if (Mesh != null)
+                {
+                    string method;
+                    ModelMesh m = VesselModelFormat.Decimate(Mesh, Budget, out method);
+                    Method = method;
                     Text = VesselModelFormat.MeshText(m, out Key);
                     Triangles = VesselModelFormat.TriangleCount(m);
+                    Mesh = null;
                 }
                 else
                 {
@@ -53,8 +64,8 @@ namespace KSPSerialIO.Hmi
             catch (Exception e)
             {
                 Error = e.Message;
+                Mesh = null;
             }
-            Mesh = null;
             Rgb = null;
             WorkMs = clock.Elapsed.TotalMilliseconds;
             done = true;
@@ -66,17 +77,43 @@ namespace KSPSerialIO.Hmi
         }
     }
 
+    /// <summary>One distinct mesh of an export: its claim on the vessel budget, a Unity mesh to read it from, the copy
+    /// (once read), the curve job measuring it and the decimation job, or the key already cached for its budget.</summary>
+    internal sealed class ModelEntry
+    {
+        public string Id;
+        public Mesh Source;
+        public readonly MeshDemand Demand = new MeshDemand();
+        public ModelMesh Copy;
+        public ModelJob CurveJob, Job;
+        public string Key;
+    }
+
+    /// <summary>A texture still to read back for a material of instance `Instance`.</summary>
+    internal sealed class PendingTexture
+    {
+        public ModelMaterial Material;
+        public Texture Texture;
+        public int Instance;
+    }
+
     /// <summary>
     /// Exports the active vessel's meshes AS THEY ARE IN FLIGHT (placed, current variant and switches, scaled, in their
     /// animation pose, procedural parts included: whatever renderers the wireframe kept) for the HMI's 3D view, spread
-    /// over frames: Unity's thread only copies each mesh's arrays and reads each texture back (one GPU blit, the
-    /// textures are not CPU-readable), working until FrameBudgetMs and then yielding; decimation to a budget
-    /// (VesselModelFormat) and the text encoding and content hashing run on a pool thread (ModelJob), which never
-    /// touches a Unity object. Meshes and textures already exported (same Unity object, same vertex count, bounds and
-    /// budget) are reused, so staging or a settle re-measure costs only the manifest. The manifest is published for the
-    /// wireframe's revision once every job is done and every key it names is in VesselModelCache. The finish log line
-    /// carries the busiest frame and the slowest step of each kind on Unity's thread (0.19.15.0: a 78-part vessel had
-    /// a 47.5 ms frame, decimating its big meshes on Unity's thread).
+    /// over frames. Unity's thread only copies each distinct mesh's arrays and reads each texture back (one GPU blit, the
+    /// textures are not CPU-readable), working until FrameBudgetMs and then yielding; everything else runs on a pool
+    /// thread (ModelJob), which never touches a Unity object. Steps (0.19.31.0):
+    /// 1. every renderer becomes an instance; each distinct mesh (Unity object, vertex count, bounds) is copied once and
+    ///    measured on the pool thread (MeshSimplifier's error curve; curves are kept, so a re-export reads nothing);
+    /// 2. VesselModelFormat.Allocate shares the vessel budget by visual importance (one common error in metres, tiny
+    ///    meshes dropped, a shared mesh counted per placement but measured once; the previous error kept while it fits);
+    /// 3. each mesh whose (mesh, budget) key is not cached is decimated (quadric edge collapse) and encoded on the pool
+    ///    thread, its copy re-read only when this export did not read it;
+    /// 4. textures of the kept instances are read back and encoded;
+    /// 5. once every job is done and every key is in VesselModelCache, the manifest is published for the wireframe's
+    ///    revision, with a log line per mesh budget.
+    /// The finish log line carries the busiest frame and the slowest step of each kind on Unity's thread (0.19.15.0: a
+    /// 78-part vessel had a 47.5 ms frame, decimating its big meshes on Unity's thread).
     /// </summary>
     public sealed class VesselModelExport
     {
@@ -84,25 +121,32 @@ namespace KSPSerialIO.Hmi
         /// <summary>Work per frame on Unity's thread before yielding. A step is not started when the slowest one of its
         /// kind so far would push the frame past it (only the first step of a frame always runs).</summary>
         public const double FrameBudgetMs = 4.0;
+        /// <summary>Mesh budgets per KSP.log line.</summary>
+        private const int BudgetsPerLine = 8;
 
         private List<ModelSource> sources;
         private uint revision;
         private int parts;
-        private int meshBudget;
         private int phase, index;
+        private double vesselError;
         private readonly List<ModelInstance> instances = new List<ModelInstance>();
-        /// <summary>The job each instance (same index) still waits for, null when its key is known.</summary>
-        private readonly List<ModelJob> instanceJobs = new List<ModelJob>();
-        private readonly List<KeyValuePair<ModelMaterial, Texture>> pendingTextures = new List<KeyValuePair<ModelMaterial, Texture>>();
+        /// <summary>The distinct mesh each instance (same index) places.</summary>
+        private readonly List<ModelEntry> instanceEntries = new List<ModelEntry>();
+        private readonly List<ModelEntry> entries = new List<ModelEntry>();
+        private readonly Dictionary<string, ModelEntry> entryById = new Dictionary<string, ModelEntry>();
+        private readonly List<PendingTexture> pendingTextures = new List<PendingTexture>();
         private readonly List<KeyValuePair<ModelMaterial, ModelJob>> materialJobs = new List<KeyValuePair<ModelMaterial, ModelJob>>();
-        /// <summary>Unity mesh (id, vertex count, bounds, budget) -> content key; texture id -> content key.</summary>
+        /// <summary>Unity mesh (id, vertex count, bounds) + ":" + budget -> content key; texture id -> content key;
+        /// Unity mesh -> its error curve. Kept across exports (emptied with the cache).</summary>
         private readonly Dictionary<string, string> meshKeys = new Dictionary<string, string>();
         private readonly Dictionary<int, string> textureKeys = new Dictionary<int, string>();
-        /// <summary>This export's jobs by the same ids, so a mesh or texture shared by several renderers is read once.</summary>
-        private readonly Dictionary<string, ModelJob> meshJobs = new Dictionary<string, ModelJob>();
+        private readonly Dictionary<string, ErrorCurve> curves = new Dictionary<string, ErrorCurve>();
+        /// <summary>The error the last export used (VesselModelFormat.Allocate keeps it while it fits).</summary>
+        private double stickyError;
         private readonly Dictionary<int, ModelJob> textureJobs = new Dictionary<int, ModelJob>();
         private readonly List<ModelJob> jobs = new List<ModelJob>();
-        private int frames, newMeshes, newTextures;
+        private double minX, minY, minZ, maxX, maxY, maxZ;
+        private int frames, newMeshes, newTextures, reads;
         private long newChars;
         private double busiest, total, workerMs;
         /// <summary>The slowest step of each kind on Unity's thread (ms) and what it was.</summary>
@@ -122,14 +166,18 @@ namespace KSPSerialIO.Hmi
             parts = partCount;
             phase = 0;
             index = 0;
+            vesselError = 0;
             instances.Clear();
-            instanceJobs.Clear();
+            instanceEntries.Clear();
+            entries.Clear();
+            entryById.Clear();
             pendingTextures.Clear();
             materialJobs.Clear();
-            meshJobs.Clear();
             textureJobs.Clear();
             jobs.Clear();
-            frames = newMeshes = newTextures = 0;
+            minX = minY = minZ = double.MaxValue;
+            maxX = maxY = maxZ = double.MinValue;
+            frames = newMeshes = newTextures = reads = 0;
             newChars = 0;
             busiest = total = workerMs = 0;
             readMax = readbackMax = finishMs = 0;
@@ -138,19 +186,8 @@ namespace KSPSerialIO.Hmi
             {
                 meshKeys.Clear();
                 textureKeys.Clear();
+                curves.Clear();
             }
-            var counts = new List<int>();
-            foreach (ModelSource s in model)
-            {
-                int n = 0;
-                try
-                {
-                    for (int k = 0; k < s.Mesh.subMeshCount; ++k) n += (int)s.Mesh.GetIndexCount(k) / 3;
-                }
-                catch (Exception) { n = 12; }
-                counts.Add(n);
-            }
-            meshBudget = VesselModelFormat.MeshBudget(counts);
         }
 
         /// <summary>Drops the export in progress and the baked meshes it owns (jobs still running finish into the void:
@@ -175,17 +212,34 @@ namespace KSPSerialIO.Hmi
                 {
                     double elapsed = clock.Elapsed.TotalMilliseconds;
                     if (elapsed >= FrameBudgetMs) break;
-                    if (phase == 0)
+                    if (phase == 0)  // instances; each distinct mesh read and measured once
                     {
                         if (index >= sources.Count) { phase = 1; index = 0; continue; }
                         if (!first && elapsed + readMax > FrameBudgetMs) break;  // would overrun: next frame
                         ExportMesh(sources[index++]);
                     }
-                    else if (phase == 1)
+                    else if (phase == 1)  // the curves, then the budgets
                     {
-                        if (index >= pendingTextures.Count) { phase = 2; continue; }
-                        if (!first && elapsed + readbackMax > FrameBudgetMs) break;
-                        ExportTexture(pendingTextures[index++]);
+                        foreach (ModelEntry e in entries) if (e.CurveJob != null && !e.CurveJob.Done) goto waiting;
+                        Allocate();
+                        phase = 2;
+                        index = 0;
+                    }
+                    else if (phase == 2)  // decimation jobs (a copy re-read where this export has none)
+                    {
+                        if (index >= entries.Count) { phase = 3; index = 0; continue; }
+                        ModelEntry e = entries[index];
+                        if (e.Key == null && e.Copy == null && e.Demand.Budget > 0 && !first && elapsed + readMax > FrameBudgetMs) break;
+                        Decimate(e);
+                        ++index;
+                    }
+                    else if (phase == 3)
+                    {
+                        if (index >= pendingTextures.Count) { phase = 4; continue; }
+                        PendingTexture p = pendingTextures[index++];
+                        if (instanceEntries[p.Instance].Demand.Budget <= 0) continue;  // a dropped mesh's texture
+                        if (!first && elapsed + readbackMax > FrameBudgetMs) { --index; break; }
+                        ExportTexture(p);
                     }
                     else
                     {
@@ -214,22 +268,52 @@ namespace KSPSerialIO.Hmi
             Mesh mesh = s.Mesh;
             if (mesh == null) return;
             var clock = Stopwatch.StartNew();
-            string id = s.Baked ? null : mesh.GetInstanceID() + ":" + mesh.vertexCount + ":" + mesh.bounds + ":" + meshBudget;
-            string key = null;
-            ModelJob job = null;
-            if (id == null || !meshKeys.TryGetValue(id, out key) || !VesselModelCache.Meshes.ContainsKey(key))
+            string id = s.Baked ? "baked" + instances.Count : mesh.GetInstanceID() + ":" + mesh.vertexCount + ":" + mesh.bounds;
+            ModelEntry entry;
+            if (!entryById.TryGetValue(id, out entry))
             {
-                key = null;
-                if (id == null || !meshJobs.TryGetValue(id, out job))
+                entry = new ModelEntry { Id = id, Source = mesh };
+                entry.Demand.Name = mesh.name;
+                ErrorCurve curve;
+                if (!s.Baked && curves.TryGetValue(id, out curve))
                 {
-                    job = new ModelJob { Mesh = Read(mesh), Budget = meshBudget, Name = mesh.name };
-                    if (id != null) meshJobs[id] = job;
-                    jobs.Add(job);
-                    job.Queue();
+                    entry.Demand.Curve = curve;
+                    entry.Demand.Triangles = curve.Original;
                 }
+                else
+                {
+                    entry.Copy = Read(mesh);
+                    ++reads;
+                    entry.Demand.Triangles = VesselModelFormat.TriangleCount(entry.Copy);
+                    entry.Demand.Curve = new ErrorCurve();
+                    entry.CurveJob = new ModelJob { Mesh = entry.Copy, Curve = entry.Demand.Curve, Name = mesh.name };
+                    jobs.Add(entry.CurveJob);
+                    entry.CurveJob.Queue();
+                }
+                entryById[id] = entry;
+                entries.Add(entry);
             }
-            var inst = new ModelInstance { Part = s.Part, Mesh = key ?? "" };
+            // Its size in the vessel: the placed bounding box (root frame) and the largest stretch of the transform.
             Matrix4x4 t = s.ToRoot;
+            Bounds b = mesh.bounds;
+            double lx = double.MaxValue, ly = double.MaxValue, lz = double.MaxValue, hx = double.MinValue, hy = double.MinValue, hz = double.MinValue;
+            for (int c = 0; c < 8; ++c)
+            {
+                Vector3 corner = new Vector3((c & 1) != 0 ? b.max.x : b.min.x, (c & 2) != 0 ? b.max.y : b.min.y, (c & 4) != 0 ? b.max.z : b.min.z);
+                Vector3 p = t.MultiplyPoint3x4(corner);
+                lx = Math.Min(lx, p.x); ly = Math.Min(ly, p.y); lz = Math.Min(lz, p.z);
+                hx = Math.Max(hx, p.x); hy = Math.Max(hy, p.y); hz = Math.Max(hz, p.z);
+            }
+            minX = Math.Min(minX, lx); minY = Math.Min(minY, ly); minZ = Math.Min(minZ, lz);
+            maxX = Math.Max(maxX, hx); maxY = Math.Max(maxY, hy); maxZ = Math.Max(maxZ, hz);
+            double size = Math.Sqrt((hx - lx) * (hx - lx) + (hy - ly) * (hy - ly) + (hz - lz) * (hz - lz));
+            double scale = 0;
+            for (int c = 0; c < 3; ++c) scale = Math.Max(scale, Math.Sqrt(t[0, c] * t[0, c] + t[1, c] * t[1, c] + t[2, c] * t[2, c]));
+            entry.Demand.Size = Math.Max(entry.Demand.Size, size);
+            entry.Demand.Scale = entry.Demand.Instances == 0 ? scale : Math.Max(entry.Demand.Scale, scale);
+            ++entry.Demand.Instances;
+
+            var inst = new ModelInstance { Part = s.Part };
             inst.Matrix = new double[] { t.m00, t.m01, t.m02, t.m10, t.m11, t.m12, t.m20, t.m21, t.m22, t.m03, t.m13, t.m23 };
             int subs = mesh.isReadable ? Math.Max(1, mesh.subMeshCount) : 1;
             for (int k = 0; k < subs; ++k)
@@ -246,14 +330,67 @@ namespace KSPSerialIO.Hmi
                                    Mathf.Clamp(Mathf.RoundToInt(c.b * 255), 0, 255);
                     }
                     Texture tex = mat.HasProperty("_MainTex") ? mat.GetTexture("_MainTex") : null;
-                    if (tex != null) pendingTextures.Add(new KeyValuePair<ModelMaterial, Texture>(mm, tex));
+                    if (tex != null) pendingTextures.Add(new PendingTexture { Material = mm, Texture = tex, Instance = instances.Count });
                 }
                 inst.Materials.Add(mm);
             }
             instances.Add(inst);
-            instanceJobs.Add(job);
+            instanceEntries.Add(entry);
             double ms = clock.Elapsed.TotalMilliseconds;
             if (ms > readMax) { readMax = ms; readWhat = mesh.name + " (" + mesh.vertexCount + " verts)"; }
+        }
+
+        /// <summary>On Unity's thread once every curve is measured: keeps the new curves and shares the budget.</summary>
+        private void Allocate()
+        {
+            var demands = new List<MeshDemand>();
+            foreach (ModelEntry e in entries)
+            {
+                if (e.CurveJob != null)
+                {
+                    workerMs += e.CurveJob.WorkMs;
+                    if (e.CurveJob.Error != null)
+                    {
+                        if (e.CurveJob.Error != lastError) Debug.LogWarning(Tag + "vessel model: " + e.CurveJob.Name + " not measured: " + e.CurveJob.Error);
+                        lastError = e.CurveJob.Error;
+                        e.Demand.Curve = null;  // all its triangles, decimated to its budget anyway
+                    }
+                    else if (!e.Id.StartsWith("baked", StringComparison.Ordinal)) curves[e.Id] = e.Demand.Curve;
+                    e.CurveJob = null;
+                }
+                demands.Add(e.Demand);
+            }
+            double vessel = entries.Count == 0 ? 0 : Math.Sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY) + (maxZ - minZ) * (maxZ - minZ));
+            vesselError = VesselModelFormat.Allocate(demands, vessel, stickyError);
+            stickyError = vesselError;
+        }
+
+        /// <summary>A mesh's key for its budget from the cache, or its decimation job (reading the mesh again when this
+        /// export has no copy of it).</summary>
+        private void Decimate(ModelEntry e)
+        {
+            if (e.Demand.Budget <= 0) { e.Copy = null; return; }
+            string id = e.Id + ":" + e.Demand.Budget;
+            string key;
+            if (!e.Id.StartsWith("baked", StringComparison.Ordinal) && meshKeys.TryGetValue(id, out key) && VesselModelCache.Meshes.ContainsKey(key))
+            {
+                e.Key = key;
+                e.Copy = null;
+                return;
+            }
+            if (e.Copy == null)
+            {
+                if (e.Source == null) return;  // destroyed meanwhile: its instances are left out
+                var clock = Stopwatch.StartNew();
+                e.Copy = Read(e.Source);
+                ++reads;
+                double ms = clock.Elapsed.TotalMilliseconds;
+                if (ms > readMax) { readMax = ms; readWhat = e.Source.name + " (" + e.Source.vertexCount + " verts)"; }
+            }
+            e.Job = new ModelJob { Mesh = e.Copy, Budget = e.Demand.Budget, Name = e.Demand.Name };
+            e.Copy = null;
+            jobs.Add(e.Job);
+            e.Job.Queue();
         }
 
         /// <summary>A Unity mesh as a ModelMesh; an unreadable one as its bounding box (12 triangles, Unity's winding).</summary>
@@ -294,14 +431,14 @@ namespace KSPSerialIO.Hmi
             return m;
         }
 
-        private void ExportTexture(KeyValuePair<ModelMaterial, Texture> pending)
+        private void ExportTexture(PendingTexture pending)
         {
-            Texture tex = pending.Value;
+            Texture tex = pending.Texture;
             if (tex == null) return;
             var clock = Stopwatch.StartNew();
             try
             {
-                Read(pending.Key, tex);
+                Read(pending.Material, tex);
             }
             catch (Exception e)  // this material stays untextured (its base colour)
             {
@@ -360,12 +497,13 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>On Unity's thread once every job is done: their texts into the cache, their keys into the
-        /// instances and materials, then the manifest.</summary>
+        /// instances and materials, then the manifest and the budget log.</summary>
         private void Finish()
         {
             var clock = Stopwatch.StartNew();
             foreach (ModelJob j in jobs)
             {
+                if (j.Curve != null) continue;  // counted in Allocate
                 workerMs += j.WorkMs;
                 if (j.Error != null)
                 {
@@ -379,17 +517,19 @@ namespace KSPSerialIO.Hmi
                 else { VesselModelCache.AddMesh(j.Key, j.Text, j.Triangles); ++newMeshes; }
                 newChars += j.Text.Length;
             }
-            foreach (var pair in meshJobs) if (pair.Value.Error == null) meshKeys[pair.Key] = pair.Value.Key;
+            foreach (ModelEntry e in entries)
+                if (e.Job != null && e.Job.Error == null)
+                {
+                    e.Key = e.Job.Key;
+                    if (!e.Id.StartsWith("baked", StringComparison.Ordinal)) meshKeys[e.Id + ":" + e.Demand.Budget] = e.Key;
+                }
             foreach (var pair in textureJobs) if (pair.Value.Error == null) textureKeys[pair.Key] = pair.Value.Key;
             var placed = new List<ModelInstance>();
             for (int i = 0; i < instances.Count; ++i)
             {
-                ModelJob j = instanceJobs[i];
-                if (j != null)
-                {
-                    if (j.Error != null) continue;  // that mesh is left out
-                    instances[i].Mesh = j.Key;
-                }
+                ModelEntry e = instanceEntries[i];
+                if (e.Key == null) continue;  // dropped, or its mesh failed
+                instances[i].Mesh = e.Key;
                 placed.Add(instances[i]);
             }
             foreach (var pair in materialJobs) if (pair.Value.Error == null) pair.Key.Texture = pair.Value.Key;
@@ -403,14 +543,53 @@ namespace KSPSerialIO.Hmi
             var textures = new HashSet<string>();
             foreach (ModelInstance i in placed) foreach (ModelMaterial m in i.Materials) if (m.Texture != "-") textures.Add(m.Texture);
             finishMs = clock.Elapsed.TotalMilliseconds;
+            LogBudgets(placed.Count);
             Debug.Log(Tag + "vessel model rev " + revision + ": " + placed.Count + " instances, " + tris.Count + " meshes (" + newMeshes +
                       " new), " + textures.Count + " textures (" + newTextures + " new), " + (newChars / 1024) + " kB new, manifest " +
                       VesselModelCache.Manifest.Length + " chars, store " + (VesselModelCache.Chars / 1024) + " kB; " + frames +
                       " frames, busiest " + busiest.ToString("F1") + " ms, " + total.ToString("F1") + " ms in all; slowest steps: mesh read " +
-                      readMax.ToString("F1") + " ms " + readWhat + ", texture read-back " + readbackMax.ToString("F1") + " ms " + readbackWhat +
-                      ", finish " + finishMs.ToString("F1") + " ms; pool thread " + workerMs.ToString("F0") + " ms (decimate, encode, " +
-                      jobs.Count + " jobs)");
+                      readMax.ToString("F1") + " ms " + readWhat + " (" + reads + " reads), texture read-back " + readbackMax.ToString("F1") + " ms " +
+                      readbackWhat + ", finish " + finishMs.ToString("F1") + " ms; pool thread " + workerMs.ToString("F0") +
+                      " ms (measure, decimate, encode, " + jobs.Count + " jobs)");
             Abort();
+        }
+
+        /// <summary>The budget log: "vessel model budgets rev R: error E mm over S m, P of 60000 placed, D meshes dropped",
+        /// then lines of "NAME T->K/B xN S m METHOD" per distinct mesh, biggest budget first (METHOD: kept, qem,
+        /// qem+cluster, cached, dropped).</summary>
+        private void LogBudgets(int placedInstances)
+        {
+            var sorted = new List<ModelEntry>(entries);
+            sorted.Sort((a, b) => a.Demand.Budget != b.Demand.Budget ? b.Demand.Budget.CompareTo(a.Demand.Budget) : string.CompareOrdinal(a.Id, b.Id));
+            long placedTris = 0;
+            int dropped = 0;
+            foreach (ModelEntry e in sorted)
+            {
+                int t;
+                if (e.Key != null && VesselModelCache.MeshTriangles.TryGetValue(e.Key, out t)) placedTris += (long)t * e.Demand.Instances;
+                if (e.Demand.Budget <= 0) ++dropped;
+            }
+            double vessel = Math.Sqrt((maxX - minX) * (maxX - minX) + (maxY - minY) * (maxY - minY) + (maxZ - minZ) * (maxZ - minZ));
+            Debug.Log(Tag + "vessel model budgets rev " + revision + ": error " + (vesselError * 1000).ToString("F1") + " mm over " +
+                      (entries.Count == 0 ? 0 : vessel).ToString("F1") + " m, " + placedTris + " of " + VesselModelFormat.VesselTriangleBudget +
+                      " triangles placed (" + placedInstances + " instances), " + sorted.Count + " meshes, " + dropped + " dropped below " +
+                      (VesselModelFormat.TinyFraction * 100).ToString("F1") + " % of the vessel");
+            var line = new StringBuilder();
+            int n = 0;
+            foreach (ModelEntry e in sorted)
+            {
+                int t = 0;
+                if (e.Key != null) VesselModelCache.MeshTriangles.TryGetValue(e.Key, out t);
+                string method = e.Demand.Budget <= 0 ? "dropped" : e.Job != null ? (e.Job.Error != null ? "failed" : e.Job.Method) : "cached";
+                if (line.Length > 0) line.Append("; ");
+                line.Append(e.Demand.Name).Append(' ').Append(e.Demand.Triangles).Append("->").Append(t).Append('/').Append(e.Demand.Budget)
+                    .Append(" x").Append(e.Demand.Instances).Append(' ').Append(e.Demand.Size.ToString("F2")).Append(" m ").Append(method);
+                if (++n % BudgetsPerLine == 0 || n == sorted.Count)
+                {
+                    Debug.Log(Tag + "vessel model budgets: " + line);
+                    line.Length = 0;
+                }
+            }
         }
     }
 }

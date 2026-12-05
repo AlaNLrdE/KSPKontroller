@@ -113,6 +113,7 @@
     <Compile Include="VesselViewFormat.cs" />
     <Compile Include="VesselWireFormat.cs" />
     <Compile Include="VesselModelFormat.cs" />
+    <Compile Include="VesselModelSimplify.cs" />
     <Compile Include="VesselModelExport.cs" />
     <Compile Include="MechJebFormat.cs" />
     <Compile Include="VesselViewReport.cs" />
