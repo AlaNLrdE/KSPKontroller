@@ -14,10 +14,10 @@ namespace KSPSerialIO
         private UdpClient socket;
         private string facility = "";
         private bool launchDialog;
-        // The last GO answered: a datagram repeated with the same nonce from the same peer gets the same reply and
-        // never acts twice.
+        // The last GO answered: a request repeated with the same nonce (the HMI may send it again from a new socket)
+        // gets the same reply and never acts twice. Nonces start at a random value per HMI run.
         private uint lastNonce;
-        private string lastPeer = "", lastReply = "";
+        private string lastReply = "";
 
         public void Awake()
         {
@@ -84,7 +84,7 @@ namespace KSPSerialIO
 
         private string Go(HmiSceneCommand.Request go, string peer)
         {
-            if (go.Nonce == lastNonce && peer == lastPeer && lastReply.Length > 0) return lastReply;
+            if (go.Nonce == lastNonce && lastReply.Length > 0) return lastReply;
             string status, reason = "";
             if (SettingsNStuff.HmiSceneCommands != 1) status = "disabled";
             else if (!go.Known) status = "invalid";
@@ -102,7 +102,6 @@ namespace KSPSerialIO
             Debug.Log("KSPSerialIO[HMI] facility command " + go.Target + (go.Confirm ? " (confirm)" : "") + " from " +
                       peer + " in " + Scene() + ": " + status + (reason.Length > 0 ? " " + reason : ""));
             lastNonce = go.Nonce;
-            lastPeer = peer;
             lastReply = reply;
             return reply;
         }

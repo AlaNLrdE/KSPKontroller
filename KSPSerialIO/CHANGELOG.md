@@ -5,7 +5,7 @@
   buildings like the game's own KSC view; VAB / SPH / Tracking Station / facility dialogs have a SPACE CENTER key).
   New request on the scene context port, UDP 50002: `KSPHMI/1 GO <nonce> <target>[ confirm]`, one reply
   `KSPHMI/1 GO <nonce> <status>[ <reason>]` echoing the nonce (statuses ok, disabled, invalid, refused, busy, unsaved,
-  failed; a repeated nonce from the same peer gets the same reply and never acts twice). Targets: space_center, vab,
+  failed; a repeated nonce gets the same reply and never acts twice). Targets: space_center, vab,
   sph, launchpad, runway, tracking_station, mission_control, astronaut_complex, research, administration. Off by
   default: only with `<int name="HmiSceneCommands">1</int>` in PluginData/KSPSerialIO/config.xml (an existing
   config.xml keeps working and stays read-only); the web HMI still forwards it only from a PIN-unlocked session.
