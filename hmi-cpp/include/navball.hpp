@@ -46,6 +46,8 @@ public:
     /// it must fit, the caption 1.4u above the SAS MODE row; a short panel moves the globe and then shrinks it.
     /// flight_deck selects the larger central sphere of the approved Apollo layout.
     static Globe globe_geometry(const Canvas& c, const Rect& rect, bool classic = false, bool flight_deck = false);
+    /// The classic NavBall's SAS mode gadget `i` (sas_modes() order) in panel `rect` (chrome on).
+    static Rect sas_gadget(const Canvas& c, const Rect& rect, int i);
     /// SAS modes in display order: kRPC name and the button caption.
     static const std::vector<std::pair<const char*, const char*>>& sas_modes();
     /// The classic panel, caption, readouts, bezel ring, THR/G arcs and SAS buttons around the globe. The apollo

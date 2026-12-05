@@ -68,6 +68,10 @@ struct Pt {
 
 enum class Anchor { TopLeft, TopRight, Center, MidTop, MidLeft, MidRight };
 
+/// The smallest text, in units of screen height / 100, for anything that carries a value on INSTRUMENTS (owner
+/// 2026-12-05, R-006): ORBIT inset distances and T- times, node data, percentages. Captions may stay smaller.
+constexpr float VALUE_FLOOR = 2.2f;
+
 /// One font size of FreeSansBold with a glyph atlas texture.
 class Font {
 public:
@@ -140,6 +144,9 @@ public:
     void polyline(const std::vector<Pt>& points, bool closed, float width, Color c);
     /// Filled convex polygon; `feather` adds the anti-aliased edge (off for tiling cells).
     void polygon(const std::vector<Pt>& points, Color c, bool feather = true);
+    /// A check mark `h` pixels tall whose left edge is `x`, centred on `cy`: two convex quads (R-005).
+    void check_mark(float x, float cy, float h, Color c);
+    static float check_mark_width(float h) { return h * 1.15f; }
     /// Filled convex polygon with a colour per point, blended across the triangles (no feathered edge).
     void gradient_polygon(const std::vector<Pt>& points, const std::vector<Color>& colors);
     /// Arc on the square around (cx, cy): thickness inwards, angles counter-clockwise in radians.
@@ -157,8 +164,19 @@ public:
     Font& font_px(int px, bool bold = false);
     int text_width(Font& f, const std::string& s);
     Rect text(const std::string& s, float size_units, Color c, double x, double y, Anchor a = Anchor::TopLeft);
+    /// While alive, text() returns where it would draw and draws nothing (sizes text drawn through a skin hook).
+    struct Measure {
+        Canvas& c;
+        bool was;
+        explicit Measure(Canvas& canvas) : c(canvas), was(canvas.measuring_) { c.measuring_ = true; }
+        ~Measure() { c.measuring_ = was; }
+        Measure(const Measure&) = delete;
+        Measure& operator=(const Measure&) = delete;
+    };
     /// Called with every text rectangle (layout tests).
     std::function<void(const std::string&, const Rect&)> on_text;
+    /// Called with the text of every lit seven-segment readout (seg::draw) and its window (layout tests).
+    std::function<void(const std::string&, const Rect&)> on_segments;
     /// When set, every text rectangle drawn is appended (Display: where stale tags may go without covering text).
     std::vector<Rect>* text_log = nullptr;
     /// Stale telemetry (Display, live pass only): text and lit segment digits are drawn in this dim value colour
@@ -185,6 +203,7 @@ private:
     SDL_Texture* batch_texture_ = nullptr;
     bool batch_opaque_ = true;
     SDL_BlendMode blend_ = SDL_BLENDMODE_BLEND;
+    bool measuring_ = false;
     std::vector<SDL_Vertex> vertices_;
     std::vector<int> indices_;
     std::map<std::tuple<std::string, int, bool>, std::unique_ptr<Font>> fonts_;

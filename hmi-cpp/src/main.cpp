@@ -896,6 +896,13 @@ int run(int argc, char** argv) {
                             last = nullptr;
                             continue;
                         }
+                        // A ribbon tab, with its taller click area (R-011): the same scene change as the tab itself.
+                        if (const auto tab = right ? std::nullopt : display->ribbon_tab_hit(x, y)) {
+                            log::info(LOG, std::string("click: tab ") + flight_scene_name(*tab));
+                            set_scene(*tab);
+                            last = nullptr;
+                            continue;
+                        }
                         std::optional<MjControl> mj = display->mechjeb_hit(x, y);
                         if (mj && right && mj->kind != MjControl::Minus && mj->kind != MjControl::Plus) mj.reset();
                         if (mj && shown) {
@@ -909,6 +916,16 @@ int run(int argc, char** argv) {
                             const FlightScene next = step_scene(scene, *step);
                             log::info(LOG, std::string("click: scene indicator ") + flight_scene_name(next));
                             set_scene(next);
+                            last = nullptr;
+                            continue;
+                        }
+                        // INSTRUMENTS' button rows act like COCKPIT's controls (R-010): same Command, same queue.
+                        if (const auto ib = right ? std::nullopt : display->instruments_hit(x, y)) {
+                            if (shown) {
+                                const CockpitPress press = cockpit_input.press(*ib, *shown, tick);
+                                log::info(LOG, std::string("click: instruments ") + ctl_legend(*ib));
+                                send(press.commands);
+                            }
                             last = nullptr;
                             continue;
                         }

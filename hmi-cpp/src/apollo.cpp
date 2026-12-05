@@ -7,6 +7,7 @@
 #include "resource_ui.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -22,6 +23,7 @@
 #include "orbitart.hpp"
 #include "contractscene.hpp"
 #include "dockingscene.hpp"
+#include "events.hpp"
 #include "orbitscene.hpp"
 #include "scenes.hpp"
 #include "segments.hpp"
@@ -288,8 +290,16 @@ Rect bezel(Canvas& c, const Rect& r, const std::string& title, bool art) {
     return well;
 }
 
-// Square backlit annunciator. Art: housing and the unlit legend; live: the lit face over it.
-void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, const Color* lit) {
+// The check mark beside a lamp legend of `units` (R-005): at least the legend's cap height and 1.2u.
+double lamp_check_height(Canvas& c, float units) { return std::max(.8 * units, 1.2) * c.u; }
+double lamp_check_room(Canvas& c, float units) {
+    return Canvas::check_mark_width(float(lamp_check_height(c, units))) + .5 * c.u;
+}
+
+// Square backlit annunciator. Art: housing and the unlit legend; live: the lit face over it. `check`: a check mark
+// follows the legend in the legend's ink (a reachable VAB destination, R-005).
+void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, const Color* lit,
+          bool check = false) {
     const double u = c.u;
     const float rad = rnd(.35 * u);
     Rect face = r.inflate(-.5 * u, -.5 * u);
@@ -305,12 +315,27 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
                          mix(glow, Color{9, 8, 4}, .40 - i * .05));
             c.circle(float(cx - radius * .24), float(cy - radius * .27), float(radius * .15),
                      lit ? Color{255, 231, 164} : Color{104, 77, 37});
-            const double x = cx + radius + .45 * u, room = r.right() - x - .2 * u;
-            label(c, legend, fit(c, {legend}, units, room), x, cy, Anchor::MidLeft, lit ? palette.INK : palette.DIM_INK,
-                  false, .03f);
+            const double x = cx + radius + .45 * u;
+            const double room = r.right() - x - .2 * u - (check ? lamp_check_room(c, units) : 0);
+            const float fu = fit(c, {legend}, units, room);
+            const Color ink = lit ? palette.INK : palette.DIM_INK;
+            label(c, legend, fu, x, cy, Anchor::MidLeft, ink, false, .03f);
+            if (check)
+                c.check_mark(float(x + spaced_width(c, legend, fu, .03f) + .5 * u), float(cy),
+                             float(lamp_check_height(c, fu)), ink);
         }
         return;
     }
+    auto legend_at = [&](Color ink) {
+        if (!check) {
+            label(c, legend, units, face.centerx(), face.centery(), Anchor::Center, ink, false, .06f);
+            return;
+        }
+        const double h = lamp_check_height(c, units), tw = spaced_width(c, legend, units, .06f);
+        const double x = face.centerx() - (tw + lamp_check_room(c, units)) / 2;
+        label(c, legend, units, x, face.centery(), Anchor::MidLeft, ink, false, .06f);
+        c.check_mark(float(x + tw + .5 * u), float(face.centery()), float(h), ink);
+    };
     if (art) {
         if (steam_art)
             steam_art->panel(r, .75 * u);
@@ -321,14 +346,14 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
         c.rounded_rect(face, rad * .6f, palette.LAMP_OFF);
         c.fill_rect(float(face.x + 2), float(face.y + 1), float(face.w - 4), std::max(1.0f, rnd(.12 * u)),
                     Color{78, 80, 79});
-        label(c, legend, units, face.centerx(), face.centery(), Anchor::Center, palette.LAMP_LEGEND, false, .06f);
+        legend_at(palette.LAMP_LEGEND);
         return;
     }
     if (!lit) return;
     c.rounded_rect(face, rad * .6f, mix(*lit, Color{0, 0, 0}, .18));
     c.rounded_rect(face.inflate(-.35 * u, -.35 * u), rad * .5f, *lit);
     c.rounded_rect(face.inflate(-.35 * u, -1.1 * u), rad * .5f, mix(*lit, Color{255, 255, 255}, .25));
-    label(c, legend, units, face.centerx(), face.centery(), Anchor::Center, palette.LAMP_TEXT, false, .06f);
+    legend_at(palette.LAMP_TEXT);
 }
 
 void instrument_window(Canvas& c, float x, float y, const seg::Layout& l) {
@@ -494,8 +519,9 @@ void tile(Canvas& c, bool art, Display& d, const Rect& r, const char* name, cons
                r.centerx(), time ? r.y + 3.8 * u : r.y + r.h * .58, Anchor::Center);
         if (time && !time->text.empty()) {
             const std::string caption = std::string(time_label) + " " + time->text;
-            label(c, caption, fit(c, {caption}, 1.5f, r.w - 4 * u), r.centerx(), r.bottom() - 1.1 * u, Anchor::Center,
-                  palette.DIM_INK, false, .03f);
+            // R-006: "TIME TO AP 12m 17s" carries a value: the 2.2u floor (fit() may only shrink it if it cannot fit).
+            label(c, caption, fit(c, {caption}, VALUE_FLOOR, r.w - 2 * u), r.centerx(), r.bottom() - 1.4 * u,
+                  Anchor::Center, palette.DIM_INK, false, .03f);
         }
         if (d.on_tile_end) d.on_tile_end(r);
         return;
@@ -685,6 +711,24 @@ ApolloSkin::~ApolloSkin() {
     if (panel_) gpu::destroy(panel_);
 }
 
+namespace {
+constexpr int STAGE_ROWS = 4;
+// R-016: how many STAGING rows have a stage (frames and jewels are drawn only for these) and which one is the
+// current stage (lit jewel, ACTIVE); -1 when none of them is.
+std::pair<int, int> stage_rows(const Snapshot& s) {
+    const auto& data = s.systems;
+    if (!data) return {0, -1};
+    const int n = static_cast<int>(std::min<size_t>(data->stages.size(), STAGE_ROWS));
+    int active = -1;
+    for (int i = 0; i < n && data->current_stage; ++i)
+        if (data->stages[i].number == *data->current_stage) {
+            active = i;
+            break;
+        }
+    return {n, active};
+}
+}  // namespace
+
 ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
     Key k;
     k.w = d_.w(), k.h = d_.h();
@@ -707,6 +751,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
         if (s.eva()) k.scene = "eva";  // no staging, throttle, node or SAS art for a kerbal
+        else std::tie(k.stage_rows, k.stage_active) = stage_rows(s);
         const auto resource_names = hmi_resource_names(s);
         k.resource_names = resource_names;
         for (int i = 0; i < static_cast<int>(resource_names.size()); ++i) {
@@ -720,6 +765,12 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         const TargetChoice t = d_.vab_target(s.ship.get());
         if (t.destination) k.scene = t.destination->key + (t.from_app ? "@app" : "@config");
         k.scene += "@" + s.ship->editor_mode;
+        // The engraved destination legends carry the reachability cue (R-005): rebuild when one changes.
+        const MissionDeltaV mission = mission_delta_v(*s.ship, d_.config().vab.atmosphere_dv);
+        for (const auto& d : d_.config().vab.destinations) {
+            const ReachMark m = reach_mark(mission.total, d.delta_v, s.ship->delta_v_pending);
+            k.scene += m.known ? (m.reach ? "@+" : "@" + m.shortfall) : "@?";
+        }
     } else if (s.state == State::NoVessel && find_view(s.scene)) {
         k.screen = FACILITY, k.scene = s.scene + (tracking_shown(s) ? ":fleet" : "");
     } else {
@@ -931,7 +982,10 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         };
         std::vector<Alert> alerts;
         if (screen == VAB) {
-            alerts = {{"NO LINK", s.state == State::Connecting, palette.L_RED}, {"NO DATA", is_stale}};
+            // SEARCHING amber, LINK LOST red (R-007).
+            alerts = {{caution_legend(Caution::NoLink, s.link_lost), s.state == State::Connecting,
+                       s.link_lost ? palette.L_RED : palette.L_AMBER},
+                      {"NO DATA", is_stale}};
             const auto limits = d_.config().vab.twr;
             const auto launch =
                 s.ship && s.ship->editor_mode == "construction" ? launch_twr_level(*s.ship, limits) : TwrLevel::None;
@@ -946,8 +1000,8 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             const CautionFlags flags =
                 caution_flags(s, now, flight ? resource_fraction(s, "LiquidFuel") : std::nullopt);
             for (Caution k : CAUTION_ORDER)
-                alerts.push_back(
-                    {caution_legend(k), flags.active(k), caution_red(k) ? palette.L_RED : palette.L_AMBER});
+                alerts.push_back({caution_legend(k, flags.link_lost), flags.active(k),
+                                  caution_red(k, flags.link_lost) ? palette.L_RED : palette.L_AMBER});
         }
         // UPLINK, SAS and RCS light green (R-003, owner 2026-12-05): amber and red belong to the caution jewel.
         const bool on[] = {s.state != State::Connecting && !is_stale, flight && s.nav && s.nav->sas,
@@ -1029,7 +1083,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     };
     show(0, 0, s.state != State::Connecting && !is_stale, palette.L_GREEN);
     show(0, 1, is_stale, palette.L_AMBER);
-    show(0, 2, s.state == State::Connecting, palette.L_RED);
+    show(0, 2, s.state == State::Connecting, s.link_lost ? palette.L_RED : palette.L_AMBER);  // red = LINK LOST (R-007)
     if (screen == VAB) {  // no flight annunciators in the editor
         const TwrLimits& limits = d_.config().vab.twr;
         auto twr_lamp = [&](int col, TwrLevel level) {
@@ -1106,13 +1160,13 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
         const Rect res = Rect::f(x0, 46 * u, left_w - x0, 18 * u);
         resources(c, art, res, s);
         if (!art) d_.left_panel(res);
-        if (s.eva()) {  // a kerbal has no stages: the history takes the staging panel's place
+        if (s.eva()) {  // a kerbal has no stages: NEXT EVENTS takes the staging panel's place
             const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u);
-            history(c, art, hist, s);
+            events(c, art, hist, s);
             if (!art) d_.left_panel(hist);
         } else {
             const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), stages = Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u);
-            history(c, art, hist, s);
+            events(c, art, hist, s);
             staging(c, art, stages, s);
             if (!art) d_.left_panel(hist), d_.left_panel(stages);
         }
@@ -1186,18 +1240,24 @@ void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s
         bool titles, crt;
         std::function<Rect(const std::string&, float, Color, double, double, Anchor)> label;
         std::function<void(double, double, double)> body;
+        Color well;
         ~RestoreOrbit() {
+            d.orbit_well = well;
             d.panel_titles = titles;
             d.orbit_crt = crt;
             d.orbit_label = std::move(label);
             d.orbit_body = std::move(body);
         }
-    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body};
+    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body, d_.orbit_well};
+    d_.orbit_well = palette.WELL;
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_->body(c, s.body, x, y, radius, false); };
     d_.panel_titles = false;
     d_.orbit_crt = false;
     d_.orbit_label = [&c, &s](const std::string& t, float units, Color color, double x, double y, Anchor a) {
         if (t == s.body) return Rect();
+        // R-006: value labels (distances, T- times) arrive at VALUE_FLOOR and keep it, drawn plain like the tiles'
+        // readouts ("132.3 km") so they take exactly the room Display::pin_value measured; captions stay engraved.
+        if (units >= VALUE_FLOOR) return c.text(t, units, color, x, y, a);
         return label(c, t.size() > 2 ? upper(t) : t, units * .8f, x, y, a, color, false, .08f);
     };
     d_.orbit(orbit_well, s);
@@ -1294,11 +1354,15 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     static const char* const MODES[3][2] = {{"orbit", "ORBIT"}, {"surface", "SURF"}, {"target", "TGT"}};
     const double mw = (lw - 2 * .5 * u) / 3, mh = 2.3 * u;
     const float mode_units = fit(c, {"ORBIT", "SURF", "TGT"}, 1.2f, mw - 1.2 * u);
-    auto mode_rect = [&](int i) { return Rect::f(lx + i * (mw + .5 * u), rows[0] + .3 * u, mw, mh); };
+    // Steampunk's SPEED REF and SAS MODE jewels are clickable as COCKPIT's buttons (R-010): instrument_buttons()
+    // places them (this code serves Steampunk only; Apollo draws FlightDeck).
+    const auto buttons = instrument_buttons(c, "steampunk", false);
+    auto mode_rect = [&](int i) { return instrument_face(buttons, ctl_at(Ctl::RefOrbit, i)); };
+    (void)mh;
     // SAS mode lamps along the bottom
     const auto& sas = Navball::sas_modes();
-    const double gap = .5 * u, sw = std::min(7.0 * u, (rect.w - 3.2 * u - 9 * gap) / 10), sh = 3.3 * u;
-    const double sx = rect.centerx() - (10 * sw + 9 * gap) / 2, sy = rect.bottom() - 5.9 * u;
+    auto sas_rect = [&](int i) { return instrument_face(buttons, ctl_at(Ctl::Mode0, i)); };
+    const double sw = sas_rect(0).w, sx = sas_rect(0).x, sy = sas_rect(0).y;
     std::vector<std::string> legends;
     for (const auto& m : sas) legends.push_back(m.second);
     const float sas_units = fit(c, legends, 1.35f, sw - 1.3 * u);
@@ -1321,8 +1385,7 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         for (int i = 0; i < 3; ++i) lamp(c, mode_rect(i), MODES[i][1], mode_units, true, nullptr);
         if (eva) return;
         label(c, "SAS MODE", 1.15f, sx, sy - 1.8 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
-        for (int i = 0; i < 10; ++i)
-            lamp(c, Rect::f(sx + i * (sw + gap), sy, sw, sh), sas[i].second, sas_units, true, nullptr);
+        for (int i = 0; i < 10; ++i) lamp(c, sas_rect(i), sas[i].second, sas_units, true, nullptr);
         return;
     }
     Navball& ball = d_.navball();
@@ -1338,7 +1401,7 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         if (n.speed_mode == MODES[i][0]) lamp(c, mode_rect(i), MODES[i][1], mode_units, false, &palette.L_WHITE);
     for (int i = 0; i < 10; ++i)
         if (n.sas && n.sas_mode == sas[i].first)
-            lamp(c, Rect::f(sx + i * (sw + gap), sy, sw, sh), sas[i].second, sas_units, false, &palette.L_GREEN);
+            lamp(c, sas_rect(i), sas[i].second, sas_units, false, &palette.L_GREEN);
     instrument_digits(c, speed.x, speed.y, speed.l, n.speed ? fmt::str("%.1f", *n.speed) : "--", seg::GREEN);
     instrument_digits(c, pitch.x, pitch.y, pitch.l, fmt::str("%.1f", n.pitch), seg::GREEN);
     instrument_digits(c, roll.x, roll.y, roll.l, fmt::str("%.1f", n.roll), seg::GREEN);
@@ -1363,47 +1426,44 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     }
 }
 
-void ApolloSkin::history(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
-    const double u = c.u;
-    const Rect plot = Rect::f(rect.x + 4 * u, rect.y + 4 * u, rect.w - 6 * u, rect.h - 7 * u);
+// NEXT EVENTS (R-017, owner 2026-12-05, extending the 2026-12-01 KSP skins' decision): what happens next and when,
+// from flight_events() like the KSP skins, in place of the altitude / speed history. Steampunk letters the event
+// names in Cinzel (the plates' engraving) and the T- times in Crimson Pro figures, 3.1u; rails are cached art.
+void ApolloSkin::events(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
+    const double u = c.u, top = rect.y + 3.4 * u, row = 3.4 * u;
+    const int rows = std::max(1, int((rect.bottom() - 1.0 * u - top) / row));
     if (art) {
-        frame(c, rect, "FLIGHT HISTORY");
-        for (int i = 0; i <= 4; ++i) {
-            const float y = float(plot.y + i * plot.h / 4.0);
-            c.line({float(plot.x), y}, {float(plot.right()), y}, 1, Color{53, 49, 39});
+        frame(c, rect, "NEXT EVENTS");
+        for (int i = 1; i < rows; ++i) {
+            const float y = float(top + i * row);
+            c.line({float(rect.x + 1.5 * u), y}, {float(rect.right() - 1.5 * u), y}, 1, Color{53, 49, 39});
         }
-        label(c, "ALTITUDE / SPEED   ·   LAST 180 S", 1.15f, rect.centerx(), rect.bottom() - 1.5 * u, Anchor::Center,
+        return;
+    }
+    const std::vector<FlightEvent> list = flight_events(s);
+    if (list.empty()) {
+        label(c, "NO UPCOMING EVENTS", 2.4f, rect.centerx(), top + (rows / 2 + .5) * row, Anchor::Center,
               palette.DIM_INK, false);
         return;
     }
-    if (!std::isfinite(s.ut) || !std::isfinite(s.altitude) || !std::isfinite(s.orbital_speed)) return;
-    const std::string vessel_key = s.vessel + "@" + s.body;
-    if (history_vessel_ != vessel_key) history_.clear(), history_vessel_ = vessel_key;
-    if (!history_.empty() && s.ut < history_.back().ut) history_.clear();
-    if (history_.empty() || s.ut > history_.back().ut + .2)
-        history_.push_back({s.ut, std::max(0.0, s.altitude), std::max(0.0, s.orbital_speed)});
-    while (history_.size() > 1 && (history_.front().ut < s.ut - 180 || history_.size() > 900))
-        history_.erase(history_.begin());
-    if (history_.size() < 2) {
-        c.text("COLLECTING FLIGHT DATA", 1.65f, palette.DIM_INK, plot.centerx(), plot.centery(), Anchor::Center);
-        return;
+    const double name_x = rect.x + 1.8 * u, name_w = rect.w * .34, time_x = rect.x + rect.w * .62,
+                 detail_x = time_x + 1.6 * u;
+    for (int i = 0; i < rows && i < int(list.size()); ++i) {
+        const FlightEvent& ev = list[size_t(i)];
+        const double y = top + (i + .5) * row;
+        const Color ink = ev.warning ? (ev.label == "SURFACE" ? theme::BAD : theme::WARN)
+                          : ev.planned ? theme::CYAN : palette.INK;
+        const std::string name = ev.planned ? ev.label + " (PLAN)" : ev.label;
+        label(c, name, fit(c, {name}, 2.4f, name_w), name_x, y, Anchor::MidLeft, ink, false);
+        const std::string t = "T- " + fmt::mmss(ev.seconds);  // "T- 9:39", like the KSP skins' list
+        float units = 3.1f;
+        const double room = time_x - (name_x + name_w + u);
+        units *= float(std::min(1.0, room / std::max(1, c.text_width(c.font(units), t))));
+        c.text(t, units, palette.INK, time_x, y, Anchor::MidRight);
+        // The detail only where it fits whole at 2.2u (the owner's floor for value text).
+        if (!ev.detail.empty() && c.text_width(c.font(2.2f), ev.detail) <= rect.right() - 1.5 * u - detail_x)
+            c.text(ev.detail, 2.2f, palette.DIM_INK, detail_x, y, Anchor::MidLeft);
     }
-    double altitude = 1, speed = 1;
-    for (const auto& sample : history_)
-        altitude = std::max(altitude, sample.altitude), speed = std::max(speed, sample.speed);
-    c.text(fmt::distance(altitude), 1.4f, seg::AMBER, plot.x, plot.y - 1.1 * u, Anchor::MidLeft);
-    c.text(fmt::speed(speed), 1.4f, Color{123, 197, 212}, plot.right(), plot.y - 1.1 * u, Anchor::MidRight);
-    const Rect previous = c.clip();
-    c.set_clip(previous.clip(plot));
-    for (int series = 0; series < 2; ++series) {
-        std::vector<Pt> points;
-        for (const auto& sample : history_)
-            points.push_back(
-                {float(plot.right() - (s.ut - sample.ut) / 180 * plot.w),
-                 float(plot.bottom() - (series ? sample.speed / speed : sample.altitude / altitude) * plot.h)});
-        c.polyline(points, false, float(.18 * u), series ? Color{123, 197, 212} : seg::AMBER);
-    }
-    c.set_clip(previous);
 }
 
 void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
@@ -1460,6 +1520,11 @@ void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot
                        : level == Level::Warn ? palette.L_AMBER
                                               : palette.INK,
                        rect.right() - 2 * u, gauge.centery(), Anchor::MidRight);
+                // R-005: LOW / CRIT repeat the colour in words, over the sight tube's empty end (fill <= 25 %).
+                if (const char* tag = resource_tag(fraction); *tag)
+                    c.text(tag, std::min(VALUE_FLOOR, float(tube.h / u * .8)),
+                           level == Level::Bad ? palette.L_RED : palette.L_AMBER, gauge.right() - .4 * u,
+                           gauge.centery(), Anchor::MidRight);
             }
         }
         return;
@@ -1553,9 +1618,13 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         label(c, "DELTA-V  M/S", 1.3f, dx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         label(c, "CURRENT", 1.5f, cx + current.w / 2, cy + current.h + .5 * u, Anchor::MidTop);
         instrument_window(c, cx, cy, current);
-        for (int i = 0; i < 4; ++i) {
+        // R-016: a row per stage only (none beyond the last one), ACTIVE on the current stage and PENDING on the
+        // others; the cache key (Key::stage_rows, stage_active) follows both.
+        const auto [rows, active_row] = stage_rows(s);
+        for (int i = 0; i < rows; ++i) {
             double y = row0 + i * pitch;
-            lamp(c, Rect::f(lamp_x, y + (stage.h - 2.7 * u) / 2, lamp_w, 2.7 * u), "ACTIVE", 1.15f, true, nullptr);
+            lamp(c, Rect::f(lamp_x, y + (stage.h - 2.7 * u) / 2, lamp_w, 2.7 * u), i == active_row ? "ACTIVE" : "PENDING",
+                 1.15f, true, nullptr);
             instrument_window(c, float(sx), float(y), stage);
             instrument_window(c, float(ppx), float(y), parts);
             instrument_window(c, float(dx), float(y), dv);
@@ -1571,7 +1640,7 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
               (dx + dv.w + cx) / 2, row0 + 1.5 * pitch, Anchor::Center, palette.DIM_INK);
         return;
     }
-    for (size_t index = 0; index < data->stages.size() && index < 4; ++index) {
+    for (size_t index = 0; index < data->stages.size() && index < STAGE_ROWS; ++index) {
         const Stage& st = data->stages[index];
         double y = row0 + index * pitch;
         bool active = data->current_stage && st.number == *data->current_stage;
@@ -1661,7 +1730,7 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     tile(c, art, d_, Rect::f(x0, top, col_w, row_h), "TOTAL \xCE\x94V", "888888",
          {pending ? "-----" : clamp_dv(total), "M/S"}, pending ? theme::WARN : theme::VALUE);
     tile(c, art, d_, Rect::f(x0 + col_w + metric_gap, top, col_w, row_h), "MISSION \xCE\x94V", "888888",
-         {pending ? "-----" : clamp_dv(mtotal), "M/S"}, pending ? theme::WARN : total_color);
+         {pending ? "-----" : clamp_dv(mtotal), "M/S"}, pending ? theme::WARN : theme::VALUE);  // R-038: plain
     const double y2 = top + row_h + metric_gap;
     tile(c, art, d_, Rect::f(x0, y2, col_w, row_h), target_name.c_str(), "888888",
          {target ? clamp_dv(target->delta_v) : "-----", "M/S"}, target ? theme::VALUE : theme::WARN);
@@ -1786,10 +1855,19 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     const double notes_y = dest_top + dest_rows * (lamp_h + lamp_gap) + .2 * u;  // two live lines under the lamps
     const Rect dest_frame =
         Rect::f(x1 - .8 * u, top - .9 * u, rw + 1.3 * u, 2.3 * u + dest_rows * (lamp_h + lamp_gap) + 5.0 * u);
+    // R-005: out of reach the legend ends with the shortfall ("DUNA ORBIT 5090  -20"), reached it ends with a
+    // check mark; both in the art (the key carries them) and on the lit face, beside the approved green / red.
     std::vector<std::string> legends;
-    for (int i = 0; i < n; ++i)
-        legends.push_back(destination_label(dests[i].key) + "  " + fmt::str("%.0f", dests[i].delta_v));
-    const float legend_units = legends.empty() ? 1.4f : std::min(1.4f, fit(c, legends, 1.4f, lamp_w - 1.8 * u));
+    std::vector<bool> checks;
+    float legend_units = 1.4f;
+    for (int i = 0; i < n; ++i) {
+        const ReachMark m = reach_mark(mtotal, dests[i].delta_v, pending || !r);
+        legends.push_back(destination_label(dests[i].key) + "  " + fmt::str("%.0f", dests[i].delta_v) +
+                          (m.known && !m.reach ? "  " + m.shortfall : ""));
+        checks.push_back(m.known && m.reach);
+        const double room = lamp_w - 1.8 * u - (checks.back() ? lamp_check_room(c, 1.4f) : 0);
+        legend_units = std::min(legend_units, fit(c, {legends.back()}, 1.4f, room));
+    }
     auto lamp_rect = [&](int i) {
         return Rect::f(x1 + .4 * u + (i % COLS) * (lamp_w + lamp_gap), dest_top + (i / COLS) * (lamp_h + lamp_gap),
                        lamp_w, lamp_h);
@@ -1809,13 +1887,13 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
                 } else
                     c.rounded_rect(lr.inflate(.75 * u, .75 * u), rnd(.6 * u), palette.INK);
             }
-            lamp(c, lr, legends[i], legend_units, true, nullptr);
+            lamp(c, lr, legends[i], legend_units, true, nullptr, checks[i]);
         }
     } else {
         if (d_.on_vab_panel) d_.on_vab_panel("destinations", dest_frame);
         for (int i = 0; i < n && !pending; ++i) {
             Color lit = mtotal >= dests[i].delta_v ? palette.L_GREEN : palette.L_RED;
-            lamp(c, lamp_rect(i), legends[i], legend_units, false, &lit);
+            lamp(c, lamp_rect(i), legends[i], legend_units, false, &lit, checks[i]);
         }
         const double room = rw - .8 * u;
         const std::string basis = "MISSION \xCE\x94V " + (pending ? std::string("-----") : clamp_dv(mtotal)) +

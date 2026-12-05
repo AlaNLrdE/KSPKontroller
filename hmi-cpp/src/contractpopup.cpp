@@ -5,6 +5,7 @@
 #include <string>
 
 #include "contractscene.hpp"
+#include "display.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
@@ -46,7 +47,15 @@ void ContractPopups::feed(const std::vector<ContractEvent>* events, double now) 
     }
 }
 
-const ContractEvent* ContractPopups::current(double now) {
+const ContractEvent* ContractPopups::current(double now, bool hold) {
+    if (hold) {
+        held_ = true;
+        return nullptr;
+    }
+    if (held_) {  // the burn is over: the popup that waited starts now, with its full time
+        held_ = false;
+        since_ = now;
+    }
     while (!queue_.empty() && now - since_ >= seconds(queue_.front())) {
         queue_.pop_front();
         since_ = now;
@@ -60,14 +69,53 @@ void ContractPopups::dismiss(double now) {
     since_ = now;
 }
 
-Rect contract_popup_rect(const Canvas& c, const ContractEvent& e) {
-    const double u = c.u, w = std::min(c.w - 6.0 * u, 104.0 * u);
-    return Rect::f((c.w - w) / 2, 17.5 * u, w, (e.contract_event() ? 18.0 : 14.5) * u);
+bool contract_popups_held(const Snapshot& s) {
+    if (!s.nav || s.nav->eva) return false;
+    const Navigation& n = *s.nav;
+    if (std::isfinite(n.throttle) && n.throttle > 0) return true;
+    return n.node_time && std::isfinite(*n.node_time) && *n.node_time >= 0 && *n.node_time < CONTRACT_POPUP_NODE_SECONDS;
 }
 
-Rect paint_contract_popup(Canvas& c, CockpitPainter& p, const ContractEvent& e, double age, size_t waiting) {
+Rect contract_popup_rect(const Canvas& c, bool flight_deck) { return flight_layout(c, flight_deck).vessel; }
+
+std::vector<std::string> contract_popup_lines(Canvas& c, CockpitPainter& p, const std::string& text, float units,
+                                              double room, size_t max_lines) {
+    std::vector<std::string> words, lines;
+    for (size_t i = 0; i < text.size();) {
+        const size_t sp = text.find(' ', i);
+        const std::string w = text.substr(i, sp == std::string::npos ? std::string::npos : sp - i);
+        if (!w.empty()) words.push_back(w);
+        if (sp == std::string::npos) break;
+        i = sp + 1;
+    }
+    std::string line;
+    for (size_t i = 0; i < words.size(); ++i) {
+        const std::string wider = line.empty() ? words[i] : line + " " + words[i];
+        if (line.empty() || p.measure(c, wider, units) <= room) {
+            line = wider;
+            continue;
+        }
+        lines.push_back(line);
+        line = words[i];
+        if (lines.size() + 1 == max_lines) {  // the last line: the words that fit, then "..." when some are left
+            size_t j = i + 1;
+            for (; j < words.size() && p.measure(c, line + " " + words[j], units) <= room; ++j) line += " " + words[j];
+            if (j < words.size()) {
+                while (line.find(' ') != std::string::npos && p.measure(c, line + "...", units) > room)
+                    line.erase(line.rfind(' '));
+                line += "...";
+            }
+            break;
+        }
+    }
+    if (!line.empty()) lines.push_back(line);
+    return lines;
+}
+
+Rect paint_contract_popup(Canvas& c, CockpitPainter& p, const ContractEvent& e, double age, size_t waiting,
+                          bool flight_deck) {
     const double u = c.u;
-    const Rect r = contract_popup_rect(c, e);
+    const Rect r = contract_popup_rect(c, flight_deck);
     // Opaque: a dark well under light lettering, a light card under a painted panel's dark lettering.
     const Color ink = p.ink(), dim = p.dim_ink();
     const bool light = luma(ink) < 110;
@@ -79,38 +127,59 @@ Rect paint_contract_popup(Canvas& c, CockpitPainter& p, const ContractEvent& e, 
     c.rounded_rect(r, float(.6 * u), back);
     p.frame(c, r, "");
     c.fill_rect(float(r.x + .6 * u), float(r.y + .6 * u), float(1.0 * u), float(r.h - 1.2 * u), accent);
-    const double x = r.x + 3.0 * u, room = r.right() - 2.0 * u - x;
-    double y = r.y + 3.4 * u;
+    // A panel about 30u wide: the headline on two lines ("CONTRACT" / "COMPLETED"), the texts wrapped, one reward
+    // per line at the bottom, above the time bar.
+    const double x = r.x + 2.8 * u, room = r.right() - 1.6 * u - x;
+    double y = r.y + 3.2 * u;
+    const std::string head = headline(e.kind);
+    const size_t sp = head.find(' ');
+    const float head_units = e.contract_event() ? 3.4f : 3.0f;
     std::string more = waiting ? "+" + std::to_string(waiting) + " MORE" : "";
-    const int more_w = more.empty() ? 0 : p.measure(c, more, 1.6f);
-    if (!more.empty()) p.text(c, more, 1.6f, dim, r.right() - 2.0 * u, y, Anchor::MidRight);
-    p.text(c, headline(e.kind), e.contract_event() ? 3.4f : 3.0f, accent, x, y, Anchor::MidLeft,
-           room - (more_w ? more_w + 2.0 * u : 0));
+    const int more_w = more.empty() ? 0 : p.measure(c, more, 2.2f);
+    if (!more.empty()) p.text(c, more, 2.2f, dim, r.right() - 1.6 * u, y, Anchor::MidRight, room * .45);
+    p.text(c, head.substr(0, sp), head_units, accent, x, y, Anchor::MidLeft, room - (more_w ? more_w + 1.5 * u : 0));
+    y += 4.2 * u;
+    if (sp != std::string::npos) p.text(c, head.substr(sp + 1), head_units, accent, x, y, Anchor::MidLeft, room);
+    y += 4.6 * u;
+    const double bar_y = r.bottom() - 1.8 * u;
     if (e.contract_event()) {
-        y += 4.6 * u;
-        p.text(c, e.contract, 2.8f, ink, x, y, Anchor::MidLeft, room);
-        // Rewards on completion, penalties on failure.
-        std::string money;
+        // Rewards on completion, penalties on failure: one per line, from the bottom up.
+        std::vector<std::string> money;
         const bool loss = bad(e.kind);
         auto add = [&](const char* label, double v) {
             if (std::fabs(v) < 1e-9) return;
-            money += (money.empty() ? "" : "    ") + std::string(label) + (loss ? " -" : " +") + contract_amount(v);
+            money.push_back(std::string(label) + (loss ? " -" : " +") + contract_amount(v));
         };
         add("FUNDS", e.funds);
         add("SCIENCE", e.science);
         add("REPUTATION", e.reputation);
-        if (money.empty()) money = loss ? "NO PENALTY" : e.kind == Kind::Completed ? "NO REWARD" : "";
-        y += 4.4 * u;
-        if (!money.empty()) p.text(c, money, 2.4f, loss ? red : good, x, y, Anchor::MidLeft, room);
+        if (money.empty() && (loss || e.kind == Kind::Completed)) money.push_back(loss ? "NO PENALTY" : "NO REWARD");
+        const double money_row = 3.4 * u, first_money = bar_y - 2.4 * u - (double(money.size()) - 1) * money_row;
+        const double row = 3.5 * u;
+        const size_t fit = size_t(std::max(1.0, std::floor((first_money - 3.4 * u - y) / row) + 1));
+        for (const std::string& line : contract_popup_lines(c, p, e.contract, 2.8f, room, fit)) {
+            p.text(c, line, 2.8f, ink, x, y, Anchor::MidLeft, room);
+            y += row;
+        }
+        for (size_t i = 0; i < money.size(); ++i)
+            p.text(c, money[i], 2.6f, loss ? red : good, x, first_money + double(i) * money_row, Anchor::MidLeft, room);
     } else {
-        y += 4.4 * u;
-        p.text(c, e.param, 2.6f, ink, x, y, Anchor::MidLeft, room);
-        y += 3.8 * u;
-        p.text(c, e.contract, 2.0f, dim, x, y, Anchor::MidLeft, room);
+        const double row = 3.3 * u;
+        auto param = contract_popup_lines(c, p, e.param, 2.6f, room, 3);
+        for (const std::string& line : param) {
+            p.text(c, line, 2.6f, ink, x, y, Anchor::MidLeft, room);
+            y += row;
+        }
+        y += .8 * u;
+        const size_t fit = size_t(std::max(1.0, std::floor((bar_y - 2.6 * u - y) / (3.3 * u)) + 1));
+        for (const std::string& line : contract_popup_lines(c, p, e.contract, 2.2f, room, fit)) {
+            p.text(c, line, 2.2f, dim, x, y, Anchor::MidLeft, room);
+            y += 3.3 * u;
+        }
     }
     // Time left: a thin bar along the bottom that empties.
     const double left = std::clamp(1.0 - age / ContractPopups::seconds(e), 0.0, 1.0);
-    const Rect bar = Rect::f(x, r.bottom() - 1.6 * u, room, .45 * u);
+    const Rect bar = Rect::f(x, bar_y, room, .45 * u);
     c.fill_rect(float(bar.x), float(bar.y), float(bar.w), float(bar.h), Color{dim.r, dim.g, dim.b, 90});
     c.fill_rect(float(bar.x), float(bar.y), float(bar.w * left), float(bar.h), accent);
     return r;

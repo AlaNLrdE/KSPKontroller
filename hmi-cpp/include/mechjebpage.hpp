@@ -72,6 +72,15 @@ KeypadLayout keypad_layout(const Canvas& c);
 /// The control under (x, y) in canvas pixels: only the keypad's keys while it is open.
 std::optional<MjControl> mechjeb_hit(const MechJebLayout& l, bool keypad_open, const KeypadLayout& k, int x, int y);
 
+/// R-031: whether module `i` is flying the ship (its autopilot engaged). MANEUVER PLANNER's lamp only says nodes
+/// are planned, so it never counts.
+bool mj_module_flying(int i, const MechJebReport& r);
+/// R-031: the page bar's lit chip while any autopilot flies, "AUTOPILOT ENGAGED  ·  ASCENT" (several modules joined
+/// with " + "); empty when none does.
+std::string mj_autopilot_chip(const MechJebReport& r);
+/// Text height of that chip, in units (3u reads at a glance; the version string it replaces is 1.6u).
+constexpr float MJ_CHIP_UNITS = 3.0f;
+
 /// ascent.path of the snapshot's report, -1 when unknown.
 int mechjeb_path(const Snapshot& s);
 

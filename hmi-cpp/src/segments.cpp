@@ -160,6 +160,7 @@ void draw(Canvas& c, float x, float y, const Layout& l, const std::string& text,
     const float h = l.digit_h;
     on = c.ink(on);
     const auto lit = assign(l.pattern, text);
+    if (c.on_segments) c.on_segments(text, Rect::f(x, y, l.w, l.h));
     const Color glow = over_glass(on, .24f);
     for (int pass = 0; pass < 2; ++pass) {
         const Color color = pass ? on : glow;

@@ -305,6 +305,14 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   macOS instead of `/proc/self/exe`; Canvas can use system Arial Bold when Linux fonts are absent.
 - Validate native support with `./ci test_hmi` and `./ci hmi --demo --screenshot build/hmi-macos-demo.png`.
   Core tests need loopback sockets; a sandbox that blocks binds can leave the fake server waiting.
+- A build tree OUTSIDE `hmi-cpp/` (e.g. `cmake -B ~/wk/devKSP/p2-builds/x`) cannot find `assets/`: ctest then fails
+  with "planet material ./assets/bodies/kerbin.bmp: Parameter 'src' is invalid" and vessel fixture counts. Run
+  `KSPHMI_APP_DIR=<checkout>/hmi-cpp ctest --test-dir <build>` (and the same for `ksphmi_render_tests`).
+- The `screenshots` / `web_service` ctests can fail when several agents build and test in parallel on one Mac;
+  `ctest --rerun-failed` passing alone shows it was contention, not the change.
+- Link status (R-007): `Snapshot::link_lost` is set in `Source::publish` (Connecting after a published link);
+  every skin's header word comes from `link_status()` in `cautions.hpp`. Apollo VAB lamp legends with a reach mark
+  (R-005) are part of the art key, so the cached art rebuilds when a destination's shortfall changes.
 
 ## VAB ship report (2026-11-15, phase 1)
 
@@ -497,6 +505,16 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Running cross-built tests on the Pi without a deploy (2026-11-21, #622): stage with `git archive HEAD hmi-cpp | tar -x --strip-components=1`, never `git archive HEAD:hmi-cpp` (a subtree archive loses the `hmi-cpp/** eol=lf` attribute and CRLF fixtures fail 5 ksphmi_tests checks); copy build/hmi-cpp-pi/ksphmi_* into build/, `chmod +x` them on the Pi (exec bits are lost from Windows), run under the pi-deploy lock in /tmp and remove it; Git Bash tar needs `--force-local` for C:/ paths. WSL `E_FAIL` at start: the user runs `wsl --shutdown`.
 - SSH from WSL (2026-11-22, #1062): the `ksphmi` alias exists only in Windows OpenSSH's config; WSL's `ssh` says "Could not resolve hostname ksphmi". Use `/mnt/c/Windows/System32/OpenSSH/ssh.exe ksphmi ...`, and for git `GIT_SSH_COMMAND=/mnt/c/Windows/System32/OpenSSH/ssh.exe git push ksphmi:dev/run/xfer/KSPKontroller.git ...` (the Mac<->PC transfer repo on the Pi). Verify with `git ls-remote` afterwards.
 - Kerbal on EVA (2026-12-01, docs/hmi.rst "Kerbal on EVA"): kRPC's vessel axes on a kerbal put the nose at its head and the belly at its face, so Flight.Pitch reads +90 while it stands; re-base with `kerbal_attitude` (quarter turn about the right axis) and `euler`. Draw only what a kerbal has: no stages, side view, SAS/RCS/throttle/node; resources by native name (EVA Propellant). Every skin's static art cache must key on `s.eva()`. `--demo-eva` / `demo_eva()` is the fixture. The live game is read-only for agents: a background `krpc` poll that waits for `VesselType.eva` can capture real data without touching the game.
+
+- Clickable outside COCKPIT (P2, 2026-12-05): INSTRUMENTS' button rows come from `instrument_buttons(c, skin, eva)`
+  (display.cpp, from flight_layout()) and go through `CockpitInput::press` like the panel (R-010); ribbon tabs take
+  clicks in `ribbon_tab_hits(c, skin)`, taller than the art (R-011), checked first in main.cpp. Add a new clickable
+  INSTRUMENTS control there, not as a rect computed inside one skin's draw code.
+- `Rect::inflate(dx, dy)` changes the WHOLE size (pygame): an inset of d per side is `inflate(-2 * d, -2 * d)`.
+- Apollo / Steampunk `label()` letter-spaces text one character at a time: a `Canvas::on_text` hook sees single
+  letters, so text tests join the strings found inside a rect before looking for a legend.
+- ctest from a build dir outside `hmi-cpp/` (e.g. `/Users/alan/wk/devKSP/p2-builds/X`) fails core / render /
+  screenshots with "font not found": run it with `KSPHMI_APP_DIR=<worktree>/hmi-cpp ctest --test-dir <build>`.
 
 ## VESSEL wireframe (2026-12-04, plugin 0.19.10.0, docs/hmi.rst "VESSEL wireframe")
 
@@ -832,6 +850,15 @@ the cockpit layout render test): update them.
   `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu{,/pulseaudio}` in WSL.
 - Render tests with `on_text` only see live-pass text: GameSkin/Apollo bake frame titles into cached art, so
   assert on rows drawn every frame. EVA is `Snapshot::vessel_type == "eva"` (`eva()`), not `nav->eva`.
+- INSTRUMENTS value floor (owner 2026-12-05, R-006): text that carries a value uses `VALUE_FLOOR` (2.2u, canvas.hpp);
+  captions may stay smaller. Skin `orbit_label` hooks must keep units >= VALUE_FLOOR (Steampunk draws those plain:
+  its uppercase, letter-spaced `label()` is wider than `Display::pin_value` measured, so labels ran into pins).
+  To find what is still small, add a temporary, uncommitted `getenv("P2_PROBE")` print of `size_units < 2.19` in
+  `Canvas::text`, run each skin's `--demo --flight-scene instruments`, then `git checkout src/canvas.cpp`.
+  Resource words LOW / CRIT come from `resource_tag()` (cautions.hpp); bars put them in their empty end.
+- A build dir outside the source tree (e.g. ../p2-builds/X): run ctest and render tests with
+  `KSPHMI_APP_DIR=<worktree>/hmi-cpp`, and `ksphmi` from `hmi-cpp/` (assets are relative); otherwise core fails on
+  the demo vessel fixture (18 parts, not 64) and render on `assets/bodies/*.bmp: Parameter 'src' is invalid`.
 - Flight cautions (2026-12-05): one order for every skin's single caution window lives in `include/cautions.hpp`
   (`caution_flags`, `top_caution`, `other_cautions`, `caution_text`, `periapsis_level`, `resource_level`); never
   re-derive a priority in a skin. Fit tests: Steampunk/Apollo `label()` draws one glyph per `c.text`, so `on_text`
@@ -959,8 +986,19 @@ the cockpit layout render test): update them.
   own Canvas, so `on_text` in render tests sees live text only (Classic's title), not cached art titles.
 - Countdowns (owner, 2026-12-05): the DESCENT chips and plot (`fmt::mmss`), the ORBIT scene's data column and every
   NEXT EVENTS list (KSP1/KSP2 panel, ORBIT and MAP VIEW data columns: `fmt::countdown`, "T-59:59", "T-1:00:00",
-  "--" when past) read as clocks; hours never wrap into days. Lengths of time (PERIOD, BURN TIME), map pin labels,
-  contracts and the Classic/Apollo panels keep `fmt::duration` ("12m 03s").
+  "--" when past) read as clocks; hours never wrap into days. Lengths of time (PERIOD, BURN TIME, "burn 8s"),
+  contracts and the MechJeb launch "T-12 S" keep their format.
+- Countdown rule extended "everywhere" (batch 4 condition 1, 2026-12-05, P2 merge): ORBIT and MAP VIEW pin labels
+  ("T-9:39"), Steampunk NEXT EVENTS ("T- 9:39"), Apollo's NEXT EVENTS and TIME TO NODE seven-segment windows ("9:39",
+  not "0:09:39"; the "T-" legend is cached art; D:HH:MM past 999 h stays), the KSP1/KSP2 TIME TO NODE window, Classic
+  APOAPSIS/PERIAPSIS tile notes ("T-12:17") and NavBall lines ("T-9:39", "START IN 9:35"). Steampunk's NavBall
+  readouts labelled "H:M:S" (0:09:39) were not changed (the unit is engraved art). Test
+  `countdowns_read_as_clocks_in_every_skin` rejects any "T-/T /START IN" + "9m"/"1h"/"0s" text and any 0:mm:ss
+  seven-segment value in INSTRUMENTS, ORBIT and MAP VIEW; seven-segment values are seen through `Canvas::on_segments`
+  (seg::draw), which `on_text` never sees. Steampunk's ORBIT scene letters per character, so on_text cannot find
+  whole countdowns there (only the negative check applies).
+- Reapplying a script of `assert count == 1` replacements after a partial revert duplicates the inserts the revert
+  skipped: guard insert-only edits (`if new not in s`) or revert with `git diff > patch; git apply -R`.
 
 ## HMI in the browser (2026-12-04, docs/hmi.rst "HMI in the browser")
 
@@ -1009,3 +1047,41 @@ the cockpit layout render test): update them.
   (`[krpc]` a closed port, `discovery = false`) with `KSPHMI_SOURCE_FILE=T` and `XDG_CACHE_HOME=scratch`; write
   `source = "sim"`, then `"game"` from a background `sleep 20`, `--screenshot X --seconds 32` lands on the waiting
   screen. Start kspsim with `exec` in its subshell or `kill $!` leaves python running on the ports.
+
+## Contract popups, scene text sizes and out-of-tree ctest (2026-12-05, P2 R-013/R-017/R-031/R-032)
+
+- `ctest` with a build dir outside `hmi-cpp/` (e.g. `~/wk/devKSP/p2-builds/X`) cannot find `assets/` ("font not
+  found"): export `KSPHMI_APP_DIR=<worktree>/hmi-cpp` for the run. Running a test binary directly from `hmi-cpp/`
+  works without it. The full suite takes ~2 min when the Mac is idle, but ~90 min under heavy parallel
+  load, when `tcp_camera_feed_reports_a_refused_channel` (core) failed once on timing; it passes alone.
+- Scene painters (`CockpitPainter::text`/`measure`) apply `readable_units`: anything under 2.8u is drawn 1.4x larger
+  (max 2.8u). Budget rows for the drawn size, and measure with `p.measure` (never `c.text_width`) when wrapping.
+- Contract popups dock over `flight_layout(c, popup_flight_deck()).vessel` and are HELD while
+  `contract_popups_held(s)` (throttle > 0 or node < 60 s). `--demo` flies at throttle 0.42, so the CLI demo at
+  `--seconds 3/9` shows NO popup; capture popups with the render test `contract_popups_show` (throttle set to 0),
+  which saves `<skin>_contract_popup[_2520].png` and `<skin>_contract_popup_requirement_2520.png`.
+- Apollo flight = `FlightDeck` (flightdeck.cpp); Steampunk flight = `ApolloSkin` with `brass` (apollo.cpp). Both
+  lower-left panels are NEXT EVENTS from `flight_events()` (Apollo: seven-segment `888:88:88` windows cached in art).
+- MechJeb: `mj_module_flying` (engaged, MANEUVER PLANNER excluded) drives the page-bar chip, the 0.8u row bar and
+  the 1.6u ring. DOCKING lamps order: ALIGNED, ON AXIS, ROLL OK, DOCKED, gap 2u, TOO FAST.
+
+## Pin labels in ORBIT and MAP VIEW (2026-12-05, review R-023/R-024/R-034)
+
+- One placer for both: `include/labelplace.hpp` (`LabelPlacer`, `cluster_points`). Reserve every pin/icon (and
+  ORBIT's planet disc square) first, then `place()` each label: first free of right, left, above, below, tested on a
+  0.25u grid (no side-flipping on sub-pixel motion), never hidden (falls back inside the bounds).
+- ORBIT queues pin values (`Display::pin_value` -> `orbit_tags_`) and draws them in `place_orbit_tags()` after all
+  pins: plates first (one opaque batch in `Display::orbit_well`), then text. Each skin's orbit scope must set and
+  restore `orbit_well` (classic PANEL, Apollo CRT #000803 inset / #070A09 scene, Steampunk palette.WELL, ksp1/ksp2
+  `Paint::well`). Text drawn through a skin's `orbit_label` hook is sized with `Canvas::Measure` (text() returns its
+  rect and draws nothing), because hooks change size, case and letter spacing.
+- Planned Ap/Pe pins are hollow (`orbit_pin(..., hollow=true)`): drawn as convex box + tip triangle pieces.
+- MAP VIEW: `Frame::tag` queues marker labels; `place_tags` folds 3+ labelled markers within 4u into a cluster pin
+  ("KERBIN \u00b7N", `MapFrameInfo::clusters`, listed under CLUSTERS in the data column) and plates the rest in the
+  view colour #020306. Markers faded behind a body keep a shadowed caption without a plate: a plate there broke
+  `map_view_lights_the_games_normal_map` (it measures terrain contrast below the vessel).
+- ctest from the build dir fails demo/render tests with `./assets/... Parameter 'src' is invalid` (assets resolve
+  from the cwd): run `ksphmi_tests`, `ksphmi_render_tests` and `tests/test_screenshots.py` from `hmi-cpp/`.
+- Draw every icon (vessel, Sun mark) before `place_orbit_tags()`: an icon drawn later lands on a label. The placer
+  tries two farther rings before its fallback, which minimises weighted overlap (planet disc `SOFT`, the rest `HARD`).
+  Integrated with larger text (R-006) the old first-inside fallback put plates on the disc and under the vessel.

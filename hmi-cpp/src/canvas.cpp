@@ -267,6 +267,19 @@ void Canvas::feather_edge(Pt a, Pt b, Pt outward, Color c) {
     tri(i0, o1, o0);
 }
 
+void Canvas::check_mark(float x, float cy, float h, Color c) {
+    // Two strokes of 0.22h, each a parallelogram (convex): short down-right, long up-right; they meet at the foot.
+    const float top = cy - h / 2, t = h * .11f;
+    auto stroke = [&](Pt a, Pt b) {
+        const float dx = b.x - a.x, dy = b.y - a.y, l = std::sqrt(dx * dx + dy * dy);
+        const Pt n{-dy / l * t, dx / l * t};
+        polygon({{a.x + n.x, a.y + n.y}, {b.x + n.x, b.y + n.y}, {b.x - n.x, b.y - n.y}, {a.x - n.x, a.y - n.y}}, c);
+    };
+    const Pt start{x + h * .10f, top + h * .55f}, foot{x + h * .42f, top + h * .88f}, tip{x + h * 1.05f, top + h * .12f};
+    stroke(start, foot);
+    stroke({foot.x - t * .5f, foot.y + t * .3f}, tip);
+}
+
 void Canvas::polygon(const std::vector<Pt>& p, Color c, bool feather) {
     if (p.size() < 3) return;
     float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
@@ -532,6 +545,7 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
         case Anchor::MidLeft: r.y = iy - th / 2; break;
         case Anchor::MidRight: r.x = ix - tw, r.y = iy - th / 2; break;
     }
+    if (measuring_) return r;
     SDL_Texture* atlas = f.texture();
     float aw = 0, ah = 0;
     {

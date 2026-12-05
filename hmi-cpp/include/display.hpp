@@ -15,6 +15,7 @@
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "labelplace.hpp"
 #include "dockingscene.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
@@ -61,6 +62,21 @@ std::string scene_indicator_label();
 /// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& style, const std::string& name);
 
+/// INSTRUMENTS' rows drawn as buttons act like COCKPIT's controls (R-010, owner 2026-12-05): KSP1 / KSP2's SAS RCS
+/// ORBIT SURFACE TARGET row and HOLD ... NODE row, the Classic and Apollo SAS mode rows, Steampunk's SAS and SPEED
+/// REF jewels. A click sends the same Command as the COCKPIT control `ctl` (CockpitInput::press, the same queue to
+/// the telemetry thread); the faces stay lit from the game's reported state only. Each skin draws its buttons at
+/// `face`, all derived from flight_layout(); `hit` is the face with its share of the gaps around it.
+struct InstrumentButton {
+    Ctl ctl;
+    Rect face, hit;
+};
+std::vector<InstrumentButton> instrument_buttons(const Canvas& c, const std::string& skin, bool eva);
+/// The face of `ctl` among `buttons` (empty when the skin has no such button).
+Rect instrument_face(const std::vector<InstrumentButton>& buttons, Ctl ctl);
+/// KSP1 / KSP2 NavBall: the NODE DELTA-V / TIME TO NODE / BURN TIME windows' top, above the 4u SAS RCS row (R-010).
+constexpr double GAME_NODE_WINDOWS_UP = 12.4;
+
 /// Colours of the VESSEL schematic and legend, per skin.
 struct VesselStyle {
     Color background, outline, empty, fuel, heat_outline, text;
@@ -94,8 +110,10 @@ public:
     /// The highlighted destination: from KSP's delta-v app body (choose_target), else the configured [vab] target.
     TargetChoice vab_target(const ShipReport* report) const;
     void flight(const Snapshot& s);
+    /// `caption` colours the label: R-008 gives APOAPSIS / PERIAPSIS their green / cyan identity there, so the
+    /// value's colour is left to caution and warning.
     void tile(const Rect& rect, const std::string& label, const std::string& value, Color color,
-              const std::string& note = "");
+              const std::string& note = "", std::optional<Color> caption = std::nullopt);
     void resources(const Rect& rect, const Snapshot& s);
     /// One resource dial centred on (cx, cy); `room` is the caption width available in its cell.
     void gauge(const Resource& resource, const std::string& label, double cx, double cy, double radius, double room,
@@ -202,6 +220,12 @@ public:
     const std::vector<Rect>& left_panels() const { return left_panels_; }
     /// INSTRUMENTS' scene indicator: -1 / +1 for a click on its previous / next arrow (scene_indicator()).
     std::optional<int> scene_step_hit(int x, int y) const;
+    /// The flight scene whose ribbon tab's click area (ribbon_tab_hits()) holds (x, y), if the last frame showed a
+    /// scene with the ribbon (every flight scene but INSTRUMENTS).
+    std::optional<FlightScene> ribbon_tab_hit(int x, int y) const;
+    /// INSTRUMENTS' button rows (instrument_buttons()): the COCKPIT control a click there presses, if the last frame
+    /// showed INSTRUMENTS.
+    std::optional<Ctl> instruments_hit(int x, int y) const;
     /// Classic skin's ORBIT scene.
     void orbit_scene_classic(const Snapshot& s);
 
@@ -277,6 +301,8 @@ public:
     /// A popup is waiting or the last frame showed one: draw every frame in full (a NavBall-only frame would
     /// draw the globe over it, and the frame after the last popup must erase it).
     bool popup_busy() const { return !popups_.empty() || popup_rect_.w > 0; }
+    /// Whether this skin uses flight_layout()'s flight-deck profile (Apollo, KSP1, KSP2): where the popup docks.
+    bool popup_flight_deck() const;
     /// Whether the last frame drew the spinning VESSEL drawing (wireframe or 3D, not held): it moves between
     /// samples, so the frame loop draws every tick while it shows (both are cached textures between their redraws).
     bool vessel_spinning() const { return vessel_spinning_; }
@@ -322,6 +348,8 @@ public:
     std::function<void(double, double, double)> orbit_body;
     /// Scoped green CRT palette for the entire ORBIT projection, including its maneuver and marker primitives.
     bool orbit_crt = false;
+    /// The colour of the well ORBIT is drawn in: its pin labels sit on opaque plates of it (skins set theirs).
+    Color orbit_well = theme::PANEL;
     Color orbit_ink(Color original) const;
     ApolloSkin* apollo() { return apollo_.get(); }
     ApolloSkin* steampunk() { return steampunk_.get(); }
@@ -423,17 +451,27 @@ private:
     void inertial_orbit(const Rect& rect, const Snapshot& s);
     int apsis_label_width();
     /// KSP's map pin: a label box with a point at `p`. `dir` 0: box above, point down; 1: box right, point left;
-    /// 2: box left, point right. Returns the box.
-    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir);
+    /// 2: box left, point right. Returns the box. `hollow` (a planned orbit's pins): a 0.25u outline in `fill`
+    /// around the well colour, the legend in `fill`; otherwise solid with a white legend.
+    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bool hollow = false);
     /// The active vessel's map icon for its kRPC type, centred on `p`.
     void vessel_icon(Pt p, const std::string& type);
-    /// A value (and an optional second line) beside a pin box, on the side away from x = `away_from`.
+    /// A value (and an optional second line) beside a pin box: queued, placed by place_orbit_tags() once every
+    /// pin is drawn (first free of right, left, above, below), on an opaque plate of the well colour.
     void pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink);
+    struct OrbitTag {
+        Rect anchor;
+        std::string top, bottom;
+        Color ink;
+        float units = 0;  ///< size of the first line, 0: the pin value size
+    };
+    std::vector<OrbitTag> orbit_tags_;
+    void place_orbit_tags();
     std::map<std::string, std::unique_ptr<OrbitArt>> satellite_art_;
     /// The current orbit is only a few pixels across (system zoom): its markers would pile up, only the icon stays.
     bool orbit_tiny_ = false;
     /// Pins and labels already placed in this ORBIT frame: a new label takes the first free side of its anchor.
-    std::vector<Rect> orbit_labels_;
+    LabelPlacer orbit_labels_;
     bool label_free(const Rect& r) const;
     /// Side view: a point on the far side of the body, hidden behind its disc (its markers are not drawn).
     bool behind_body(const OrbitState& state, const Vec3& v, double radius) const;
@@ -533,7 +571,7 @@ private:
     const MechJebInput* mechjeb_input_ = nullptr;
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
-    bool instruments_shown_ = false;
+    bool instruments_shown_ = false, instruments_eva_ = false;
     std::vector<Rect> left_panels_;
     /// Text drawn by the live pass of a stale frame (Canvas::text_log), so a tag can avoid it (Steampunk).
     std::vector<Rect> live_text_;

@@ -1,4 +1,5 @@
 #include "mapscene.hpp"
+#include "labelplace.hpp"
 #include "gputextures.hpp"
 
 #include <algorithm>
@@ -29,9 +30,8 @@ Color scaled(Color c, double k, uint8_t a = 255) {
     return Color{f(c.r), f(c.g), f(c.b), a};
 }
 
-std::string countdown(double seconds) {
-    return std::isfinite(seconds) && seconds >= 0 ? "T-" + fmt::duration(seconds) : "--";
-}
+// Pin countdowns read as clocks, "T-9:39" / "T-1:02:03" (owner's countdown rule, 2026-12-05).
+std::string countdown(double seconds) { return fmt::countdown(seconds); }
 
 std::string upper(std::string s) {
     for (char& ch : s) ch = char(std::toupper(static_cast<unsigned char>(ch)));
@@ -154,6 +154,30 @@ struct Frame {
         return true;
     }
     void mark(const std::string& name, Pt p) { info.marks.emplace_back(name, p); }
+    /// A marker's label, placed once every marker is drawn (place_tags): first free of right, left, above, below
+    /// its marker on an opaque plate, never hidden; or folded into a cluster pin. `name` / `value` list it there.
+    struct Tag {
+        Pt at;
+        Rect anchor;
+        std::string top, bottom;
+        Color ink;
+        float big = 1.6f;
+        double dim = 1;
+        std::string name, value;
+    };
+    std::vector<Tag> tags{};
+    void tag(Pt at, const Rect& anchor, const std::string& top, const std::string& bottom, Color ink, float big,
+             const std::string& name) {
+        std::string value = top;
+        if (!bottom.empty()) value += (value.empty() ? "" : "  ") + bottom;
+        // The MAP DATA row shows the name beside the value: do not repeat it ("CA 1.2 km" under CA, a vessel's name).
+        const std::string bare = name.rfind("body:", 0) == 0 ? name.substr(5) : name;
+        if (upper(value) == upper(bare)) value.clear();
+        else if (upper(value).rfind(upper(bare) + " ", 0) == 0) value.erase(0, bare.size() + 1);
+        tags.push_back(Tag{at, anchor, top, bottom, ink, big, dim, name, value});
+    }
+    /// A box of `half` pixels around a marker point.
+    static Rect around(Pt q, double half) { return Rect::f(q.x - half, q.y - half, 2 * half, 2 * half); }
 };
 
 // ------------------------------------------------------------------------------------------------ geometry
@@ -303,27 +327,130 @@ Rect pin(Frame& f, Pt p, const std::string& legend, Color fill) {
     return box;
 }
 
-/// The value lines beside a pin: the first side of right, left, below, above that is free.
-void pin_text(Frame& f, const Rect& box, const std::string& top, const std::string& bottom, Color ink) {
+/// The value lines beside a pin (queued: see Frame::tag).
+void pin_text(Frame& f, Pt at, const Rect& box, const std::string& top, const std::string& bottom, Color ink,
+              const std::string& name) {
+    f.tag(at, box, top, bottom, ink, 1.6f, name);
+}
+
+/// Every queued marker label (review R-023 / R-034). Markers are all drawn and reserved first. Three or more
+/// labelled markers within 4u of each other become one cluster pin, "KERBIN ·5" (the body among them, else the
+/// nearest body on screen), listed in the MAP DATA column; every other label takes the first free position of
+/// right, left, above and below its marker (labelplace.hpp) on an opaque plate of the view's colour.
+void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies, const Color well) {
     Canvas& c = f.c;
     const double u = f.u;
-    const float big = 1.6f, small = 1.4f;
-    const double w = std::max(c.text_width(c.font(big), top), bottom.empty() ? 0 : c.text_width(c.font(small), bottom));
-    const double h = (bottom.empty() ? 1.15 * big : 1.15 * big + 1.2 * small) * u, gap = .4 * u, cy = box.y + box.h / 2.0;
-    const Rect options[] = {Rect::f(box.right() + gap, cy - h / 2, w, h), Rect::f(box.x - gap - w, cy - h / 2, w, h),
-                            Rect::f(box.x + box.w / 2.0 - w / 2, box.bottom() + gap + .6 * u, w, h),
-                            Rect::f(box.x + box.w / 2.0 - w / 2, box.y - gap - h, w, h)};
-    for (const Rect& r : options)
-        if (f.free(r)) {
-            f.labels.push_back(r);
-            c.text(top, big, f.k(SHADOW), r.x + 1, r.y + 1);
-            c.text(top, big, f.k(ink), r.x, r.y);
-            if (!bottom.empty()) {
-                c.text(bottom, small, f.k(SHADOW), r.x + 1, r.y + 1.15 * big * u + 1);
-                c.text(bottom, small, f.k(LABEL_DIM), r.x, r.y + 1.15 * big * u);
-            }
-            return;
+    const float small = 1.4f;
+    LabelPlacer placer(std::max(1, int(std::lround(.25 * u))), f.area);
+    for (const Rect& r : f.labels) placer.reserve(r);
+    for (const Frame::Tag& t : f.tags) placer.reserve(t.anchor);
+    std::vector<Pt> points;
+    for (const Frame::Tag& t : f.tags) points.push_back(t.at);
+    std::vector<bool> clustered(f.tags.size(), false);
+    // Clusters whose 4u neighbourhoods or pins touch merge into one (until none do), so one place never shows two
+    // cluster pins: the members' bounding box grown by 2u, joined with the pin's box above their centre.
+    std::vector<std::vector<size_t>> groups = cluster_points(points, 4 * u, 3);
+    auto region = [&](const std::vector<size_t>& g, Rect& near, Rect& pin_box) {
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, cx = 0, cy = 0;
+        for (size_t i : g) {
+            const Pt q = points[i];
+            x0 = std::min(x0, q.x), y0 = std::min(y0, q.y), x1 = std::max(x1, q.x), y1 = std::max(y1, q.y);
+            cx += q.x / float(g.size()), cy += q.y / float(g.size());
         }
+        near = Rect::f(x0 - 2 * u, y0 - 2 * u, x1 - x0 + 4 * u, y1 - y0 + 4 * u);
+        const double w = c.text_width(c.font(1.5f), "KERBIN \u00b799") + .9 * u;
+        pin_box = Rect::f(cx - w / 2, cy - 2.6 * u, w, 2.6 * u);
+    };
+    auto inside = [](const Rect& r, Pt q) { return q.x >= r.x && q.x <= r.right() && q.y >= r.y && q.y <= r.bottom(); };
+    for (bool merged = true; merged;) {
+        merged = false;
+        // A lone labelled marker inside a cluster's neighbourhood or under its pin joins it.
+        for (size_t g = 0; g < groups.size() && !merged; ++g) {
+            Rect near, pin_box;
+            region(groups[g], near, pin_box);
+            const Rect grown = pin_box.inflate(4 * u, 4 * u);
+            for (size_t i = 0; i < points.size(); ++i) {
+                bool member = false;
+                for (const auto& other : groups) member = member || std::find(other.begin(), other.end(), i) != other.end();
+                if (!member && (inside(near, points[i]) || inside(grown, points[i]))) {
+                    groups[g].push_back(i);
+                    std::sort(groups[g].begin(), groups[g].end());
+                    merged = true;
+                    break;
+                }
+            }
+        }
+        for (size_t a = 0; a < groups.size() && !merged; ++a)
+            for (size_t b = a + 1; b < groups.size() && !merged; ++b) {
+                Rect na, pa, nb, pb;
+                region(groups[a], na, pa), region(groups[b], nb, pb);
+                const Rect ga = pa.inflate(4 * u, 4 * u), gb = pb.inflate(4 * u, 4 * u);  // pins and their 2u around
+                if (na.collides(nb) || ga.collides(gb) || na.collides(gb) || ga.collides(nb)) {
+                    groups[a].insert(groups[a].end(), groups[b].begin(), groups[b].end());
+                    std::sort(groups[a].begin(), groups[a].end());
+                    groups.erase(groups.begin() + long(b));
+                    merged = true;
+                }
+            }
+    }
+    for (const auto& group : groups) {
+        Pt at{0, 0};
+        for (size_t i : group) at.x += f.tags[i].at.x / float(group.size()), at.y += f.tags[i].at.y / float(group.size());
+        std::string body;
+        for (size_t i : group)
+            if (body.empty() && f.tags[i].name.rfind("body:", 0) == 0) body = f.tags[i].name.substr(5);
+        double best = 1e300;
+        if (body.empty())
+            for (const auto& [name, q] : bodies)
+                if (double d = std::hypot(double(q.x) - at.x, double(q.y) - at.y); d < best) best = d, body = name;
+        MapFrameInfo::Cluster cl;
+        cl.legend = upper(body.empty() ? std::string("MARKERS") : body) + " \u00b7" + std::to_string(group.size());
+        cl.at = at;
+        for (size_t i : group) {
+            clustered[i] = true;
+            const std::string& n = f.tags[i].name;
+            cl.members.emplace_back(n.rfind("body:", 0) == 0 ? upper(n.substr(5)) : n, f.tags[i].value);
+        }
+        f.dim = 1;
+        const Rect box = pin(f, at, cl.legend, Color{255, 255, 255});
+        placer.reserve(box);
+        f.mark("cluster", at);
+        f.info.clusters.push_back(std::move(cl));
+    }
+    struct Placed {
+        Rect plate;
+        int top_h;
+    };
+    const int pad = std::max(1, int(std::lround(.3 * u))), gap = std::max(1, int(std::lround(.3 * u)));
+    std::vector<Placed> placed(f.tags.size());
+    for (size_t i = 0; i < f.tags.size(); ++i) {
+        if (clustered[i]) continue;
+        const Frame::Tag& t = f.tags[i];
+        const int tw = t.top.empty() ? 0 : c.text_width(c.font(t.big), t.top), th = t.top.empty() ? 0 : c.font(t.big).height();
+        const int bw = t.bottom.empty() ? 0 : c.text_width(c.font(small), t.bottom), bh = t.bottom.empty() ? 0 : c.font(small).height();
+        if (tw + bw == 0) continue;
+        placed[i] = Placed{placer.place(t.anchor, std::max(tw, bw) + 2 * pad, th + bh + 2 * pad, gap), th};
+        ++f.info.tags;
+    }
+    // Opaque plates first, one batch of rectangles. A marker faded behind a body (KSP's MAPNODE_BEHINDBODY_OPACITY)
+    // keeps a faded caption with its shadow and no plate: a black box would stand out over the planet hiding it.
+    for (size_t i = 0; i < f.tags.size(); ++i)
+        if (placed[i].plate.w > 0 && f.tags[i].dim >= 1)
+            c.fill_rect(float(placed[i].plate.x), float(placed[i].plate.y), float(placed[i].plate.w), float(placed[i].plate.h), well);
+    for (size_t i = 0; i < f.tags.size(); ++i) {
+        if (placed[i].plate.w <= 0) continue;
+        const Frame::Tag& t = f.tags[i];
+        f.dim = t.dim;
+        const Rect& r = placed[i].plate;
+        if (t.dim < 1) {
+            if (!t.top.empty()) c.text(t.top, t.big, f.k(SHADOW), r.x + pad + 1, r.y + pad + 1);
+            if (!t.bottom.empty()) c.text(t.bottom, small, f.k(SHADOW), r.x + pad + 1, r.y + pad + placed[i].top_h + 1);
+        }
+        if (!t.top.empty()) c.text(t.top, t.big, f.k(t.ink), r.x + pad, r.y + pad);
+        if (!t.bottom.empty()) c.text(t.bottom, small, f.k(LABEL_DIM), r.x + pad, r.y + pad + placed[i].top_h);
+    }
+    f.dim = 1;
+    f.tags.clear();
 }
 
 /// Ascending / descending node directions of orbit `a` against the plane of `b` (right-handed frame).
@@ -843,7 +970,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     const auto t0 = std::chrono::steady_clock::now();
     MapFrameInfo info;
     ClipScope clip(c, area);
-    c.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), Color{2, 3, 6});
+    const Color space{2, 3, 6};  // the view's background: also the plates under marker labels
+    c.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), space);
     // The report: the plugin's, else what kRPC gives (older plugin), else nothing.
     MapReport fallback;
     const MapReport* report = s.map.get();
@@ -1474,7 +1602,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (auto q = f.visible(anchor)) {
                 f.dim = 1;
                 c.ring(q->x, q->y, float(gr), std::max(1.f, float(.1 * u)), Color{b->color.r, b->color.g, b->color.b, 150});
-                f.label(upper(b->name), 1.5f, scaled(rgb(b->color), 1.2), q->x, q->y + gr + .5 * u, Anchor::MidTop);
+                f.tag(*q, Frame::around(*q, gr), upper(b->name), "", scaled(rgb(b->color), 1.2), 1.5f, "body:" + b->name);
             }
         }
     }
@@ -1503,7 +1631,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             f.mark(name, *q);
             ++info.markers;
             const double alt = std::sqrt(dot(*rel, *rel)) - radius_of(o.body);
-            pin_text(f, box, show_alt ? fmt::distance(alt) : "", countdown(*when - t), alt < 0 && show_alt ? IMPACT : LABEL_INK);
+            pin_text(f, *q, box, show_alt ? fmt::distance(alt) : "", countdown(*when - t), alt < 0 && show_alt ? IMPACT : LABEL_INK,
+                     std::string(name) + (p.plan ? " (PLAN)" : ""));
         };
         if (o.ecc < 1) place(PI, "Ap", AP_PE, true);
         place(0, "Pe", AP_PE, true);
@@ -1515,7 +1644,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                         c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
                         c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(IMPACT));
                     }
-                    f.label("IMPACT", 1.5f, IMPACT, q->x + 1.2 * u, q->y, Anchor::MidLeft);
+                    f.tag(*q, Frame::around(*q, .8 * u), "IMPACT", "", IMPACT, 1.5f, "IMPACT");
                     f.mark("impact", *q);
                     ++info.markers;
                 }
@@ -1534,7 +1663,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     if (p.to == "encounter")
                         for (const MapPatch& next : r.patches)
                             if (next.plan == p.plan && next.index == p.index + 1) what += " " + upper(next.orbit.body);
-                    f.label(what, 1.5f, ink, q->x + 1.2 * u, q->y, Anchor::MidLeft);
+                    f.tag(*q, Frame::around(*q, .8 * u), what, "", ink, 1.5f, what);
                     f.mark(p.to == "impact" ? "impact" : p.to == "escape" ? "escape" : "encounter", *q);
                     ++info.markers;
                 }
@@ -1570,8 +1699,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 };
                 chevron(b, APPROACH_TARGET, "approach_target");
                 auto qa = chevron(a, APPROACH_VESSEL, "approach");  // last: its label takes its opacity
-                if (qa) f.label("CA " + fmt::distance(sep) + "  " + countdown(*p.approach - t), 1.5f, APPROACH_VESSEL,
-                                qa->x + 1.2 * u, qa->y + 1.4 * u, Anchor::MidLeft);
+                if (qa) f.tag(*qa, Frame::around(*qa, .9 * u), "CA " + fmt::distance(sep), countdown(*p.approach - t),
+                              APPROACH_VESSEL, 1.5f, "CA");
                 events.push_back({"CLOSEST", *p.approach - t, p.plan, fmt::distance(sep)});  // the distance in the value column
             }
         }
@@ -1601,7 +1730,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     const Rect box = icon ? *icon : pin(f, *q, name, NODES);
                     f.mark(name, *q);
                     ++info.markers;
-                    pin_text(f, box, fmt::str("%s%.1f°", k == 0 ? "" : "-", nl->second * 180 / PI), countdown(*when - t), LABEL_INK);
+                    pin_text(f, *q, box, fmt::str("%s%.1f°", k == 0 ? "" : "-", nl->second * 180 / PI), countdown(*when - t),
+                             LABEL_INK, name);
                 }
             }
     }
@@ -1622,14 +1752,15 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 }
                 f.mark("node", *q);
                 ++info.markers;
-                f.label(fmt::str("%.1f m/s", n.magnitude()) + "  " + countdown(n.ut - t), 1.6f, NODE_ICON, q->x + 1.6 * u, q->y,
-                        Anchor::MidLeft);
+                f.tag(*q, Frame::around(*q, 1.15 * u), fmt::str("%.1f m/s", n.magnitude()), countdown(n.ut - t), NODE_ICON, 1.6f,
+                      "NODE");
             }
             break;
         }
         if (n.ut >= t) events.push_back({fmt::str("NODE %.1f m/s", n.magnitude()), n.ut - t, true, {}});
     }
     // Small bodies as KSP's body icons, and every body's name.
+    std::vector<std::pair<std::string, Pt>> body_points;  // where each body is on screen: names cluster pins
     for (const BodyView& v : views) {
         const MapBody& b = r.bodies[size_t(v.index)];
         if (!v.at) continue;
@@ -1645,7 +1776,11 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             }
         }
         f.mark("body:" + b.name, q);
-        f.label(b.name, 1.5f, LABEL_DIM, q.x, q.y + std::max(v.screen, .6 * u) + .4 * u, Anchor::MidTop);
+        body_points.emplace_back(b.name, q);
+        if (v.screen < 2 * u)  // a body small on screen is a marker: its name is a marker label
+            f.tag(q, Frame::around(q, std::max(v.screen, .6 * u)), b.name, "", LABEL_DIM, 1.5f, "body:" + b.name);
+        else
+            f.label(b.name, 1.5f, LABEL_DIM, q.x, q.y + v.screen + .4 * u, Anchor::MidTop);
     }
     // KSP's markers on the bodies (plugin 0.19.23.0): launch sites, the runway, KSC and contract / custom waypoints,
     // where KSP shows them (its visible flag and site filter), faded behind a body like every map icon. KSP fades a
@@ -1710,8 +1845,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             vessel_glyph(c, *q, v->type, u * k, f.k(ink));
         }
         f.mark(v->active ? "vessel" : v->target ? "target" : "other:" + v->name, *q);
-        if (v->active || v->target) f.label(v->name, 1.6f, ink, q->x, q->y + 1.8 * u, Anchor::MidTop, v->active);
+        f.labels.push_back(Frame::around(*q, 1.35 * u * k));
+        if (v->active || v->target) f.tag(*q, Frame::around(*q, 1.35 * u * k), v->name, "", ink, 1.6f, v->name);
     }
+    place_tags(f, body_points, space);
     // Overlay: what this view follows.
     {
         c.fill_rect(float(mode_box.x), float(mode_box.y), float(mode_box.w), float(mode_box.h), Color{2, 3, 6, 215});
@@ -1800,6 +1937,28 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
             row(info.events[i].label,
                 fmt::countdown(info.events[i].seconds) + (info.events[i].detail.empty() ? "" : "  " + info.events[i].detail),
                 info.events[i].planned ? plan : value);
+    // Review R-034: what each cluster pin holds, after the events: its legend, then all its members' names wrapped
+    // over as many 2.2u lines as they need (never cut short while the column has room).
+    if (!info.clusters.empty() && section("CLUSTERS"))
+        for (const MapFrameInfo::Cluster& cl : info.clusters) {
+            if (y + 2.2 * u > limit) break;
+            p.text(c, cl.legend, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
+            Font& f = c.font(2.2f);
+            std::string line;
+            auto flush = [&] {
+                if (line.empty() || y + 2.2 * u > limit) return;
+                p.text(c, line, 2.2f, value, value_x, y, Anchor::MidLeft, room);
+                y += 2.9 * u;
+                line.clear();
+            };
+            for (size_t i = 0; i < cl.members.size(); ++i) {
+                const std::string word = cl.members[i].first + (i + 1 < cl.members.size() ? "," : "");
+                const std::string next = line.empty() ? word : line + " " + word;
+                if (!line.empty() && c.text_width(f, next) > room) flush(), line = word;
+                else line = next;
+            }
+            flush();
+        }
     if (y + 6.2 * u <= limit) {
         p.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, p.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, l.data.w - 3 * u);
         p.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, p.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, l.data.w - 3 * u);

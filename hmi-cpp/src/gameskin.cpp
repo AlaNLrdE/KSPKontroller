@@ -132,7 +132,9 @@ struct Paint {
         text(label, std::min(3.0f, float(r.h / u * .68)), active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
              r.centerx(), r.centery(), Anchor::Center, r.w - .7 * u);
     }
-    void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art) {
+    /// `unit_split`: KSP2 draws a short last word ("120 km") as a small cyan unit; off for words ("LINK LOST").
+    void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art,
+                bool unit_split = true) {
         if (art) {
             box(r, true);
             Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
@@ -141,7 +143,7 @@ struct Paint {
             text(label, 2.7f, WHITE, r.centerx(), r.y + 1.85 * u, Anchor::Center, r.w - 1.0 * u);
         } else {
             const auto split = value.find_last_of(' ');
-            if (redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
+            if (unit_split && redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
                 number(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
                 text(value.substr(split + 1), 2.3f, CYAN, r.centerx(), r.bottom() - 1.2 * u, Anchor::Center, r.w - u);
             } else
@@ -295,9 +297,12 @@ struct OrbitScope {
     decltype(Display::orbit_label) label;
     decltype(Display::orbit_body) body;
     Display::OrbitStyle style;
+    Color well;
     explicit OrbitScope(Display& d)
-        : d(d), titles(d.panel_titles), crt(d.orbit_crt), label(d.orbit_label), body(d.orbit_body), style(d.orbit_style) {}
+        : d(d), titles(d.panel_titles), crt(d.orbit_crt), label(d.orbit_label), body(d.orbit_body), style(d.orbit_style),
+          well(d.orbit_well) {}
     ~OrbitScope() {
+        d.orbit_well = well;
         d.orbit_style = style;
         d.panel_titles = titles;
         d.orbit_crt = crt;
@@ -523,11 +528,13 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         }
     const CautionFlags flags = caution_flags(s, now, ff);
     const Caution top = top_caution(flags);
-    std::string status = "CONNECTED";
+    // The shared link vocabulary (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, LIVE green in flight,
+    // CONNECTED green outside flight.
+    std::string status = flight ? "LIVE" : "CONNECTED";
     Color ink = p.green;
     switch (top) {
-        case Caution::NoLink: status = "SEARCHING", ink = AMBER; break;
-        case Caution::NoData: status = "NO DATA", ink = AMBER; break;
+        case Caution::NoLink: status = caution_legend(top, flags.link_lost), ink = flags.link_lost ? RED : AMBER; break;
+        case Caution::NoData: status = link_status_text(LinkStatus::NoData, s, now), ink = AMBER; break;
         case Caution::PeSurf: status = "PE SURFACE", ink = RED; break;
         case Caution::PeAtmo: status = "PE ATMO", ink = AMBER; break;
         case Caution::LowPower: status = "LOW POWER", ink = AMBER; break;
@@ -600,6 +607,10 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             } else if (r && r->capacity && *r->capacity == 0)
                 value = "NOT INSTALLED";
             p.text(value, 2.4f, ink, res.right() - u, y + rh * .5, Anchor::MidRight, res.w * .26);
+            // R-005: LOW / CRIT repeat the colour in words, in the bar's empty end (the fill stops at 25 %).
+            if (const char* tag = resource_tag(fraction); *tag)
+                p.text(tag, std::min(VALUE_FLOOR, float(bar.h / u * .95)), ink, bar.right() - .7 * u, bar.centery(),
+                       Anchor::MidRight, bar.w * .6);
         }
     }
     // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place
@@ -686,36 +697,35 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     const std::optional<double> dv =
         s.nav ? (s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv) : std::nullopt;
     const std::string node_values[] = {dv ? number(*dv) + " m/s" : "--",
-                                       s.nav && s.nav->node_time ? fmt::duration(*s.nav->node_time) : "--",
+                                       s.nav && s.nav->node_time ? fmt::mmss(*s.nav->node_time) : "--",
                                        s.nav && s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--"};
     const char* node_labels[] = {"NODE DELTA-V", "TIME TO NODE", "BURN TIME"};
     for (int i = 0; i < 3 && !s.eva(); ++i) {  // a kerbal on EVA cannot plan maneuvers
-        const Rect r =
-            Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - 11 * u, (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
+        const Rect r = Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - GAME_NODE_WINDOWS_UP * u,
+                               (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
         if (art) {
             p.box(r, true);
             p.text(node_labels[i], 1.25f, p.muted, r.x + .5 * u, r.y + .7 * u, Anchor::MidLeft, r.w - u);
         } else
-            p.text(node_values[i], 2.0f, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
+            p.text(node_values[i], VALUE_FLOOR, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
     }
     if (!art) {
+        // Clickable as COCKPIT's controls (R-010): instrument_buttons() places them, lit from the game's state only.
+        const auto buttons = instrument_buttons(c, redux_ ? "ksp2" : "ksp1", s.eva());
         for (int i = s.eva() ? 2 : 0; i < 5; ++i) {  // a kerbal on EVA has no SAS or RCS, only the speed modes
             const char* modes[] = {"SAS", "RCS", "ORBIT", "SURFACE", "TARGET"};
+            const Ctl ctl[] = {Ctl::Sas, Ctl::Rcs, Ctl::RefOrbit, Ctl::RefSurface, Ctl::RefTarget};
             bool on = s.nav && (i == 0   ? s.nav->sas
                                 : i == 1 ? s.nav->rcs
                                          : s.nav->speed_mode == (i == 2   ? "orbit"
                                                                  : i == 3 ? "surface"
                                                                           : "target"));
-            const int column = s.eva() ? i - 1 : i;  // EVA: the three speed modes, centred
-            p.button(Rect::f(nav.x + u + column * (nav.w - 2 * u) / 5, nav.bottom() - 6.5 * u,
-                             (nav.w - 2 * u) / 5 - .6 * u, 2.6 * u),
-                     modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
+            p.button(instrument_face(buttons, ctl[i]), modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
         }
         const auto& modes = Navball::sas_modes();
         for (int i = 0; i < int(modes.size()) && !s.eva(); ++i)
-            p.button(Rect::f(nav.x + u + i * (nav.w - 2 * u) / 10, nav.bottom() - 3.2 * u,
-                             (nav.w - 2 * u) / 10 - .5 * u, 2.6 * u),
-                     modes[i].second, s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
+            p.button(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second,
+                     s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
         auto& n = d_.navball();
         const bool chrome = n.chrome;
         n.chrome = false;
@@ -734,6 +744,7 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     OrbitScope scope(d_);
     const DescentTitleScope title(d_, Rect::f(r.x, r.y + .7 * c.u, r.w - 1.2 * c.u, 3.4 * c.u), 3.4f,
                                   p.group_title(r, "ORBIT"));
+    d_.orbit_well = p.well;  // pin label plates
     d_.panel_titles = false;
     d_.orbit_crt = false;
     // The map view's colours (KSP 1 captures, 2026-12-01): magenta target orbit and mark, encounter patches in warm
@@ -744,7 +755,7 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_.body(c, s.body, x, y, radius, false); };
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {
         if (value == s.body) return Rect();
-        return c.text(value, std::min(2.1f, size), ink, x, y, a);
+        return c.text(value, std::min(VALUE_FLOOR, size), ink, x, y, a);  // R-006: values arrive at the floor
     };
     d_.orbit(Rect::f(r.x + .5 * c.u, r.y, r.w - c.u, r.h - 1.0 * c.u), s);
     p.text(s.body, 1.7f, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
@@ -767,7 +778,7 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
     }
     const std::optional<double> warp = s.warp_rate ? s.warp_rate : s.cockpit ? s.cockpit->warp_rate : std::nullopt;
     if (warp && std::isfinite(*warp) && *warp > 1)
-        p.text(fmt::str("WARP %.0fx", *warp), 1.45f, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
+        p.text(fmt::str("WARP %.0fx", *warp), VALUE_FLOOR, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
     const std::vector<FlightEvent> list = flight_events(s);
     if (list.empty()) {
         // In the middle row, between two rails, never across one.
@@ -902,11 +913,16 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     const std::string endpoint =
         shown_address(s.server.empty() ? d_.config().krpc.address : s.server, {d_.config().krpc.address});
     const char* labels[] = {"STATUS", "GAME PC", "SOURCE"};
-    const std::string values[] = {s.state == State::Connecting ? "SEARCHING" : "CONNECTED", endpoint,
-                                  upper(d_.config().source)};
+    // The shared link vocabulary (R-007): SEARCHING amber, LINK LOST red, CONNECTED green.
+    const LinkStatus link = link_status(s, now);
+    const Level level = link_status_level(link);
+    const std::string values[] = {link == LinkStatus::Searching || link == LinkStatus::LinkLost
+                                      ? link_status_text(link, s, 0)
+                                      : std::string("CONNECTED"),
+                                  endpoint, upper(d_.config().source)};
     for (int i = 0; i < 3; ++i)
         p.metric(Rect::f(right.x + u, right.y + (7 + i * 16) * u, right.w - 2 * u, 12 * u), labels[i], values[i],
-                 i == 0 ? (s.state == State::Connecting ? AMBER : p.green) : WHITE, art);
+                 i == 0 ? (level == Level::Bad ? RED : level == Level::Warn ? AMBER : p.green) : WHITE, art, i != 0);
 }
 void GameSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     Paint p(c, redux_);
@@ -1047,10 +1063,23 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             const auto& d = ds[i];
             const Rect r = Rect::f(destinations.x + u + (i % 3) * cellw, destinations.y + (5 + (i / 3) * 5.5) * u,
                                    cellw - .7 * u, 4.4 * u);
-            p.button(r, destination_label(d.key) + " " + number(d.delta_v), !pending,
-                     pending                      ? p.muted
-                     : mission.total >= d.delta_v ? p.green
-                                                  : RED);
+            const Color on = pending ? p.muted : mission.total >= d.delta_v ? p.green : RED;
+            // R-005: the legend ends with the shortfall ("DUNA ORBIT 5090  -20") or, reached, a check mark in the
+            // legend's ink; sized to fit the button whole (never "...").
+            const ReachMark mark = reach_mark(mission.total, d.delta_v, pending);
+            const std::string legend = destination_label(d.key) + " " + number(d.delta_v) +
+                                       (mark.known && !mark.reach ? "  " + mark.shortfall : "");
+            p.button(r, "", !pending, on);
+            const Color ink = !pending ? (redux_ ? on : Color{12, 25, 11}) : p.muted;
+            float size = std::min(3.0f, float(r.h / u * .68));
+            const float check_h = float(std::max(.7 * size, 1.2) * u);
+            const double check_room = mark.reach ? Canvas::check_mark_width(check_h) + .5 * u : 0;
+            const double room = r.w - .7 * u - check_room;
+            size *= float(std::min(1.0, room / std::max(1, c.text_width(c.font(size), legend))));
+            while (size > .5f && c.text_width(c.font(size), legend) > room) size -= .05f;
+            const double tw = c.text_width(c.font(size), legend), x = r.centerx() - (tw + check_room) / 2;
+            p.text(legend, size, ink, x, r.centery(), Anchor::MidLeft, room);
+            if (mark.reach) c.check_mark(float(x + tw + .5 * u), float(r.centery()), check_h, ink);
             if (dest && dest->key == d.key) {
                 const Rect outline = r.inflate(.35 * u, .35 * u);
                 c.polyline({{float(outline.x), float(outline.y)},

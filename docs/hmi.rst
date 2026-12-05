@@ -248,16 +248,20 @@ that all use KSP's Space Center scene. Deploy both the plugin and HMI to enable 
 blocked port falls back to the generic waiting screen; flight telemetry still uses kRPC unchanged.
 The simulator serves the same context protocol and offers all buildings in its scene selector.
 
-The header shows ``LIVE``, ``CONNECTED`` (outside flight), ``OFFLINE`` (no kRPC) or ``NO DATA``
-(connected, but no new sample for 3 s: the game froze or the link stalled). A periapsis inside the atmosphere is
+Every skin uses one link vocabulary (R-007, ``link_status()`` in ``include/cautions.hpp``): ``SEARCHING`` in amber
+before the first link, ``LINK LOST`` in red only after a link dropped (``Snapshot::link_lost``, set by
+``Source::publish``; the link-lost sound plays then), ``NO DATA 10s`` in amber (connected, but no new sample for
+3 s: the game froze or the link stalled), ``LIVE`` in green in flight and ``CONNECTED`` in green outside flight.
+Apollo's engraved ``NO LINK`` lamp lights amber while searching and red only for a lost link. A periapsis inside the atmosphere is
 orange and one below the surface red (plain on the ground).
 
 Every skin has one caution window (owner, 2026-12-05): Apollo's fourth header lamp (unlit it reads ``CAUTION``),
 Steampunk's CAUTION jewel, the KSP1/KSP2 status button and, in Classic, the header word, which shows the top
 caution in place of ``LIVE``. All follow one order (``include/cautions.hpp``): NO LINK > NO DATA > PE SURF >
-PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK and PE SURF are red, the rest amber; the periapsis cautions are off
+PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK reads SEARCHING (amber) or LINK LOST (red), PE SURF is red, the
+rest amber; the periapsis cautions are off
 on the ground. The legend carries the count of the other active cautions (``NO DATA +3``), shrunk to fit its
-window. Each skin keeps its own words (KSP1/KSP2: SEARCHING, PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
+window. Each skin keeps its own words (KSP1/KSP2: PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
 the lowest native propellant, the others LiquidFuel). PERIAPSIS readouts are amber inside the atmosphere and red
 below the surface in every skin; Apollo and Steampunk resource readouts take their threshold colour; Steampunk's
 lit UPLINK/SAS/RCS jewels are green, amber and red belong to the caution jewel.
@@ -522,8 +526,22 @@ blinks the control amber for 1.2 s (for example a SAS mode KSP refused); the log
 applied``). Controls whose result the game does not report (throttle, warp, map, saves) only flash "sent".
 
 **Dangerous controls.** STAGE needs ARM first (a 5 s window, one stage per arming; STAGE without ARM blinks the
-ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts. The keys
+ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts. A closed guard
+shows ARM's pattern (R-027): a solid plate in the skin's key cap colour 0.8u inside the stripes, the legend on it
+(QUICK LOAD reads LOAD over its F9 cap) and the cover's glint only across the plate's top-left corner. The keys
 (``Space``, ``Backspace``, ``F9``) act exactly as in KSP.
+
+**INSTRUMENTS buttons (R-010, owner 2026-12-05).** The INSTRUMENTS rows drawn as buttons act like the panel's
+controls: KSP1 / KSP2's SAS RCS ORBIT SURFACE TARGET row (4u tall, the node windows above moved up 1.4u) and HOLD ...
+NODE row, the Classic and Apollo SAS mode rows, Steampunk's SAS MODE and SPEED REF jewels. ``instrument_buttons()``
+(``src/display.cpp``) places them for every skin from ``flight_layout()``; the skins draw them there and
+``Display::instruments_hit`` gives the clicked control to the same ``CockpitInput::press`` and command queue. They
+stay lit from the game's reported state only.
+
+**Ribbon tabs (R-011).** Each tab's click area (``ribbon_tab_hits()``) keeps the tab's columns and reaches up into
+the skin's empty band above the ribbon and down to the panels (KSP1 / KSP2 6.0u to 15.8u, Apollo 10.9u, Classic
+11.0u and Steampunk 7.0u to 16.4u); the art is unchanged. ``KSPHMI_SHOTS`` makes ``ksphmi_render_tests ribbon_tab``
+save ``SKIN_ribbon_hits.png`` with the old (red) and new (green) rects outlined, for review only.
 
 **Data only while shown, never blocking.** ``Source::set_cockpit`` tells the telemetry thread whether the panel is
 on screen; ``CockpitStreams`` (``src/telemetry.cpp``) exist only then. Everything read per sample is a stream:
@@ -566,6 +584,11 @@ it too) or − / + steps. Phase 2 modules, in order: Maneuver Planner + Node Exe
 Docking, Translatron, Spaceplane, Smart A.S.S. last. Phase 2 was implemented on 2026-12-02 (user: "finish phase 2 of
 the MechJeb screen"; plugin 0.19.8.6): every menu tile opens its page, described under *Phase 2 pages* below. It has
 not been tried in the game yet.
+
+**Engaged autopilot** (R-031, owner 2026-12-05). While a module flies the ship (``mj_module_flying``: engaged,
+MANEUVER PLANNER's planned nodes never count) a white lit chip ``AUTOPILOT ENGAGED  ·  ASCENT`` (3u, several modules
+joined with ``+``) replaces the version string on the page bar, that module's menu row gets a 0.8u green bar at its
+left and its running dot grows to a 1.6u ring. Option buttons keep their green fill.
 
 **Menu beside the module** (user, 2026-12-03: "replace the three left rectangles with a menu like MechJeb's to pick
 ASCENT GUIDANCE or DOCKING, and show the chosen one's options where the middle and right rectangles are"). The
@@ -1256,8 +1279,10 @@ out of the port. Lateral offset = (x, -z) of the target; closure = the range rat
 Alignment: the target's axis reversed should be our +y; ``yaw = atan2(a.x, a.y)``, ``pitch = atan2(-a.z, a.y)``
 with ``a = -direction`` tell where to steer. Roll brings the two ports' tops (-z) together. The approach cone is
 the angle of our port off the target port's axis. Lamps: **ALIGNED** pitch and yaw under 2 degrees, **ON AXIS**
-inside a 3 degree cone or within 0.15 m of the axis, **ROLL** under 5 degrees, **TOO FAST** closing faster than
-``docking_speed_limit`` (a tenth of the distance per second, 0.2 to 5 m/s), **DOCKED** the own port docked.
+inside a 3 degree cone or within 0.15 m of the axis, **ROLL OK** under 5 degrees, **DOCKED** the own port docked
+and, 2u apart from these four good lamps (R-032), the red **TOO FAST** closing faster than ``docking_speed_limit``
+(a tenth of the distance per second, 0.2 to 5 m/s). An ALIGNMENT ERRORS value outside its lamp's tolerance (pitch
+or yaw 2 degrees, roll 5 degrees, off axis 3 degrees and 0.15 m) is amber, inside it green.
 
 **Screen** (``docking_scene_layout`` / ``paint_docking_scene``, one layout for every skin with its
 ``CockpitPainter``). The ALIGNMENT frame holds a dark well (light drawing in every skin): crosshair, half and full
@@ -1435,12 +1460,19 @@ revert) or of another game mode announces nothing either. Events carry rising se
 seen and shows them one after another over whatever flight scene is up, in every skin, drawn last with the skin's
 ``CockpitPainter`` (frame, lettering at ``readable_units``): a contract for 10 s, a requirement for 5 s, a bar
 along the bottom emptying meanwhile and ``+N MORE`` while others wait (at most 12; a burst drops the oldest
-waiting requirement notices first). The popup sits centred below the ribbon (``contract_popup_rect``). A click or
+waiting requirement notices first). The popup docks over the VESSEL panel (R-013, owner 2026-12-05:
+``contract_popup_rect`` takes ``flight_layout()``'s VESSEL rectangle in the skin's profile), the least critical live
+panel, so it never covers the metric tiles: headline on two lines, title and requirement wrapped (the last line ends
+with ``...``), one reward per line. Queued popups are **held** while the throttle is above 0 or a maneuver node is
+less than 60 s away (``contract_popups_held``; not for a kerbal on EVA): nothing shows or expires then, and the
+popup that waited gets its full time once the burn is over. A click or
 touch on it dismisses it and goes no further; a click elsewhere reaches the scene as usual, and once the popup is
 gone it blocks nothing. While a popup is up (and for the frame after it) every frame is drawn in full, since a
 NavBall-only frame would paint the globe over it. ``--demo`` shows one: two seconds in the rescue contract's last
 requirement is met, at four seconds the contract completes (``DEMO_PARAM_AT`` / ``DEMO_DONE_AT``), so
-``--screenshot`` with ``--seconds 3`` shows ``REQUIREMENT MET`` and ``--seconds 9`` ``CONTRACT COMPLETED``.
+``--screenshot`` with ``--seconds 3`` shows ``REQUIREMENT MET`` and ``--seconds 9`` ``CONTRACT COMPLETED`` when the
+demo's throttle is closed; the demo flies at 42 % throttle, so its popups are held (the render test
+``contract_popups_show_over_every_flight_scene_and_go`` captures them with the throttle at 0).
 
 ``hmi-cpp/tests/data/contracts_report_v1.txt`` is the shared fixture: the plugin's formatter writes it exactly
 (``tools/plugin-shipreport-tests``), the HMI parses it (``contracts_report_v1_parses_the_shared_fixture``), the
@@ -1853,8 +1885,8 @@ kerbal has. What it cannot have is not drawn at all, never as a placeholder (``-
 * **Resources** are what the kerbal carries, by the game's own names (``Systems::native_resources``, read from
   ``Resources.Names`` again every 5 s because picking up a jetpack changes them): the jetpack's EVA Propellant, or
   ``No propellant carried`` (classic) without one. The four KSP 1 slots it never has are not shown.
-* **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2), the resources (classic) or the flight history (Apollo,
-  Steampunk) take its height. The art caches key on EVA, so the static art switches with the vessel.
+* **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2, Apollo, Steampunk) or the resources (classic) take its
+  height. The art caches key on EVA, so the static art switches with the vessel.
 * **On the ground** (``on_ground()``: landed, splashed or pre-launch, for a kerbal and for any vessel alike) the
   "orbit" is the ballistic arc of the planet's rotation, so the PE SURF / PE ATMO cautions, the classic periapsis
   note and the APOAPSIS / PERIAPSIS / ATMOSPHERE / SURFACE events are dropped. The orbit tiles and ORBIT still show
@@ -1951,6 +1983,11 @@ in firing order with delta-v. Launch stage: red below ``launch_twr_min`` (1.0, i
 segment digits and, in the VAB header, as the LAUNCH TWR and UPPER TWR lamps. The flight annunciators (SAS, RCS,
 PE ATMO, LOW FUEL, ...) are not shown in the VAB: only UPLINK / NO DATA / NO LINK and the two TWR lamps; the other
 housings stay blank for the phase-2 checklist lamps.
+
+Reachability never rests on colour alone (R-005): in every skin a destination out of reach ends its legend with
+the shortfall (``DUNA ORBIT 5090  -20``, ``reach_mark()`` in ``shipreport.hpp``), and a reachable one with a check
+mark drawn as two convex quads (``Canvas::check_mark``), both beside the approved green / red. MISSION delta-v and
+TARGET are requirements, drawn in the normal value colour; only MARGIN turns red or green (R-038).
 
 Destinations and the highlighted target are settings (``[vab]`` in ``config.toml``; ``config.local.toml`` may add
 destinations or change their delta-v):
@@ -2292,7 +2329,8 @@ Select it with Ctrl+3 or ``--skin steampunk``.
 
 Waiting and generic no-vessel screens share the flight themes' planet materials:
 Apollo uses green CRT phosphor; Steampunk uses the colour globe and bronze bezel.
-The animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` and does
+The animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` (Classic too since R-035: 2.2u in
+LABEL #7A8CA4, its top 2u below the orbit ring) and does
 not imply live orbital telemetry. Facility checklist cards use each skin's generated
 panel material. Steampunk's changing caution legend is drawn only in the live pass,
 with an unavailable-clock placeholder outside flight. Critical warnings remain red,
@@ -2345,6 +2383,11 @@ sample: apsides and node from kRPC's own times, atmosphere/surface crossings fro
 conic (the period for closed orbits, ``mu`` for open ones), SOI and approach from their UT. A periapsis under the
 surface is not listed: SURFACE comes first. Events within max(2 s, 1 %, warp/4) of each other (a node on an
 apsis) keep their listing order instead of swapping rows between samples.
+Apollo and Steampunk show the same list (R-017, owner 2026-12-05, extending the 2026-12-01 decision) in place of
+their FLIGHT HISTORY: Apollo's glass well letters the names in the panel's legend face and the countdown in
+seven-segment digits (``H:MM:SS``, ``D:HH:MM`` with a ``D:H:M`` tag past 999 hours; windows and ghost segments are
+cached art), Steampunk the names in Cinzel and the ``T-`` times in 3.1u Crimson Pro. Details appear where they fit
+whole at 2.2u.
 
 **STAGING / READ ONLY** (user, 2026-12-01) is split in two. The left half details the stage that burns now:
 delta-v, burn time, TWR (amber under 1 on the active stage), Isp, thrust and full > empty mass, from kRPC's

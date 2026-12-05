@@ -48,9 +48,10 @@ private:
         std::string scene;
         std::vector<std::string> resource_names;
         std::vector<int> resources;  // index in the resource names * 4 + state
+        int stage_rows = 0, stage_active = -1;  // R-016: STAGING frames only for these rows, ACTIVE/PENDING legends
         bool operator==(const Key& o) const {
             return w == o.w && h == o.h && screen == o.screen && scene == o.scene && resources == o.resources &&
-                   resource_names == o.resource_names;
+                   resource_names == o.resource_names && stage_rows == o.stage_rows && stage_active == o.stage_active;
         }
     };
     Key key_for(const Snapshot& s) const;
@@ -61,7 +62,8 @@ private:
     void flight(Canvas& c, bool art, const Snapshot& s);
     /// VESSEL bezel with FUEL / HEAT lamps (art pass) and the schematic (live pass, Display::vessel_contents).
     void vessel(Canvas& c, bool art, const Rect& rect, const Snapshot& s);
-    void history(Canvas& c, bool art, const Rect& rect, const Snapshot& s);
+    /// NEXT EVENTS (R-017): flight_events() names engraved, T- times in the skin's figures.
+    void events(Canvas& c, bool art, const Rect& rect, const Snapshot& s);
     void resources(Canvas& c, bool art, const Rect& rect, const Snapshot& s);
     void staging(Canvas& c, bool art, const Rect& rect, const Snapshot& s);
     /// NavBall zone: white group frame, the globe in a round metal bezel, segment readouts and SAS mode lamps.
@@ -89,9 +91,6 @@ private:
     double render_now_ = 0;
     std::unique_ptr<FlightDeck> flight_deck_;
     std::unique_ptr<OrbitArt> orbit_art_;
-    struct HistorySample { double ut, altitude, speed; };
-    std::vector<HistorySample> history_;
-    std::string history_vessel_;
     int day_hours_;
     std::string server_text_;
     NetInfo net_;

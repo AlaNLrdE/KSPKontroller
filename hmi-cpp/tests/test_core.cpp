@@ -6270,7 +6270,7 @@ TEST(top_caution_follows_the_shared_priority_order) {
     CHECK(top(f) == Caution::LowFuel);
     f = {}, f.escape = true;
     CHECK(top(f) == Caution::Escape);
-    CHECK(caution_red(Caution::PeSurf) && caution_red(Caution::NoLink));
+    CHECK(caution_red(Caution::PeSurf) && caution_red(Caution::NoLink, true) && !caution_red(Caution::NoLink));
     CHECK(!caution_red(Caution::PeAtmo) && !caution_red(Caution::LowFuel) && !caution_red(Caution::Escape));
     // From a snapshot: an impact on a hyperbolic arc with little fuel shows PE SURF; above the air, LOW FUEL.
     s.eccentricity = 1.3, s.periapsis = -40000;
@@ -6311,6 +6311,71 @@ TEST(top_caution_follows_the_shared_priority_order) {
     CHECK(std::string(caution_legend(Caution::LowPower)) == "LOW PWR");
 }
 
+// R-007 (owner, 2026-12-05): one link vocabulary in every skin. SEARCHING amber before the first link, LINK LOST red
+// only after a link dropped (Source::publish remembers it), NO DATA 10s amber when stale, LIVE / CONNECTED green.
+namespace {
+class PublishProbe : public Source {
+public:
+    PublishProbe() : Source("probe") {}
+    void send(State st) {
+        Snapshot s;
+        s.state = st;
+        publish(std::move(s));
+    }
+
+protected:
+    void run() override {}
+};
+}  // namespace
+
+TEST(link_status_maps_every_state_to_one_vocabulary) {
+    const double now = 1000;
+    Snapshot s;
+    CHECK(link_status(s, now) == LinkStatus::Searching);
+    CHECK(link_status_text(LinkStatus::Searching, s, now) == "SEARCHING");
+    CHECK(link_status_level(LinkStatus::Searching) == Level::Warn);
+    s.link_lost = true;
+    CHECK(link_status(s, now) == LinkStatus::LinkLost);
+    CHECK(link_status_text(LinkStatus::LinkLost, s, now) == "LINK LOST");
+    CHECK(link_status_level(LinkStatus::LinkLost) == Level::Bad);
+    s = {};
+    s.state = State::NoVessel, s.received = now - 60;  // outside flight nothing goes stale
+    CHECK(link_status(s, now) == LinkStatus::Connected);
+    CHECK(link_status_text(LinkStatus::Connected, s, now) == "CONNECTED");
+    CHECK(link_status_level(LinkStatus::Connected) == Level::Normal);
+    s.state = State::Flight, s.received = now - .5;
+    CHECK(link_status(s, now) == LinkStatus::Live);
+    CHECK(link_status_text(LinkStatus::Live, s, now) == "LIVE");
+    CHECK(link_status_level(LinkStatus::Live) == Level::Normal);
+    s.received = now - 10.4;
+    CHECK(link_status(s, now) == LinkStatus::NoData);
+    CHECK(link_status_text(LinkStatus::NoData, s, now) == "NO DATA 10s");
+    CHECK(link_status_level(LinkStatus::NoData) == Level::Warn);
+    // The caution legends and colours follow: NO LINK reads SEARCHING (amber) or LINK LOST (red).
+    Snapshot lost;
+    lost.link_lost = true;
+    const CautionFlags lf = caution_flags(lost, now, std::nullopt);
+    CHECK(lf.no_link && lf.link_lost && top_caution(lf) == Caution::NoLink);
+    CHECK(std::string(caution_legend(Caution::NoLink, lf.link_lost)) == "LINK LOST");
+    CHECK(caution_red(Caution::NoLink, lf.link_lost));
+    const CautionFlags sf = caution_flags(Snapshot{}, now, std::nullopt);
+    CHECK(sf.no_link && !sf.link_lost);
+    CHECK(std::string(caution_legend(Caution::NoLink, sf.link_lost)) == "SEARCHING");
+    CHECK(!caution_red(Caution::NoLink, sf.link_lost));
+    // A source marks LINK LOST only once a published snapshot had a link.
+    PublishProbe probe;
+    probe.send(State::Connecting);
+    CHECK(!probe.latest()->link_lost);
+    probe.send(State::NoVessel);
+    CHECK(!probe.latest()->link_lost);
+    probe.send(State::Connecting);
+    CHECK(probe.latest()->link_lost);
+    probe.send(State::Flight);
+    CHECK(!probe.latest()->link_lost);
+    probe.send(State::Connecting);
+    CHECK(probe.latest()->link_lost);
+}
+
 // R-001c and R-020 (owner, 2026-12-05): PERIAPSIS is red below the surface, amber inside the atmosphere and plain on
 // the ground; a resource readout is red at or below 10 %, amber at or below 25 % (Steampunk's thresholds; Apollo's
 // bars use < and keep their own comparison), plain otherwise or when the amount is unknown.
@@ -6342,6 +6407,12 @@ TEST(periapsis_and_resource_levels_follow_the_approved_thresholds) {
     CHECK(resource_level(0.25) == Level::Warn);
     CHECK(resource_level(0.2501) == Level::Normal);
     CHECK(resource_level(1.0) == Level::Normal);
+    // R-005: the redundant word follows the same thresholds.
+    CHECK_EQ(std::string(resource_tag(0.10)), std::string("CRIT"));
+    CHECK_EQ(std::string(resource_tag(0.1001)), std::string("LOW"));
+    CHECK_EQ(std::string(resource_tag(0.25)), std::string("LOW"));
+    CHECK_EQ(std::string(resource_tag(0.2501)), std::string(""));
+    CHECK_EQ(std::string(resource_tag(std::nullopt)), std::string(""));
     // The longest counts the windows must hold: NO LINK and NO DATA exclude each other, so do PE SURF and PE ATMO.
     CautionFlags all;
     all.no_data = all.pe_atmo = all.low_power = all.low_fuel = all.escape = true;

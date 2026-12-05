@@ -5,6 +5,8 @@
 #include "display.hpp"
 #include "fmt.hpp"
 #include "cautions.hpp"
+#include "events.hpp"
+#include "theme.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "resource_ui.hpp"
@@ -13,8 +15,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace ksphmi {
 std::string flight_deck_font() {
@@ -90,6 +94,18 @@ std::string capitals(std::string s) {
     return s;
 }
 std::string number(double x, int decimals = 0) { return std::isfinite(x) ? fmt::str("%.*f", decimals, x) : "--"; }
+// R-018: a distance in km with one decimal (the window's decimal point segment), stepping to Mm and Gm when the
+// value passes 99,999.9 of a unit, like the KSP odometer. Returns the digits and the unit.
+std::pair<std::string, std::string> distance_km(double m) {
+    if (!std::isfinite(m)) return {"--", "km"};
+    static const char* const units[] = {"km", "Mm", "Gm"};
+    double v = m / 1e3;
+    size_t unit = 0;
+    while (std::fabs(std::round(v * 10) / 10) > 99999.9 && unit + 1 < std::size(units)) v /= 1e3, ++unit;
+    std::string text = fmt::str("%.1f", v);
+    if (text == "-0.0") text = "0.0";
+    return {text, units[unit]};
+}
 void value(Canvas& c, const Rect& r, const std::string& s, const std::string& unit = "", Color color = GREEN) {
     const double u = c.u, unit_room = unit.empty() ? 0 : std::min(3.2 * u, r.w * .25);
     const double room = r.w - .8 * u - unit_room;
@@ -189,34 +205,37 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const CautionFlags flags = caution_flags(s, now, resource_fraction(s, "LiquidFuel"));
     const Caution top = top_caution(flags);
     const std::string caution =
-        top == Caution::None ? std::string("CAUTION") : caution_text(caution_legend(top), other_cautions(flags));
+        top == Caution::None ? std::string("CAUTION")
+                             : caution_text(caution_legend(top, flags.link_lost), other_cautions(flags));
     const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, top != Caution::None};
     for (int i = 0; i < 4; ++i) {
         if ((i == 1 || i == 2) && s.eva()) continue;  // a kerbal on EVA has no SAS or RCS
         const Rect r = Rect::f(w * .79 + i * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
         annunciator(c, r, i == 3 && !art ? caution.c_str() : lamps[i], art, art ? false : lit[i],
-                    i < 3 ? GREEN : caution_red(top) ? RED : AMBER);
+                    i < 3 ? GREEN : caution_red(top, flags.link_lost) ? RED : AMBER);
         if (!art && on_lamp && i < 3) on_lamp(lamps[i], lit[i] ? &GREEN : nullptr);
     }
     if (!art && on_lamp)
         for (Caution k : CAUTION_ORDER)
-            on_lamp(caution_legend(k), flags.active(k) ? caution_red(k) ? &RED : &AMBER : nullptr);
+            on_lamp(caution_legend(k, flags.link_lost),
+                    flags.active(k) ? caution_red(k, flags.link_lost) ? &RED : &AMBER : nullptr);
     const double gap = .8 * u, tw = (left - 1.4 * u - 4 * gap) / 5, th = 12.4 * u;
     struct Metric {
         const char* label;
         std::string digits, unit;
     };
     const Metric metrics[] = {
-        {"ALTITUDE", number(s.altitude), "m"},
+        {"ALTITUDE", distance_km(s.altitude).first, distance_km(s.altitude).second},
         {"ORBIT SPEED", number(s.orbital_speed, 1), "m/s"},
-        {"APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : number(s.apoapsis), "m"},
-        {"PERIAPSIS", number(s.periapsis), "m"},
+        {"APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : distance_km(s.apoapsis).first,
+         s.eccentricity >= 1 ? "" : distance_km(s.apoapsis).second},
+        {"PERIAPSIS", distance_km(s.periapsis).first, distance_km(s.periapsis).second},
         {"VERTICAL", number(s.vertical_speed, 1), "m/s"},
         {"SURF SPEED", number(s.surface_speed, 1), "m/s"},
         {"INCLINATION", number(s.inclination, 2), "deg"},
         {"ECCENTRICITY", number(s.eccentricity, 4), ""},
         {"PERIOD", s.eccentricity >= 1 ? "--" : fmt::duration(s.period, d_.config().format.day_hours), ""},
-        {"SEMI-MAJOR", number(s.semi_major_axis), "m"}};
+        {"SEMI-MAJOR", distance_km(s.semi_major_axis).first, distance_km(s.semi_major_axis).second}};
     for (int i = 0; i < 10; ++i) {
         const Rect r = Rect::f(1.4 * u + (i % 5) * (tw + gap), 7 * u + (i / 5) * (th + gap), tw, th);
         const Rect read = Rect::f(r.x + .8 * u, r.y + 6 * u, r.w - 1.6 * u, 5 * u);
@@ -284,15 +303,18 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                                                                                : "UNKNOWN";
             // R-020: the readout takes its bar's colour (amber when the amount is unknown or absent).
             text(c, amount, 2.35f, color, res.right() - 1.5 * u, bar.centery(), Anchor::MidRight, res.w * .27);
+            // R-005: LOW / CRIT repeat the colour in words, in the bar's empty end (the fill stops at 25 %).
+            if (const char* tag = resource_tag(fraction); *tag)
+                text(c, tag, VALUE_FLOOR, color, bar.right() - .8 * u, bar.centery(), Anchor::MidRight, bar.w * .6);
         }
     }
-    // A kerbal on EVA has no stages: the flight history takes the staging panel's place.
+    // NEXT EVENTS (R-017); a kerbal on EVA has no stages: it takes the staging panel's place.
     const Rect hist = Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u, s.eva() ? c.h - 58.7 * u : 24 * u);
     if (art) {
-        group(c, *assets, hist, "FLIGHT HISTORY");
+        group(c, *assets, hist, "NEXT EVENTS");
         glass(c, Rect::f(hist.x + 1.5 * u, hist.y + 4 * u, hist.w - 3 * u, hist.h - 5.2 * u));
     }
-    history(c, art, hist, s);
+    events(c, art, hist, s);
     const Rect stages = Rect::f(1.4 * u, 82.6 * u, left - 1.4 * u, c.h - 84 * u);
     if (!art) {
         d_.left_panel(hist);
@@ -348,7 +370,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
             const Rect bar = Rect::f(v.x + v.w * .52, y + 1.1 * u, v.w * .41, 1.5 * u);
             c.rounded_rect(bar, 2, Color{42, 48, 43});
             if (f) c.fill_rect(float(bar.x), float(bar.y), float(bar.w * *f), float(bar.h), GREEN);
-            text(c, f ? fmt::str("%.0f%%", 100 * *f) : "--", 1.6f, GREEN, v.right() - 2 * u, y, Anchor::MidRight,
+            text(c, f ? fmt::str("%.0f%%", 100 * *f) : "--", VALUE_FLOOR, GREEN, v.right() - 2 * u, y, Anchor::MidRight,
                  v.w * .17);
         }
     }
@@ -404,7 +426,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                     n = number(t.g_force, 2);
                     unit = "g";
                 }
-                if (i == 7 && t.node_time) n = fmt::duration(*t.node_time);
+                if (i == 7 && t.node_time) n = fmt::mmss(*t.node_time);  // a countdown: "9:39", seven segments
             }
             value(c, window, n, unit);
         }
@@ -427,10 +449,12 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     if (s.eva()) return;  // no SAS on EVA
     const auto& modes = Navball::sas_modes();
-    const double mw = (nav.w - 4 * u) / 10, y = nav.bottom() - 5 * u;
+    // Clickable as COCKPIT's SAS mode buttons (R-010): instrument_buttons() places them.
+    const auto buttons = instrument_buttons(c, "apollo", false);
+    const double y = instrument_face(buttons, Ctl::Mode0).y;
     if (art) text(c, "SAS MODE", 1.7f, INK, nav.x + 2 * u, y - 1.5 * u, Anchor::MidLeft, nav.w * .2);
     for (int i = 0; i < 10; ++i) {
-        const Rect r = Rect::f(nav.x + 2 * u + i * mw, y, mw - .4 * u, 3.3 * u);
+        const Rect r = instrument_face(buttons, ctl_at(Ctl::Mode0, i));
         annunciator(c, r, modes[i].second, art, !art && s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first);
     }
 }
@@ -443,22 +467,27 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
         bool titles, crt;
         std::function<Rect(const std::string&, float, Color, double, double, Anchor)> label;
         std::function<void(double, double, double)> body;
+        Color well;
         ~Restore() {
+            d.orbit_well = well;
             d.panel_titles = titles;
             d.orbit_crt = crt;
             d.orbit_label = std::move(label);
             d.orbit_body = std::move(body);
         }
-    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body};
+    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body, d_.orbit_well};
     const Rect screen = Rect::f(rect.x + 1.5 * u, rect.y + 4.5 * u, rect.w - 3 * u, rect.h - 6 * u);
     c.rounded_rect(screen, float(.5 * u), Color{0, 8, 3});
+    d_.orbit_well = Color{0, 8, 3};  // the CRT screen: pin label plates
     d_.panel_titles = false;
     d_.orbit_crt = true;
     d_.orbit_body = [&](double x, double y, double r) { orbit_art_.body(c, s.body, x, y, r, true); };
-    d_.orbit_label = [&](const std::string& label, float, Color color, double x, double y, Anchor anchor) {
+    d_.orbit_label = [&](const std::string& label, float units, Color color, double x, double y, Anchor anchor) {
         if (label == s.body) return Rect();
-        c.text(label, 1.8f, Color{9, 63, 25}, x + 1, y + 1, anchor);
-        return c.text(label, 1.8f, color, x, y, anchor);
+        // R-006: value labels (pin distances, T- times) arrive at VALUE_FLOOR; captions keep the CRT's 1.8u.
+        const float size = std::max(1.8f, std::min(VALUE_FLOOR, units));
+        c.text(label, size, Color{9, 63, 25}, x + 1, y + 1, anchor);
+        return c.text(label, size, color, x, y, anchor);
     };
     {
         const Rect plate = Rect::f(rect.x + 2 * u, rect.y + .2 * u, std::min(double(c.text_width(c.font(3.2f), "ORBIT")), rect.w - 4 * u),
@@ -471,13 +500,13 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
     const std::string pe = "Pe " + fmt::distance(s.periapsis);
     const std::string ap = s.eccentricity >= 1 ? "ESCAPE" : "Ap " + fmt::distance(s.apoapsis);
     if (!d_.last_descent || d_.orbit_system)  // the DESCENT view's badge sits there
-        text(c, ap, 1.65f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
-    text(c, pe, 1.65f, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.bottom() - 2.8 * u, Anchor::MidRight,
+        text(c, ap, VALUE_FLOOR, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
+    text(c, pe, VALUE_FLOOR, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.bottom() - 2.8 * u, Anchor::MidRight,
          rect.w * .48);
     text(c,
          "a " + fmt::distance(s.semi_major_axis) + "  e " + number(s.eccentricity, 4) + "  i " +
              number(s.inclination, 2) + " deg",
-         1.6f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.bottom() - 2.8 * u, Anchor::MidLeft, rect.w * .62);
+         VALUE_FLOOR, Color{105, 241, 142}, rect.x + 2.8 * u, rect.bottom() - 2.8 * u, Anchor::MidLeft, rect.w * .62);
     orbit_art_.glass(c, screen);
 }
 void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s) {
@@ -487,14 +516,17 @@ void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s
         bool titles, crt;
         std::function<Rect(const std::string&, float, Color, double, double, Anchor)> label;
         std::function<void(double, double, double)> body;
+        Color well;
         ~Restore() {
+            d.orbit_well = well;
             d.panel_titles = titles;
             d.orbit_crt = crt;
             d.orbit_label = std::move(label);
             d.orbit_body = std::move(body);
         }
-    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body};
+    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body, d_.orbit_well};
     c.rounded_rect(view, float(.5 * u), Color{7, 10, 9});  // #070A09 CRT well
+    d_.orbit_well = Color{7, 10, 9};
     d_.panel_titles = false;
     d_.orbit_crt = true;
     d_.orbit_body = [&](double x, double y, double r) { scene_art_.body(c, s.body, x, y, r, true); };
@@ -509,52 +541,62 @@ void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s
     scene_art_.glass(c, view);  // the scanline mask, baked once at the scene's size
 }
 
-void FlightDeck::history(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
+namespace {
+constexpr const char* EVENT_PATTERN = "888:88:88";
+/// A NEXT EVENTS countdown for the seven-segment window: m:ss below one hour, h:mm:ss from one hour (fmt::mmss,
+/// the owner's countdown rule of 2026-12-05), or D:HH:MM past 999 hours (`days` set then).
+std::string event_clock(double seconds, int day_hours, bool& days) {
+    const long long t = std::llround(std::min(std::max(0.0, seconds), 1e15));
+    days = t / 3600 > 999;
+    if (!days) return fmt::mmss(double(t));
+    const long long day = std::max(1, day_hours) * 3600LL;
+    return fmt::str("%lld:%02lld:%02lld", std::min(999LL, t / day), t % day / 3600, t % 3600 / 60);
+}
+}  // namespace
+
+// NEXT EVENTS (R-017, owner 2026-12-05, extending the 2026-12-01 KSP skins' decision): flight_events() as the KSP
+// skins list them, in the glass well: names in the panel's legend lettering, "T-" and a seven-segment countdown
+// (3u digits; windows and ghost segments are cached art), the detail where it fits at 2.2u.
+void FlightDeck::events(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
     const double u = c.u;
-    const Rect plot = Rect::f(rect.x + 4.5 * u, rect.y + 6 * u, rect.w - 10 * u, rect.h - 10 * u);
+    const Rect well = Rect::f(rect.x + 1.5 * u, rect.y + 4 * u, rect.w - 3 * u, rect.h - 5.2 * u);
+    // Rows at least 5.4u apart (a 3u-digit window is about 4.4u tall), spread over the well's height.
+    const double top = well.y + .3 * u, avail = well.bottom() - .3 * u - top;
+    const int rows = std::max(1, int(avail / (5.4 * u)));
+    const double row = avail / rows;
+    const seg::Layout l = seg::layout(EVENT_PATTERN, float(3.0 * u));
+    const double name_x = well.x + 1.2 * u, name_w = well.w * .30, t_x = name_x + name_w + .8 * u,
+                 win_x = t_x + 3.2 * u, detail_x = win_x + l.w + 1.4 * u;
     if (art) {
-        for (int i = 0; i <= 4; ++i) {
-            const float y = float(plot.y + i * plot.h / 4.0);
-            c.line({float(plot.x), y}, {float(plot.right()), y}, 1, GRID);
+        for (int i = 0; i < rows; ++i) {
+            const double y = top + (i + .5) * row;
+            if (i) c.line({float(well.x + u), float(top + i * row)}, {float(well.right() - u), float(top + i * row)}, 1, GRID);
+            text(c, "T-", 2.4f, DIM, t_x, y, Anchor::MidLeft, 3 * u);
+            seg::window(c, float(win_x), float(y - l.h / 2), l);
         }
-        for (int i = 0; i <= 6; ++i) {
-            const float x = float(plot.x + i * plot.w / 6.0);
-            c.line({x, float(plot.y)}, {x, float(plot.bottom())}, 1, GRID);
-        }
-        text(c, "ALTITUDE (km)", 1.6f, GREEN, plot.x, rect.y + 4.8 * u, Anchor::MidLeft, plot.w * .4);
-        text(c, "SPEED (m/s)", 1.6f, AMBER, plot.right(), rect.y + 4.8 * u, Anchor::MidRight, plot.w * .4);
-        text(c, "LAST 180 SECONDS", 1.6f, WHITE, plot.centerx(), rect.bottom() - 1.9 * u, Anchor::Center, plot.w);
         return;
     }
-    if (!std::isfinite(s.ut) || !std::isfinite(s.altitude) || !std::isfinite(s.orbital_speed)) return;
-    const std::string key = s.vessel + "@" + s.body;
-    if (vessel_ != key || (!history_.empty() && s.ut < history_.back().ut)) history_.clear();
-    vessel_ = key;
-    if (history_.empty() || s.ut > history_.back().ut + .2) history_.push_back({s.ut, s.altitude, s.orbital_speed});
-    while (history_.size() > 1 && (history_.size() > 900 || history_.front().ut < s.ut - 180))
-        history_.erase(history_.begin());
-    if (history_.size() < 2) {
-        text(c, "COLLECTING FLIGHT DATA", 2, WHITE, plot.centerx(), plot.centery(), Anchor::Center, plot.w);
+    const std::vector<FlightEvent> list = flight_events(s);
+    if (list.empty()) {
+        text(c, "NO UPCOMING EVENTS", 2.6f, WHITE, name_x, top + .5 * row, Anchor::MidLeft, name_w + 3 * u);
         return;
     }
-    double altitude = 1, speed = 1;
-    for (const auto& sample : history_)
-        altitude = std::max(altitude, sample.altitude), speed = std::max(speed, sample.speed);
-    for (int i = 0; i <= 4; ++i) {
-        const double y = plot.bottom() - i * plot.h / 4.0;
-        text(c, number(altitude / 1000 * i / 4, 0), 1.5f, GREEN, plot.x - .7 * u, y, Anchor::MidRight, 3 * u);
-        text(c, number(speed * i / 4, 0), 1.5f, AMBER, plot.right() + .7 * u, y, Anchor::MidLeft, 4 * u);
+    const int day_hours = d_.config().format.day_hours;
+    for (int i = 0; i < rows && i < int(list.size()); ++i) {
+        const FlightEvent& ev = list[size_t(i)];
+        const double y = top + (i + .5) * row;
+        const Color ink = ev.warning ? (ev.label == "SURFACE" ? RED : AMBER) : ev.planned ? theme::CYAN : WHITE;
+        text(c, ev.planned ? ev.label + " (PLAN)" : ev.label, 2.6f, ink, name_x, y, Anchor::MidLeft, name_w);
+        bool days = false;
+        seg::draw(c, float(win_x), float(y - l.h / 2), l, event_clock(ev.seconds, day_hours, days),
+                  ev.warning ? (ev.label == "SURFACE" ? seg::RED : seg::AMBER) : seg::GREEN);
+        double dx = detail_x;
+        if (days) {
+            text(c, "D:H:M", 2.2f, DIM, dx, y, Anchor::MidLeft, 8 * u);
+            dx += c.text_width(c.font(2.2f), "D:H:M") + 1.2 * u;
+        }
+        if (!ev.detail.empty() && c.text_width(c.font(2.2f), ev.detail) <= well.right() - u - dx)
+            c.text(ev.detail, 2.2f, DIM, dx, y, Anchor::MidLeft);
     }
-    const Rect previous = c.clip();
-    c.set_clip(previous.clip(plot));
-    for (int series = 0; series < 2; ++series) {
-        std::vector<Pt> points;
-        for (const auto& sample : history_)
-            points.push_back(
-                {float(plot.right() - (s.ut - sample.ut) / 180 * plot.w),
-                 float(plot.bottom() - (series ? sample.speed / speed : sample.altitude / altitude) * plot.h)});
-        c.polyline(points, false, float(.18 * u), series ? AMBER : GREEN);
-    }
-    c.set_clip(previous);
 }
 }  // namespace ksphmi

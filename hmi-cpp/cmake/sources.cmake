@@ -56,6 +56,7 @@ set(KSPHMI_UI_SOURCES
   src/camerascene.cpp
   src/canvas.cpp
   src/gputextures.cpp
+  src/labelplace.cpp
   src/cockpit.cpp
   src/contractpopup.cpp
   src/contractscene.cpp

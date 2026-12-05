@@ -19,7 +19,8 @@ constexpr std::array<Caution, 7> CAUTION_ORDER = {Caution::NoLink, Caution::NoDa
 
 /// Which cautions are active. Each skin keeps its own inputs (its fuel measure); the order is shared.
 struct CautionFlags {
-    bool no_link = false;    ///< still searching for the game (State::Connecting)
+    bool no_link = false;    ///< no game link (State::Connecting): SEARCHING, or LINK LOST once a link existed
+    bool link_lost = false;  ///< no_link after a link had been up (Snapshot::link_lost): red, not amber
     bool no_data = false;    ///< a flight snapshot not refreshed for 3 s
     bool pe_surf = false;    ///< in flight, off the ground, periapsis below the surface (red)
     bool pe_atmo = false;    ///< in flight, off the ground, periapsis in the atmosphere
@@ -54,10 +55,32 @@ Level periapsis_level(const Snapshot& s);
 /// A resource fraction: Bad at or below gauges::BAD_BELOW, Warn at or below WARN_BELOW, Normal otherwise or unknown.
 Level resource_level(std::optional<double> fraction);
 
-/// Red (warning) rather than amber (caution): NO LINK and PE SURF.
-bool caution_red(Caution c);
+/// R-005: the word that repeats a resource's colour for readers who cannot tell amber from green: "CRIT" (Bad),
+/// "LOW" (Warn), "" otherwise. Drawn next to the readout in every skin, never instead of the colour.
+const char* resource_tag(std::optional<double> fraction);
 
-/// The short annunciator legend: "NO LINK", "NO DATA", "PE SURF", "PE ATMO", "LOW PWR", "LOW FUEL", "ESCAPE", "".
-const char* caution_legend(Caution c);
+/// Red (warning) rather than amber (caution): PE SURF, and NO LINK only as LINK LOST (`link_lost`, R-007).
+bool caution_red(Caution c, bool link_lost = false);
+
+/// The short legend: NO LINK reads "SEARCHING" (or "LINK LOST" with `link_lost`), then "NO DATA", "PE SURF",
+/// "PE ATMO", "LOW PWR", "LOW FUEL", "ESCAPE", "". Apollo's engraved lamp keeps NO LINK; its colour follows these.
+const char* caution_legend(Caution c, bool link_lost = false);
+
+/// One link-status vocabulary for every skin's header (R-007, owner 2026-12-05).
+enum class LinkStatus {
+    Searching,  ///< no link yet: "SEARCHING", amber
+    LinkLost,   ///< a link existed and dropped: "LINK LOST", red (the link-lost sound plays then)
+    NoData,     ///< a flight snapshot not refreshed for 3 s: "NO DATA 10s", amber
+    Live,       ///< in flight with fresh data: "LIVE", green
+    Connected,  ///< linked, outside flight: "CONNECTED", green
+};
+
+LinkStatus link_status(const Snapshot& s, double now);
+
+/// The word: "SEARCHING", "LINK LOST", "NO DATA 10s" (whole seconds since the sample), "LIVE", "CONNECTED".
+std::string link_status_text(LinkStatus st, const Snapshot& s, double now);
+
+/// Warn for SEARCHING and NO DATA, Bad for LINK LOST, Normal (the skin's green) for LIVE and CONNECTED.
+Level link_status_level(LinkStatus st);
 
 }  // namespace ksphmi

@@ -13,6 +13,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <regex>
 #include <set>
 #include <sstream>
 
@@ -37,6 +38,8 @@
 #include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
+#include "events.hpp"
+#include "fmt.hpp"
 #include "png.hpp"
 #include "redux_source.hpp"
 #include "orbitart.hpp"
@@ -48,6 +51,7 @@
 #include "shipreport.hpp"
 #include "splash.hpp"
 #include "gputextures.hpp"
+#include "labelplace.hpp"
 #include "telemetry.hpp"
 #include "theme.hpp"
 
@@ -151,6 +155,65 @@ Snapshot duna_ike(bool encounter) {
 }
 
 }  // namespace
+
+TEST(label_placer_tries_right_left_above_below_and_never_hides) {
+    LabelPlacer p(4, Rect(0, 0, 400, 400));
+    const Rect pin(190, 190, 20, 20);
+    p.reserve(pin);
+    const Rect a = p.place(pin, 40, 10, 5);
+    CHECK(a.x == 215 && a.y == 195);  // right
+    const Rect b = p.place(pin, 40, 10, 5);
+    CHECK(b.right() == 185 && b.y == 195);  // left
+    const Rect c = p.place(pin, 40, 10, 5);
+    CHECK(c.bottom() == 185 && c.x == 180);  // above
+    const Rect d = p.place(pin, 40, 10, 5);
+    CHECK(d.y == 215 && d.x == 180);  // below
+    const Rect e = p.place(pin, 40, 10, 5);  // nothing free: still placed, with its size
+    CHECK(e.w == 40 && e.h == 10);
+    // Something right against every side: one step farther out, on the right.
+    LabelPlacer ring(4, Rect(0, 0, 400, 400));
+    for (const Rect& r : {Rect(212, 190, 4, 30), Rect(184, 190, 4, 30), Rect(180, 184, 40, 4), Rect(180, 212, 40, 4)})
+        ring.reserve(r);
+    CHECK(ring.place(pin, 40, 10, 5).x == 220);
+    // Nothing free: cover a soft area (a planet) rather than a label.
+    LabelPlacer soft(1, Rect(0, 0, 400, 400));
+    soft.reserve(Rect(0, 0, 200, 400), LabelPlacer::SOFT);  // the planet: the left half
+    soft.reserve(Rect(200, 0, 200, 400));                    // labels everywhere on the right
+    CHECK(soft.place(Rect(195, 195, 10, 10), 40, 10, 2).right() <= 200);
+    // Nothing free anywhere: the side that covers the least, never hidden.
+    LabelPlacer full(1, Rect(0, 0, 100, 100));
+    full.reserve(Rect(0, 0, 100, 100));
+    const Rect f = full.place(Rect(45, 45, 10, 10), 20, 10, 2);
+    CHECK(f.w == 20 && f.h == 10);
+    // Near the right edge: the right side leaves the bounds, so the label goes left.
+    LabelPlacer edge(1, Rect(0, 0, 100, 100));
+    const Rect l = edge.place(Rect(80, 40, 10, 10), 30, 10, 2);
+    CHECK(l.right() == 78);
+    // No side inside the bounds: pushed inside them.
+    LabelPlacer tight(1, Rect(0, 0, 30, 30));
+    const Rect t = tight.place(Rect(10, 10, 10, 10), 40, 40, 2);
+    CHECK(t.x >= 0 && t.y >= 0);
+}
+
+TEST(label_placer_ignores_sub_pixel_jitter) {
+    // A pin moving by a pixel or two must not flip its label between sides: tests run on a snapped grid.
+    for (int dx = 0; dx < 3; ++dx) {
+        LabelPlacer p(8);
+        p.reserve(Rect(100, 100, 16, 16));
+        p.reserve(Rect(141 + dx, 100, 16, 16));  // a neighbour just right of the gap
+        const Rect a = p.place(Rect(100, 100, 16, 16), 20, 10, 4);
+        CHECK(a.x < 100);  // always the left side, whatever the jitter
+    }
+}
+
+TEST(cluster_points_groups_three_or_more_within_radius) {
+    const std::vector<Pt> pts{{0, 0}, {3, 0}, {6, 1}, {100, 100}, {102, 100}, {50, 50}};
+    const auto g = cluster_points(pts, 4);
+    CHECK(g.size() == 1);
+    CHECK(g[0] == std::vector<size_t>({0, 1, 2}));
+    CHECK(cluster_points(pts, 4, 2).size() == 2);
+    CHECK(cluster_points({}, 4).empty());
+}
 
 TEST(out_of_range_clock_telemetry_renders_in_both_skins) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
@@ -1243,7 +1306,7 @@ TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
         const char *instrument, *game, *classic;
     };
     const Case cases[] = {
-        {true, 40000, .05, .18, "NO DATA +4", "NO DATA +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
+        {true, 40000, .05, .18, "NO DATA +4", "NO DATA 10s +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
         {false, -50000, .05, .18, "PE SURF +3", "PE SURFACE +3", "PE SURF +3"},
         {false, 250000, .05, .18, "LOW PWR +2", "LOW POWER +2", "LOW PWR +2"},
         {false, 250000, 1, .18, "LOW FUEL +1", "LOW FUEL +1", "LOW FUEL +1"},
@@ -1380,7 +1443,7 @@ TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
         {false, 40000, 1, 1, .1, "PE ATMO", "PE ATMO", 0xFFBA48, 0xF8C72F},
         {false, 250000, .05, 1, .1, "LOW PWR", "LOW POWER", 0xFFBA48, 0xF8C72F},
         {false, 250000, 1, 1, 1.2, "ESCAPE", "ESCAPE", 0xFFBA48, 0xF8C72F},
-        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA", 0xFFBA48, 0xF8C72F},
+        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA 10s", 0xFFBA48, 0xF8C72F},
     };
     for (const char* skin : {"classic", "ksp1", "ksp2"}) {
         const bool classic = std::string(skin) == "classic";
@@ -1426,6 +1489,9 @@ TEST(instrument_review_screenshots_on_request) {
     connecting.detail = "Waiting for the telemetry service";
     s.display->draw(connecting, 100.2);
     CHECK(save_png(s.surface, prefix + "_waiting.png"));
+    connecting.link_lost = true;  // R-007: the same screen after a link dropped
+    s.display->draw(connecting, 100.2);
+    CHECK(save_png(s.surface, prefix + "_waiting_lost.png"));
     for (const auto& view : views()) {
         Snapshot facility;
         facility.state = State::NoVessel;
@@ -1780,6 +1846,53 @@ TEST(waiting_and_no_vessel_use_the_same_planet_material_as_their_flight_theme) {
     }
 }
 
+// R-007 (owner, 2026-12-05): before the first link every skin says SEARCHING in amber; LINK LOST in red only after
+// a link dropped. Classic: header word and dot (WARN #FFBA48 / BAD #FF5C5C); KSP1/KSP2: status button (#F8C72F /
+// #F85543); Apollo: the NO LINK lamp lights amber, red only for LINK LOST.
+TEST(link_status_reads_searching_amber_then_link_lost_red_in_every_skin) {
+    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo"}) {
+        const std::string name = skin;
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u, w = s.canvas->w;
+        std::map<std::string, Rect> texts;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (r.y < 7 * u) texts[t] = r;
+        };
+        std::map<std::string, Color> lamps;
+        for (const bool lost : {false, true}) {
+            Snapshot snap;
+            snap.link_lost = lost;
+            texts.clear(), lamps.clear();
+            s.display->draw(snap, 100.2);
+            if (name == "apollo") {
+                s.display->apollo()->on_lamp = [&](const std::string& legend, const Color* lit) {
+                    if (lit) lamps[legend] = *lit;
+                };
+                s.display->draw(snap, 100.2);
+                s.display->apollo()->on_lamp = nullptr;
+                CHECK(lamps.count("NO LINK") == 1);
+                CHECK(lamps["NO LINK"] == (lost ? Color{246, 66, 48} : Color{255, 178, 42}));
+                CHECK(lamps.count("UPLINK") == 0);
+                continue;
+            }
+            const std::string want = lost ? "LINK LOST" : "SEARCHING";
+            CHECK(texts.count(want) == 1);
+            if (!texts.count(want)) {
+                std::fprintf(stderr, "  %s: '%s' not drawn\n", skin, want.c_str());
+                continue;
+            }
+            const Rect r = texts[want];
+            const Rect button = Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u);
+            const uint32_t got = name == "classic" ? s.pixel(int(r.x - 1.6 * u), r.centery())
+                                                   : s.pixel(int(button.x + .1 * u), button.centery());
+            const uint32_t expected =
+                name == "classic" ? (lost ? 0xFF5C5C : 0xFFBA48) : (lost ? 0xF85543 : 0xF8C72F);
+            if (got != expected) std::fprintf(stderr, "  %s '%s': colour %06X\n", skin, want.c_str(), got);
+            CHECK(got == expected);
+        }
+    }
+}
+
 TEST(steampunk_alert_legends_replace_caution_and_facility_cards_use_dark_materials) {
     Screen screen(1260, 840, "steampunk");
     const double u = screen.canvas->u;
@@ -1789,7 +1902,11 @@ TEST(steampunk_alert_legends_replace_caution_and_facility_cards_use_dark_materia
     };
     Snapshot connecting;
     screen.display->draw(connecting, 100.2);
-    CHECK_EQ(legend, "NOLINK"); // CAUTION must not remain beneath the changing warning
+    CHECK_EQ(legend, "SEARCHING"); // CAUTION must not remain beneath the changing warning (R-007 wording)
+    connecting.link_lost = true;
+    legend.clear();
+    screen.display->draw(connecting, 100.2);
+    CHECK_EQ(legend, "LINKLOST");
     for (const auto& view : views()) {
         Snapshot facility; facility.state=State::NoVessel; facility.scene=view.key; facility.received=100.2;
         legend.clear();
@@ -1814,6 +1931,52 @@ TEST(steampunk_destination_jewels_preserve_reachability_colours) {
             red += r>g*1.5 && r>b*1.5 && r>80;
         }
     CHECK(green>20); CHECK(red>20);
+}
+
+// R-005 (owner, 2026-12-05): a destination out of reach shows its shortfall ("-20"), never cut; Classic draws it
+// as its own red text, KSP1/KSP2 at the end of the button legend, whole and inside the button. The cue follows
+// reach_mark(), which never reads "-0".
+TEST(vab_destinations_carry_the_shortfall_or_a_check_in_every_skin) {
+    CHECK(reach_mark(5070, 5090, false).shortfall == "-20");
+    CHECK(reach_mark(5089.8, 5090, false).shortfall == "-1");
+    CHECK(reach_mark(5090, 5090, false).reach && reach_mark(5090, 5090, false).shortfall.empty());
+    CHECK(!reach_mark(5070, 5090, true).known);
+    const Config cfg = repo_config();
+    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo", "steampunk"})
+        for (const auto& [width, height] : {std::pair<int, int>{2520, 1680}, {1024, 600}}) {
+            Screen s(width, height, skin, cfg);
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.emplace_back(t, r); };
+            const Snapshot snap = vab(sample_ship("heavy"));
+            s.display->draw(snap, 100.2);  // builds the art
+            texts.clear();
+            s.display->draw(snap, 100.2);
+            const double mission = mission_delta_v(*snap.ship, cfg.vab.atmosphere_dv).total;
+            int out = 0;
+            for (const auto& d : cfg.vab.destinations) out += mission < d.delta_v;
+            CHECK(out > 0 && out < int(cfg.vab.destinations.size()));  // the fixture has both kinds
+            const std::string name = skin;
+            if (name == "apollo" || name == "steampunk") continue;  // glyph-by-glyph labels: see the renders
+            int shown = 0;
+            for (const auto& d : cfg.vab.destinations) {
+                if (mission >= d.delta_v) continue;
+                const std::string mark = reach_mark(mission, d.delta_v, false).shortfall;
+                for (const auto& [t, r] : texts) {
+                    const bool hit = name == "classic" ? t == mark
+                                                       : t.size() > mark.size() + 2 &&
+                                                             t.compare(t.size() - mark.size() - 2, std::string::npos,
+                                                                       "  " + mark) == 0 &&
+                                                             t.find(destination_label(d.key)) == 0;
+                    if (!hit) continue;
+                    ++shown;
+                    CHECK(r.x >= 0 && r.right() <= s.canvas->w);
+                    break;
+                }
+            }
+            if (shown < out) std::fprintf(stderr, "  %s %dx%d: %d of %d shortfalls\n", skin, width, height, shown, out);
+            CHECK(shown >= out);
+            for (const auto& [t, r] : texts) CHECK(t.find("...") == std::string::npos || t.find("  -") == std::string::npos);
+        }
 }
 
 TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics) {
@@ -1940,26 +2103,28 @@ TEST(steampunk_typefaces_do_not_leak_into_other_skins) {
     }
 }
 
-TEST(instrument_history_waits_for_samples_and_resets_for_a_new_vessel_or_time_rewind) {
-    for (const char* skin : {"steampunk", "apollo"}) {
-    Screen s(1260, 840, skin);
-    Snapshot snap = demo(600);
-    bool collecting = false;
-    s.canvas->on_text = [&](const std::string& text, const Rect&) {
-        if (text == "COLLECTING FLIGHT DATA") collecting = true;
-    };
-    auto draw = [&] { collecting = false; s.display->draw(snap, 0); return collecting; };
-    CHECK(draw());
-    CHECK(draw());  // repainting the same UT must not invent a second sample
-    snap.ut += 1;
-    CHECK(!draw());
-    snap.ut -= 5;
-    CHECK(draw());
-    snap.ut += 1;
-    CHECK(!draw());
-    snap.vessel = "Another vessel";
-    CHECK(draw());
-    }
+TEST(apollo_and_steampunk_list_next_events_instead_of_the_flight_history) {
+    // R-017 (owner, 2026-12-05): the lower-left panel lists flight_events() like the KSP skins, from the first frame.
+    for (const char* skin : {"steampunk", "apollo"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            const Snapshot snap = demo(600);
+            const std::vector<FlightEvent> list = flight_events(snap);
+            CHECK(!list.empty());
+            std::set<std::string> seen;
+            std::string joined;
+            s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                seen.insert(text);
+                joined += text;
+                if (!Rect(0, 0, size.first, size.second).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + text);
+            };
+            s.display->draw(snap, 0);
+            CHECK(!seen.count("COLLECTING FLIGHT DATA"));
+            if (std::string(skin) == "apollo")
+                CHECK(seen.count(list[0].planned ? list[0].label + " (PLAN)" : list[0].label));
+            else  // Cinzel names are lettered one character at a time; the Crimson Pro time is one text
+                CHECK(seen.count("T- " + fmt::mmss(list[0].seconds)));  // the owner's m:ss rule (2026-12-05)
+        }
 }
 
 TEST(body_material_catalog_is_distinct_cached_by_body_and_monochrome_only_for_crt) {
@@ -2250,6 +2415,182 @@ TEST(cockpit_renders_inside_its_groups_in_every_skin) {
             CHECK(!d.cockpit_shown());
             CHECK(!d.cockpit_hit(l.face[size_t(Ctl::Sas)].centerx(), l.face[size_t(Ctl::Sas)].centery()));
         }
+}
+
+TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
+    // R-027: ABORT, CUT and LOAD sit whole on a solid plate 0.8u inside the stripes, clear of the corner glint.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            CockpitInput input;
+            d.set_flight_scene(FlightScene::Cockpit);
+            d.set_cockpit_input(&input);
+            const CockpitLayout l = cockpit_layout(*s.canvas);
+            const double u = s.canvas->u;
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            for (const auto& [id, legend] : {std::pair<Ctl, std::string>{Ctl::Abort, "ABORT"}, {Ctl::Cut, "CUT"},
+                                             {Ctl::Quickload, QUICKLOAD_LEGEND}}) {
+                const Rect guard = guard_rect(l, id, u), plate = guard_plate(*s.canvas, guard);
+                CHECK(std::abs(plate.x - guard.x - GUARD_PLATE_INSET * u) <= 1);
+                const double corner = std::min(2.0 * u, std::min(plate.w, plate.h) * .32);
+                const Rect glint = Rect::f(plate.x, plate.y, corner, corner);
+                // Apollo and Steampunk letter-space their legends one character at a time: join what the plate holds.
+                std::string joined;
+                for (const auto& [t, r] : texts) {
+                    if (!plate.contains(r)) continue;
+                    joined += t;
+                    if (t.find('.') != std::string::npos || r.collides(glint))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": guard legend cut or under the glint: " + t);
+                }
+                if (joined.find(legend) == std::string::npos)
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": no whole legend on the plate: " + legend + " (" + joined + ")");
+                CHECK(plate.h >= 3.4 * u - 1);  // room for a readable legend
+            }
+        }
+}
+
+TEST(instruments_button_rows_press_what_cockpit_presses) {
+    // R-010: INSTRUMENTS' rows drawn as buttons send COCKPIT's Command for the same control, through the same
+    // CockpitInput (main.cpp queues it to the telemetry thread), and only while INSTRUMENTS is shown.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            const Canvas& c = *s.canvas;
+            const std::string sk = skin;
+            d.set_flight_scene(FlightScene::Instruments);
+            const Snapshot snap = demo(30);
+            d.draw(snap, 2);
+            const auto buttons = instrument_buttons(c, skin, false);
+            const size_t expected = sk == "ksp1" || sk == "ksp2" ? 15 : sk == "steampunk" ? 13 : 10;
+            CHECK_EQ(buttons.size(), expected);
+            const CockpitLayout cockpit = cockpit_layout(c);
+            const SceneIndicator si = scene_indicator(c, skin);
+            const Rect screen(0, 0, c.w, c.h);
+            for (size_t i = 0; i < buttons.size(); ++i) {
+                const InstrumentButton& b = buttons[i];
+                CHECK(b.hit.contains(b.face) && screen.contains(b.hit) && !b.hit.collides(si.box));
+                for (size_t j = i + 1; j < buttons.size(); ++j)
+                    if (b.hit.collides(buttons[j].hit)) check::fail(__FILE__, __LINE__, sk + ": instrument button hits overlap");
+                const auto hit = d.instruments_hit(b.face.centerx(), b.face.centery());
+                CHECK(hit && *hit == b.ctl);
+                const Rect& f = cockpit.face[size_t(b.ctl)];
+                const auto on_panel = cockpit_hit(cockpit, f.centerx(), f.centery());
+                CHECK(on_panel && *on_panel == b.ctl);
+                CockpitInput from_instruments, from_cockpit;
+                const auto sent = from_instruments.press(*hit, snap, 1).commands;
+                CHECK(!sent.empty());
+                CHECK(sent == from_cockpit.press(*on_panel, snap, 1).commands);
+            }
+            if (sk == "ksp1" || sk == "ksp2") {
+                // the SAS RCS ORBIT SURFACE TARGET row is 4u tall, below the node windows moved up 1.4u
+                CHECK(instrument_face(buttons, Ctl::Sas).h >= 4 * c.u - 1);
+                CHECK_EQ(instrument_buttons(c, skin, true).size(), size_t(3));  // EVA: the three speed modes
+            }
+            CHECK(!d.instruments_hit(1, 1));
+            // other scenes take no INSTRUMENTS button clicks
+            d.set_flight_scene(FlightScene::Cockpit);
+            d.draw(snap, 2);
+            CHECK(!d.instruments_hit(buttons[0].face.centerx(), buttons[0].face.centery()));
+        }
+}
+
+TEST(ribbon_tab_hits_reach_the_empty_band_above_the_ribbon) {
+    // R-011: every tab's click area is taller than its art, in the empty band of each skin's header, and selects
+    // that tab's scene in every scene with the ribbon; INSTRUMENTS (no ribbon) takes no tab clicks.
+    struct Band { const char* skin; double top, bottom; };
+    for (const Band band : {Band{"ksp1", 6.0, 15.8}, Band{"ksp2", 6.0, 15.8}, Band{"apollo", 10.9, 16.4},
+                            Band{"classic", 11.0, 16.4}, Band{"steampunk", 7.0, 16.4}})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, band.skin);
+            Display& d = *s.display;
+            const Canvas& c = *s.canvas;
+            const double u = c.u;
+            const RibbonLayout ribbon = ribbon_layout(c);
+            const auto hits = ribbon_tab_hits(c, band.skin);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = ribbon.tabs[size_t(i)];
+                const Rect& h = hits[size_t(i)];
+                CHECK(h.contains(t) && h.x == t.x && h.w == t.w);
+                if (std::abs(h.y - band.top * u) > 2 || std::abs(h.bottom() - band.bottom * u) > 2)
+                    check::fail(__FILE__, __LINE__, std::string(band.skin) + ": tab click area " + std::to_string(h.y) + ".." +
+                                                        std::to_string(h.bottom()) + " px, not the skin's band");
+                for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!h.collides(hits[size_t(j)]));
+            }
+            for (FlightScene shown : {FlightScene::Cockpit, FlightScene::MechJeb, FlightScene::Orbit, FlightScene::Docking,
+                                      FlightScene::Vessel, FlightScene::Contracts, FlightScene::Map, FlightScene::Cameras}) {
+                d.set_flight_scene(shown);
+                // nothing else is drawn in the band above the ribbon: no text between the band's top and the ribbon
+                std::vector<std::pair<std::string, Rect>> texts;
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+                d.draw(demo(30), 2);
+                s.canvas->on_text = nullptr;
+                for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                    const Rect& h = hits[size_t(i)];
+                    const Rect above = Rect::f(h.x, h.y, h.w, ribbon.ribbon.y - h.y);
+                    for (const auto& [t, r] : texts)
+                        if (r.collides(above))
+                            check::fail(__FILE__, __LINE__, std::string(band.skin) + ": text in a tab's click band: " + t);
+                    for (const double y : {h.y + 1.0, double(ribbon.tabs[size_t(i)].centery()), h.bottom() - 1.0}) {
+                        const auto tab = d.ribbon_tab_hit(int(h.centerx()), int(y));
+                        if (!tab || *tab != static_cast<FlightScene>(i))
+                            check::fail(__FILE__, __LINE__, std::string(band.skin) + ": tab band missed in " + flight_scene_name(shown));
+                    }
+                }
+                CHECK(!d.ribbon_tab_hit(int(hits[0].centerx()), int(hits[0].y - 2)));
+            }
+            d.set_flight_scene(FlightScene::Instruments);
+            d.draw(demo(30), 2);
+            CHECK(!d.ribbon_tab_hit(int(hits[1].centerx()), int(hits[1].centery())));
+            // KSPHMI_SHOTS=DIR: SKIN_ribbon_hits.png, the COCKPIT scene with the old tab rects (red) and the new click areas (green)
+            // outlined, for the review page only (never drawn by the HMI).
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"); dir && size.first == 2520) {
+                d.set_flight_scene(FlightScene::Cockpit);
+                d.draw(demo(30), 2);
+                auto box = [&](const Rect& r, Color col) {
+                    const float t = 3;
+                    s.canvas->fill_rect(float(r.x), float(r.y), float(r.w), t, col);
+                    s.canvas->fill_rect(float(r.x), float(r.bottom() - t), float(r.w), t, col);
+                    s.canvas->fill_rect(float(r.x), float(r.y), t, float(r.h), col);
+                    s.canvas->fill_rect(float(r.right() - t), float(r.y), t, float(r.h), col);
+                };
+                for (int i = 0; i < FLIGHT_SCENES; ++i) box(hits[size_t(i)], Color{40, 255, 80}), box(ribbon.tabs[size_t(i)], Color{255, 40, 40});
+                CHECK(save_png(s.surface, std::string(dir) + "/" + band.skin + "_ribbon_hits.png"));
+            }
+        }
+}
+
+TEST(cockpit_small_controls_have_large_click_areas) {
+    // R-028: each switch's lamp, lever and key cap are one click area; chute state and safety lamps and FULL / CUT
+    // are taller.
+    for (const auto& size : SIZES) {
+        Screen s(size.first, size.second);
+        const CockpitLayout l = cockpit_layout(*s.canvas);
+        const double u = s.canvas->u;
+        for (Ctl id : {Ctl::Sas, Ctl::Rcs, Ctl::Wheels, Ctl::Gear, Ctl::Lights, Ctl::Brakes, Ctl::Solar, Ctl::Antennas,
+                       Ctl::Radiators, Ctl::CargoBays, Ctl::Intakes}) {
+            const Rect& f = l.face[size_t(id)];
+            CHECK(f.contains(l.lamp[size_t(id)]) && f.contains(l.lever[size_t(id)]));
+            if (l.key[size_t(id)].w > 0) CHECK(f.contains(l.key[size_t(id)]));
+            CHECK(f.w >= 11 * u - 1 && f.h >= 11 * u - 1);
+            for (const Rect& part : {l.lamp[size_t(id)], l.lever[size_t(id)], l.key[size_t(id)]})
+                if (part.w > 0) {
+                    const auto hit = cockpit_hit(l, part.centerx(), part.centery());
+                    CHECK(hit && *hit == id);
+                }
+        }
+        for (const Rect& r : l.chute_lamps) CHECK(r.h >= 5 * u - 1 && l.recovery.contains(r));
+        for (const Rect& r : l.safety_lamps) CHECK(r.h >= 5 * u - 1 && l.recovery.contains(r));
+        CHECK(l.safety_lamps[0].bottom() + 2.2 * u < l.recovery.bottom());  // the parachute count below them
+        for (Ctl id : {Ctl::ThrottleFull, Ctl::ThrottleCut}) {
+            const Rect& f = l.face[size_t(id)];
+            CHECK(f.h >= 6 * u - 1 && f.y <= l.throttle_bar.y && l.strip.contains(l.key[size_t(id)]));
+        }
+    }
 }
 
 TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
@@ -2573,6 +2914,55 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
         }
 }
 
+Rect l_bar(const Canvas& c) { return mechjeb_layout(c, MjPage::Ascent, -1).bar; }
+
+TEST(mechjeb_engaged_autopilot_chip_fits_the_page_bar) {
+    // R-031: a white lit chip "AUTOPILOT ENGAGED  ·  ASCENT" (3u) replaces the version string while a module flies.
+    const Snapshot base = demo(30);
+    CHECK(base.mechjeb && base.mechjeb->ok());
+    auto r = std::make_shared<MechJebReport>(*base.mechjeb);
+    for (const char* k : {"ascent.enabled", "node.enabled", "landing.enabled", "rendezvous.enabled", "docking.enabled",
+                          "spaceplane.enabled", "airplane.enabled"})
+        r->values[k] = "0";
+    r->values["translatron.mode"] = "0", r->values["smartass.target"] = "0", r->values["node.count"] = "2";
+    CHECK(mj_autopilot_chip(*r).empty());  // planned nodes alone fly nothing
+    r->values["ascent.enabled"] = "1";
+    CHECK(mj_autopilot_chip(*r) == "AUTOPILOT ENGAGED  \xC2\xB7  ASCENT" && mj_module_flying(0, *r) && !mj_module_flying(1, *r));
+    r->values["smartass.target"] = "6";
+    const std::string both = mj_autopilot_chip(*r);
+    CHECK(both == "AUTOPILOT ENGAGED  \xC2\xB7  ASCENT + SMART A.S.S.");
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : {std::pair<int, int>{1280, 800}, {1920, 1080}, {2520, 1680}}) {
+            Screen s(size.first, size.second, skin);
+            MechJebInput input;
+            input.set_page(MjPage::Ascent);
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::MechJeb);
+            s.display->set_mechjeb_input(&input);
+            Snapshot sn = base;
+            sn.mechjeb = r;
+            std::map<std::string, Rect> where;
+            s.canvas->on_text = [&](const std::string& t, const Rect& tr) { where[t] = tr; };
+            s.display->draw(sn, 1);
+            auto one = std::make_shared<MechJebReport>(*r);
+            one->values["smartass.target"] = "0";
+            Snapshot sn1 = base;
+            sn1.mechjeb = one;
+            s.display->draw(sn1, 2);
+            const std::string ascent = mj_autopilot_chip(*one);
+            if (!lettered && (!where.count(ascent) || !l_bar(*s.canvas).contains(where[ascent])))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(size.first) + ": no ASCENT chip on the bar");
+            const MechJebLayout l = mechjeb_layout(*s.canvas, MjPage::Ascent, mechjeb_path(sn));
+            if (!lettered) {
+                CHECK(where.count(both) && l.bar.contains(where[both]));
+                for (const Rect& item : {where[both]})
+                    if (!l.bar.contains(item)) check::fail(__FILE__, __LINE__, std::string(skin) + ": chip off the bar");
+                for (const auto& [t, tr] : where)
+                    if (t.rfind("MECHJEB 2.", 0) == 0 || t.rfind("MECHJEB v", 0) == 0) check::fail(__FILE__, __LINE__, "version string shown: " + t);
+            }
+        }
+}
+
 TEST(mechjeb_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
@@ -2853,7 +3243,7 @@ TEST(docking_scene_fits_every_screen_in_every_state) {
     };
     const std::vector<Case> cases = {
         {"approach", [](Snapshot&) {}, {"SCALE ", "Clamp-O-Tron Docking Port  CONTROL", "Demo Station", "TARGET PORT"}},
-        {"close", [](Snapshot& s) { s.docking = demo_docking(80); }, {"ALIGNED", "ROLL"}},
+        {"close", [](Snapshot& s) { s.docking = demo_docking(80); }, {"ALIGNED", "ROLL OK"}},
         {"fast", [](Snapshot& s) { s.docking->velocity = s.docking->position * -.5; }, {"TOO FAST"}},
         {"vessel", [](Snapshot& s) {
              s.docking->target = Docking::Target::Vessel, s.docking->facing.reset(), s.docking->bottom.reset();
@@ -2904,6 +3294,8 @@ TEST(docking_scene_fits_every_screen_in_every_state) {
                 CHECK(screen.contains(l.lamps[i]) && l.lamps[i].h >= 3 * s.canvas->u && !l.lamps[i].collides(l.alignment));
                 for (size_t j = 0; j < i; ++j) CHECK(!l.lamps[i].collides(l.lamps[j]));
             }
+            // R-032: TOO FAST (last) stands 2u apart from the four good lamps.
+            CHECK(l.lamps[4].x - l.lamps[3].right() >= int(1.9 * s.canvas->u));
             for (int i = 0; i < FLIGHT_SCENES; ++i) {
                 const Rect& t = l.ribbon.tabs[size_t(i)];
                 const auto hit = docking_scene_hit(l, t.centerx(), t.centery());
@@ -2957,10 +3349,41 @@ TEST(contract_popups_queue_one_after_another) {
     CHECK(q.waiting() + 1 == ContractPopups::MAX_QUEUE && q.current(30)->seq == 10);
 }
 
+TEST(contract_popups_wait_during_a_burn_and_near_a_node) {
+    // R-013 (owner, 2026-12-05): nothing shows or expires while held; the held popup then gets its full time.
+    ContractPopups q;
+    std::vector<ContractEvent> ev(2);
+    ev[0].seq = 1, ev[1].seq = 2;
+    q.feed(&ev, 10);
+    CHECK(q.current(10) && q.current(10)->seq == 1);
+    CHECK(!q.current(12, true) && !q.current(40, true) && !q.empty());  // a 30 s burn: held, nothing expires
+    CHECK(q.current(41) && q.current(41)->seq == 1 && q.age(41) == 0);  // shown again from the start
+    CHECK(q.current(50.9)->seq == 1 && q.current(51)->seq == 2);
+    // The rule: throttle above 0, or a node less than 60 s ahead; never for a kerbal on EVA or a passed node.
+    Snapshot s = demo(0);
+    s.nav->throttle = 0, s.nav->node_time = 579;
+    CHECK(!contract_popups_held(s));
+    s.nav->throttle = .01;
+    CHECK(contract_popups_held(s));
+    s.nav->eva = true;
+    CHECK(!contract_popups_held(s));
+    s.nav->eva = false, s.nav->throttle = 0, s.nav->node_time = 59.5;
+    CHECK(contract_popups_held(s));
+    s.nav->node_time = 60;
+    CHECK(!contract_popups_held(s));
+    s.nav->node_time = -5;
+    CHECK(!contract_popups_held(s));
+    s.nav->node_time.reset();
+    CHECK(!contract_popups_held(s));
+    s.nav.reset();
+    CHECK(!contract_popups_held(s));
+}
+
 TEST(contract_popups_show_over_every_flight_scene_and_go) {
     // Contract popups (user, 2026-12-04): a completed contract with its rewards, then a met requirement, over each
     // flight scene in every skin and size. The popup stays on screen and clear of the header, a click on it
-    // dismisses it, the queue moves on after 10 s, and nothing is drawn or hit once it is gone.
+    // dismisses it, the queue moves on after 10 s, and nothing is drawn or hit once it is gone. R-013: docked over
+    // the VESSEL panel, its texts wrapped inside it; held while the throttle is open.
     ContractEvent done;
     done.seq = 1, done.kind = ContractEvent::Kind::Completed;
     done.contract = "Position satellite in a specific highly elliptical, polar orbit of the Mun with a long title.";
@@ -2969,15 +3392,21 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
     met.seq = 2, met.kind = ContractEvent::Kind::ParamComplete;
     met.contract = "Rescue Jebdorf Kerman from orbit of Kerbin.", met.param = "Recover Jebdorf Kerman on Kerbin";
     const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done, met});
+    std::vector<std::pair<int, int>> sizes(std::begin(SIZES), std::end(SIZES));
+    sizes.push_back({1280, 800});
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
-        for (const auto& size : SIZES) {
+        for (const auto& size : sizes) {
             const int w = size.first, h = size.second;
             for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Contracts}) {
                 Screen s(w, h, skin);
                 std::set<std::string> seen;
-                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                const bool deck = std::string(skin) == "apollo" || std::string(skin) == "ksp1" || std::string(skin) == "ksp2";
+                const Rect r = contract_popup_rect(*s.canvas, deck);
+                std::map<std::string, Rect> where;
+                s.canvas->on_text = [&](const std::string& t, const Rect& tr) {
                     seen.insert(t);
-                    if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+                    where[t] = tr;
+                    if (!Rect(0, 0, w, h).contains(tr)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
                 };
                 auto has = [&](const std::string& part) {
                     for (const std::string& t : seen)
@@ -2988,22 +3417,33 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
                 s.display->set_flight_scene(scene);
                 Snapshot snap = demo(0);
                 snap.contract_events = events;
+                snap.nav->throttle = .42;  // a burn: the popups wait
+                s.display->draw(snap, 99);
+                CHECK(!s.display->popup_hit(r.centerx(), r.centery()) && (scene == FlightScene::Contracts || !has("COMPLETED")));
+                snap.nav->throttle = 0;
                 s.display->draw(snap, 100);
-                const Rect r = contract_popup_rect(*s.canvas, done);
-                CHECK(Rect(0, 0, w, h).contains(r) && r.y >= int(17 * s.canvas->u));
+                CHECK(r == flight_layout(*s.canvas, deck).vessel && Rect(0, 0, w, h).contains(r));
                 CHECK(s.display->popup_busy() && s.display->popup_hit(r.centerx(), r.centery()));
                 CHECK(!s.display->popup_hit(r.x - 2, r.bottom() + 2));
-                CHECK(lettered || (has("CONTRACT COMPLETED") && has("FUNDS +73,002") && has("REPUTATION +18")));
+                CHECK(lettered || (has("CONTRACT") && has("COMPLETED") && has("FUNDS +73,002") && has("REPUTATION +18")));
+                for (const auto& [t, tr] : where)  // the popup's own texts stay inside the panel it covers
+                    if (scene == FlightScene::Instruments)
+                    if (t == "COMPLETED" || t.rfind("FUNDS +", 0) == 0 || t.rfind("REPUTATION +", 0) == 0 ||
+                        t.rfind("Position", 0) == 0)
+                        if (!r.contains(tr)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(w) + ": outside the popup: " + t);
                 if (const char* dir = std::getenv("KSPHMI_SHOTS"))
-                    if (w == 1920 && scene == FlightScene::Instruments)
-                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup.png"));
+                    if ((w == 1920 || w == 2520) && scene == FlightScene::Instruments)
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup" + (w == 2520 ? "_2520" : "") + ".png"));
                 seen.clear();
                 s.display->draw(snap, 110.5);  // 10 s on: the requirement's notice
-                CHECK(lettered || (has("REQUIREMENT MET") && has("Recover Jebdorf")));
+                CHECK(lettered || (has("REQUIREMENT") && has("MET") && has("Recover Jebdorf")));
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (w == 2520 && scene == FlightScene::Instruments)
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup_requirement_2520.png"));
                 s.display->dismiss_popup(111);  // a click on it
                 seen.clear();
                 s.display->draw(snap, 111);
-                CHECK(!has("REQUIREMENT MET") && !has("CONTRACT COMPLETED"));
+                CHECK(scene == FlightScene::Contracts || (!has("REQUIREMENT") && !has("COMPLETED")));
                 CHECK(!s.display->popup_busy() && !s.display->popup_hit(r.centerx(), r.centery()));
                 s.display->draw(snap, 200);  // the same events again: never shown twice
                 CHECK(!s.display->popup_busy());
@@ -4433,4 +4873,87 @@ TEST(ksp1_draws_the_games_own_icons_and_other_skins_keep_theirs) {
             s.display->set_map_control(nullptr);
         }
     }
+}
+
+TEST(countdowns_read_as_clocks_in_every_skin) {
+    // Owner's countdown rule (2026-12-05, batch 4 condition 1): every countdown reads m:ss below one hour and
+    // h:mm:ss from one hour, never "T- 9m 39s" (NEXT EVENTS, ORBIT and MAP pins, node windows, Classic tiles and
+    // NavBall) nor Apollo's seven-segment "0:09:39". Lengths of time (PERIOD, BURN TIME, "burn 8s") keep 9m 39s.
+    const std::regex worded(R"((^|[^A-Z])(T-|T- |T |START IN )\d+(h|m|s)\b)", std::regex::icase);
+    const std::regex clock(R"(^T- ?\d+:\d\d(:\d\d)?\b)", std::regex::icase);
+    const std::regex hour_zero(R"(^0:\d\d:\d\d$)");
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const double node : {579.0, 3725.0}) {
+            const std::string who = std::string(skin) + " node " + std::to_string(int(node));
+            const std::string want = node < 3600 ? "9:39" : "1:02:05";
+            Screen s(2520, 1680, skin);
+            std::vector<std::string> texts, segments;
+            s.canvas->on_text = [&](const std::string& t, const Rect&) { texts.push_back(t); };
+            s.canvas->on_segments = [&](const std::string& t, const Rect&) { segments.push_back(t); };
+            auto has = [&](const std::vector<std::string>& in, const std::function<bool(const std::string&)>& ok) {
+                return std::any_of(in.begin(), in.end(), ok);
+            };
+            auto no_worded = [&](const char* where) {
+                for (const std::string& t : texts)
+                    if (std::regex_search(t, worded))
+                        check::fail(__FILE__, __LINE__, who + " " + where + ": countdown not a clock: " + t);
+                for (const std::string& t : segments)
+                    if (std::regex_match(t, hour_zero))
+                        check::fail(__FILE__, __LINE__, who + " " + where + ": seven-segment 0:mm:ss: " + t);
+            };
+            auto clocked = [&](const std::string& t) {
+                return std::regex_search(t, clock) && t.find(want) != std::string::npos;
+            };
+            Snapshot snap = demo(0);
+            snap.contract_events.reset();
+            CHECK(snap.nav.has_value());
+            if (!snap.nav) continue;
+            snap.nav->node_time = node;
+            // INSTRUMENTS: NEXT EVENTS, ORBIT inset pins, node windows / NavBall lines, Classic tiles
+            s.display->draw(snap, monotonic());
+            no_worded("INSTRUMENTS");
+            const std::string sk = skin;
+            if (sk == "apollo") {  // NEXT EVENTS and TIME TO NODE in seven segments, no "T-" inside the window
+                const auto n = std::count(segments.begin(), segments.end(), want);
+                if (n < 2) check::fail(__FILE__, __LINE__, who + ": Apollo windows lack " + want);
+            } else {  // NEXT EVENTS "T- 9:39" (KSP1/KSP2/Steampunk) or the Classic NavBall's "T-9:39"
+                if (!has(texts, [&](const std::string& t) { return t.find("T- " + want) != std::string::npos ||
+                                                                   t.find("T-" + want) != std::string::npos; }))
+                    check::fail(__FILE__, __LINE__, who + ": no node countdown " + want);
+            }
+            if (sk == "ksp1" || sk == "ksp2")  // TIME TO NODE window
+                CHECK(has(texts, [&](const std::string& t) { return t == want; }));
+            if (sk == "classic") {
+                CHECK(has(texts, [&](const std::string& t) { return t.rfind("START IN ", 0) == 0 && t.find(':') != std::string::npos; }));
+                CHECK(has(texts, [&](const std::string& t) { return std::regex_match(t, std::regex(R"(T-\d+:\d\d)")); }));  // tiles
+            }
+            // the inset's pins (Ap, Pe, node): "T-12:17" plates; Apollo / Steampunk letter them through their hooks
+            CHECK(has(texts, [&](const std::string& t) { return std::regex_search(t, clock); }));
+            if (node < 3600) {
+                // ORBIT scene: pins and the data column
+                texts.clear(), segments.clear();
+                s.display->set_flight_scene(FlightScene::Orbit);
+                s.display->draw(snap, monotonic());
+                no_worded("ORBIT");
+                // (Steampunk letters its ORBIT scene one character at a time: only the no-worded check applies)
+                if (sk != "steampunk" && !has(texts, clocked)) {
+                    std::string all;
+                    for (const auto& t : texts) if (t.find(':') != std::string::npos) all += " | " + t;
+                    check::fail(__FILE__, __LINE__, who + ": ORBIT scene has no T-" + want + all);
+                }
+                // MAP VIEW: pin labels and NEXT EVENTS
+                texts.clear(), segments.clear();
+                MapControl control;
+                s.display->set_map_control(&control);
+                s.display->set_flight_scene(FlightScene::Map);
+                Snapshot map = demo(0);
+                map.map_at = 1;
+                map.contract_events.reset();
+                s.display->draw(map, 1);
+                CHECK(s.display->map_shown());
+                no_worded("MAP VIEW");
+                CHECK(has(texts, [&](const std::string& t) { return std::regex_search(t, clock); }));
+                s.display->set_map_control(nullptr);
+            }
+        }
 }

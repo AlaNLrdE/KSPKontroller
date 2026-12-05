@@ -456,6 +456,9 @@ struct Snapshot {
     std::string docking_problem;
     std::optional<MechJebReply> mechjeb_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
+    /// Connecting after this source had a game link (R-007): the header says LINK LOST in red rather than SEARCHING
+    /// in amber. Set by Source::publish; a fresh source (start-up, a switch to the simulator) starts searching.
+    bool link_lost = false;
 };
 
 /// True when a FLIGHT snapshot has not been refreshed for `limit` seconds (frozen game, stalled link).

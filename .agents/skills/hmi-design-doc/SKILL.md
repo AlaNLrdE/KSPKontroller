@@ -42,6 +42,17 @@ Never commit renders to the repo: they are large, and some states may carry game
   Keep a before binary as `build/hmi-cpp/ksphmi-before` instead. Before/after captures of one fix, 2026-12-05:
   `/Users/alan/Claude_Designs/proposals/p1/followup/<skin>/{before,after}-*.png`.
 * zsh does not split flags kept in a variable: loops over flag sets fail silently; write them as a bash script.
+* Re-rendering a branch after merging main (2026-12-05, P2 on e1aea28): copy `proposals/p2/tools/render_set.sh` and
+  `extra.sh`; their second size is 1280x800 (16:10), so swap in 1600x1200 when a 4:3 set is asked for, and drop the
+  ksp1 `KSPHMI_GAME_ART` block when "no game art" must also exclude the synthetic atlas. Build out of tree with
+  `-DKSPHMI_HIDE_ADDRESSES=ON` so waiting/no-vessel frames carry no address (no redaction step needed).
+  ~480 images, ~680 MB, about 6 min at JOBS=7. Output is `OUT/full/<skin>/` + `OUT/preview/<skin>/`.
+* A short re-render of a few scenes (2026-12-05, P2 on 8ac8d8e, `proposals/p2/onmain2/`): `proposals/p2/tools/render_onmain2.py WORKTREE OUT` renders INSTRUMENTS, ORBIT, MAP VIEW (follow), DESCENT and
+  DESCENT in ORBIT for 5 skins x 2520x1680 / 1920x1080 / 1600x1200 (75 PNGs, 83 MB, ~4 min at 6 jobs) straight into
+  `OUT/<skin>/<screen>-<size>.png` + manifest.json, from the worktree's own `build/hmi-cpp/ksphmi` (no address
+  screens, so no hidden-address build), temp files removed as it goes. `timeout` does not exist on macOS.
+* On the Mac, `python3 tools/verify.py` FAILs `sim: tests` with "module 'krpc' has no attribute 'connect'" when the
+  system Python lacks the kRPC client: an environment gap, not the branch (all `./ci test_hmi` ctests still pass).
 
 ## Privacy
 
