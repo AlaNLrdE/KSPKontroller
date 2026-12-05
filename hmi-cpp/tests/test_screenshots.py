@@ -61,13 +61,13 @@ def read_png(path):
 
 def dual_screens(binary, folder):
     """--dual --screenshot: two portrait PNGs, the touch screen's COCKPIT in its portrait layout above the control
-    strip, the main screen's ORBIT letterboxed; no game art (an empty XDG_CACHE_HOME)."""
+    strip, the main screen's DOCKING (no portrait layout yet) letterboxed; no game art (an empty XDG_CACHE_HOME)."""
     cache = Path(folder) / "cache"
     cache.mkdir()
     base = Path(folder) / "dual.png"
     env = dict(os.environ, XDG_CACHE_HOME=str(cache))
     result = subprocess.run(
-        [binary, "--demo", "--dual", "--flight-scene", "orbit", "--seconds", "1.2", "--screenshot", str(base)],
+        [binary, "--demo", "--dual", "--flight-scene", "docking", "--seconds", "1.2", "--screenshot", str(base)],
         env=env, capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     log = result.stdout + result.stderr
