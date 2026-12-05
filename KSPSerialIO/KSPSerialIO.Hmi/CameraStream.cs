@@ -285,6 +285,7 @@ namespace KSPSerialIO.Hmi
         private const string Tag = "KSPSerialIO[HMI] ";
         private const int HiddenLayers = (1 << 16) | (1 << 20);  // IVA / kerbal layers, as RPM's FlyingCamera hides them
         private const float MaxRendersPerSecond = 15;            // every client and camera together
+        private const int ReducedWidth = 640;                     // the fallback size's width (640 x 360 at 16:9)
         private static readonly string[] SourceNames =
             { "GalaxyCamera", "Camera ScaledSpace", "Camera VE Underlay", "Camera VE Overlay", "Camera 01", "Camera 00", "FXCamera" };
         private const int Galaxy = 0, Scaled = 1, Far = 4, Near = 5;
@@ -307,6 +308,17 @@ namespace KSPSerialIO.Hmi
         private float renderAt = -10;
         private readonly Dictionary<string, float> keyRenderAt = new Dictionary<string, float>();
         private bool readbackPending;
+        private Material skyMaterial;  // the fallback sky's unlit, alpha-blended vertex colours
+        private bool diagnosed;        // the one-off per-layer coverage log of this setup
+        // Load control: the game's frame time with / without a camera render (moving averages), the render rate it
+        // allows (renders of the extra scene may cost at most RenderBudgetMs a second), and reduced size when even the
+        // lowest rate costs too much or the link backs up.
+        private const double RenderBudgetMs = 80;
+        private double emaWith = -1, emaWithout = -1, rateCap = MaxRendersPerSecond;
+        private int dueFrames, busyFrames;
+        private float loadAt;
+        private bool reduced;
+        private float reducedSince = -1000;
         private int seq;
         private string lastProblem, lastSetup;
 
@@ -328,6 +340,7 @@ namespace KSPSerialIO.Hmi
         public void OnDestroy()
         {
             Release();
+            if (skyMaterial != null) Destroy(skyMaterial);
             CameraServer.SendList(CameraFormat.List("", new List<CameraFormat.Entry>()));
             CameraServer.SendStatus(CameraFormat.Status("paused", "not in flight"));
         }
@@ -339,6 +352,7 @@ namespace KSPSerialIO.Hmi
                     if (c != null) Destroy(c.gameObject);
             copies = null;
             originals = null;
+            diagnosed = false;
             if (target != null)
             {
                 target.Release();
@@ -560,6 +574,164 @@ namespace KSPSerialIO.Hmi
             return true;
         }
 
+        /// <summary>Every 5 s: the render rate the game's frame time allows and whether to fall back to the reduced
+        /// size (overhead per render over 14 ms, or the clients' links busy for half the due frames); back to the asked
+        /// size after 30 s of a cheap, free-flowing stream.</summary>
+        private void Load()
+        {
+            float now = Time.realtimeSinceStartup;
+            if (now - loadAt < 5) return;
+            loadAt = now;
+            double overhead = emaWith >= 0 && emaWithout >= 0 ? Math.Max(0, emaWith - emaWithout) : 0;
+            rateCap = overhead > 0.5 ? Math.Max(2, Math.Min(MaxRendersPerSecond, RenderBudgetMs / overhead)) : MaxRendersPerSecond;
+            double busy = dueFrames > 0 ? (double)busyFrames / dueFrames : 0;
+            bool struggling = overhead > 14 || (dueFrames >= 10 && busy > .5);
+            if (struggling && !reduced)
+            {
+                reduced = true;
+                reducedSince = now;
+                Debug.Log(Tag + string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                    "cameras: falling back to {0} px wide (game frame +{1:F1} ms per render, link busy {2:P0})", ReducedWidth, overhead, busy));
+            }
+            else if (!struggling && reduced && overhead < 8 && busy < .2 && now - reducedSince > 30)
+            {
+                reduced = false;
+                Debug.Log(Tag + "cameras: back to the asked size");
+            }
+            else if (struggling)
+            {
+                reducedSince = now;
+            }
+            dueFrames = busyFrames = 0;
+        }
+
+        /// <summary>A plain atmospheric sky over the galaxy layer: scatterer (and EVE) draw their sky only for the game's
+        /// own cameras (scatterer's SkySphereLocalRenderer checks Camera.current against its near camera), so the copies
+        /// would see black space in daylight. Rayleigh-like colour from the body's AtmosphereFromGround wavelengths,
+        /// brighter at the horizon, faded by daylight (Sun elevation) and by altitude through the atmosphere.</summary>
+        private void Sky(Vector3 pos, Quaternion rot, float fov, float aspect)
+        {
+            CelestialBody body = FlightGlobals.getMainBody(pos);
+            if (body == null || !body.atmosphere || body.atmosphereDepth <= 0) return;
+            double alt = body.GetAltitude(pos);
+            float thick = Mathf.Clamp01((float)(1 - alt / body.atmosphereDepth));
+            thick = Mathf.Pow(thick, 1.5f);
+            Vector3 up = (pos - (Vector3)body.position).normalized;
+            CelestialBody sun = Planetarium.fetch != null ? Planetarium.fetch.Sun : null;
+            float sunDot = sun != null ? Vector3.Dot(up, ((Vector3)sun.position - pos).normalized) : 1;
+            float day = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(-.12f, .15f, sunDot));
+            float alpha = thick * day;
+            if (alpha < .01f) return;
+            Color zenith = new Color(.29f, .48f, 1f);
+            if (body.afg != null)
+            {
+                Color wl = body.afg.waveLength;  // the stock sky shader's wavelengths: scattering ~ 1 / wavelength^4
+                float r = 1 / Mathf.Pow(Mathf.Max(.1f, wl.r), 4), g = 1 / Mathf.Pow(Mathf.Max(.1f, wl.g), 4), b = 1 / Mathf.Pow(Mathf.Max(.1f, wl.b), 4);
+                float m = Mathf.Max(r, Mathf.Max(g, b));
+                zenith = new Color(r / m, g / m, b / m);
+            }
+            Color horizon = Color.Lerp(zenith, Color.white, .55f);
+            if (skyMaterial == null)
+            {
+                skyMaterial = new Material(Shader.Find("Hidden/Internal-Colored")) { hideFlags = HideFlags.HideAndDontSave };
+                skyMaterial.SetInt("_SrcBlend", (int)BlendMode.SrcAlpha);
+                skyMaterial.SetInt("_DstBlend", (int)BlendMode.OneMinusSrcAlpha);
+                skyMaterial.SetInt("_Cull", (int)CullMode.Off);
+                skyMaterial.SetInt("_ZWrite", 0);
+                skyMaterial.SetInt("_ZTest", (int)CompareFunction.Always);
+            }
+            float ty = Mathf.Tan(fov * Mathf.Deg2Rad / 2), tx = ty * aspect;
+            const int N = 8;
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = target;
+            GL.PushMatrix();
+            GL.LoadOrtho();
+            skyMaterial.SetPass(0);
+            GL.Begin(GL.QUADS);
+            for (int j = 0; j < N; ++j)
+                for (int i = 0; i < N; ++i)
+                {
+                    float[] us = { (float)i / N, (float)(i + 1) / N, (float)(i + 1) / N, (float)i / N };
+                    float[] vs = { (float)j / N, (float)j / N, (float)(j + 1) / N, (float)(j + 1) / N };
+                    for (int k = 0; k < 4; ++k)
+                    {
+                        Vector3 dir = rot * new Vector3((us[k] * 2 - 1) * tx, (vs[k] * 2 - 1) * ty, 1).normalized;
+                        float e = Vector3.Dot(dir, up);
+                        Color c = Color.Lerp(horizon, zenith * .85f, Mathf.Sqrt(Mathf.Clamp01(e)));
+                        c.a = alpha * (e < 0 ? Mathf.Clamp01(1 + e * 3) : 1);
+                        GL.Color(c);
+                        GL.Vertex3(us[k], vs[k], 0);
+                    }
+                }
+            GL.End();
+            GL.PopMatrix();
+            RenderTexture.active = previous;
+        }
+
+        /// <summary>Once per setup, for the next live session's log: each copied layer rendered alone into a small target
+        /// cleared to magenta, with its coverage and mean colour, and the components / command buffers of the game's own
+        /// camera (what scatterer, EVE, Parallax or TUFX hang on it, which the copies do not have).</summary>
+        private void Diagnose(Vector3 pos, Quaternion rot, float fov)
+        {
+            const int W = 64, H = 36;
+            var small = RenderTexture.GetTemporary(W, H, 24, RenderTextureFormat.ARGB32);
+            var read = new Texture2D(W, H, TextureFormat.RGBA32, false);
+            RenderTexture previous = RenderTexture.active;
+            float shadows = QualitySettings.shadowDistance;
+            QualitySettings.shadowDistance = 0;
+            var lines = new StringBuilder();
+            try
+            {
+                Vector3 scaledPos = ScaledSpace.LocalToScaledSpace(pos);
+                for (int i = 0; i < copies.Length; ++i)
+                {
+                    Camera c = copies[i];
+                    if (c == null) continue;
+                    RenderTexture.active = small;
+                    GL.Clear(true, true, new Color(1, 0, 1, 1));
+                    c.targetTexture = small;
+                    c.aspect = (float)W / H;
+                    c.fieldOfView = fov;
+                    c.ResetWorldToCameraMatrix();
+                    c.ResetProjectionMatrix();
+                    c.transform.rotation = rot;
+                    if (i == Galaxy) c.transform.position = originals[i] != null ? originals[i].transform.position : Vector3.zero;
+                    else if (i < Far) c.transform.position = scaledPos;
+                    else c.transform.position = pos;
+                    c.Render();
+                    c.targetTexture = target;
+                    RenderTexture.active = small;
+                    read.ReadPixels(new UnityEngine.Rect(0, 0, W, H), 0, 0, false);
+                    Color32[] px = read.GetPixels32();
+                    long r = 0, g = 0, b = 0, n = 0;
+                    foreach (Color32 p in px)
+                        if (!(p.r == 255 && p.g == 0 && p.b == 255)) { r += p.r; g += p.g; b += p.b; ++n; }
+                    Camera o = originals[i];
+                    var parts = new List<string>();
+                    if (o != null)
+                        foreach (Behaviour m in o.GetComponents<Behaviour>())
+                            if (m != null && !(m is Camera)) parts.Add(m.GetType().Name);
+                    lines.Append("; ").Append(SourceNames[i]).Append(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        " covers {0}% mean {1} {2} {3}, {4} {5} clear {6} near {7:G3} far {8:G3} mask {9:X}, command buffers {10}, components [{11}]",
+                        px.Length > 0 ? n * 100 / px.Length : 0, n > 0 ? r / n : 0, n > 0 ? g / n : 0, n > 0 ? b / n : 0,
+                        c.renderingPath, c.allowHDR ? "HDR" : "LDR", c.clearFlags, c.nearClipPlane, c.farClipPlane, c.cullingMask,
+                        o != null ? o.commandBufferCount : 0, string.Join(", ", parts.ToArray())));
+                }
+            }
+            catch (Exception e)
+            {
+                lines.Append("; failed: ").Append(e.Message);
+            }
+            finally
+            {
+                QualitySettings.shadowDistance = shadows;
+                RenderTexture.active = previous;
+                RenderTexture.ReleaseTemporary(small);
+                Destroy(read);
+            }
+            Debug.Log(Tag + "cameras: layers alone" + lines);
+        }
+
         private void Problem(string why)
         {
             CameraServer.SendStatus(CameraFormat.Status("paused", why));
@@ -572,6 +744,13 @@ namespace KSPSerialIO.Hmi
         {
             if (renderedThisFrame) ++perfRenderFrames; else ++perfOtherFrames;
             if (renderedThisFrame) perfGameRender += Time.unscaledDeltaTime * 1000; else perfGameOther += Time.unscaledDeltaTime * 1000;
+            double ms = Time.unscaledDeltaTime * 1000;
+            if (ms < 500)
+            {
+                if (renderedThisFrame) emaWith = emaWith < 0 ? ms : emaWith * .9 + ms * .1;
+                else emaWithout = emaWithout < 0 ? ms : emaWithout * .98 + ms * .02;
+            }
+            Load();
             renderedThisFrame = false;
             if (!CameraServer.HasClient)
             {
@@ -603,7 +782,7 @@ namespace KSPSerialIO.Hmi
                 return;
             }
             float now = Time.realtimeSinceStartup;
-            if (readbackPending || now - renderAt < 1f / MaxRendersPerSecond - 0.004f) return;
+            if (readbackPending || now - renderAt < 1f / (float)rateCap - 0.004f) return;
             // The asked cameras take turns: the due one rendered longest ago, if a client of it has room for a frame.
             CameraFormat.Request pick = null;
             Source source = null;
@@ -620,7 +799,13 @@ namespace KSPSerialIO.Hmi
                 string key = CameraServer.Key(r);
                 float at;
                 if (!keyRenderAt.TryGetValue(key, out at)) at = -10;
-                if (now - at < 1f / r.Fps - 0.004f || at >= oldest || !CameraServer.WantsFrame(key)) continue;
+                if (now - at < 1f / r.Fps - 0.004f || at >= oldest) continue;
+                ++dueFrames;
+                if (!CameraServer.WantsFrame(key))
+                {
+                    ++busyFrames;  // its clients are still sending the last frame: the link backs up
+                    continue;
+                }
                 pick = r;
                 source = s;
                 oldest = at;
@@ -637,7 +822,18 @@ namespace KSPSerialIO.Hmi
                 Problem("camera transform not found");
                 return;
             }
-            if (!EnsureCopies(pick.Width, pick.Height)) return;
+            int w = pick.Width, h = pick.Height;
+            if (reduced && w > ReducedWidth)  // fall back to 640 x 360 (same aspect) while the game or the link struggles
+            {
+                h = Math.Max(CameraFormat.MinHeight, (int)Math.Round(h * (double)ReducedWidth / w)) & ~1;
+                w = ReducedWidth;
+            }
+            if (!EnsureCopies(w, h)) return;
+            if (!diagnosed)
+            {
+                diagnosed = true;
+                Diagnose(pos, rot, source.Entry.Fov);
+            }
             lastProblem = null;
             CameraServer.SendStatus(CameraFormat.Status("streaming", ""));
             var watch = Stopwatch.StartNew();
@@ -649,13 +845,14 @@ namespace KSPSerialIO.Hmi
             QualitySettings.shadowDistance = 0;  // no shadow maps for the small picture (restored before KSP renders)
             try
             {
+                if (copies[Galaxy] == null) Sky(pos, rot, source.Entry.Fov, (float)w / h);
                 Vector3 scaledPos = ScaledSpace.LocalToScaledSpace(pos);
                 for (int i = 0; i < copies.Length; ++i)
                 {
                     Camera c = copies[i];
                     if (c == null) continue;
                     c.targetTexture = target;
-                    c.aspect = (float)pick.Width / pick.Height;
+                    c.aspect = (float)w / h;
                     c.fieldOfView = source.Entry.Fov;
                     c.ResetWorldToCameraMatrix();
                     c.ResetProjectionMatrix();
@@ -664,6 +861,7 @@ namespace KSPSerialIO.Hmi
                     else if (i < Far) c.transform.position = scaledPos;  // scaled space and EVE's scaled layers
                     else c.transform.position = pos;
                     c.Render();
+                    if (i == Galaxy) Sky(pos, rot, source.Entry.Fov, (float)w / h);  // over the stars, under planets / scene
                 }
             }
             finally
@@ -678,7 +876,7 @@ namespace KSPSerialIO.Hmi
             perfRenderMax = Math.Max(perfRenderMax, renderMs);
             ++perfFrames;
             string id = source.Entry.Id, key2 = CameraServer.Key(pick);
-            int w = pick.Width, h = pick.Height, frame = ++seq;
+            int frame = ++seq;
             bool zlib = pick.Zlib;
             var asked2 = Stopwatch.StartNew();
             if (SystemInfo.supportsAsyncGPUReadback)
@@ -755,13 +953,15 @@ namespace KSPSerialIO.Hmi
                     Debug.Log(Tag + string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "cameras perf: {0} frames in {1:F0} s ({2:F1} fps), render {3:F2} ms (max {4:F2}), read-back latency " +
                         "{5:F1} ms ({13}), encode {6:F1} ms (pool thread), {7:F0} KB per frame, {8:F0} KB/s sent; game frame " +
-                        "{9:F2} ms with a render, {10:F2} ms without ({11} / {12} frames); mean colour of the last frame {14}",
+                        "{9:F2} ms with a render, {10:F2} ms without ({11} / {12} frames); mean colour of the last frame {14}; " +
+                        "rate cap {15:F1}/s, size {16}",
                         perfFrames, seconds, perfFrames / seconds, perfRenderMs / perfFrames, perfRenderMax,
                         perfReadbackMs / perfFrames, perfEncodeMs / perfFrames, perfBytes / 1024.0 / perfFrames,
                         (sent - perfBytesSent) / 1024.0 / seconds,
                         perfRenderFrames > 0 ? perfGameRender / perfRenderFrames : 0, perfOtherFrames > 0 ? perfGameOther / perfOtherFrames : 0,
                         perfRenderFrames, perfOtherFrames, perfSync ? "ReadPixels" : "async",
-                        perfMean == null ? "--" : "R " + perfMean[0] + " G " + perfMean[1] + " B " + perfMean[2]));
+                        perfMean == null ? "--" : "R " + perfMean[0] + " G " + perfMean[1] + " B " + perfMean[2],
+                        rateCap, reduced ? "reduced (" + ReducedWidth + " wide)" : "as asked"));
                     perfBytesSent = sent;
                 }
             perfSince = now;

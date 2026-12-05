@@ -36,8 +36,8 @@ flight_scene = "instruments"  # first flight scene: instruments | cameras | cock
 
 [cameras]                # the CAMERAS scene's picture (docs/hmi.rst "CAMERAS scene"): every frame is an extra render of
 fps = 8                  # the game scene on the PC, only while the scene shows; the plugin clamps to 1-15 fps
-width = 640              # and 64x36 .. 960x540
-height = 360
+width = 960              # and 64x36 .. 960x540; under load the plugin sends 640 x 360 by itself (0.19.30.0)
+height = 540
 port = 50004             # KSPSerialIO.Hmi's camera channel (TCP, on the kRPC host)
 
 [format]

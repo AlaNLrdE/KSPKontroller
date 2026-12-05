@@ -1,5 +1,16 @@
 # Changelog
 
+* **0.19.30.0**: 20261204
+  CAMERAS: sky, size and load (user, 2026-12-04, live with 0.19.26.0: "sky black, ground black, only a bluish
+  horizon band that moves with the flight camera"; "raise the resolution"; game frame +10-17 ms per render). The
+  matrix / position fixes of 0.19.28.0 address the moving band. Scatterer, EVE and TUFX render only for the game's own
+  cameras (scatterer's sky checks `Camera.current` against its near camera), so the copies now get a plain
+  atmospheric sky over the galaxy layer (GL quads, colour from the body's `AtmosphereFromGround.waveLength`, faded by
+  daylight and altitude). New one-off log line `cameras: layers alone; ...`: coverage and mean colour of each copied
+  layer rendered alone and the components / command buffers on the game's cameras, to explain the black ground
+  (Parallax terrain) in the next session. Load control: the render rate is capped from the measured game-frame
+  overhead (80 ms a second), and the picture falls back to 640 px wide while that overhead passes 14 ms or the link
+  backs up. The HMI asks for 960 x 540 by default (`[cameras]`). Read-back stays async, encoding on a pool thread.
 * **0.19.28.0**: 20261204
   CAMERAS fixes from the first live session (user, 2026-12-04; docs/plugin.rst "Camera channel"). "CAMERAS
   disconnects every few seconds": the Pi and the Mac HMI both connected and 0.19.26.0 kept one client, so they

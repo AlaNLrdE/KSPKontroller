@@ -128,7 +128,7 @@ public:
 
 struct CameraFeedOptions {
     int port = CAMERA_PORT;
-    int fps = 8, width = 640, height = 360;
+    int fps = 8, width = 960, height = 540;
     double retry_seconds = 3, connect_timeout = 3;
     double max_retry_seconds = 30;  ///< failed connections back off, doubling up to this (never a tight reconnect loop)
 };

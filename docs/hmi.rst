@@ -1233,7 +1233,11 @@ flight scene, one numpad ``*`` (or Ctrl+"+", or its ribbon tab) from INSTRUMENTS
   refused, closed) backs off 3, 6, 12, 24, 30 s; a healthy one (frames, or over 10 s) resets it. Format v1 in
   ``camerafeed.hpp`` / ``CameraFormat.cs``; shared fixture ``tests/data/camera_stream_v1.txt`` (list, a frame
   header, its pixels in hex: a colour bar the HMI test decodes colour by colour, and a status line).
-* **Cost.** ``[cameras]`` fps 8, 640 x 360 by default (the plugin clamps to 1-15 fps, 64 x 36 - 960 x 540). Measured
+* **Cost.** ``[cameras]`` fps 8, 960 x 540 by default since plugin 0.19.30.0 (user, 2026-12-04; was 640 x 360; the
+  plugin clamps to 1-15 fps, 64 x 36 - 960 x 540 and falls back to 640 x 360 by itself while the game's frame cost or
+  the link struggles, so frames of either size arrive). Offline at 960 x 540: 1012 KB raw, 179-317 KB with zlib level 1
+  on the two screenshots (deflate 12-16 ms in CPython, inflate 4-5 ms); the live 640 x 360 frames were 14-46 KB, so
+  expect about 30-100 KB at 960 x 540 (0.3-0.8 MB/s at 8 fps). Measured
   offline on two real KSP screenshots scaled to 640 x 360: RGB565 is 450 KB raw, 83-157 KB with zlib level 1
   (deflate 2.5-4.7 ms in CPython's zlib, inflate 1.1-1.6 ms), so about 0.7-1.3 MB/s at 8 fps; 480 x 270 is 48-94 KB.
   The game-side cost (the extra scene render, ~ a camera's draw calls) is logged by the plugin once a minute while
