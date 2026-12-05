@@ -50,7 +50,7 @@ RotatedRect panel_dest(const Box& canvas_rect, int pw, int ph, int rotation);
 /// Where things go on one screen's canvas (canvas pixels, before the render scale).
 struct ScreenLayout {
     int w = 0, h = 0;  ///< the canvas (portrait for 90 / 270)
-    Box scene;         ///< the scene, a landscape layout fitted across the width (letterboxed until portrait layouts)
+    Box scene;         ///< the scene: a landscape layout fitted across the width, or (portrait) all above the strip
     Box strip;         ///< the control strip (touch screen only; empty otherwise)
     Box picker;        ///< where the scene picker opens (over the scene and the space above the strip)
     int scene_px_w = 0, scene_px_h = 0;  ///< the scene's render target: scene * scale, at least 1 x 1
@@ -60,9 +60,10 @@ struct ScreenLayout {
 int strip_height(int w, int h);
 
 /// The layout for a panel of pw x ph turned by `rotation`, with a control strip or not. The scene keeps the panel's
-/// own landscape aspect (what today's layouts were made for), across the full canvas width, centred in the space
-/// above the strip.
-ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool strip);
+/// own landscape aspect (what the landscape layouts were made for), across the full canvas width, centred in the
+/// space above the strip; with `portrait_scene` on a portrait canvas (the touch screen's COCKPIT and MECHJEB, which
+/// have portrait layouts) it fills the whole canvas above the strip instead.
+ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool strip, bool portrait_scene = false);
 
 /// The scenes a setting lists ("cockpit,mechjeb"), in FlightScene order, unknown names skipped (named in `unknown`).
 std::vector<FlightScene> parse_scene_list(const std::string& list, std::vector<std::string>* unknown = nullptr);

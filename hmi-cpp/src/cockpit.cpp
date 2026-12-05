@@ -87,11 +87,18 @@ RibbonLayout ribbon_layout(const Canvas& c) {
     const double u = c.u, W = c.w, m = 2.5 * u;
     RibbonLayout r;
     r.ribbon = Rect::f(m, 11.4 * u, W - 2 * m, 4.4 * u);
+    // The touch screen of two displays has no ribbon (its control strip navigates): no tabs to draw or press.
+    if (c.touch_panel) return r;
+    // A tab per scene this screen shows (Canvas::scene_mask: the main screen of two displays lists its own only).
+    int n = 0;
+    for (int i = 0; i < FLIGHT_SCENES; ++i) n += shows_scene(c, static_cast<FlightScene>(i));
+    if (n == 0) return r;
     const double gap = u, th = 3.6 * u, ty = r.ribbon.y + .4 * u;
     // Tabs as wide as the ribbon allows between its "< CTRL -" / "CTRL + >" captions, at most 17u each.
-    const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (FLIGHT_SCENES - 1) * gap) / FLIGHT_SCENES);
-    const double x0 = W / 2 - (FLIGHT_SCENES * tw + (FLIGHT_SCENES - 1) * gap) / 2;
-    for (int i = 0; i < FLIGHT_SCENES; ++i) r.tabs[size_t(i)] = Rect::f(x0 + i * (tw + gap), ty, tw, th);
+    const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (n - 1) * gap) / n);
+    const double x0 = W / 2 - (n * tw + (n - 1) * gap) / 2;
+    for (int i = 0, k = 0; i < FLIGHT_SCENES; ++i)
+        if (shows_scene(c, static_cast<FlightScene>(i))) r.tabs[size_t(i)] = Rect::f(x0 + k++ * (tw + gap), ty, tw, th);
     return r;
 }
 
@@ -104,12 +111,14 @@ std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::stri
     std::array<Rect, FLIGHT_SCENES> hits{};
     for (int i = 0; i < FLIGHT_SCENES; ++i) {
         const Rect& t = r.tabs[size_t(i)];
+        if (t.w <= 0) continue;  // not on this screen
         hits[size_t(i)] = Rect::f(t.x, std::min<double>(top, t.y), t.w, std::max<double>(bottom, t.bottom()) - std::min<double>(top, t.y));
     }
     return hits;
 }
 
 void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
+    if (c.touch_panel) return;  // the touch screen of two displays: its control strip is the navigation
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
     if (art) {
@@ -121,7 +130,8 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     float units = 1e9f;
     p.ribbon = true;
     for (int i = 0; i < FLIGHT_SCENES; ++i)
-        units = std::min(units, p.lamp_units(c, r.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))));
+        if (r.tabs[size_t(i)].w > 0)
+            units = std::min(units, p.lamp_units(c, r.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))));
     struct Scope {
         CockpitPainter& p;
         ~Scope() { p.legend_units = 0, p.ribbon = false; }
@@ -129,11 +139,120 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     p.legend_units = units, p.ribbon = true;
     for (int i = 0; i < FLIGHT_SCENES; ++i) {
         const Ctl tab = ctl_at(Ctl::TabInstruments, i);
+        if (r.tabs[size_t(i)].w <= 0) continue;
         p.lamp(c, r.tabs[size_t(i)], ctl_legend(tab), static_cast<FlightScene>(i) == shown ? Lamp::White : Lamp::Off, art);
     }
 }
 
+namespace {
+
+/// The touch screen's portrait panel (two displays): no ribbon and no key caps (the panel has no keyboard), the
+/// groups reflowed down the 1080 px wide canvas: ATTITUDE CONTROL across the width, STAGING & ABORT beside RECOVERY,
+/// SYSTEMS beside ACTION GROUPS, then THROTTLE · TIME WARP · VIEW in two rows. Every button at least 7.8u tall (about
+/// 92 px with the touch screen's unit) and wide; vertical sizes are stretched together to fill the canvas height.
+CockpitLayout cockpit_layout_portrait(const Canvas& c) {
+    const double u = c.u, W = c.w / u;  // horizontal sizes in u; vertical sizes in u times `v`
+    constexpr double m = 1.5, g = 1.5, pad = 1.2, IN = 4.6, B = 7.8;  // margins, gaps, inner pad, title, button
+    constexpr double HA = IN + 13 + .8 + 2.6 + 2 * B + .8 + .8 + 2.6 + B + pad;  // ATTITUDE CONTROL
+    constexpr double HB = 29, HC = IN + 2 * 13 + .6 + pad, HD = IN + B + 1.2 + B + pad;
+    constexpr double NATURAL = m + HA + g + HB + g + HC + g + HD + m;
+    const double v = (c.h / u) / NATURAL;
+    CockpitLayout l;
+    auto R = [&](double x, double y, double w, double h) { return Rect::f(x * u, y * v * u, w * u, h * v * u); };
+    auto caption = [&](const std::string& text, float units, double x, double y, Anchor a) {
+        l.captions.push_back({text, units, x * u, y * v * u, a});
+    };
+    // A switch: name lamp on top, lever below; the whole cell is one click area (R-028).
+    auto toggle = [&](Ctl id, double x, double y, double w) {
+        l.face[at(id)] = R(x, y, w, 13);
+        l.lamp[at(id)] = R(x + .5, y, w - 1, 3.6);
+        const double s = std::min(8.0, w - 2);
+        l.lever[at(id)] = R(x + w / 2 - s / 2, y + 4.4, s, 8);
+    };
+    const double fw = W - 2 * m, iw = fw - 2 * pad, cw2 = (W - 2 * m - g) / 2, iw2 = cw2 - 2 * pad;
+    const double x0 = m, x1 = m + cw2 + g;
+    const double A = m, Bt = A + HA + g, C = Bt + HB + g, D = C + HC + g;
+    l.attitude = R(x0, A, fw, HA);
+    l.staging = R(x0, Bt, cw2, HB);
+    l.recovery = R(x1, Bt, cw2, HB);
+    l.systems = R(x0, C, cw2, HC);
+    l.groups = R(x1, C, cw2, HC);
+    l.strip = R(x0, D, fw, HD);
+    // ATTITUDE CONTROL: SAS / RCS / WHEELS across, the ten SAS modes in two rows, the speed reference and readout.
+    {
+        const double ix = x0 + pad, y = A + IN, tw = (iw - 1.6) / 3;
+        toggle(Ctl::Sas, ix, y, tw), toggle(Ctl::Rcs, ix + tw + .8, y, tw), toggle(Ctl::Wheels, ix + 2 * (tw + .8), y, tw);
+        const double y1 = y + 13.8;
+        caption("SAS MODE", 1.6f, ix, y1, Anchor::TopLeft);
+        const double bw = (iw - 4 * .8) / 5;
+        for (int i = 0; i < 10; ++i)
+            l.face[at(ctl_at(Ctl::Mode0, i))] = R(ix + (i % 5) * (bw + .8), y1 + 2.6 + (i / 5) * (B + .8), bw, B);
+        const double y2 = y1 + 2.6 + 2 * B + .8 + .8, rw = 15.5;
+        caption("SPEED REFERENCE", 1.6f, ix, y2, Anchor::TopLeft);
+        for (int i = 0; i < 3; ++i) l.face[at(ctl_at(Ctl::RefOrbit, i))] = R(ix + i * (rw + .8), y2 + 2.6, rw, B);
+        const double rx = ix + 3 * (rw + .8) + .8;
+        l.speed_readout = R(rx, y2 + 2.6, ix + iw - rx, B);
+        caption("SPEED  m/s", 1.3f, rx, y2, Anchor::TopLeft);
+    }
+    // STAGING & ABORT: the next stage and its parts, then ARM, STAGE and the guarded ABORT.
+    {
+        const double ix = x0 + pad, y = Bt + IN;
+        l.stage_readout = R(ix, y, 9, 8);
+        caption("NEXT", 1.3f, ix + 4.5, y + 8.5, Anchor::MidTop);
+        caption("NEXT STAGE", 1.4f, ix + 11, y, Anchor::TopLeft);
+        l.next_list = R(ix + 11, y + 2.4, iw2 - 11, 8.4);
+        const double y2 = y + 11.2, aw = iw2 * .27, sw = iw2 * .36;
+        l.face[at(Ctl::Arm)] = R(ix, y2, aw, B);
+        l.arm_lamp = R(ix, y2 + B + .6, aw, 3.4);
+        l.face[at(Ctl::Stage)] = R(ix + iw2 / 2 - sw / 2, y2, sw, 12);
+        l.face[at(Ctl::Abort)] = R(ix + iw2 - aw, y2, aw, 12);
+    }
+    // RECOVERY: DEPLOY, the chute state lamps, the guarded CUT; KSP's deployment safety below.
+    {
+        const double ix = x1 + pad, y = Bt + IN, lx = ix + iw2 * .33, lw = (iw2 * .42 - .8) / 2;
+        l.face[at(Ctl::Deploy)] = R(ix, y, iw2 * .30, 10.6);
+        for (int i = 0; i < 4; ++i) l.chute_lamps[size_t(i)] = R(lx + (i % 2) * (lw + .8), y + (i / 2) * 5.6, lw, 5);
+        l.face[at(Ctl::Cut)] = R(ix + iw2 * .78, y, iw2 * .22, 10.6);
+        caption("CHUTE SAFETY", 1.4f, ix, y + 11.4, Anchor::TopLeft);
+        const double sw = (iw2 - 1.6) / 3;
+        for (int i = 0; i < 3; ++i) l.safety_lamps[size_t(i)] = R(ix + i * (sw + .8), y + 13.8, sw, 5);
+    }
+    // SYSTEMS: two rows of four switches.
+    {
+        const double ix = x0 + pad, y = C + IN, cw = iw2 / 4;
+        for (int i = 0; i < 8; ++i) toggle(SWITCH_ROW_SYSTEMS[i], ix + (i % 4) * cw, y + (i / 4) * 13.6, cw);
+    }
+    // ACTION GROUPS: 1-5 and 6-10, as tall as SYSTEMS beside them.
+    {
+        const double ix = x1 + pad, y = C + IN, bw = (iw2 - 4 * .6) / 5, bh = (HC - IN - pad - .8) / 2;
+        for (int i = 0; i < 10; ++i)
+            l.face[at(ctl_at(Ctl::Group1, i))] = R(ix + (i % 5) * (bw + .6), y + (i / 5) * (bh + .8), bw, bh);
+    }
+    // THROTTLE · TIME WARP · VIEW: throttle bar, readout, FULL, CUT and MAP; then the warp readout, its three keys,
+    // QUICK SAVE and the guarded LOAD.
+    {
+        const double ix = x0 + pad, right = ix + iw, y = D + IN, y2 = y + B + 1.2;
+        l.face[at(Ctl::Map)] = R(right - 14, y, 14, B);
+        l.face[at(Ctl::ThrottleCut)] = R(right - 14 - 2 - 11, y, 11, B);
+        l.face[at(Ctl::ThrottleFull)] = R(right - 14 - 2 - 11 - .8 - 11, y, 11, B);
+        l.throttle_readout = R(right - 14 - 2 - 2 * 11 - .8 - 1.2 - 11, y + 1.2, 11, 5.4);
+        const double tr = right - 14 - 2 - 2 * 11 - .8 - 1.2 - 11;
+        l.throttle_bar = R(ix, y + 1.2, tr - 1.2 - ix, 3.2);
+        caption("THROTTLE", 1.3f, ix, y + 1.2 + 3.2 + 1.0, Anchor::TopLeft);
+        l.warp_readout = R(ix, y2, 13, 5.4);
+        caption("TIME WARP", 1.3f, ix, y2 + 5.8, Anchor::TopLeft);
+        double x = ix + 14.2;
+        for (Ctl id : {Ctl::WarpDown, Ctl::WarpStop, Ctl::WarpUp}) l.face[at(id)] = R(x, y2, 9, B), x += 9.8;
+        l.face[at(Ctl::Quickload)] = R(right - 18, y2, 18, B);
+        l.face[at(Ctl::Quicksave)] = R(right - 18 - .8 - 18, y2, 18, B);
+    }
+    return l;
+}
+
+}  // namespace
+
 CockpitLayout cockpit_layout(const Canvas& c) {
+    if (c.touch_panel && c.h > c.w) return cockpit_layout_portrait(c);
     const double u = c.u, W = c.w, m = 2.5 * u, g = 1.8 * u;
     CockpitLayout l;
     auto R = [](double x, double y, double w, double h) { return Rect::f(x, y, w, h); };

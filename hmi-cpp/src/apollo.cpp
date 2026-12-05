@@ -373,8 +373,9 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
     const float rad = rnd(.35 * u);
     Rect face = r.inflate(-.5 * u, -.5 * u);
     if (brass && r.w <= r.h * 1.2 && legend.size() == 1) {
-        // S-021: a square one-character key (MechJeb's - / +) is one large jewel, its legend on the glass.
-        const double radius = r.h * .42, cx = r.centerx(), cy = r.centery();
+        // S-021: a square one-character key (MechJeb's - / +) is one large jewel, its legend on the glass; within the
+        // narrower side of a tall key (the touch screen's action groups).
+        const double radius = std::min(r.h, r.w) * .42, cx = r.centerx(), cy = r.centery();
         if (art || lit) {
             c.circle(float(cx), float(cy), float(radius * 1.1), Color{31, 20, 10});
             c.circle(float(cx), float(cy), float(radius), Color{173, 113, 43});
@@ -923,10 +924,11 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
     if (SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(surface)) {
         {
             Canvas art(renderer, key.w, key.h, false, steampunk_ ? steam_font(false) : flight_deck_font());
+            art.same_screen_as(d_.canvas());
             std::unique_ptr<SteampunkArt> decoration;
             if (steampunk_ || key.screen != FLIGHT) decoration = std::make_unique<SteampunkArt>(art, !steampunk_);
             ArtScope artwork(decoration.get());
-            if (steampunk_ || key.screen != FLIGHT) header(art, true, s, 0, key.screen);
+            if ((steampunk_ || key.screen != FLIGHT) && !bare_flight(art, s)) header(art, true, s, 0, key.screen);
             if (key.screen == FLIGHT)
                 flight(art, true, s);
             else if (key.screen == COCKPIT)
@@ -1050,7 +1052,7 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
     else
         c.clear(palette.GREY_BOTTOM);
     if (flight_deck_) flight_deck_->on_lamp = on_lamp;
-    if (steampunk_ || key.screen != FLIGHT) header(c, false, s, now, key.screen);
+    if ((steampunk_ || key.screen != FLIGHT) && !bare_flight(c, s)) header(c, false, s, now, key.screen);
     if (key.screen == FLIGHT)
         flight(c, false, s);
     else if (key.screen == COCKPIT)
@@ -1278,7 +1280,7 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
     const double u = c.u;
     if (art)  // steampunk: the scene indicator in the band above ORBIT / VESSEL (cached with the panel)
         paint_scene_indicator(c, scene_indicator(c, "steampunk"),
-                              {palette.WELL, palette.BEZEL, palette.INK, palette.INK}, scene_indicator_label());
+                              {palette.WELL, palette.BEZEL, palette.INK, palette.INK}, scene_indicator_label(c));
     const double top = 8 * u, bottom = c.h - 2.5 * u;
     const double left_w = c.w * 0.44;
     const double x0 = 2.5 * u;

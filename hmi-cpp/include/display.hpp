@@ -57,8 +57,9 @@ std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x
 struct SceneIndicatorStyle {
     Color fill, arrow_fill, arrow_ink, ink;
 };
-/// The indicator's text: the scene's name and its position among the flight scenes, "INSTRUMENTS 1/10" (GLANCE made ten, S-031).
-std::string scene_indicator_label();
+/// The indicator's text: the scene's name and its position among the flight scenes the screen shows (Canvas::
+/// scene_mask), "INSTRUMENTS 1/10" on one screen (GLANCE made ten, S-031), "1/8" on the main screen of two displays.
+std::string scene_indicator_label(const Canvas& c);
 /// Draws the indicator: opaque rounded rects, two convex triangles and the label, 3.2u (owner, 2026-12-05), between
 /// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& style, const std::string& name);
@@ -306,6 +307,10 @@ public:
     bool popup_hit(int x, int y) const;
     /// Drop the shown popup (the next queued one starts at `now`).
     void dismiss_popup(double now) { popups_.dismiss(now); }
+    /// The popup queue, to hand to the Display that replaces this one (a screen rebuilt for a new layout neither
+    /// repeats nor drops a popup).
+    const ContractPopups& popups() const { return popups_; }
+    void set_popups(const ContractPopups& queue) { popups_ = queue; }
     /// A popup is waiting or the last frame showed one: draw every frame in full (a NavBall-only frame would
     /// draw the globe over it, and the frame after the last popup must erase it).
     bool popup_busy() const { return !popups_.empty() || popup_rect_.w > 0; }

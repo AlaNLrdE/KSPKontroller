@@ -29,6 +29,7 @@
 #include "camerafeed.hpp"
 #include "canvas.hpp"
 #include "config.hpp"
+#include "cockpit.hpp"
 #include "controlstrip.hpp"
 #include "display.hpp"
 #include "dualscreen.hpp"
@@ -567,6 +568,7 @@ struct Screen {
     bool overlay_dirty = true;
     std::vector<FlightScene> scenes;  ///< what this screen shows (all of them on a single screen)
     FlightScene scene = FlightScene::Instruments;
+    bool portrait = false;            ///< touch: the scene fills the canvas above the strip (a portrait layout)
     std::shared_ptr<const Snapshot> last;  ///< the snapshot of its last full frame
     double full_at = -1e9, input_at = -1e9;
     double draw_ms = 0, present_ms = 0, present_cpu_ms = 0, full_ms = 0, anim_ms = 0;
@@ -658,7 +660,8 @@ std::vector<std::unique_ptr<Screen>> dual_screens(const Config& cfg) {
         s->spec.title = i == 0 ? "KSP HMI touch" : "KSP HMI main";
         s->rotation = set.rotation, s->scale = set.scale, s->idle_fps = set.idle_fps;
         s->scenes = i == 0 ? touch_scenes : main_scenes;
-        s->scene = first_scene(s->scenes, i == 0 ? FlightScene::Cockpit : want);
+        // The first flight scene (--flight-scene) on the screen that lists it; the touch screen otherwise COCKPIT.
+        s->scene = first_scene(s->scenes, i == 0 && !has_scene(s->scenes, want) ? FlightScene::Cockpit : want);
         out.push_back(std::move(s));
     }
     return out;
@@ -1056,12 +1059,14 @@ int run(int argc, char** argv) {
             log::warning(LOG, "unknown MechJeb page '" + args.mechjeb_page + "', using the menu");
         std::shared_ptr<const Snapshot> shown;  // the snapshot on screen: what a click acts on
         auto build_view = [&](Screen& s) {
+            std::optional<ContractPopups> popups;  // the popup queue carries over to the new Display
+            if (s.display) popups = s.display->popups();
             s.drop_view();
             Output& o = *s.out;
             if (!s.dual()) {
                 s.canvas = std::make_unique<Canvas>(o.renderer(), o.w(), o.h(), o.accelerated());
             } else {
-                s.layout = screen_layout(o.w(), o.h(), s.rotation, s.scale, s.role == Screen::Role::Touch);
+                s.layout = screen_layout(o.w(), o.h(), s.rotation, s.scale, s.role == Screen::Role::Touch, s.portrait);
                 s.scene_tex = gpu::create(o.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
                                           s.layout.scene_px_w, s.layout.scene_px_h);
                 if (!s.scene_tex) throw std::runtime_error(std::string("screen texture: ") + SDL_GetError());
@@ -1080,9 +1085,15 @@ int run(int argc, char** argv) {
                     s.overlay_dirty = true;
                 }
                 s.canvas->set_target(nullptr);
+                // Its own scenes only on the ribbon and INSTRUMENTS' counter; the touch screen without header / ribbon.
+                s.canvas->scene_mask = 0;
+                for (FlightScene f : s.scenes) s.canvas->scene_mask |= 1u << static_cast<int>(f);
+                s.canvas->touch_panel = s.role == Screen::Role::Touch;
+                if (s.portrait) set_touch_portrait(*s.canvas);  // COCKPIT / MECHJEB's portrait layouts and unit
             }
             s.display = std::make_unique<Display>(cfg, *s.canvas);
             Display& d = *s.display;
+            if (popups) d.set_popups(*popups);
             d.choose_skin(key_skin);
             d.set_vessel_mode(vessel_mode);
             d.hold_vessel_spin(args.vessel_spin);
@@ -1675,6 +1686,17 @@ int run(int argc, char** argv) {
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
             for (auto& sp : screens) {
                 Screen& s = *sp;
+                // The touch screen's COCKPIT / MECHJEB in flight fill it in portrait; anything else (waiting, facility
+                // screens, a landscape-only scene) keeps the letterboxed landscape layout: rebuilt on each change.
+                if (s.role == Screen::Role::Touch) {
+                    const bool portrait = snap->state == State::Flight && has_portrait_layout(s.scene);
+                    if (portrait != s.portrait) {
+                        s.portrait = portrait;
+                        log::info(LOG, std::string("display touch: ") + (portrait ? "portrait" : "landscape") + " layout");
+                        build_view(s);
+                        s.overlay_dirty = true;
+                    }
+                }
                 Display& d = *s.display;
                 const bool busy = (d.cockpit_scene(*snap) && cockpit_input.busy(tick)) ||
                                   (d.mechjeb_scene(*snap) && mechjeb_input.busy(tick)) || d.popup_busy() ||

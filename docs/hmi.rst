@@ -2274,7 +2274,8 @@ every marker distance. The golden body from the KSP2 workbench's spec is ``hmi-c
 Two displays
 ------------
 
-User decisions 2026-12-05 (phases 1 and 2 of the plan implemented; the portrait redesign of every scene is later).
+User decisions 2026-12-05 (phases 1 to 3 of the plan implemented: COCKPIT and MECHJEB have portrait layouts on the
+touch screen; the portrait redesign of the main screen's scenes is later).
 The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portrait:
 
 * **Touch screen**, board HDMI0 = DRM connector ``HDMI-A-1``: the 15.6in 1920x1080 touch panel (wch.cn
@@ -2288,11 +2289,25 @@ The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portr
   GLANCE, DESCENT, EVA) and the facility / editor screens. The keyboard (Ctrl+"+" / Ctrl+"-") and the numpad
   remote (``*`` ``/`` and the other remote keys) act on it.
 
-With exactly one monitor connected nothing changes: one screen, every scene, the landscape layouts. Until the
-portrait layouts exist each scene is drawn with today's landscape layout fitted across the portrait width
-(letterboxed: 1080x608 on the touch screen above the strip, 1680x1120 centred on the main screen). A ribbon tab
-or a COCKPIT / MechJeb button that names a scene switches the screen that lists it. Outside flight the touch
-screen draws the same waiting / facility screen as the main one (at its idle rate) with the strip below.
+With exactly one monitor connected nothing changes: one screen, every scene, the landscape layouts.
+
+* **Touch screen**: scene content only. Its flight scenes draw no header (vessel, status, LIVE) and no scene
+  ribbon (``Canvas::touch_panel``): the control strip is the navigation, so no tab there can switch a scene the
+  touch screen does not own. In flight COCKPIT and MECHJEB use **portrait layouts** that fill the 1080x1760
+  canvas above the strip (``cockpit_layout`` / ``mechjeb_layout`` when ``touch_panel`` and taller than wide), with
+  their own unit: the canvas is 92u wide (1u = 11.7 px, about 2.1 mm on the 15.6in panel, as on the main screen),
+  so the type ramp and the census floor read the same. COCKPIT: ATTITUDE CONTROL across the width, STAGING &
+  ABORT beside RECOVERY, SYSTEMS beside ACTION GROUPS, then THROTTLE · TIME WARP · VIEW in two rows; vertical
+  sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB: the page bar
+  (module name, MechJeb state or the autopilot chip), the nine modules in a 3x3 grid, the module page in one
+  column with 1.7 times taller rows (7.8u) and a full-width PAGE n/m key at the bottom. Every button is at least
+  90 px both ways. Outside flight (waiting, facility screens) the touch screen draws the same screen as the main
+  one, letterboxed 1080x608 above the strip; ``main.cpp`` rebuilds the touch view when it switches between the two
+  (log ``display touch: portrait layout`` / ``landscape layout``), carrying the contract popup queue over.
+* **Main screen**: every scene still uses its landscape layout fitted across the portrait width (letterboxed
+  1680x1120, centred). Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
+  ``<`` / ``>`` / picker list only the main screen's own scenes (``Canvas::scene_mask``); one screen keeps all ten.
+  A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
 
 Settings (``hmi-cpp/config.toml``; override in ``~/dev/run/ksphmi/config.local.toml``)::
 
@@ -2347,12 +2362,16 @@ panel at 1920x1080. Sizes are always measured on the window, never on the select
 **Testing without the Pi.** ``ksphmi --demo --dual`` opens two portrait desktop windows side by side (mouse clicks
 on the strip work); ``--dual-rotated`` opens windows shaped like the panels with the pictures turned as on the
 Pi. ``ksphmi --demo --dual --screenshot out.png`` writes ``out-touch.png`` (1080x1920) and ``out-main.png``
-(1680x2520) off-screen. ``SDL_VIDEODRIVER=dummy`` runs the window path headless. Tests: ``touch_finger_on_a_panel_turned_*``
-and ``dual_screen_*`` in ``ksphmi_tests``, ``dual_screen_*`` in ``ksphmi_render_tests`` (the turned copy on the
-software renderer, the strip painter, the screen texture; ``KSPHMI_SHOTS`` saves the strip and picker), and
+(1680x2520) off-screen; ``--flight-scene mechjeb`` (or ``cockpit``) starts the touch screen there. ``SDL_VIDEODRIVER=dummy`` runs the window path headless. Tests: ``touch_finger_on_a_panel_turned_*``
+and ``dual_screen_*`` in ``ksphmi_tests``; in ``ksphmi_render_tests`` ``dual_screen_*`` (the turned copy on the
+software renderer, the strip painter, the screen texture; ``KSPHMI_SHOTS`` saves the strip and picker),
+``touch_screen_*`` and ``main_screen_ribbon_*`` (no header or tab on the touch screen, the main screen's own scenes)
+and ``touch_portrait_*`` (every control placed, at least 90 px, taps through both rotations, text inside its group and
+above the census floor, every MechJeb page and sheet, five skins); and
 ``tests/test_screenshots.py`` (both portrait frames from the CLI with an empty ``XDG_CACHE_HOME``).
 
-**Cost and open points.** Phase 1 draws fewer pixels than one 2520x1680 screen (1680x1120 + 1080x608 scenes),
+**Cost and open points.** Phase 1 draws fewer pixels than one 2520x1680 screen (1680x1120 + 1080x608 scenes; the
+touch screen's portrait scenes draw 1080x1760),
 plus one full-panel textured copy per screen and frame and one strip overlay copy; each window waits for its own
 page flip, so two windows at 60 Hz still allow the 30 fps loop. The touch screen redraws at ``idle_fps`` while
 nobody touches it (an interaction, a held cockpit control, a popup or MechJeb activity draws every tick). Every

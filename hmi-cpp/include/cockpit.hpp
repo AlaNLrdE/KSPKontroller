@@ -20,11 +20,28 @@
 
 namespace ksphmi {
 
+/// Whether the screen `c` draws on shows flight scene `s` (Canvas::scene_mask).
+inline bool shows_scene(const Canvas& c, FlightScene s) { return (c.scene_mask >> static_cast<int>(s)) & 1u; }
+/// A flight scene drawn on the touch screen of two displays: no skin header and no ribbon (Canvas::touch_panel).
+inline bool bare_flight(const Canvas& c, const Snapshot& s) { return c.touch_panel && s.state == State::Flight; }
+
+/// The touch screen's portrait canvas is this many units wide: 1u = 1080 / 92 = 11.7 px, about 2.1 mm on the 15.6 in
+/// 1920x1080 panel, as 1u is on the main screen (2520x1680, 15 in), so the type ramp reads the same on both.
+constexpr double TOUCH_PORTRAIT_WIDTH_U = 92;
+/// The touch screen's flight scenes with a portrait layout (COCKPIT, MECHJEB).
+inline bool has_portrait_layout(FlightScene s) { return s == FlightScene::Cockpit || s == FlightScene::MechJeb; }
+/// Make `c` the touch screen's portrait canvas: touch_panel, and u from its width (TOUCH_PORTRAIT_WIDTH_U).
+inline void set_touch_portrait(Canvas& c) {
+    c.touch_panel = true;
+    c.u = c.w / TOUCH_PORTRAIT_WIDTH_U;
+}
+
 /// The scene ribbon below the header (cockpit panel and MechJeb scenes): a tab per FlightScene.
 struct RibbonLayout {
     Rect ribbon;
     std::array<Rect, FLIGHT_SCENES> tabs{};
 };
+/// Tabs only for the scenes the screen shows (others stay empty, w = 0); none on the touch screen.
 RibbonLayout ribbon_layout(const Canvas& c);
 /// Each tab's click area (R-011, owner 2026-12-05): the tab's columns, stretched up into the skin's empty band
 /// between its header and the ribbon and down to the scene's panels; the art is unchanged. Top / bottom in u:
@@ -50,6 +67,8 @@ struct CockpitLayout {
     };
     std::vector<Caption> captions;  ///< static painted captions (SAS MODE, NEXT STAGE ...)
 };
+/// On the touch screen's portrait canvas (touch_panel, taller than wide) the portrait panel: no ribbon, no key caps,
+/// the groups reflowed down the canvas, every button at least 7.8u (90 px) both ways.
 CockpitLayout cockpit_layout(const Canvas& c);
 
 /// The striped guard over ABORT, CUT or QUICK LOAD (inside the control's face).

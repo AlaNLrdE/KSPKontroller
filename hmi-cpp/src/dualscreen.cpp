@@ -24,7 +24,7 @@ int strip_height(int w, int h) {
     return std::min(std::max(150, h / 12), std::max(1, h / 4));
 }
 
-ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool strip) {
+ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool strip, bool portrait_scene) {
     ScreenLayout l;
     std::tie(l.w, l.h) = rotated_size(pw, ph, rotation);
     if (l.w <= 0 || l.h <= 0) return l;
@@ -35,6 +35,7 @@ ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool stri
     const double aspect = double(std::max(pw, ph)) / std::max(1, std::min(pw, ph));
     int sw = l.w, sh = int(std::lround(l.w / aspect));
     if (sh > avail) sh = avail, sw = std::min(l.w, int(std::lround(avail * aspect)));
+    if (portrait_scene && l.h > l.w) sw = l.w, sh = avail;  // a portrait layout fills everything above the strip
     l.scene = {(l.w - sw) / 2, (avail - sh) / 2, sw, sh};
     l.picker = {0, 0, l.w, avail};
     const double s = std::clamp(scale, 0.05, 1.0);

@@ -35,6 +35,7 @@
 #include "dockingscene.hpp"
 #include "flightdeck.hpp"
 #include "theme.hpp"
+#include "touchinput.hpp"
 #include "vesselscene.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
@@ -2832,6 +2833,303 @@ TEST(ribbon_tab_hits_reach_the_empty_band_above_the_ribbon) {
         }
 }
 
+TEST(main_screen_ribbon_and_counter_list_only_its_own_scenes) {
+    // Two displays: the main screen's ribbon, its tab clicks and INSTRUMENTS' counter know only the main screen's
+    // scenes (every one but COCKPIT and MECHJEB by default); one screen keeps all ten.
+    uint32_t mask = 0;
+    for (FlightScene f : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) mask |= 1u << static_cast<int>(f);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : {std::pair<int, int>{1680, 1120}, {2520, 1680}}) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/10");
+            s.canvas->scene_mask = mask;
+            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/8");
+            const RibbonLayout r = ribbon_layout(*s.canvas);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const bool listed = (mask >> i) & 1u;
+                CHECK_EQ(r.tabs[size_t(i)].w > 0, listed);
+                if (listed) CHECK(r.ribbon.contains(r.tabs[size_t(i)]));
+                for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!r.tabs[size_t(i)].collides(r.tabs[size_t(j)]));
+            }
+            for (FlightScene shown : {FlightScene::Orbit, FlightScene::Map, FlightScene::Glance}) {
+                d.set_flight_scene(shown);
+                d.draw(demo(30), 2);
+                const auto hits = ribbon_tab_hits(*s.canvas, skin);
+                for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                    if (!((mask >> i) & 1u)) {
+                        CHECK(hits[size_t(i)].w == 0);
+                        continue;
+                    }
+                    const auto tab = d.ribbon_tab_hit(hits[size_t(i)].centerx(), hits[size_t(i)].centery());
+                    CHECK(tab && *tab == static_cast<FlightScene>(i));
+                }
+                // nowhere along the ribbon does a press reach COCKPIT or MECHJEB
+                for (int x = 0; x < s.canvas->w; x += 4) {
+                    const auto tab = d.ribbon_tab_hit(x, r.ribbon.centery());
+                    CHECK(!tab || (*tab != FlightScene::Cockpit && *tab != FlightScene::MechJeb));
+                }
+            }
+        }
+}
+
+TEST(touch_screen_scenes_draw_no_header_and_no_ribbon) {
+    // Two displays: on the touch screen COCKPIT and MECHJEB are scene content only; the control strip navigates,
+    // so no tab can be pressed (a tab would switch a scene the touch screen does not own).
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen s(1080, 608, skin);
+        s.canvas->touch_panel = true;
+        s.canvas->scene_mask = (1u << static_cast<int>(FlightScene::Cockpit)) | (1u << static_cast<int>(FlightScene::MechJeb));
+        Display& d = *s.display;
+        CockpitInput cockpit;
+        MechJebInput mechjeb;
+        d.set_cockpit_input(&cockpit);
+        d.set_mechjeb_input(&mechjeb);
+        for (FlightScene shown : {FlightScene::Cockpit, FlightScene::MechJeb}) {
+            d.set_flight_scene(shown);
+            double top = 1e9;
+            if (shown == FlightScene::Cockpit) {
+                const CockpitLayout l = cockpit_layout(*s.canvas);
+                for (const Rect& g : {l.attitude, l.staging, l.systems}) top = std::min(top, double(g.y));
+                for (int i = 0; i < FLIGHT_SCENES; ++i) CHECK(l.face[size_t(ctl_at(Ctl::TabInstruments, i))].w == 0);
+            } else {
+                const MechJebLayout l = mechjeb_layout(*s.canvas, MjPage::Ascent, -1);
+                top = l.bar.y;
+                for (const MjItem& it : l.items) CHECK(it.ctl.kind != MjControl::Tab);
+            }
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            CHECK(d.cockpit_shown() == (shown == FlightScene::Cockpit));
+            for (const auto& [t, r] : texts)
+                if (r.y < top - 1)
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": header or ribbon text on the touch screen: " + t);
+            for (int y = 0; y < s.canvas->h; y += 3)
+                for (int x = 0; x < s.canvas->w; x += 6) {
+                    if (d.ribbon_tab_hit(x, y)) check::fail(__FILE__, __LINE__, std::string(skin) + ": a ribbon tab answers");
+                    const auto mj = d.mechjeb_hit(x, y);
+                    if (mj && mj->kind == MjControl::Tab) check::fail(__FILE__, __LINE__, std::string(skin) + ": a MechJeb tab answers");
+                    const auto ctl = d.cockpit_hit(x, y);
+                    if (ctl && *ctl >= Ctl::TabInstruments && *ctl <= ctl_at(Ctl::TabInstruments, FLIGHT_SCENES - 1))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": a cockpit tab answers");
+                }
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------- touch screen portrait
+namespace {
+
+/// The touch screen's portrait scene canvas (two displays): the 1920x1080 panel turned 90 degrees, at `scale`.
+struct PortraitTouch {
+    ScreenLayout layout;
+    Screen screen;
+    explicit PortraitTouch(const std::string& skin, double scale = 1.0, int rotation = 90)
+        : layout(screen_layout(1920, 1080, rotation, scale, true, true)),
+          screen(layout.scene_px_w, layout.scene_px_h, skin) {
+        set_touch_portrait(*screen.canvas);
+        screen.canvas->scene_mask = (1u << int(FlightScene::Cockpit)) | (1u << int(FlightScene::MechJeb));
+    }
+    /// A finger at scene pixel (x, y): to the panel through the rotation, back as the touch screen maps it, then
+    /// into the scene's own pixels (main.cpp Screen::to_scene).
+    std::pair<int, int> tap(double x, double y, int rotation = 90) const {
+        const double cx = layout.scene.x + (x + .5) * layout.scene.w / layout.scene_px_w;
+        const double cy = layout.scene.y + (y + .5) * layout.scene.h / layout.scene_px_h;
+        const Point2 p = canvas_to_panel(cx, cy, 1920, 1080, rotation);
+        const auto [fx, fy] = finger_to_canvas(float(p.first / 1920), float(p.second / 1080), 1920, 1080, rotation);
+        return {int((fx - layout.scene.x) * layout.scene_px_w / layout.scene.w),
+                int((fy - layout.scene.y) * layout.scene_px_h / layout.scene.h)};
+    }
+};
+
+bool is_tab(Ctl id) { return id >= Ctl::TabInstruments && id <= ctl_at(Ctl::TabInstruments, FLIGHT_SCENES - 1); }
+
+/// The smallest text the portrait scenes may letter, as on_text reports its box: the census floor (readable_units
+/// 1.95u) draws a box about 0.65 of the size tall (1.27u); text fitted into a narrow room may shrink a little below.
+constexpr double PORTRAIT_TEXT_MIN_U = 1.15;
+
+}  // namespace
+
+TEST(touch_portrait_layouts_fill_the_screen_above_the_strip) {
+    const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true, true);
+    CHECK_EQ(l.scene.x, 0);
+    CHECK_EQ(l.scene.y, 0);
+    CHECK_EQ(l.scene.w, 1080);
+    CHECK_EQ(l.scene.h, l.strip.y);
+    CHECK_EQ(l.scene_px_h, l.strip.y);
+    // a landscape panel (no turn) keeps the letterbox: portrait layouts only on a portrait canvas
+    const ScreenLayout flat = screen_layout(1920, 1080, 0, 1.0, true, true);
+    CHECK(flat.scene.w > flat.scene.h);
+}
+
+TEST(touch_portrait_cockpit_places_every_control_finger_sized) {
+    for (const double scale : {1.0, .75}) {
+        PortraitTouch t("classic", scale);
+        const Canvas& c = *t.screen.canvas;
+        const CockpitLayout l = cockpit_layout(c);
+        const Rect screen(0, 0, c.w, c.h);
+        const Rect blocks[] = {l.attitude, l.staging, l.recovery, l.systems, l.groups, l.strip};
+        for (const Rect& b : blocks) CHECK(screen.contains(b));
+        for (size_t i = 0; i < std::size(blocks); ++i)
+            for (size_t j = i + 1; j < std::size(blocks); ++j) CHECK(!blocks[i].collides(blocks[j]));
+        // it fills the height: the last group ends within 2u of the bottom
+        CHECK(c.h - l.strip.bottom() <= 2 * c.u + 1 && c.h - l.strip.bottom() >= 0);
+        const double finger = 90 * scale - 1;  // >= 90 px on the panel (about 16 mm)
+        std::vector<Rect> placed;
+        for (int i = 0; i < CTL_COUNT; ++i) {
+            const Ctl id = Ctl(i);
+            const Rect& f = l.face[size_t(i)];
+            if (is_tab(id)) {
+                CHECK(f.w == 0);  // the control strip navigates
+                continue;
+            }
+            const std::string name = ctl_legend(id);
+            if (f.w <= 0) check::fail(__FILE__, __LINE__, "control without a place: " + name);
+            bool inside = false;
+            for (const Rect& b : blocks) inside = inside || b.contains(f);
+            if (!inside) check::fail(__FILE__, __LINE__, "control outside its group: " + name);
+            if (f.w < finger || f.h < finger)
+                check::fail(__FILE__, __LINE__, "control smaller than a finger: " + name + " " + std::to_string(f.w) + "x" + std::to_string(f.h));
+            for (const Rect& o : placed)
+                if (o.collides(f)) check::fail(__FILE__, __LINE__, "controls overlap: " + name);
+            placed.push_back(f);
+            CHECK(l.key[size_t(i)].w == 0);  // no keyboard on the touch panel: no key caps
+            const auto hit = cockpit_hit(l, f.centerx(), f.centery());
+            CHECK(hit && *hit == id);
+        }
+        for (const Rect& r : {l.stage_readout, l.next_list, l.speed_readout, l.throttle_bar, l.throttle_readout, l.warp_readout,
+                              l.arm_lamp}) {
+            CHECK(screen.contains(r));
+            for (const Rect& f : placed) CHECK(!r.collides(f));
+        }
+        for (const auto& lamps : {std::vector<Rect>(l.chute_lamps.begin(), l.chute_lamps.end()),
+                                  std::vector<Rect>(l.safety_lamps.begin(), l.safety_lamps.end())})
+            for (const Rect& r : lamps) {
+                CHECK(l.recovery.contains(r));
+                for (const Rect& f : placed) CHECK(!r.collides(f));
+            }
+    }
+}
+
+TEST(touch_portrait_cockpit_renders_inside_its_groups_and_taps_hit_in_every_skin) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        PortraitTouch t(skin);
+        Screen& s = t.screen;
+        Display& d = *s.display;
+        CockpitInput input;
+        d.set_flight_scene(FlightScene::Cockpit);
+        d.set_cockpit_input(&input);
+        const CockpitLayout l = cockpit_layout(*s.canvas);
+        const double u = s.canvas->u;
+        const Rect blocks[] = {l.attitude, l.staging, l.recovery, l.systems, l.groups, l.strip};
+        double smallest = 1e9;
+        std::string smallest_text;
+        s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+            bool inside = false;
+            for (const Rect& b : blocks) inside = inside || b.contains(r);
+            if (!inside)
+                check::fail(__FILE__, __LINE__, std::string(skin) + ": text outside its group: " + text + " at " +
+                                                    std::to_string(r.x) + "," + std::to_string(r.y));
+            if (r.h < smallest) smallest = r.h, smallest_text = text;
+        };
+        Snapshot snap = demo(30);
+        input.press(Ctl::Arm, snap, 1), input.press(Ctl::Abort, snap, 1), input.press(Ctl::Cut, snap, 1);
+        input.press(Ctl::Quickload, snap, 1), input.press(Ctl::Gear, snap, 1), input.press(Ctl::Mode7, snap, 0);
+        input.update(snap, 1.8);
+        d.draw(snap, 1.85);  // the census: every live state with the demo's parts
+        if (smallest < PORTRAIT_TEXT_MIN_U * u)
+            check::fail(__FILE__, __LINE__, std::string(skin) + ": text below the census floor: " + smallest_text + " " +
+                                                std::to_string(smallest) + " px");
+        snap.cockpit->next_stage = {{"An extremely long part title that never fits on one line of the panel", 12},
+                                    {"Mk16 Parachute", 3}, {"TT-38K Radial Decoupler", 2}, {"FL-T400", 4}};
+        snap.cockpit->stage_lock = true;
+        d.draw(snap, 1.9);
+        Snapshot bare = demo(30);
+        bare.cockpit.reset(), bare.systems.reset(), bare.nav.reset();
+        d.draw(bare, 2);
+        s.canvas->on_text = nullptr;
+        CHECK(d.cockpit_shown());
+        // Taps through the touch screen's rotation (both mountings) land on the control drawn there.
+        for (const int rotation : {90, 270}) {
+            PortraitTouch turned(skin, 1.0, rotation);
+            for (Ctl id : {Ctl::Sas, Ctl::Mode3, Ctl::RefTarget, Ctl::Arm, Ctl::Stage, Ctl::Abort, Ctl::Deploy, Ctl::Cut,
+                           Ctl::Gear, Ctl::Intakes, Ctl::Group1, Ctl::Group10, Ctl::ThrottleFull, Ctl::WarpStop, Ctl::Map,
+                           Ctl::Quickload}) {
+                const Rect& f = l.face[size_t(id)];
+                for (const auto& [px, py] : {std::pair<double, double>{f.centerx(), f.centery()},
+                                             {f.x + 2.0, f.y + 2.0}, {f.right() - 3.0, f.bottom() - 3.0}}) {
+                    const auto [x, y] = turned.tap(px, py, rotation);
+                    const auto hit = d.cockpit_hit(x, y);
+                    if (!hit || *hit != id)
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": a tap missed " + ctl_legend(id));
+                }
+            }
+        }
+    }
+}
+
+TEST(touch_portrait_mechjeb_pages_place_every_control_finger_sized) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        PortraitTouch t(skin);
+        Screen& s = t.screen;
+        Display& d = *s.display;
+        const Canvas& c = *s.canvas;
+        const Rect screen(0, 0, c.w, c.h);
+        const double u = c.u;
+        MechJebInput input;
+        d.set_flight_scene(FlightScene::MechJeb);
+        d.set_mechjeb_input(&input);
+        const Snapshot snap = demo(30);
+        for (int pi = 1; pi < MJ_PAGE_COUNT; ++pi) {
+            const MjPage page = MjPage(pi);
+            input.set_page(page);
+            const int sheets = mechjeb_layout(c, page, mechjeb_path(snap), 0).sheets;
+            CHECK(sheets >= 1 && sheets <= 5);
+            for (int sheet = 0; sheet < sheets; ++sheet) {
+                const MechJebLayout l = mechjeb_layout(c, page, mechjeb_path(snap), sheet);
+                const std::string where = std::string(skin) + " " + mj_page_name(page) + fmt::str(" sheet %d", sheet + 1);
+                CHECK(screen.contains(l.bar));
+                for (const auto& g : l.groups) CHECK(screen.contains(g.rect) && !g.rect.collides(l.bar));
+                for (size_t i = 0; i < l.groups.size(); ++i)
+                    for (size_t j = i + 1; j < l.groups.size(); ++j) CHECK(!l.groups[i].rect.collides(l.groups[j].rect));
+                for (size_t i = 0; i < l.items.size(); ++i) {
+                    const MjItem& it = l.items[i];
+                    CHECK(it.ctl.kind != MjControl::Tab);
+                    if (!screen.contains(it.face)) check::fail(__FILE__, __LINE__, where + ": outside the screen: " + it.ctl.id());
+                    if (it.face.h < 90 - 1 || it.face.w < 90 - 1)
+                        check::fail(__FILE__, __LINE__, where + ": smaller than a finger: " + it.ctl.id() + " " +
+                                                            std::to_string(it.face.w) + "x" + std::to_string(it.face.h));
+                    for (size_t j = i + 1; j < l.items.size(); ++j)
+                        if (it.face.collides(l.items[j].face)) check::fail(__FILE__, __LINE__, where + ": overlap " + it.ctl.id());
+                    const auto hit = mechjeb_hit(l, false, keypad_layout(c), it.face.centerx(), it.face.centery());
+                    if (!hit || hit->id() != it.ctl.id()) check::fail(__FILE__, __LINE__, where + ": centre misses " + it.ctl.id());
+                }
+                // drawn: every text on the screen, at least the census floor
+                double smallest = 1e9;
+                std::string smallest_text;
+                s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                    if (!screen.contains(r)) check::fail(__FILE__, __LINE__, where + ": text off the screen: " + text);
+                    if (r.h < smallest) smallest = r.h, smallest_text = text;
+                };
+                d.draw(snap, 2 + sheet);
+                s.canvas->on_text = nullptr;
+                CHECK(d.mechjeb_shown());
+                if (smallest < PORTRAIT_TEXT_MIN_U * u)
+                    check::fail(__FILE__, __LINE__, where + ": text below the census floor: " + smallest_text + " " +
+                                                        std::to_string(smallest) + " px");
+                // a tap through the rotation reaches each control
+                for (const MjItem& it : l.items) {
+                    const auto [x, y] = t.tap(it.face.centerx(), it.face.centery());
+                    const auto hit = d.mechjeb_hit(x, y);
+                    if (!hit || hit->id() != it.ctl.id()) check::fail(__FILE__, __LINE__, where + ": a tap missed " + it.ctl.id());
+                }
+                if (sheets > 1) input.press(MjControl{MjControl::Sheet}, snap, 2 + sheet);
+            }
+        }
+    }
+}
+
 TEST(cockpit_small_controls_have_large_click_areas) {
     // R-028: each switch's lamp, lever and key cap are one click area; chute state and safety lamps and FULL / CUT
     // are taller.
@@ -2878,7 +3176,7 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
             d.set_flight_scene(FlightScene::Instruments);
             d.draw(demo(30), 2);
             s.canvas->on_text = nullptr;
-            const std::string label = scene_indicator_label();
+            const std::string label = scene_indicator_label(*s.canvas);
             CHECK_EQ(label, "INSTRUMENTS 1/10");  // the scene's name and its position among the flight scenes
             for (const auto& [t, r] : texts)
                 if (t != label && r.collides(si.box))

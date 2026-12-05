@@ -135,7 +135,17 @@ public:
 
     SDL_Renderer* renderer() const { return renderer_; }
     int w, h;
-    double u;  ///< layout unit: 1 % of the screen height
+    double u;  ///< layout unit: 1 % of the screen height (the touch screen's portrait scenes set their own)
+
+    // What the screen this canvas draws is for (docs/hmi.rst "Two displays"); one screen keeps the defaults.
+    /// The flight scenes this screen shows, a bit per FlightScene: the ribbon's tabs and INSTRUMENTS' "1/N" counter
+    /// list only these (the main screen of two displays leaves out the touch screen's scenes).
+    uint32_t scene_mask = 0xFFFFFFFFu;
+    /// The touch screen of two displays: flight scenes draw no header and no scene ribbon (its control strip is the
+    /// navigation), and COCKPIT / MECHJEB use their portrait layouts when the canvas is taller than wide.
+    bool touch_panel = false;
+    /// Copy u and the screen's role (above) from the live canvas into an art canvas of the same size.
+    void same_screen_as(const Canvas& o) { u = o.u, scene_mask = o.scene_mask, touch_panel = o.touch_panel; }
 
     void clear(Color c);
     /// Submit the pending batch (call before present / read-back).

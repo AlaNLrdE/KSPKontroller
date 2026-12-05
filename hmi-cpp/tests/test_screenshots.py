@@ -60,8 +60,8 @@ def read_png(path):
 
 
 def dual_screens(binary, folder):
-    """--dual --screenshot: two portrait PNGs, the touch screen with its control strip, both scenes letterboxed;
-    no game art (an empty XDG_CACHE_HOME)."""
+    """--dual --screenshot: two portrait PNGs, the touch screen's COCKPIT in its portrait layout above the control
+    strip, the main screen's ORBIT letterboxed; no game art (an empty XDG_CACHE_HOME)."""
     cache = Path(folder) / "cache"
     cache.mkdir()
     base = Path(folder) / "dual.png"
@@ -73,13 +73,15 @@ def dual_screens(binary, folder):
     log = result.stdout + result.stderr
     assert "display touch: 1080x1920 rot 0 scale 1.00" in log, log
     assert "display main: 1680x2520 rot 0 scale 1.00" in log, log
+    assert "display touch: portrait layout" in log, log
     for name, size in (("touch", (1080, 1920)), ("main", (1680, 2520))):
         width, height, rows = read_png(Path(folder) / f"dual-{name}.png")
         assert (width, height) == size, (name, width, height)
         lit = lambda y, x: sum(rows[y][x * 3:x * 3 + 3]) > 30
-        # Letterbox: black above the landscape scene, the scene itself drawn across the width.
-        assert not any(lit(10, x) for x in range(0, width, 7)), name
-        middle = height // 2 if name == "main" else (1760 - 608) // 2 + 304
+        # Main: letterboxed, black above the landscape scene. Touch: the portrait panel from the top.
+        top_lit = sum(lit(30, x) for x in range(0, width, 7))
+        assert (top_lit == 0) if name == "main" else (top_lit > width // 70), (name, top_lit)
+        middle = height // 2 if name == "main" else 880
         assert sum(lit(middle, x) for x in range(0, width, 7)) > width // 70, name
         if name == "touch":  # the control strip along the bottom: its buttons are drawn
             assert sum(lit(1840, x) for x in range(0, width, 7)) > width // 30, "control strip missing"
