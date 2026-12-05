@@ -742,7 +742,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 status = upper(mj->text("ascent.status").value_or(""));
                 if (status.empty()) status = "--";
                 const double t = mj->number("ascent.t_minus").value_or(0);
-                if (t > 0) status += fmt::str("  \xC2\xB7  T-%.0f S", std::ceil(t));
+                if (t > 0) status += "  \xC2\xB7  " + fmt::countdown(std::ceil(t));  // "T-0:12" (P2 m:ss rule)
                 if (engaged) status = std::string(*engaged ? "ENGAGED  \xC2\xB7  " : "OFF  \xC2\xB7  ") + status;
             }
             // One line when it fits, else two (split at the space nearest the middle), each shortened with "..."
