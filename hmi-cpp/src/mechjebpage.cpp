@@ -131,7 +131,7 @@ struct Rows {
             l.flight[size_t(i)] = Rect::f(fx, fy, fw, 4.2 * u);
             caption(names[i], 1.3f, fx, fy + 4.4 * u, Anchor::TopLeft, fw, true);
         }
-        y += 13.2 * u;
+        y += 14.2 * u;  // the last captions end ~12.9u down: keep them off the frame's bottom rail (S-015)
     }
 };
 

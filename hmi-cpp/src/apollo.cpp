@@ -700,7 +700,17 @@ public:
             default: return palette.LAMP_OFF;
         }
     }
-    void frame(Canvas& c, const Rect& r, const std::string& title) override { panel_frame(c, r, title); }
+    void frame(Canvas& c, const Rect& r, const std::string& title) override {
+        // S-015: Steampunk's pipe rails sit 0.6u outside the group, so the scenes' content (laid out ~0.8-1.2u inside
+        // it) keeps a clear zone of about 1.2u from the rails instead of touching them.
+        const int out = brass ? int(std::lround(.6 * c.u)) : 0;
+        if (!out || !steam_art) {
+            panel_frame(c, r, title);
+            return;
+        }
+        steam_art->panel(r.inflate(2 * out, 2 * out), 2.0 * c.u);
+        steam_title(c, Rect(r.x, r.y - out / 2, r.w, r.h), title);  // the cartouche stays on the rail, inside the group
+    }
     int measure(Canvas& c, const std::string& s, float units) override {
         return spaced_width(c, s, readable_units(units), .06f);
     }
@@ -1060,10 +1070,24 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             subtitle = "VAB / " + editor_mode_label(s.ship->editor_mode);
         } else if (screen == FACILITY)
             subtitle = upper(find_view(s.scene)->subtitle);
-        label(c, title, fit(c, {title}, 3.4f, nameplate.w - 3 * u), nameplate.x + 1.5 * u, nameplate.y + .65 * u,
-              Anchor::TopLeft, palette.INK, false, .06f);
-        label(c, subtitle, fit(c, {subtitle}, 1.55f, nameplate.w - 3 * u), nameplate.x + 1.5 * u,
-              nameplate.y + 3.65 * u, Anchor::TopLeft, palette.DIM_INK, false, .06f);
+        // S-015: title 3.0u and situation 2.2u on one baseline, centred in the plate (the situation sat on its rail).
+        {
+            const double room = nameplate.w - 3 * u;
+            const float sub_units = fit(c, {subtitle}, 2.2f, room * .45);
+            const double sub_w = spaced_width(c, subtitle, sub_units, .06f);
+            const float title_units = fit(c, {title}, 3.0f, room - sub_w - 1.6 * u);
+            int title_ascent = 0, sub_ascent = 0, title_h = 0;
+            {
+                TypefaceScope cinzel(c, steam_font(true));
+                title_ascent = TTF_FontAscent(c.font(title_units).ttf()), title_h = c.font(title_units).height();
+                sub_ascent = TTF_FontAscent(c.font(sub_units).ttf());
+            }
+            const double top = nameplate.centery() - title_h / 2.0;
+            const Rect t = label(c, title, title_units, nameplate.x + 1.5 * u, top, Anchor::TopLeft, palette.INK, false,
+                                 .06f);
+            label(c, subtitle, sub_units, t.right() + 1.6 * u, top + title_ascent - sub_ascent, Anchor::TopLeft,
+                  palette.DIM_INK, false, .06f);
+        }
         c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
                clockplate.y + 3.6 * u, Anchor::Center);
         const bool is_stale = stale(s, now), flight = s.state == State::Flight;
