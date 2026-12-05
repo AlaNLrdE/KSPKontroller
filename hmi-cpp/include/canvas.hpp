@@ -68,9 +68,30 @@ struct Pt {
 
 enum class Anchor { TopLeft, TopRight, Center, MidTop, MidLeft, MidRight };
 
+/// Text sizes (style review S-001, owner 2026-12-05). A size in units (1u = screen height / 100) is the nominal
+/// size Canvas::font() opens: px = int(size * u), point size = int(0.6875 * px). It is not the font's own line
+/// height (TTF_FontHeight is 0.77-0.94 of it) and not the cap height: capitals measure 0.47-0.50 of the size in
+/// FreeSans/Arial Bold, Barlow, Roboto and Chakra Petch condensed and Cinzel, 0.40 in Crimson Pro. On the 15"
+/// panel 1u = 2.11 mm, so at 1 m a cap of c units subtends 7.25 c arcmin (a size s about 3.5 s arcmin).
+/// The five tiers are specified by size, with the cap height each must reach (checked by the render test
+/// type_ramp_cap_heights_meet_their_targets).
+struct TypeTier {
+    float size;  ///< units passed to Canvas::text / Canvas::font
+    float cap;   ///< target cap height in units
+};
+namespace type_ramp {
+constexpr TypeTier HERO{6.4f, 3.1f};      ///< 1-2 values per scene, 22 arcmin
+constexpr TypeTier CRITICAL{4.6f, 2.2f};  ///< values read in a glance (tiles, caution word), 16 arcmin
+constexpr TypeTier VALUE{3.4f, 1.65f};    ///< other values, list rows, 12 arcmin
+constexpr TypeTier LABEL{2.6f, 1.25f};    ///< labels, panel titles, ribbon, scene indicator, 9 arcmin
+constexpr TypeTier CAPTION{2.2f, 1.05f};  ///< units, column headers, sub-lines: the floor for data, 7.6 arcmin
+constexpr TypeTier ALL[] = {HERO, CRITICAL, VALUE, LABEL, CAPTION};
+}  // namespace type_ramp
+
 /// The smallest text, in units of screen height / 100, for anything that carries a value on INSTRUMENTS (owner
 /// 2026-12-05, R-006): ORBIT inset distances and T- times, node data, percentages. Captions may stay smaller.
-constexpr float VALUE_FLOOR = 2.2f;
+/// It is the CAPTION tier of the type ramp.
+constexpr float VALUE_FLOOR = type_ramp::CAPTION.size;
 
 /// One font size of FreeSansBold with a glyph atlas texture.
 class Font {

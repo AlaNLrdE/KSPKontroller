@@ -886,6 +886,43 @@ TEST(segment_text_aligns_right_with_decimal_points_and_separators) {
     CHECK(l.w > 0 && l.h > 40);
 }
 
+// S-001: text sizes are nominal sizes, not cap heights. Every face that letters the shared type ramp must give each
+// tier its cap height (within 8 %) at the Pi's 2520x1680. Crimson Pro (Steampunk figures) has small capitals
+// (0.40 of the size) and is held to its own measured ratio until the owner sets its per-face sizes.
+TEST(type_ramp_cap_heights_meet_their_targets) {
+    Screen s(2520, 1680);
+    Canvas& c = *s.canvas;
+    const std::string fonts = std::string(KSPHMI_SOURCE_DIR) + "/assets/fonts/";
+    const std::string shared[] = {c.font_path(), fonts + "BarlowCondensed-SemiBold.ttf",
+                                  fonts + "RobotoCondensed-SemiBold.ttf", fonts + "ChakraPetch-SemiBold.ttf",
+                                  fonts + "Cinzel.ttf"};
+    auto cap_units = [&](const std::string& face, float size) {
+        const std::string previous = c.use_font(face);
+        s.fill(Color{0, 0, 0});
+        c.text("H", size, Color{255, 255, 255}, 20, 20);
+        c.flush();
+        c.use_font(previous);
+        int top = -1, bottom = -1;
+        for (int y = 0; y < 300; ++y)
+            for (int x = 0; x < 300; ++x)
+                if ((s.pixel(x, y) & 0xFF) >= 128) {
+                    if (top < 0) top = y;
+                    bottom = y;
+                }
+        return top < 0 ? 0.0 : (bottom - top + 1) / c.u;
+    };
+    for (const std::string& face : shared)
+        for (const TypeTier& tier : type_ramp::ALL) {
+            const double cap = cap_units(face, tier.size);
+            if (std::fabs(cap - tier.cap) > .08 * tier.cap) std::printf("  %s size %.1f\n", face.c_str(), tier.size);
+            CHECK_NEAR(cap, tier.cap, .08 * tier.cap);
+        }
+    for (const TypeTier& tier : type_ramp::ALL) {
+        const double ratio = cap_units(fonts + "CrimsonPro.ttf", tier.size) / tier.size;
+        CHECK_NEAR(ratio, .40, .03);
+    }
+}
+
 TEST(instrument_skins_keep_the_layout_zones_and_text_inside_their_tiles) {
     for (const char* skin : {"apollo", "steampunk"})
     for (const auto& size : SIZES) {

@@ -73,7 +73,8 @@ std::string find_font() {
 
 // =============================================================================================== Font
 Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) : renderer_(renderer) {
-    // Font sizes are given as line heights: the point size is 0.6875 of them (the layout was tuned that way).
+    // Font sizes are nominal pixel sizes (size units * u): the point size is 0.6875 of them (the layout was tuned
+    // that way). Capitals come out at about 0.485 of the size, Crimson Pro 0.40 (see type_ramp in canvas.hpp).
     font_ = TTF_OpenFont(path.c_str(), std::max(1, static_cast<int>(px * 0.6875)));
     if (!font_) throw std::runtime_error("cannot open font " + path + ": " + TTF_GetError());
     if (bold) TTF_SetFontStyle(font_, TTF_STYLE_BOLD);

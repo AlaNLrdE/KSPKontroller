@@ -44,6 +44,28 @@ The two application roles are:
 * **keyboard** (``src/keyboard.cpp``): the HMI's keyboard is a remote KSP keyboard with the game's default
   flight bindings, on any platform (Pi, PC, Mac, Linux). See :ref:`hmi-keyboard`.
 
+**Text sizes** (style review S-001, owner 2026-12-05). A text size in the code is a nominal size in layout units
+(1u = 1 % of the screen height): ``Canvas::font`` opens the face at ``int(0.6875 * int(size * u))`` points. It is
+neither the font's own line height (0.77-0.94 of the size) nor the cap height: capitals measure 0.47-0.50 of the
+size in FreeSans/Arial Bold, Barlow Condensed, Roboto Condensed, Chakra Petch and Cinzel, and 0.40 in Crimson Pro
+(measured 2026-12-05 at 2520x1680). On the 15-inch panel 1u = 2.11 mm, so at 1 m a cap of *c* units subtends
+7.25 *c* arcmin and a size *s* about 3.5 *s* arcmin. The type ramp (``type_ramp`` in ``include/canvas.hpp``) gives
+each tier by size and by the cap height it must reach:
+
+=========  =====  ==========  ======  ==================================================================
+Tier       Size   Cap target  Angle   Use
+=========  =====  ==========  ======  ==================================================================
+HERO       6.4u   3.1u        22'     one or two values per scene
+CRITICAL   4.6u   2.2u        16'     values read in a glance: tiles, caution word
+VALUE      3.4u   1.65u       12'     other values, list rows
+LABEL      2.6u   1.25u       9'      labels, panel titles, ribbon, scene indicator
+CAPTION    2.2u   1.05u       7.6'    units, column headers, sub-lines; the floor for data (``VALUE_FLOOR``)
+=========  =====  ==========  ======  ==================================================================
+
+The render test ``type_ramp_cap_heights_meet_their_targets`` checks every shared face within 8 % of each cap target.
+The approved 3.2u STALE tag and scene indicator have a cap of 1.55u, so they subtend 11 arcmin (not 16): their
+size stays, only the rationale changed. Crimson Pro needs about 21 % larger sizes for the same caps.
+
 .. _hmi-keyboard:
 
 Remote keyboard
