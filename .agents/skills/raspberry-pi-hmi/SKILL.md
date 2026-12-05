@@ -258,7 +258,7 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   Render: `ksphmi --demo --dual --skin S --flight-scene cockpit|mechjeb [--mechjeb-page P] --screenshot F.png` with an
   empty XDG_CACHE_HOME; tests `touch_portrait_*`, `touch_screen_*`, `main_screen_ribbon_*` in ksphmi_render_tests.
   Steampunk lamps with a one-character legend are jewels sized by the narrower side (tall action-group keys).
-- Main screen portrait (2026-12-05, group A): INSTRUMENTS, GLANCE and ORBIT in flight fill 1680x2520 with u = width / 107
+- Main screen portrait (2026-12-05, group A): INSTRUMENTS, GLANCE, ORBIT and MAP VIEW in flight fill 1680x2520 with u = width / 107
   (`set_main_portrait`, `Canvas::main_portrait`, `main_portrait(c)`; log `display main: portrait layout`); the other
   scenes stay letterboxed. `instruments_portrait(c, flight_deck)` holds the panels and `flight_layout` returns its
   ORBIT / VESSEL / NAVBALL, so code keyed on flight_layout follows. A new portrait scene: add it to

@@ -730,10 +730,20 @@ MapSceneLayout map_scene_layout(const Canvas& c) {
     MapSceneLayout l;
     l.ribbon = ribbon_layout(c);
     const double data_w = std::max(36.0 * u, W * .24);
-    l.view = Rect::f(m, top, W - 2 * m - 1.8 * u - data_w, bottom - top);
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas (two displays): the view across the width, taller than in landscape, and
+        // MAP CAMERA below it: the landscape column's buttons (as wide) with CAMERA under them on the left, the other
+        // sections in a second column on the right (map_data_columns()).
+        const double ptop = l.ribbon.ribbon.bottom() + 1.6 * u, data_h = 48.0 * u;
+        l.view = Rect::f(m, ptop, W - 2 * m, bottom - ptop - 1.8 * u - data_h);
+        l.data = Rect::f(m, l.view.bottom() + 1.8 * u, W - 2 * m, bottom - l.view.bottom() - 1.8 * u);
+    } else {
+        l.view = Rect::f(m, top, W - 2 * m - 1.8 * u - data_w, bottom - top);
+        l.data = Rect::f(l.view.right() + 1.8 * u, top, data_w, bottom - top);
+    }
     l.viewport = Rect::f(l.view.x + 1.0 * u, l.view.y + 4.4 * u, l.view.w - 2.0 * u, l.view.h - 5.4 * u);
-    l.data = Rect::f(l.view.right() + 1.8 * u, top, data_w, bottom - top);
-    const double bw = (l.data.w - 3.6 * u) / 2, bh = 4.6 * u, x0 = l.data.x + 1.2 * u, x1 = x0 + bw + 1.2 * u;
+    const double bw = (std::min(double(l.data.w), data_w) - 3.6 * u) / 2, bh = 4.6 * u, x0 = l.data.x + 1.2 * u,
+                 x1 = x0 + bw + 1.2 * u;
     double y = l.data.y + 5.6 * u;
     l.follow = Rect::f(x0, y, bw, bh);
     l.free = Rect::f(x1, y, bw, bh);
@@ -1885,9 +1895,14 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         p.lamp(c, l.zoom_out, "ZOOM OUT", Lamp::Off, true);
         p.keycap(c, l.follow_key, "Ctrl+6");
         p.keycap(c, l.focus_key, "Ctrl+7");
-        // S-019: the data rows under the buttons on the skin's data module (Apollo's charcoal module, as ORBIT DATA).
+        // S-019: the data rows under the buttons on the skin's data module (Apollo's charcoal module, as ORBIT DATA);
+        // on the portrait canvas a second module holds the right-hand column from the frame's title down.
         const double top = l.zoom_in.bottom() + 1.0 * u;
-        p.data_module(c, Rect::f(l.data.x + .8 * u, top, l.data.w - 1.6 * u, l.data.bottom() - 1.0 * u - top), true);
+        const double col_w = main_portrait(c) ? l.zoom_out.right() + 1.2 * u - l.data.x : l.data.w;
+        p.data_module(c, Rect::f(l.data.x + .8 * u, top, col_w - 1.6 * u, l.data.bottom() - 1.0 * u - top), true);
+        if (main_portrait(c))
+            p.data_module(c, Rect::f(l.data.x + col_w, l.data.y + 3.2 * u, l.data.w - col_w - .8 * u, l.data.h - 4.2 * u),
+                          true);
         return;
     }
     const bool follow = !control || control->mode() == MapControl::Mode::Follow;
@@ -1901,20 +1916,35 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
     const bool light = theme::dark_lettering(ink);
     const Color value = light ? ink : data.value_ink(), warn = light ? theme::PLATE_CAUTION : theme::WARN;
     const Color plan = light ? Color{150, 80, 0} : data.plan_ink();
-    const double x = l.data.x + 1.6 * u, value_x = l.data.x + l.data.w * .44, room = l.data.right() - 1.2 * u - value_x;
+    // On the main screen's portrait canvas the rows start under the buttons (the landscape column's width) and continue
+    // in a second, wider column right of them, from under the frame's title; MAP DATA always opens the second one.
+    const bool two = main_portrait(c);
+    double col_x = l.data.x, col_w = two ? l.zoom_out.right() + 1.2 * u - l.data.x : l.data.w;
+    double x = col_x + 1.6 * u, value_x = col_x + col_w * .44, room = col_x + col_w - 1.2 * u - value_x;
     const double limit = l.data.bottom() - 1.0 * u;
     double y = l.zoom_in.bottom() + 2.4 * u;
+    DataColumns columns{x, value_x, value_x + room};
+    bool second = false;
+    auto next_column = [&] {
+        if (!two || second) return false;
+        second = true;
+        col_x += col_w, col_w = l.data.right() - col_x;
+        x = col_x + 1.6 * u, value_x = col_x + col_w * .30, room = col_x + col_w - 1.2 * u - value_x;
+        y = l.data.y + 5.6 * u;
+        columns = DataColumns{x, value_x, value_x + room};
+        return true;
+    };
+    auto make_room = [&](double need) { return y + need <= limit || next_column(); };
     auto section = [&](const std::string& title) {
-        if (y + 2.6 * u > limit) return false;
+        if (!make_room(two ? 5.3 * u : 2.6 * u)) return false;  // portrait: a title never ends a column
         y += .6 * u;
-        data.text(c, title, 1.6f, data.dim_ink(), x, y, Anchor::MidLeft, l.data.w - 3 * u);
+        data.text(c, title, 1.6f, data.dim_ink(), x, y, Anchor::MidLeft, col_w - 3 * u);
         y += 2.6 * u;
         return true;
     };
     // S-006: label | number on the decimal point + unit | countdown right-aligned.
-    const DataColumns columns{x, value_x, value_x + room};
     auto row = [&](const std::string& label, const std::string& text, Color color, const std::string& when = "") {
-        if (y + 2.2 * u > limit) return;
+        if (!make_room(2.2 * u)) return;
         data_label(c, data, columns, y, label);
         data_value(c, data, columns, y, text, color, when, color == value ? ink : color);
         y += 2.7 * u;
@@ -1930,6 +1960,7 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
             row("PITCH / HDG", fmt::str("%.0f°  %.0f°", info.pitch * 180 / PI, std::fmod(info.yaw * 180 / PI + 720, 360.0)), value);
         row("GAME VIEW", !info.game_camera ? "--" : info.game_map ? "MAP" : info.following ? "FLIGHT: MAP FRAMING" : "FLIGHT", value);
     }
+    if (two) next_column();
     if (section("MAP DATA")) {
         row("SOURCE", info.source == "plugin" ? "KSP MAP (PLUGIN)" : info.source == "krpc" ? "kRPC ONLY" : "--",
             info.source == "plugin" ? value : warn);
@@ -1946,7 +1977,7 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
     // over as many 2.2u lines as they need (never cut short while the column has room).
     if (!info.clusters.empty() && section("CLUSTERS"))
         for (const MapFrameInfo::Cluster& cl : info.clusters) {
-            if (y + 2.2 * u > limit) break;
+            if (!make_room(2.2 * u)) break;
             data.text(c, cl.legend, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
             Font& f = c.font(2.2f);
             std::string line;
@@ -1965,8 +1996,8 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
             flush();
         }
     if (y + 6.2 * u <= limit) {
-        data.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, data.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, l.data.w - 3 * u);
-        data.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, data.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, l.data.w - 3 * u);
+        data.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, data.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, col_w - 3 * u);
+        data.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, data.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, col_w - 3 * u);
     }
     (void)s;
 }

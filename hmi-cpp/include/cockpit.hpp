@@ -41,7 +41,7 @@ inline void set_touch_portrait(Canvas& c) {
 constexpr double MAIN_PORTRAIT_WIDTH_U = 107;
 /// The main screen's flight scenes with a portrait layout (the others stay letterboxed landscape layouts).
 inline bool has_main_portrait_layout(FlightScene s) {
-    return s == FlightScene::Instruments || s == FlightScene::Glance || s == FlightScene::Orbit;
+    return s == FlightScene::Instruments || s == FlightScene::Glance || s == FlightScene::Orbit || s == FlightScene::Map;
 }
 /// Make `c` the main screen's portrait canvas: main_portrait, and u from its width (MAIN_PORTRAIT_WIDTH_U).
 inline void set_main_portrait(Canvas& c) {
