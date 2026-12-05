@@ -280,7 +280,8 @@ HUB_LIMITS = """the standing OK for hubs (user, 2026-12-05;
    checkout of each repo under the workspace root ({repos}) `git -C <repo>
    status|log|diff|show|branch|fetch|pull --ff-only|worktree list|worktree add|worktree remove|add|commit|merge|push`,
    and `git -C <repo>/.claude/worktrees/<name> status|log|diff|show|add|commit`; tests and builds
-   (`{py} -m unittest`, `{py} -m pytest`, `{py} {tools}/tools/verify.py`, `{tools}/ci <target>` with its absolute
+   (`{py} -m unittest`, `{py} -m pytest`, `{py} {tools}/tools/verify.py`, `<repo>/ci verify` of any other repo
+   with a ci script, by its absolute path, `{tools}/ci <target>` with its absolute
    path, including deploy, deploy_hmi, install_hmi, install and upload_sketch); `{py} {tools}/tools/merge_agent.py`;
    service changes (`systemctl --user ...`, `launchctl ...`, `{py} {tools}/tools/agent_daemon_install.py`) and
    display restarts; checking whether KSP runs (`pgrep`, `tasklist.exe`); edits inside a worktree under
@@ -290,8 +291,8 @@ HUB_LIMITS = """the standing OK for hubs (user, 2026-12-05;
    there with absolute paths, following that repo's CLAUDE.md and skills; give two subagents disjoint files. A
    subagent has exactly your rules; you review its work and do the commit, merge, push, deploy or flash yourself.
    Commit with `-F <repo>/.claude/worktrees/<name>.msg` (a message file you write there): a -m text containing a
-   denied git word (reset, stash, rebase, clean, checkout, restore) is refused. Local agents report only to you; they
-   never send or read mailbox messages or take locks."""
+   denied git word (reset, stash, rebase, clean, checkout, restore, config) is refused. Local agents report only
+   to you; they never send or read mailbox messages or take locks."""
 
 HUB_NEVER = """What still applies to every accepted REQUEST:
    - Preconditions: KSP must be closed before any GameData write or use of the board's port (COM5: upload_sketch,
@@ -313,13 +314,24 @@ PI_HUB_NEVER = """On the Pi: never build hmi-cpp by hand (no cmake/make; `./ci i
 
 # Standing OK for hubs (user, 2026-12-05): BASE_DENY minus what the rule allows (subagents, git -C push/merge), plus
 # the destructive git forms a hub must never run and the Windows tools no hub needs.
+#
+# Claude Code's Bash rule matching (2.1.x, checked with headless `claude -p --permission-mode dontAsk` runs):
+# `Bash(prefix:*)` is a word-boundary prefix match (`prefix` alone or `prefix <args>`) and its prefix is literal,
+# so a `*` before `:*` never matches anything; a rule without `:*` is a glob whose every `*` matches any text,
+# spaces and slashes included. Never mix the two: worktree rules are globs, their subcommand denies are globs.
+# A glob such as `git -C <repo>/.claude/worktrees/* status` also matches `git -C <wt> <anything> status`, so
+# HUB_DENY must catch every dangerous word that could hide in that `*`: the destructive forms and the ways to run
+# code through git (config, -c, --exec-path, --config-env).
 HUB_ALLOWED_BASE = ('Agent', 'Bash(git -C * push*)', 'Bash(git -C * merge*)')
 HUB_DENY = ['Bash(git -C * push*--force*)', 'Bash(git -C * push* -f*)', 'Bash(git -C * push*+*)',
             'Bash(git -C * push*--delete*)', 'Bash(git -C * push*--mirror*)', 'Bash(git -C * stash*)',
             'Bash(git -C * rebase*)', 'Bash(git -C * clean*)', 'Bash(git -C * checkout*)', 'Bash(git -C * restore*)',
             'Bash(git -C * branch -D*)', 'Bash(git -C * worktree remove --force*)', 'Bash(git -C * filter-branch*)',
-            'Bash(git -C * update-ref*)', 'Bash(git commit:*)', 'Bash(git add:*)', 'Bash(git checkout:*)',
-            'Bash(git switch:*)', 'Bash(taskkill:*)', 'Bash(powershell:*)', 'Bash(pwsh:*)', 'Bash(schtasks:*)']
+            'Bash(git -C * update-ref*)', 'Bash(git -C * config *)', 'Bash(git -C * -c *)',
+            'Bash(git -C * --exec-path*)', 'Bash(git -C * --config-env*)', 'Bash(git -C * tag -d*)',
+            'Bash(git -C * tag --delete*)', 'Bash(git -C * reflog expire*)', 'Bash(git commit:*)', 'Bash(git add:*)',
+            'Bash(git checkout:*)', 'Bash(git switch:*)', 'Bash(taskkill:*)', 'Bash(powershell:*)', 'Bash(pwsh:*)',
+            'Bash(schtasks:*)']
 HUB_GIT_WRITE = ('worktree remove', 'add', 'commit', 'merge', 'push')
 HUB_WORKTREE_GIT = ('status', 'log', 'diff', 'show', 'add', 'commit')
 HUB_SERVICES = ['systemctl --user:*', 'journalctl --user:*', 'launchctl:*', 'pgrep:*', 'tasklist.exe:*',
@@ -388,7 +400,11 @@ def hub_profile(root, cmds, tools, pi=False):
     for repo in repos:
         path = git_c_path(repo)
         bash += git_c_rules(repo, pull=True) + ['git -C %s %s:*' % (path, form) for form in HUB_GIT_WRITE]
-        bash += ['git -C %s/.claude/worktrees/* %s:*' % (path, form) for form in HUB_WORKTREE_GIT]
+        for form in HUB_WORKTREE_GIT:  # globs: a `*` before `:*` would never match (see HUB_DENY)
+            bash += ['git -C %s/.claude/worktrees/* %s' % (path, form), 'git -C %s/.claude/worktrees/* %s *' % (
+                path, form)]
+        if (Path(str(repo)) / 'ci').is_file() and not same_path(repo, tools):  # the tools home's ./ci is allowed
+            bash += ['%s/ci verify:*' % path, 'bash %s/ci verify:*' % path]  # e.g. agent-bus-handbook
     t = cmds['tools']
     bash += ['%s -m unittest:*' % py, '%s -m pytest:*' % py, '%s %s/tools/verify.py:*' % (py, t),
              '%s %s/tools/merge_agent.py:*' % (py, t), '%s %s/tools/agent_daemon_install.py:*' % (py, t),
@@ -396,6 +412,9 @@ def hub_profile(root, cmds, tools, pi=False):
     deny = [r for r in base_deny(tools, root) if r not in HUB_ALLOWED_BASE] + [
         'Edit(%s/run/**)' % rule_path(root), 'Read(%s/*.json)' % rule_path(Path(str(root)) / WORKSPACE_CONFIGS)]
     deny += [r for r in HUB_DENY if r not in deny]
+    for repo in repos:  # a worktree's .git file or a nested .git could point git at a config that runs code
+        wt = rule_path(Path(str(repo)) / '.claude' / 'worktrees')
+        deny += ['Edit(%s/**/.git)' % wt, 'Edit(%s/**/.git/**)' % wt]
     if pi:
         bash += PI_DIAGNOSTICS
         deny += ['Edit(%s/ksphmi/**)' % rule_path(Path.home()), 'Bash(cmake:*)', 'Bash(make:*)']

@@ -36,15 +36,23 @@ def msg(mid, kind='REQUEST', text='REQUEST: do it', recipient=ME, **extra):
 
 
 def matches(rule, command):
-    """Claude Code Bash rule semantics: Bash(x:*) is a prefix match, * elsewhere a wildcard, else exact."""
+    """Claude Code 2.1.x Bash rule semantics (checked with headless claude -p runs, see HUB_DENY): Bash(x:*) is a
+    word-boundary prefix match on a literal x (a * inside x never matches), * elsewhere a wildcard for any text,
+    else exact."""
     if not (rule.startswith('Bash(') and rule.endswith(')')):
         return False
     body = rule[5:-1]
     if body.endswith(':*'):
-        body = body[:-2] + '*'
+        prefix = body[:-2]
+        return command == prefix or command.startswith(prefix + ' ')
     if '*' in body:
-        return fnmatch.fnmatchcase(command, body)
+        return fnmatch.fnmatchcase(command, body.replace('[', '[[]'))
     return command == body
+
+
+def mixed_rules(rules):
+    """Rules that put a * before the :* prefix marker: Claude Code never matches them."""
+    return [r for r in rules if r.startswith('Bash(') and r.endswith(':*)') and '*' in r[5:-3]]
 
 
 def allows(allowed, denied, command):
@@ -1120,6 +1128,44 @@ class HubTest(unittest.TestCase):
                       'needs user'):
             self.assertIn(piece, prompt)
         self.assertNotIn('Never deploy', prompt)
+
+    def test_no_rule_mixes_a_glob_with_the_prefix_marker(self):
+        # Bash(git -C x/* status:*) never matched in pi-hub's headless runs: every git command in a worktree was refused
+        for name in ('pi', 'workstation', 'foreign'):
+            allowed, denied, _ = profile(name)
+            self.assertEqual(mixed_rules(allowed + denied), [], name)
+        for identity in ('pc-hub', 'pi-hub'):
+            allowed, denied, _ = self.hub(identity)
+            self.assertEqual(mixed_rules(allowed + denied), [], identity)
+        self.assertEqual(mixed_rules(daemon.HUB_DENY + daemon.BASE_DENY), [])
+        self.assertFalse(matches('Bash(git -C /r/* status:*)', 'git -C /r/w status'))  # what Claude Code does
+        self.assertTrue(matches('Bash(git -C /r/* status *)', 'git -C /r/w status --short'))
+
+    def test_worktree_git_matches_and_what_hides_in_the_glob_is_denied(self):
+        allowed, denied, _ = self.hub('pi-hub')
+        for repo in (daemon.git_c_path(self.tools), daemon.git_c_path(self.handbook)):
+            w = repo + '/.claude/worktrees/fix-x'
+            for command in ('git -C %s status' % w, 'git -C %s status --short' % w, 'git -C %s log --oneline -5' % w,
+                            'git -C %s diff main...HEAD' % w, 'git -C %s show HEAD' % w, 'git -C %s add -A' % w,
+                            'git -C %s add tools/config.py' % w, 'git -C %s commit -F %s.msg' % (w, w)):
+                self.assertTrue(allows(allowed, denied, command), command)
+            for command in ('git -C %s config core.hooksPath hooks status' % w,
+                            'git -C %s -c core.hooksPath=hooks commit -F x' % w,
+                            'git -C %s --exec-path=%s commit -F x' % (w, w), 'git -C %s tag -d v1 status' % w,
+                            'git -C %s reset --hard HEAD~1 status' % w, 'git -C %s push --force origin x add' % w,
+                            'git -C %s stash drop status' % w, 'git -C %s branch -D main status' % w):
+                self.assertFalse(allows(allowed, denied, command), command)
+            self.assertIn('Edit(%s/.claude/worktrees/**/.git)' % daemon.rule_path(repo), denied)
+
+    def test_each_repo_ci_verify_is_allowed_by_absolute_path(self):
+        (self.handbook / 'ci').write_text('#!/usr/bin/env bash\n', encoding='utf-8')
+        allowed, denied, p = self.hub('pi-hub')
+        h, t = daemon.git_c_path(self.handbook), daemon.git_c_path(self.tools)
+        for command in ('%s/ci verify' % h, 'bash %s/ci verify' % h, '%s/ci verify' % t):
+            self.assertTrue(allows(allowed, denied, command), command)
+        for command in ('%s/ci sphinx' % h, '%s/ci setup' % h, './ci verify', 'bash ci verify'):
+            self.assertFalse(allows(allowed, denied, command), command)
+        self.assertIn('`<repo>/ci verify`', daemon.run_prompt('pi-hub', '#1', p))
 
     def test_legacy_profiles_keep_the_closed_allowlist(self):
         for name in ('pi', 'workstation', 'foreign'):
