@@ -651,9 +651,11 @@ struct HeaderGeo {
 HeaderGeo header_geo(Canvas& c, bool vab) {
     const double u = c.u, w = c.w;
     HeaderGeo g;
-    g.plate = Rect::f(2.5 * u, 1.4 * u, w * .44 - 3.2 * u, 8.2 * u);
+    // The main screen's portrait canvas (two displays): a narrower plate, so the clock and the lamps keep their size.
+    const double plate_right = main_portrait(c) ? 32.0 * u : w * .44 - .7 * u;
+    g.plate = Rect::f(2.5 * u, 1.4 * u, plate_right - 2.5 * u, 8.2 * u);
     g.ut = seg::layout("88 888 88:88:88", rnd(3.0 * u));
-    g.ut_x = float(w * .44 + 1.6 * u), g.ut_y = float(3.4 * u);
+    g.ut_x = float(plate_right + 2.3 * u), g.ut_y = float(3.4 * u);
     const double lw = 7.6 * u, lh = 3.6 * u, gap = .6 * u;
     const double x0 = w - 2.5 * u - (LAMP_COLS * lw + (LAMP_COLS - 1) * gap);
     for (int row = 0; row < 2; ++row)
@@ -1087,10 +1089,16 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
 void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int screen) {
     const double u = c.u;
     if (brass) {
-        const Rect nameplate = Rect::f(1.2 * u, .8 * u, c.w * .35 - 1.2 * u, 5.5 * u);
-        const Rect clockplate = Rect::f(c.w * .36, .8 * u, c.w * .23, 5.5 * u);
+        // The main screen's portrait canvas (two displays): name and clock plates across the first row, the four
+        // status lamps in the band below, two either side of INSTRUMENTS' scene indicator.
+        const bool tall = main_portrait(c);
+        const Rect nameplate = Rect::f(1.2 * u, .8 * u, tall ? 54.8 * u : c.w * .35 - 1.2 * u, 5.5 * u);
+        const Rect clockplate = tall ? Rect::f(57.2 * u, .8 * u, c.w - 58.4 * u, 5.5 * u) : Rect::f(c.w * .36, .8 * u, c.w * .23, 5.5 * u);
         const char* legends[] = {"UPLINK", "SAS", "RCS", "CAUTION"};
-        auto status = [&](int i) { return Rect::f(c.w * .60 + i * c.w * .10, .9 * u, c.w * .10 - 1.2 * u, 5.2 * u); };
+        auto status = [&](int i) {
+            if (tall) return Rect::f((i < 2 ? 2.0 : c.w / u - 35.0) * u + (i % 2) * 16.6 * u, 6.7 * u, 15.5 * u, 5.0 * u);
+            return Rect::f(c.w * .60 + i * c.w * .10, .9 * u, c.w * .10 - 1.2 * u, 5.2 * u);
+        };
         if (art) {
             if (steam_art) {
                 steam_art->panel(nameplate, 1.4 * u);
@@ -1101,7 +1109,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             for (int i = 0; i < 4; ++i)
                 if (!((i == 1 || i == 2) && screen == FLIGHT && s.eva()))  // a kerbal on EVA has no SAS or RCS
                     lamp(c, status(i), i == 3 ? "" : legends[i], 1.8f, true, nullptr);
-            groove(c, 0, c.w, 7.0 * u);
+            groove(c, 0, c.w, (tall ? 12.1 : 7.0) * u);
             return;
         }
         std::string title = "KSP KONTROLLER", subtitle = "FLIGHT DATA DISPLAY";
@@ -1294,9 +1302,16 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
 
     if (brass) {
         // The approved concept's compact two-row instrument bank leaves room for horizontal resources and history.
-        const double gap = .8 * u, width = (left_w - x0 - 4 * gap) / 5, height = 17.5 * u;
+        // The main screen's portrait canvas (two displays): the panels of instruments_portrait(), the same contents.
+        const bool tall = main_portrait(c);
+        const InstrumentsPortrait P = instruments_portrait(c, false);
+        const double gap = .8 * u, bank_x = tall ? P.telemetry.x : x0, bank_y = tall ? P.telemetry.y : top;
+        const double width = ((tall ? P.telemetry.right() : left_w) - bank_x - 4 * gap) / 5;
+        const double height = tall ? (P.telemetry.h - gap) / 2 : 17.5 * u;
         const auto dials = steam_dials(s);
-        if (art && steam_art) steam_art->panel(Rect::f(2 * u, 7.4 * u, left_w - 1.7 * u, 37.6 * u), 2.2 * u);
+        if (art && steam_art)
+            steam_art->panel(tall ? P.telemetry.inflate(1.0 * u, 1.2 * u) : Rect::f(2 * u, 7.4 * u, left_w - 1.7 * u, 37.6 * u),
+                             2.2 * u);
         const std::pair<const char*, Reading> metrics[] = {
             {"ALTITUDE", split(fmt::distance(s.altitude))},
             {"ORBIT SPEED", split(fmt::speed(s.orbital_speed))},
@@ -1309,7 +1324,7 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
             {"PERIOD", {s.eccentricity >= 1 ? "--" : hms(s.period, day_hours_).text, ""}},
             {"SEMI-MAJOR", split(fmt::distance(s.semi_major_axis))}};
         for (int i = 0; i < 10; ++i)
-            tile(c, art, d_, Rect::f(x0 + (i % 5) * (width + gap), top + (i / 5) * (height + gap), width, height),
+            tile(c, art, d_, Rect::f(bank_x + (i % 5) * (width + gap), bank_y + (i / 5) * (height + gap), width, height),
                  metrics[i].first, "8888888", metrics[i].second,
                  i != 3                                  ? theme::VALUE
                  : periapsis_level(s) == Level::Bad  ? theme::BAD  // R-001c: below the surface
@@ -1319,21 +1334,24 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
         // S-022: a kerbal on EVA with nothing coming up: RESOURCES fits its one bar, NEXT EVENTS collapses to its
         // title and one line, and the KERBAL card takes the freed space below it (ORBIT takes the card's place).
         const bool kerbal_left = eva_card_left(s);
-        const Rect res = Rect::f(x0, 46 * u, left_w - x0, kerbal_left ? 10 * u : 18 * u);
+        const Rect res = tall ? (kerbal_left ? Rect::f(P.resources.x, P.resources.y, P.resources.w, 10 * u) : P.resources)
+                              : Rect::f(x0, 46 * u, left_w - x0, kerbal_left ? 10 * u : 18 * u);
         resources(c, art, res, s);
         if (!art) d_.left_panel(res);
         if (kerbal_left) {
-            const Rect hist = Rect::f(x0, 57.6 * u, left_w - x0, 8 * u);
-            const Rect card = Rect::f(x0, 67.2 * u, left_w - x0, bottom - 67.2 * u);
+            const Rect hist = tall ? Rect::f(res.x, res.bottom() + 1.6 * u, res.w, 8 * u) : Rect::f(x0, 57.6 * u, left_w - x0, 8 * u);
+            const Rect card = tall ? span(Rect::f(res.x, hist.bottom() + 1.6 * u, res.w, u), P.staging)
+                                   : Rect::f(x0, 67.2 * u, left_w - x0, bottom - 67.2 * u);
             events(c, art, hist, s);
             vessel(c, art, card, s);
             if (!art) d_.left_panel(hist), d_.left_panel(card);
         } else if (s.eva()) {  // a kerbal has no stages: NEXT EVENTS takes the staging panel's place
-            const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u);
+            const Rect hist = tall ? span(P.events, P.staging) : Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u);
             events(c, art, hist, s);
             if (!art) d_.left_panel(hist);
         } else {
-            const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), stages = Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u);
+            const Rect hist = tall ? P.events : Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u);
+            const Rect stages = tall ? P.staging : Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u);
             events(c, art, hist, s);
             staging(c, art, stages, s);
             if (!art) d_.left_panel(hist), d_.left_panel(stages);
@@ -1385,7 +1403,8 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
     }
     FlightLayout layout = flight_layout(c);
     const bool card_moved = brass && eva_card_left(s);  // S-022: ORBIT spans the ORBIT | KERBAL row
-    if (card_moved) layout.orbit.w = layout.vessel.right() - layout.orbit.x;
+    if (card_moved && main_portrait(c)) layout.orbit = span(layout.orbit, layout.vessel);  // the whole right column
+    else if (card_moved) layout.orbit.w = layout.vessel.right() - layout.orbit.x;
     const Rect& orbit = layout.orbit;
     Rect orbit_well = bezel(c, orbit, "ORBIT", art);
     if (!card_moved) vessel(c, art, layout.vessel, s);

@@ -93,7 +93,25 @@ RibbonLayout ribbon_layout(const Canvas& c) {
     int n = 0;
     for (int i = 0; i < FLIGHT_SCENES; ++i) n += shows_scene(c, static_cast<FlightScene>(i));
     if (n == 0) return r;
-    const double gap = u, th = 3.6 * u, ty = r.ribbon.y + .4 * u;
+    const double gap = u, th = 3.6 * u;
+    double ty = r.ribbon.y + .4 * u;
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas: two rows of tabs (half the scenes each) between the captions, so the
+        // legends keep the landscape ribbon's size on the narrower canvas; below the two-row headers (12.4u).
+        r.ribbon.y = int(std::lround(12.4 * u));
+        r.ribbon.h = int(std::lround(8.8 * u));
+        ty = r.ribbon.y + .4 * u;
+        const int per_row = (n + 1) / 2;
+        const double tw = std::min(20.0 * u, (r.ribbon.w - 26 * u - (per_row - 1) * gap) / per_row);
+        for (int i = 0, k = 0; i < FLIGHT_SCENES; ++i) {
+            if (!shows_scene(c, static_cast<FlightScene>(i))) continue;
+            const int row = k / per_row, col = k % per_row, in_row = row == 0 ? per_row : n - per_row;
+            const double x0 = W / 2 - (in_row * tw + (in_row - 1) * gap) / 2;
+            r.tabs[size_t(i)] = Rect::f(x0 + col * (tw + gap), ty + row * (th + .8 * u), tw, th);
+            ++k;
+        }
+        return r;
+    }
     // Tabs as wide as the ribbon allows between its "< CTRL -" / "CTRL + >" captions, at most 17u each.
     const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (n - 1) * gap) / n);
     const double x0 = W / 2 - (n * tw + (n - 1) * gap) / 2;
@@ -109,6 +127,17 @@ std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::stri
     const double top = (game ? 6.0 : skin == "apollo" ? 10.9 : skin == "steampunk" ? 7.0 : 11.0) * u;
     const double bottom = (game ? 15.8 : 16.4) * u;
     std::array<Rect, FLIGHT_SCENES> hits{};
+    if (main_portrait(c)) {  // two rows: the upper row up into the band, the lower one down to the panels; they meet
+        const double mid = r.ribbon.y + r.ribbon.h / 2.0, low = r.ribbon.bottom() + .8 * u;
+        for (int i = 0; i < FLIGHT_SCENES; ++i) {
+            const Rect& t = r.tabs[size_t(i)];
+            if (t.w <= 0) continue;
+            const double up = r.ribbon.y - .6 * u;  // the headers' second row is right above
+            hits[size_t(i)] = t.y < mid ? Rect::f(t.x, up, t.w, mid - up)
+                                        : Rect::f(t.x, mid, t.w, low - mid);
+        }
+        return hits;
+    }
     for (int i = 0; i < FLIGHT_SCENES; ++i) {
         const Rect& t = r.tabs[size_t(i)];
         if (t.w <= 0) continue;  // not on this screen

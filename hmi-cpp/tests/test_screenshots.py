@@ -89,6 +89,28 @@ def dual_screens(binary, folder):
     assert not any(cache.iterdir()), "the screenshots wrote game art into the cache"
 
 
+def dual_main_portrait(binary, folder):
+    """--dual --flight-scene instruments: the main screen's INSTRUMENTS in its portrait layout, lit from the top of
+    the 1680x2520 frame to the bottom (no letterbox)."""
+    cache = Path(folder) / "cache-portrait"
+    cache.mkdir()
+    base = Path(folder) / "portrait.png"
+    env = dict(os.environ, XDG_CACHE_HOME=str(cache))
+    result = subprocess.run(
+        [binary, "--demo", "--dual", "--flight-scene", "instruments", "--seconds", "1.2", "--screenshot", str(base)],
+        env=env, capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stdout + result.stderr
+    log = result.stdout + result.stderr
+    assert "display main: portrait layout" in log, log
+    width, height, rows = read_png(Path(folder) / "portrait-main.png")
+    assert (width, height) == (1680, 2520), (width, height)
+    lit = lambda y, x: sum(rows[y][x * 3:x * 3 + 3]) > 30
+    for y in (30, height // 2, height - 60):
+        assert sum(lit(y, x) for x in range(0, width, 7)) > width // 70, ("main portrait row dark", y)
+    print("dual main: 1680x2520 portrait INSTRUMENTS, no letterbox")
+    assert not any(cache.iterdir()), "the screenshots wrote game art into the cache"
+
+
 def main(binary):
     with tempfile.TemporaryDirectory(prefix="ksphmi-shots-") as folder:
         for batching in ("1", "0"):
@@ -103,6 +125,7 @@ def main(binary):
                 assert count > 2000, f"{skin}, batching={batching}: incomplete screenshot ({count} NavBall sky pixels)"
                 print(f"{skin}, batching={batching}: complete warmed-up software frame")
         dual_screens(binary, folder)
+        dual_main_portrait(binary, folder)
 
 
 if __name__ == "__main__":

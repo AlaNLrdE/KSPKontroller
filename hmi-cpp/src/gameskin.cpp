@@ -507,10 +507,17 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     Paint p(c, redux_);
     const double u = c.u;
     const Rect r = Rect::f(.8 * u, .5 * u, c.w - 1.6 * u, 5.4 * u);
+    // The main screen's portrait canvas (two displays) is too narrow for one row: slots A and B in the first row, C and
+    // D in a second one (r2) below it.
+    const bool tall = main_portrait(c);
+    const Rect r2 = Rect::f(.8 * u, 6.2 * u, c.w - 1.6 * u, 5.4 * u);
     if (art) {
         p.box(r);
+        if (tall) p.box(r2);
         return;
     }
+    const double name_room = tall ? 33 * u : c.w * .31, where_x = tall ? 36 * u : c.w * .34,
+                 where_room = tall ? c.w - 37 * u : c.w * .29;
     // S-010: the same four header slots as every skin. A: the scene indicator on INSTRUMENTS, else the vessel (ship,
     // building) name 3.4u; B: body / situation 2.6u (on INSTRUMENTS the vessel name leads it); C: KSP 1's altitude
     // odometer in flight, else the game clock 2.6u; D: the status button. The product label only while waiting.
@@ -526,22 +533,22 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
                               scene_indicator_label(c));
     else if (waiting)
         p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
-               Anchor::MidLeft, c.w * .31);
+               Anchor::MidLeft, name_room);
     else
-        p.text(upper(title), 3.4f, name_ink, r.x + u, r.centery(), Anchor::MidLeft, c.w * .31);
+        p.text(upper(title), 3.4f, name_ink, r.x + u, r.centery(), Anchor::MidLeft, name_room);
     const std::string where = flight     ? upper(s.body) + " \xC2\xB7 " + upper(fmt::situation(s.situation))
                               : s.ship   ? "VAB \xC2\xB7 " + editor_mode_label(s.ship->editor_mode)
                               : !waiting ? std::string("FACILITY")
                               : s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
     if (instruments) {
         const std::string name = upper(title);
-        const double room = c.w * .29, name_w = std::min(room * .55, double(c.text_width(c.font(2.6f), name)));
-        p.text(name, 2.6f, name_ink, c.w * .34, r.centery(), Anchor::MidLeft, name_w);
-        p.text(where, 2.6f, p.muted, c.w * .34 + name_w + 1.5 * u, r.centery(), Anchor::MidLeft, room - name_w - 1.5 * u);
+        const double room = where_room, name_w = std::min(room * .55, double(c.text_width(c.font(2.6f), name)));
+        p.text(name, 2.6f, name_ink, where_x, r.centery(), Anchor::MidLeft, name_w);
+        p.text(where, 2.6f, p.muted, where_x + name_w + 1.5 * u, r.centery(), Anchor::MidLeft, room - name_w - 1.5 * u);
     } else
-        p.text(where, 2.6f, p.muted, c.w * .34, r.centery(), Anchor::MidLeft, c.w * .29);
+        p.text(where, 2.6f, p.muted, where_x, r.centery(), Anchor::MidLeft, where_room);
     if (!redux_ && flight) {
-        const Rect odo = Rect::f(c.w * .64, 1.1 * u, c.w * .20, 4.1 * u);
+        const Rect odo = tall ? Rect::f(1.3 * u, r2.y + .6 * u, 40 * u, 4.1 * u) : Rect::f(c.w * .64, 1.1 * u, c.w * .20, 4.1 * u);
         p.box(odo, true);
         // 7 cells: the unit steps up (km, Mm, Gm) instead of pinning at 9999999 m (high orbits, SOI changes).
         const fmt::Odometer reading = fmt::odometer(s.altitude, 7);
@@ -557,8 +564,8 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         }
         p.text(reading.unit, 2.2f, AMBER, odo.right() - u, odo.centery(), Anchor::Center, 1.7 * u);
     } else if (std::isfinite(s.ut) && s.ut > 0 && !waiting)
-        p.text(fmt::clock(s.ut, d_.config().format.day_hours), 2.6f, WHITE, c.w * .845, r.centery(), Anchor::MidRight,
-               c.w * .2);
+        p.text(fmt::clock(s.ut, d_.config().format.day_hours), 2.6f, WHITE, tall ? 1.8 * u : c.w * .845,
+               tall ? r2.centery() : r.centery(), tall ? Anchor::MidLeft : Anchor::MidRight, tall ? 40 * u : c.w * .2);
     // The shared caution order (cautions.hpp) in this skin's words, PE SURFACE red, with the count of the other
     // active cautions. LOW FUEL here is the lowest of KSP's native propellants (or LiquidFuel).
     const auto* fuel = resource(s, "LiquidFuel");
@@ -586,15 +593,20 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         case Caution::None: break;
     }
     status = caution_text(status, other_cautions(flags));
-    p.button(Rect::f(c.w * .86, 1.0 * u, c.w * .13 - 1.2 * u, 4.3 * u), status, true, ink, true);
+    p.button(tall ? Rect::f(c.w - 31.2 * u, r2.y + .5 * u, 30 * u, 4.3 * u) : Rect::f(c.w * .86, 1.0 * u, c.w * .13 - 1.2 * u, 4.3 * u),
+             status, true, ink, true);
 }
 void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     Paint p(c, redux_);
     const double u = c.u, left = c.w * .48;
-    const Rect metrics = Rect::f(1.1 * u, 7 * u, left - 1.1 * u, 22 * u);
+    // The main screen's portrait canvas (two displays): the panels of instruments_portrait(), the same contents.
+    const bool portrait = main_portrait(c);
+    const InstrumentsPortrait tall = instruments_portrait(c, true);
+    const Rect metrics = portrait ? tall.telemetry : Rect::f(1.1 * u, 7 * u, left - 1.1 * u, 22 * u);
     if (art && !redux_) p.group(metrics, "FLIGHT TELEMETRY");
     if (!art && !redux_) d_.left_panel(metrics);  // KSP2's metric tiles have no title row
-    const double start = redux_ ? 7 * u : 11.2 * u, step = redux_ ? 10.7 * u : 8.5 * u;
+    const double start = redux_ ? metrics.y : metrics.y + 4.2 * u;
+    const double step = portrait ? (metrics.bottom() - start) / 2 : redux_ ? 10.7 * u : 8.5 * u;
     const double width = (metrics.w - 1.6 * u - 4 * .7 * u) / 5;
     struct Metric {
         const char* label;
@@ -622,7 +634,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         p.metric(r, data[i].label, data[i].value, redux_ && !caution ? WHITE : data[i].ink, art);
         if (!art && d_.on_tile_end) d_.on_tile_end(r);
     }
-    const Rect res = Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
+    const Rect res = portrait ? tall.resources : Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
     if (art) p.group(res, "VESSEL RESOURCES");
     else d_.left_panel(res);
     const auto available = visible_resources(s);
@@ -662,8 +674,10 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     // takes the freed left column and ORBIT the whole right-column row.
     const bool kerbal_left = eva_card_left(s);
     if (kerbal_left) {
-        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 11 * u);
-        const Rect card = Rect::f(1.1 * u, 63.5 * u, left - 1.1 * u, 35 * u);
+        const Rect ev = portrait ? Rect::f(tall.events.x, tall.events.y, tall.events.w, 11 * u)
+                                 : Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 11 * u);
+        const Rect card = portrait ? span(Rect::f(ev.x, ev.bottom() + u, ev.w, u), tall.staging)
+                                   : Rect::f(1.1 * u, 63.5 * u, left - 1.1 * u, 35 * u);
         events(c, art, ev, s);
         if (art) p.group(card, "KERBAL");
         else {
@@ -672,20 +686,22 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             d_.vessel_contents(Rect::f(card.x + u, card.y + 5 * u, card.w - 2 * u, card.h - 6 * u), s, style);
         }
     } else if (s.game == "ksp2" || s.eva()) {
-        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u);
+        const Rect ev = portrait ? span(tall.events, tall.staging) : Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u);
         events(c, art, ev, s);
         if (!art) d_.left_panel(ev);
     } else {
-        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), stages = Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u);
+        const Rect ev = portrait ? tall.events : Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u);
+        const Rect stages = portrait ? tall.staging : Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u);
         events(c, art, ev, s);
         staging(c, art, stages, s);
         if (!art) d_.left_panel(ev), d_.left_panel(stages);
     }
     const auto layout = flight_layout(c, true);
     // S-022: with the KERBAL card on the left, ORBIT spans the ORBIT | VESSEL row.
-    const Rect orbit_rect = kerbal_left ? Rect(layout.orbit.x, layout.orbit.y, layout.vessel.right() - layout.orbit.x,
-                                                std::max(layout.orbit.h, layout.vessel.h))
-                                        : layout.orbit;
+    const Rect orbit_rect = !kerbal_left ? layout.orbit
+                            : portrait   ? span(layout.orbit, layout.vessel)  // the whole right column
+                                         : Rect(layout.orbit.x, layout.orbit.y, layout.vessel.right() - layout.orbit.x,
+                                                std::max(layout.orbit.h, layout.vessel.h));
     if (art) {
         p.group(orbit_rect, "ORBIT");
         if (!kerbal_left) p.group(layout.vessel, s.eva() ? "KERBAL" : "VESSEL");

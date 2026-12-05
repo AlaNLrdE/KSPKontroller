@@ -568,7 +568,7 @@ struct Screen {
     bool overlay_dirty = true;
     std::vector<FlightScene> scenes;  ///< what this screen shows (all of them on a single screen)
     FlightScene scene = FlightScene::Instruments;
-    bool portrait = false;            ///< touch: the scene fills the canvas above the strip (a portrait layout)
+    bool portrait = false;            ///< dual: the scene fills the canvas (above the strip) with a portrait layout
     std::shared_ptr<const Snapshot> last;  ///< the snapshot of its last full frame
     double full_at = -1e9, input_at = -1e9;
     double draw_ms = 0, present_ms = 0, present_cpu_ms = 0, full_ms = 0, anim_ms = 0;
@@ -1089,7 +1089,8 @@ int run(int argc, char** argv) {
                 s.canvas->scene_mask = 0;
                 for (FlightScene f : s.scenes) s.canvas->scene_mask |= 1u << static_cast<int>(f);
                 s.canvas->touch_panel = s.role == Screen::Role::Touch;
-                if (s.portrait) set_touch_portrait(*s.canvas);  // COCKPIT / MECHJEB's portrait layouts and unit
+                // COCKPIT / MECHJEB's portrait layouts and unit on the touch screen, INSTRUMENTS / GLANCE's on the main one
+                if (s.portrait) s.role == Screen::Role::Touch ? set_touch_portrait(*s.canvas) : set_main_portrait(*s.canvas);
             }
             s.display = std::make_unique<Display>(cfg, *s.canvas);
             Display& d = *s.display;
@@ -1686,13 +1687,16 @@ int run(int argc, char** argv) {
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
             for (auto& sp : screens) {
                 Screen& s = *sp;
-                // The touch screen's COCKPIT / MECHJEB in flight fill it in portrait; anything else (waiting, facility
-                // screens, a landscape-only scene) keeps the letterboxed landscape layout: rebuilt on each change.
-                if (s.role == Screen::Role::Touch) {
-                    const bool portrait = snap->state == State::Flight && has_portrait_layout(s.scene);
+                // The touch screen's COCKPIT / MECHJEB and the main screen's INSTRUMENTS / GLANCE in flight fill their
+                // canvas in portrait; anything else (waiting, facility screens, a landscape-only scene) keeps the
+                // letterboxed landscape layout: rebuilt on each change.
+                if (s.dual()) {
+                    const bool touch = s.role == Screen::Role::Touch;
+                    const bool portrait = snap->state == State::Flight &&
+                                          (touch ? has_portrait_layout(s.scene) : has_main_portrait_layout(s.scene));
                     if (portrait != s.portrait) {
                         s.portrait = portrait;
-                        log::info(LOG, std::string("display touch: ") + (portrait ? "portrait" : "landscape") + " layout");
+                        log::info(LOG, std::string("display ") + s.name + ": " + (portrait ? "portrait" : "landscape") + " layout");
                         build_view(s);
                         s.overlay_dirty = true;
                     }

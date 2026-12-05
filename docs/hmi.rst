@@ -2275,7 +2275,7 @@ Two displays
 ------------
 
 User decisions 2026-12-05 (phases 1 to 3 of the plan implemented: COCKPIT and MECHJEB have portrait layouts on the
-touch screen; the portrait redesign of the main screen's scenes is later).
+touch screen; on the main screen INSTRUMENTS and GLANCE have portrait layouts, the other scenes follow).
 The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portrait:
 
 * **Touch screen**, board HDMI0 = DRM connector ``HDMI-A-1``: the 15.6in 1920x1080 touch panel (wch.cn
@@ -2304,8 +2304,24 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   90 px both ways. Outside flight (waiting, facility screens) the touch screen draws the same screen as the main
   one, letterboxed 1080x608 above the strip; ``main.cpp`` rebuilds the touch view when it switches between the two
   (log ``display touch: portrait layout`` / ``landscape layout``), carrying the contract popup queue over.
-* **Main screen**: every scene still uses its landscape layout fitted across the portrait width (letterboxed
-  1680x1120, centred). Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
+* **Main screen**: in flight INSTRUMENTS and GLANCE use **portrait layouts** filling the 1680x2520 canvas
+  (``set_main_portrait``: the canvas is 107u wide, 1u = 15.7 px = 2.11 mm on the 16in BOE panel, the unit of the
+  text-size census, so the type ramp keeps its physical sizes; ``main_portrait(c)``). The other scenes (and waiting,
+  facility screens) still use their landscape layout fitted across the portrait width (letterboxed 1680x1120,
+  centred); ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
+  ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: indicator
+  and names, then clock or odometer and status; Steampunk: plates, then its lamps beside the indicator), and the
+  scene ribbon has two rows of tabs at the landscape legend size (``ribbon_layout``), below 12.4u.
+  INSTRUMENTS (``instruments_portrait``, also behind ``flight_layout`` so the SAS buttons, STALE tags and the
+  contract popup follow): the telemetry tiles across the width (Classic in four columns), the NavBall across the
+  width with a larger globe (``Navball::globe_geometry``; about 15-28 % larger radius than in landscape), then
+  RESOURCES / NEXT EVENTS / STAGING down the left column and ORBIT (taller than in landscape) above VESSEL on the
+  right. A kerbal on EVA, KSP 2 (no STAGING) and S-022's KERBAL card reflow inside the same columns. GLANCE
+  (``glance_scene_layout``): the caution band, NEXT EVENT and ALTITUDE / VERTICAL across the width, then the apsis
+  row and the THROTTLE / LOWEST RESOURCE / SAS row; its big values are 1.3x their landscape size. Tests:
+  ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
+  never smaller than in landscape, SAS buttons, scene indicator and ribbon tabs clicked through rotation 90 and 270).
+  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance --screenshot F.png``. Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
   ``<`` / ``>`` / picker list only the main screen's own scenes (``Canvas::scene_mask``); one screen keeps all ten.
   A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
 

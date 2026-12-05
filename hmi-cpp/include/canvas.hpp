@@ -144,8 +144,13 @@ public:
     /// The touch screen of two displays: flight scenes draw no header and no scene ribbon (its control strip is the
     /// navigation), and COCKPIT / MECHJEB use their portrait layouts when the canvas is taller than wide.
     bool touch_panel = false;
+    /// The main screen of two displays drawing a scene with a portrait layout (INSTRUMENTS, GLANCE) on its portrait
+    /// canvas, with the main screen's portrait unit (set_main_portrait in cockpit.hpp).
+    bool main_portrait = false;
     /// Copy u and the screen's role (above) from the live canvas into an art canvas of the same size.
-    void same_screen_as(const Canvas& o) { u = o.u, scene_mask = o.scene_mask, touch_panel = o.touch_panel; }
+    void same_screen_as(const Canvas& o) {
+        u = o.u, scene_mask = o.scene_mask, touch_panel = o.touch_panel, main_portrait = o.main_portrait;
+    }
 
     void clear(Color c);
     /// Submit the pending batch (call before present / read-back).

@@ -38,7 +38,24 @@ class OrbitArt;
 struct FlightLayout {
     Rect orbit, vessel, navball;
 };
+/// On the main screen's portrait canvas (main_portrait()) the portrait INSTRUMENTS' ORBIT, VESSEL and NAVBALL.
 FlightLayout flight_layout(const Canvas& c, bool flight_deck = false);
+
+/// INSTRUMENTS on the main screen's portrait canvas (two displays; docs/hmi.rst "Two displays"): below the skin's
+/// header the telemetry tiles across the width, the NavBall across the width (its globe larger than in landscape),
+/// then two columns: RESOURCES, NEXT EVENTS and STAGING on the left (as wide as the landscape left column), ORBIT
+/// (taller than in landscape, so its plot is larger) above VESSEL on the right. `band` is the free strip between
+/// the header and the tiles (Steampunk's scene indicator). Flight-deck skins (Apollo, KSP1, KSP2) share one set,
+/// Classic and Steampunk the other (their headers are taller), as flight_layout() does.
+struct InstrumentsPortrait {
+    Rect band, telemetry, navball, orbit, vessel, resources, events, staging;
+};
+InstrumentsPortrait instruments_portrait(const Canvas& c, bool flight_deck);
+/// The union of two panels (a panel that takes over its neighbour's place: KSP2's or a kerbal's missing STAGING).
+inline Rect span(const Rect& a, const Rect& b) {
+    const int x = std::min(a.x, b.x), y = std::min(a.y, b.y);
+    return Rect(x, y, std::max(a.right(), b.right()) - x, std::max(a.bottom(), b.bottom()) - y);
+}
 
 /// INSTRUMENTS has no scene ribbon: a discreet "<  INSTRUMENTS 1/10  >" indicator lets touch and mouse users step to the
 /// previous / next flight scene (the same step as Ctrl+- / Ctrl++). Each skin places it where its INSTRUMENTS layout

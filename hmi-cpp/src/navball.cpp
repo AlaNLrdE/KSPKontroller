@@ -1,4 +1,6 @@
 #include "navball.hpp"
+
+#include "cockpit.hpp"
 #include "gputextures.hpp"
 
 #include <chrono>
@@ -239,8 +241,12 @@ Quat Navball::smooth(const Quat& shown, const Quat& target, double dt) {
 }
 
 Navball::Globe Navball::globe_geometry(const Canvas& c, const Rect& rect, bool classic, bool flight_deck) {
-    Globe g{rect.centerx() - 1.8 * c.u, rect.y + rect.h * .46, std::min(rect.h * .31, rect.w * .31)};
-    if (flight_deck) return Globe{double(rect.centerx()), rect.y + rect.h * .46, std::min(rect.h * .335, rect.w * .28)};
+    // The main screen's portrait INSTRUMENTS (two displays): the NavBall spans the width, so the globe grows with the
+    // height and stays centred between the readout columns.
+    const bool tall = main_portrait(c);
+    Globe g{rect.centerx() - (tall ? 0.0 : 1.8 * c.u), rect.y + rect.h * .46,
+            tall ? std::min(rect.h * .33, rect.w * .24) : std::min(rect.h * .31, rect.w * .31)};
+    if (flight_deck) return Globe{double(rect.centerx()), rect.y + rect.h * .46, tall ? std::min(rect.h * .36, rect.w * .24) : std::min(rect.h * .335, rect.w * .28)};
     if (!classic) return g;
     // Above the globe: the speed box (5.4u) and .3u; below it: the HDG caption (.9u + about 3.4u), a 1.4u gap and
     // the SAS MODE row 8.5u above the bottom. A short panel shrinks the globe until both fit.
