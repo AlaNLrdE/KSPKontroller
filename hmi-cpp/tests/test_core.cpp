@@ -38,6 +38,7 @@
 #include "fake_krpc.hpp"
 #include "gameart.hpp"
 #include "sourceswitch.hpp"
+#include "touchinput.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
 #include "keyboard.hpp"
@@ -4899,6 +4900,44 @@ TEST(endpoint_follows_a_name_whose_address_changes_between_reconnects) {
         CHECK_EQ(choose_endpoint({"192.168.0.152"}, {}, mac, false, m).address, "192.168.0.152");
         CHECK_EQ(choose_endpoint({ETH}, {}, mac, false, m).address, ETH);
     }
+}
+
+TEST(touch_finger_maps_to_window_pixels) {
+    using P = std::pair<int, int>;
+    CHECK(finger_to_window(0.f, 0.f, 1920, 1080) == P(0, 0));
+    CHECK(finger_to_window(.5f, .5f, 1920, 1080) == P(960, 540));
+    CHECK(finger_to_window(1.f, 1.f, 1920, 1080) == P(1919, 1079));  // the far edge stays on screen
+    CHECK(finger_to_window(-.2f, 1.7f, 800, 480) == P(0, 479));       // out of range: clamped
+    CHECK(finger_to_window(.25f, .75f, 0, 0) == P(0, 0));              // no window size yet
+}
+
+TEST(touch_primary_finger_drives_the_pointer_once) {
+    using Ph = TouchPointer::Phase;
+    TouchPointer t;
+    CHECK(!t.screen_known());
+    CHECK(!t.ignore_mouse(true));  // no touch screen yet: a pen's or another source's touch-mouse still clicks
+    // A macOS trackpad (indirect) never drives the pointer: its mouse events are real ones.
+    CHECK(t.finger(Ph::Down, 1, 0, TouchKind::IndirectRelative) == PointerAct::None);
+    CHECK(!t.screen_known());
+    // A touch screen tap: down, move, up.
+    CHECK(t.finger(Ph::Down, 7, 3, TouchKind::Direct) == PointerAct::Down);
+    CHECK(t.active() && t.screen_known());
+    CHECK(t.ignore_mouse(true));    // the platform's mouse twin of that tap is dropped
+    CHECK(!t.ignore_mouse(false));  // a real mouse still works
+    CHECK(t.finger(Ph::Motion, 7, 3, TouchKind::Direct) == PointerAct::Move);
+    // A second finger (pinch) neither presses nor moves nor releases.
+    CHECK(t.finger(Ph::Down, 7, 4, TouchKind::Direct) == PointerAct::None);
+    CHECK(t.finger(Ph::Motion, 7, 4, TouchKind::Direct) == PointerAct::None);
+    CHECK(t.finger(Ph::Up, 7, 4, TouchKind::Direct) == PointerAct::None);
+    CHECK(t.active());
+    CHECK(t.finger(Ph::Up, 7, 3, TouchKind::Direct) == PointerAct::Up);
+    CHECK(!t.active());
+    CHECK(t.finger(Ph::Motion, 7, 3, TouchKind::Direct) == PointerAct::None);  // lifted
+    // The same finger id on another panel is another finger.
+    CHECK(t.finger(Ph::Down, 8, 3, TouchKind::Direct) == PointerAct::Down);
+    CHECK(t.finger(Ph::Up, 7, 3, TouchKind::Direct) == PointerAct::None);
+    t.reset();  // focus lost: the next touch presses again
+    CHECK(t.finger(Ph::Down, 7, 5, TouchKind::Direct) == PointerAct::Down);
 }
 
 int main(int argc, char** argv) {

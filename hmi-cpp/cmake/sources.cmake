@@ -23,6 +23,7 @@ set(KSPHMI_CORE_SOURCES
   src/editorpage.cpp
   src/gauges.cpp
   src/keyboard.cpp
+  src/touchinput.cpp
   src/krpc.cpp
   src/log.cpp
   src/mapview.cpp

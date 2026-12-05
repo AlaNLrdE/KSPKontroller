@@ -15,6 +15,7 @@
 #include <fstream>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -43,6 +44,7 @@
 #include "intro.hpp"
 #include "splash.hpp"
 #include "telemetry.hpp"
+#include "touchinput.hpp"
 #include "webout.hpp"
 
 using namespace ksphmi;
@@ -319,6 +321,13 @@ public:
         if (ww <= 0 || wh <= 0) return {x, y};
         return {int(std::lround(double(x) * dw_ / ww)) - inset_.left,
                 int(std::lround(double(y) * dh_ / wh)) - inset_.top};
+    }
+    /// A finger's normalized position (0..1 over the window, SDL_TouchFingerEvent) -> canvas pixels.
+    std::pair<int, int> finger_to_canvas(float nx, float ny) const {
+        int ww = w_, wh = h_;
+        if (window_) SDL_GetWindowSize(window_, &ww, &wh);
+        const auto [x, y] = finger_to_window(nx, ny, ww, wh);
+        return to_canvas(x, y);
     }
     /// A full-screen HMI hides the cursor; moving the mouse shows it until CURSOR_IDLE seconds pass without motion.
     static constexpr double CURSOR_IDLE = 3.0;
@@ -617,6 +626,8 @@ int run(int argc, char** argv) {
     std::signal(SIGUSR2, on_audio_dump_signal);
 #endif
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    // Touch screens are read as fingers (touchinput.hpp): SDL must not also turn them into mouse clicks.
+    SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
     if (SDL_Init(0) != 0) throw std::runtime_error(std::string("SDL_Init: ") + SDL_GetError());
 
     // Boot hand-over: the splash (ksphmi-splash.service) draws until this file exists; it is written after the
@@ -691,6 +702,35 @@ int run(int argc, char** argv) {
             log::warning(LOG, "unknown --map-camera '" + args.map_camera + "', following the game");
         bool map_dragging = false;  // a drag that started on the MAP VIEW turns its camera
         int map_drag_x = 0, map_drag_y = 0, touch_fingers = 0;
+        // Touch screens (touchinput.hpp): the primary finger acts as the left button. Each panel is logged once, at
+        // start or when it first appears (SDL's evdev backend adds hot-plugged panels through udev by itself).
+        TouchPointer touch;
+        std::set<SDL_TouchID> touch_known;
+        double touch_scanned_at = -1e9;
+        auto touch_kind = [](SDL_TouchID id) {
+            switch (SDL_GetTouchDeviceType(id)) {
+                case SDL_TOUCH_DEVICE_DIRECT: return TouchKind::Direct;
+                case SDL_TOUCH_DEVICE_INDIRECT_ABSOLUTE: return TouchKind::IndirectAbsolute;
+                case SDL_TOUCH_DEVICE_INDIRECT_RELATIVE: return TouchKind::IndirectRelative;
+                default: return TouchKind::Invalid;
+            }
+        };
+        auto scan_touch = [&] {
+            touch_scanned_at = monotonic();
+            for (int i = 0, n = SDL_GetNumTouchDevices(); i < n; ++i) {
+                const SDL_TouchID id = SDL_GetTouchDevice(i);
+                if (!id || !touch_known.insert(id).second) continue;
+#if SDL_VERSION_ATLEAST(2, 0, 22)
+                const char* name = SDL_GetTouchName(i);
+#else
+                const char* name = nullptr;
+#endif
+                const TouchKind kind = touch_kind(id);
+                if (kind == TouchKind::Direct) touch.note_screen();
+                log::info(LOG, fmt::str("touch device: %s (id %lld)%s", name && *name ? name : "unnamed",
+                                        static_cast<long long>(id), kind == TouchKind::Direct ? "" : ", not a screen"));
+            }
+        };
         double map_input_at = -1e9;  // last camera input
         std::shared_ptr<const CameraFeedState> camera_state_drawn;  // the CAMERAS feed state of the last full frame
         double camera_drawn_at = -1e9;
@@ -733,6 +773,7 @@ int run(int argc, char** argv) {
                                     want && !on ? ", no render targets" : ""));
         };
         build_view();
+        if (out.video()) scan_touch();
         const int fps = std::max(1, args.fps ? args.fps : cfg.display.fps);
         const double frame = 1.0 / fps;
         const double deadline = monotonic() + args.seconds;
@@ -827,6 +868,144 @@ int run(int argc, char** argv) {
                 last = nullptr;  // redraw now in the chosen skin
             }
         };
+        // A press at canvas (x, y): the left mouse button, a touch screen's primary finger, or a right click (which
+        // only steps a MechJeb - / + by ten; user, 2026-11-17: Shift would also ramp the throttle). A click on the
+        // cockpit panel acts like the control's KSP key: same Command, same queue.
+        auto pointer_down = [&](int x, int y, bool right, double tick) {
+            // A contract popup takes a click on itself only, to dismiss it (contractpopup.hpp).
+            if (display->popup_hit(x, y)) {
+                log::info(LOG, "click: contract popup dismissed");
+                display->dismiss_popup(tick);
+                last = nullptr;
+                return;
+            }
+            // A ribbon tab, with its taller click area (R-011): the same scene change as the tab itself.
+            if (const auto tab = right ? std::nullopt : display->ribbon_tab_hit(x, y)) {
+                log::info(LOG, std::string("click: tab ") + flight_scene_name(*tab));
+                set_scene(*tab);
+                last = nullptr;
+                return;
+            }
+            std::optional<MjControl> mj = display->mechjeb_hit(x, y);
+            if (mj && right && mj->kind != MjControl::Minus && mj->kind != MjControl::Plus) mj.reset();
+            if (mj && shown) {
+                const MechJebPress press = mechjeb_input.press(*mj, *shown, tick, right);
+                log::info(LOG, "click: mechjeb " + mj->id());
+                send(press.commands);
+                if (press.scene) set_scene(*press.scene);
+                last = nullptr;
+            }
+            if (const auto step = right ? std::nullopt : display->scene_step_hit(x, y)) {
+                const FlightScene next = step_scene(scene, *step);
+                log::info(LOG, std::string("click: scene indicator ") + flight_scene_name(next));
+                set_scene(next);
+                last = nullptr;
+                return;
+            }
+            // INSTRUMENTS' button rows act like COCKPIT's controls (R-010): same Command, same queue.
+            if (const auto ib = right ? std::nullopt : display->instruments_hit(x, y)) {
+                if (shown) {
+                    const CockpitPress press = cockpit_input.press(*ib, *shown, tick);
+                    log::info(LOG, std::string("click: instruments ") + ctl_legend(*ib));
+                    send(press.commands);
+                }
+                last = nullptr;
+                return;
+            }
+            if (const auto oh = right ? std::nullopt : display->orbit_hit(x, y)) {
+                if (oh->kind == OrbitHit::Tab) {
+                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh->index)));
+                    set_scene(static_cast<FlightScene>(oh->index));
+                } else {
+                    KeyResult r;
+                    (oh->kind == OrbitHit::Side ? r.orbit_side : r.orbit_system) = true;
+                    apply_keys(r);
+                }
+                last = nullptr;
+            }
+            if (const auto vh = right ? std::nullopt : display->vessel_hit(x, y)) {
+                if (vh->kind == VesselHit::Tab) {
+                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh->index)));
+                    set_scene(static_cast<FlightScene>(vh->index));
+                } else if (vh->kind == VesselHit::View) {
+                    KeyResult r;
+                    r.vessel_view = true;  // the 3D switch (Ctrl+7)
+                    apply_keys(r);
+                } else if (vh->index != static_cast<int>(display->vessel_mode())) {
+                    KeyResult r;
+                    r.vessel_pick = vh->index;  // a mode button: that mode (Ctrl+0 steps)
+                    apply_keys(r);
+                }
+                last = nullptr;
+            }
+            if (const auto mh = right ? std::nullopt : display->map_hit(x, y)) {
+                switch (mh->kind) {
+                    case MapHit::Tab:
+                        log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(mh->index)));
+                        set_scene(static_cast<FlightScene>(mh->index));
+                        break;
+                    case MapHit::View: map_dragging = true, map_drag_x = x, map_drag_y = y; break;
+                    case MapHit::Follow: map_control.set_mode(MapControl::Mode::Follow); break;
+                    case MapHit::Free: map_control.set_mode(MapControl::Mode::Free); break;
+                    case MapHit::Focus: map_control.next_focus(); break;
+                    case MapHit::Reset: map_control.reset(); break;
+                    case MapHit::ZoomIn: map_control.zoom(1.5); break;
+                    case MapHit::ZoomOut: map_control.zoom(1 / 1.5); break;
+                }
+                if (mh->kind != MapHit::View && mh->kind != MapHit::Tab)
+                    log::info(LOG, std::string("click: map ") + (map_control.mode() == MapControl::Mode::Follow ? "follow game" : "free"));
+                map_input_at = tick;
+                last = nullptr;
+            }
+            if (const auto cm = right ? std::nullopt : display->cameras_hit(x, y)) {
+                if (cm->kind == CamerasHit::Tab) {
+                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(cm->index)));
+                    set_scene(static_cast<FlightScene>(cm->index));
+                } else if (cameras) {
+                    if (cm->kind == CamerasHit::Pick) cameras->pick(cm->index);
+                    else cameras->step(cm->kind == CamerasHit::Prev ? -1 : 1);
+                    log::info(LOG, std::string("click: camera ") + (cm->kind == CamerasHit::Pick ? fmt::str("%d", cm->index + 1)
+                                                                      : cm->kind == CamerasHit::Prev ? "previous" : "next"));
+                }
+                last = nullptr;
+            }
+            if (const auto dh = right ? std::nullopt : display->docking_hit(x, y)) {
+                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(dh->index)));
+                set_scene(static_cast<FlightScene>(dh->index));
+                last = nullptr;
+            }
+            if (const auto ch = right ? std::nullopt : display->contracts_hit(x, y)) {
+                if (ch->kind == ContractsHit::Tab) {
+                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch->index)));
+                    set_scene(static_cast<FlightScene>(ch->index));
+                } else {
+                    display->next_contracts_page();
+                }
+                last = nullptr;
+            }
+            const std::optional<Ctl> hit = right ? std::nullopt : display->cockpit_hit(x, y);
+            if (hit && shown) {
+                const CockpitPress press = cockpit_input.press(*hit, *shown, tick);
+                log::info(LOG, std::string("click: ") + ctl_legend(*hit));
+                send(press.commands);
+                if (press.scene) set_scene(*press.scene);
+                last = nullptr;  // show the pressed state now
+            }
+        };
+        // The left button or the primary finger moved to canvas (x, y): a drag that started on MAP VIEW turns its
+        // camera (not while a second finger pinches).
+        auto pointer_drag = [&](int x, int y, double tick) {
+            if (map_dragging && display->map_shown() && touch_fingers < 2) {
+                map_control.drag(x - map_drag_x, y - map_drag_y, map_scene_layout(display->canvas()).viewport.h);
+                map_drag_x = x, map_drag_y = y;
+                map_input_at = tick;
+            }
+        };
+        auto pointer_up = [&](double tick) {
+            map_dragging = false;
+            const auto released = cockpit_input.release(tick);
+            if (!released.empty()) send(released), last = nullptr;
+        };
         // iOS ends an app that renders in the background: between SDL_APP_WILLENTERBACKGROUND and
         // SDL_APP_DIDENTERFOREGROUND nothing is drawn or presented. The event pump keeps running and the
         // telemetry source keeps its own thread and reconnect logic. Other platforms never send these events.
@@ -859,22 +1038,17 @@ int run(int argc, char** argv) {
                     else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                         apply_keys(keyboard.release_all());  // no key-up events follow: never leave keys held
                         send(cockpit_input.release(tick));
+                        touch.reset(), map_dragging = false;
                     } else if (ev.type == SDL_MOUSEMOTION) {
+                        if (touch.ignore_mouse(ev.motion.which == SDL_TOUCH_MOUSEID)) continue;
                         out.cursor_moved(tick);
-                        if (map_dragging && display->map_shown() && touch_fingers < 2) {
-                            // Drag on the MAP VIEW: turn its camera (a touch screen's finger drags arrive here too).
-                            const auto [x, y] = out.to_canvas(ev.motion.x, ev.motion.y);
-                            map_control.drag(x - map_drag_x, y - map_drag_y, map_scene_layout(display->canvas()).viewport.h);
-                            map_drag_x = x, map_drag_y = y;
-                            map_input_at = tick;
-                        }
+                        const auto [x, y] = out.to_canvas(ev.motion.x, ev.motion.y);
+                        pointer_drag(x, y, tick);
                     } else if (ev.type == SDL_MOUSEWHEEL) {
                         if (display->map_shown() && ev.wheel.y) {
                             map_control.zoom(std::pow(1.15, ev.wheel.y));
                             map_input_at = tick;
                         }
-                    } else if (ev.type == SDL_FINGERDOWN || ev.type == SDL_FINGERUP) {
-                        touch_fingers = SDL_GetNumTouchFingers(ev.tfinger.touchId);
                     } else if (ev.type == SDL_MULTIGESTURE) {
                         if (display->map_shown() && ev.mgesture.numFingers >= 2 && ev.mgesture.dDist != 0) {
                             map_control.zoom(std::exp(ev.mgesture.dDist * 4.0));  // pinch: spread to zoom in
@@ -882,136 +1056,28 @@ int run(int argc, char** argv) {
                         }
                     } else if (ev.type == SDL_MOUSEBUTTONDOWN &&
                                (ev.button.button == SDL_BUTTON_LEFT || ev.button.button == SDL_BUTTON_RIGHT)) {
-                        // A click on the cockpit panel (a touch screen's synthesized mouse events too) acts like
-                        // the control's KSP key: same Command, same queue. A right click only steps a MechJeb
-                        // - / + by ten (user, 2026-11-17: Shift would also ramp the throttle); elsewhere it does
-                        // nothing.
+                        if (touch.ignore_mouse(ev.button.which == SDL_TOUCH_MOUSEID)) continue;  // the finger did it
                         out.cursor_moved(tick);
-                        const bool right = ev.button.button == SDL_BUTTON_RIGHT;
                         const auto [x, y] = out.to_canvas(ev.button.x, ev.button.y);
-                        // A contract popup takes a click on itself only, to dismiss it (contractpopup.hpp).
-                        if (display->popup_hit(x, y)) {
-                            log::info(LOG, "click: contract popup dismissed");
-                            display->dismiss_popup(tick);
-                            last = nullptr;
-                            continue;
-                        }
-                        // A ribbon tab, with its taller click area (R-011): the same scene change as the tab itself.
-                        if (const auto tab = right ? std::nullopt : display->ribbon_tab_hit(x, y)) {
-                            log::info(LOG, std::string("click: tab ") + flight_scene_name(*tab));
-                            set_scene(*tab);
-                            last = nullptr;
-                            continue;
-                        }
-                        std::optional<MjControl> mj = display->mechjeb_hit(x, y);
-                        if (mj && right && mj->kind != MjControl::Minus && mj->kind != MjControl::Plus) mj.reset();
-                        if (mj && shown) {
-                            const MechJebPress press = mechjeb_input.press(*mj, *shown, tick, right);
-                            log::info(LOG, "click: mechjeb " + mj->id());
-                            send(press.commands);
-                            if (press.scene) set_scene(*press.scene);
-                            last = nullptr;
-                        }
-                        if (const auto step = right ? std::nullopt : display->scene_step_hit(x, y)) {
-                            const FlightScene next = step_scene(scene, *step);
-                            log::info(LOG, std::string("click: scene indicator ") + flight_scene_name(next));
-                            set_scene(next);
-                            last = nullptr;
-                            continue;
-                        }
-                        // INSTRUMENTS' button rows act like COCKPIT's controls (R-010): same Command, same queue.
-                        if (const auto ib = right ? std::nullopt : display->instruments_hit(x, y)) {
-                            if (shown) {
-                                const CockpitPress press = cockpit_input.press(*ib, *shown, tick);
-                                log::info(LOG, std::string("click: instruments ") + ctl_legend(*ib));
-                                send(press.commands);
-                            }
-                            last = nullptr;
-                            continue;
-                        }
-                        if (const auto oh = right ? std::nullopt : display->orbit_hit(x, y)) {
-                            if (oh->kind == OrbitHit::Tab) {
-                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh->index)));
-                                set_scene(static_cast<FlightScene>(oh->index));
-                            } else {
-                                KeyResult r;
-                                (oh->kind == OrbitHit::Side ? r.orbit_side : r.orbit_system) = true;
-                                apply_keys(r);
-                            }
-                            last = nullptr;
-                        }
-                        if (const auto vh = right ? std::nullopt : display->vessel_hit(x, y)) {
-                            if (vh->kind == VesselHit::Tab) {
-                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh->index)));
-                                set_scene(static_cast<FlightScene>(vh->index));
-                            } else if (vh->kind == VesselHit::View) {
-                                KeyResult r;
-                                r.vessel_view = true;  // the 3D switch (Ctrl+7)
-                                apply_keys(r);
-                            } else if (vh->index != static_cast<int>(display->vessel_mode())) {
-                                KeyResult r;
-                                r.vessel_pick = vh->index;  // a mode button: that mode (Ctrl+0 steps)
-                                apply_keys(r);
-                            }
-                            last = nullptr;
-                        }
-                        if (const auto mh = right ? std::nullopt : display->map_hit(x, y)) {
-                            switch (mh->kind) {
-                                case MapHit::Tab:
-                                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(mh->index)));
-                                    set_scene(static_cast<FlightScene>(mh->index));
-                                    break;
-                                case MapHit::View: map_dragging = true, map_drag_x = x, map_drag_y = y; break;
-                                case MapHit::Follow: map_control.set_mode(MapControl::Mode::Follow); break;
-                                case MapHit::Free: map_control.set_mode(MapControl::Mode::Free); break;
-                                case MapHit::Focus: map_control.next_focus(); break;
-                                case MapHit::Reset: map_control.reset(); break;
-                                case MapHit::ZoomIn: map_control.zoom(1.5); break;
-                                case MapHit::ZoomOut: map_control.zoom(1 / 1.5); break;
-                            }
-                            if (mh->kind != MapHit::View && mh->kind != MapHit::Tab)
-                                log::info(LOG, std::string("click: map ") + (map_control.mode() == MapControl::Mode::Follow ? "follow game" : "free"));
-                            map_input_at = tick;
-                            last = nullptr;
-                        }
-                        if (const auto cm = right ? std::nullopt : display->cameras_hit(x, y)) {
-                            if (cm->kind == CamerasHit::Tab) {
-                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(cm->index)));
-                                set_scene(static_cast<FlightScene>(cm->index));
-                            } else if (cameras) {
-                                if (cm->kind == CamerasHit::Pick) cameras->pick(cm->index);
-                                else cameras->step(cm->kind == CamerasHit::Prev ? -1 : 1);
-                                log::info(LOG, std::string("click: camera ") + (cm->kind == CamerasHit::Pick ? fmt::str("%d", cm->index + 1)
-                                                                                  : cm->kind == CamerasHit::Prev ? "previous" : "next"));
-                            }
-                            last = nullptr;
-                        }
-                        if (const auto dh = right ? std::nullopt : display->docking_hit(x, y)) {
-                            log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(dh->index)));
-                            set_scene(static_cast<FlightScene>(dh->index));
-                            last = nullptr;
-                        }
-                        if (const auto ch = right ? std::nullopt : display->contracts_hit(x, y)) {
-                            if (ch->kind == ContractsHit::Tab) {
-                                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch->index)));
-                                set_scene(static_cast<FlightScene>(ch->index));
-                            } else {
-                                display->next_contracts_page();
-                            }
-                            last = nullptr;
-                        }
-                        const std::optional<Ctl> hit = right ? std::nullopt : display->cockpit_hit(x, y);
-                        if (hit && shown) {
-                            const CockpitPress press = cockpit_input.press(*hit, *shown, tick);
-                            log::info(LOG, std::string("click: ") + ctl_legend(*hit));
-                            send(press.commands);
-                            if (press.scene) set_scene(*press.scene);
-                            last = nullptr;  // show the pressed state now
-                        }
+                        pointer_down(x, y, ev.button.button == SDL_BUTTON_RIGHT, tick);
                     } else if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
-                        map_dragging = false;
-                        const auto released = cockpit_input.release(tick);
-                        if (!released.empty()) send(released), last = nullptr;
+                        if (touch.ignore_mouse(ev.button.which == SDL_TOUCH_MOUSEID)) continue;
+                        pointer_up(tick);
+                    } else if (ev.type == SDL_FINGERDOWN || ev.type == SDL_FINGERMOTION || ev.type == SDL_FINGERUP) {
+                        // A touch screen (touchinput.hpp): the primary finger is the left button. Under KMSDRM SDL
+                        // synthesizes no mouse events from touch, so the fingers are read here on every platform.
+                        touch_fingers = SDL_GetNumTouchFingers(ev.tfinger.touchId);
+                        if (!touch_known.count(ev.tfinger.touchId)) scan_touch();  // a panel plugged after start
+                        const auto phase = ev.type == SDL_FINGERDOWN ? TouchPointer::Phase::Down
+                                           : ev.type == SDL_FINGERUP ? TouchPointer::Phase::Up
+                                                                     : TouchPointer::Phase::Motion;
+                        const PointerAct act = touch.finger(phase, ev.tfinger.touchId, ev.tfinger.fingerId,
+                                                            touch_kind(ev.tfinger.touchId));
+                        if (act == PointerAct::None) continue;
+                        const auto [x, y] = out.finger_to_canvas(ev.tfinger.x, ev.tfinger.y);
+                        if (act == PointerAct::Down) pointer_down(x, y, false, tick);
+                        else if (act == PointerAct::Move) pointer_drag(x, y, tick);
+                        else pointer_drag(x, y, tick), pointer_up(tick);
                     }
                     else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
                         resized = true;
@@ -1022,6 +1088,7 @@ int run(int argc, char** argv) {
                             log::info(LOG, "app entering background: drawing paused");
                             apply_keys(keyboard.release_all());  // no key-up or touch-up events follow
                             send(cockpit_input.release(tick));
+                            touch.reset(), map_dragging = false;
                         }
                         background = true;
                     } else if (ev.type == SDL_APP_DIDENTERFOREGROUND && background) {
@@ -1032,6 +1099,7 @@ int run(int argc, char** argv) {
                     }
                 }
                 apply_keys(keyboard.tick(tick));
+                if (out.video() && tick - touch_scanned_at > 2.0) scan_touch();  // hot-plugged panels
                 if (source) source->hold(keyboard.held(tick));
                 if (background) {  // keep pumping events, but slowly, and never touch the renderer
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
