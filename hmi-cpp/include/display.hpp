@@ -402,6 +402,10 @@ private:
 
     void orbit_line(const std::vector<Pt>& points, bool closed, float width, Color color);
     void draw_screen(const Snapshot& snap, double now);
+    void draw_scene(const Snapshot& snap, double now);
+    /// Snapshot::source_label ("SIMULATOR") as a badge at the top centre, over every skin and scene, so the Pi
+    /// screen never passes the simulator off as the game (sourceswitch.hpp).
+    void source_badge(const std::string& label);
     void capture_under_globe(const Rect& square);
     void free_layer();
     bool layer_cache_ = false, layer_valid_ = false;

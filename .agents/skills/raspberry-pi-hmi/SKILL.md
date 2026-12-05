@@ -894,3 +894,12 @@ the cockpit layout render test): update them.
   console lines, exceptions, `Module.ksphmiFrames` and a `Page.captureScreenshot` (see the hmi.rst section).
 - Frames: software renderer, 6-24 ms per 1280x800-2560x1600 frame in wasm on the PC; no browser on the PC to test
   the page itself (no Chromium/Firefox installed): check the page on the LAN after a deploy.
+- Pi screen GAME / SIMULATOR (user, 2026-12-04; docs/hmi.rst "Pi screen source"): `ksphmi.service` sets
+  `KSPHMI_SOURCE_FILE=%h/dev/run/ksphmi/source.toml`; `SwitchSource` (src/sourceswitch.cpp) reads it every 0.5 s and
+  switches live between the usual source and kspsim at 127.0.0.1:50010/50011 (context 50012, no discovery), then
+  writes `source.applied` next to it. kspsim's page (:8090, `--pi-source-file`) writes the file. Diagnose with
+  `cat ~/dev/run/ksphmi/source.{toml,applied}` and `journalctl --user -u ksphmi | grep "Pi screen source"`. On SIM
+  every skin shows an amber SIMULATOR badge and the waiting screen's server line starts with SIMULATOR. A switch stops
+  the old target after starting the new one (its queued commands die with it), so commands never cross over.
+  Deploy both sides: `./ci deploy_hmi` (unit + binary) and `./ci deploy_sim_web` (unit + page). `--address` runs and
+  `KSPHMI_LOCAL_CONFIG=/dev/null` (tests) never create the switch.

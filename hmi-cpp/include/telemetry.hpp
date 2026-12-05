@@ -49,7 +49,9 @@ public:
     virtual ~Source();
     void start();
     void stop();
-    std::shared_ptr<const Snapshot> latest() const;
+    /// The last published snapshot (any thread). Virtual for SwitchSource (sourceswitch.hpp), which hands out its
+    /// current target's snapshots.
+    virtual std::shared_ptr<const Snapshot> latest() const;
     const char* name() const { return name_; }
     /// A keyboard command from the display thread. Never blocks: a source with a game link queues it for its own
     /// thread, the others only log it.
@@ -456,6 +458,9 @@ public:
         double connect_timeout = 20;  ///< the whole handshake, longer than tcp_timeout so the two causes stay apart
         int context_port = 50002;
         std::string prefer_mac;  ///< the PC's Ethernet MAC, normalised (endpoint.hpp); "" = first resolver answer
+        /// Snapshot::source_label of every snapshot ("" = the game; "SIMULATOR" when the Pi screen follows kspsim,
+        /// sourceswitch.hpp), also put in front of the waiting screen's server line.
+        std::string label;
     };
     explicit KrpcSource(Options options);
     ~KrpcSource() override;

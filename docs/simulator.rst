@@ -273,8 +273,8 @@ POSTs must be same-origin JSON. There is no PIN: the page drives the simulator o
 On the Pi: kspsim-web.service
 -----------------------------
 
-The simulator also runs on the Raspberry Pi as a user unit, beside the Pi's own HMI (which keeps following the
-game PC) and its other web services (8080 TV control, 8443 ``ksphmi-web``, 50380 mailbox):
+The simulator also runs on the Raspberry Pi as a user unit, beside the Pi's own HMI (which follows the game PC
+unless its *Pi screen* switch below says SIMULATOR) and its other web services (8080 TV control, 8443 ``ksphmi-web``, 50380 mailbox):
 
 .. code-block:: bash
 
@@ -295,5 +295,11 @@ game PC) and its other web services (8080 TV control, 8443 ``ksphmi-web``, 50380
   **Decision (2026-12-04): a simulator session is not read-only and needs no PIN**, because its commands only
   reach kspsim; the game PC's read-only rules and PIN are unchanged, and ``/ws/`` never reaches the simulator nor
   ``/ws/sim/`` the game. The page's badge then reads *SIMULATOR* and opens the control page.
+* **Pi screen: GAME / SIMULATOR** (user, 2026-12-04): the page's header switches the Pi's own screen
+  (``ksphmi.service``) between the game and this simulator, live. kspsim runs with ``--pi-source-file
+  ~/dev/run/ksphmi/source.toml``; the ``pi_screen`` action (``{"action": "pi_screen", "value": "game"|"sim"}``)
+  writes ``source = "..."`` there atomically, and ``/api/state``'s ``pi_screen`` shows the requested choice and
+  what ksphmi applied (``source.applied``: "showing SIMULATOR", "switching...", or "ksphmi has not answered").
+  Without the option the page has no switch. Details: ``docs/hmi.rst`` "Pi screen source".
 * A desktop HMI (Mac, PC) can follow the Pi's simulator too with ``[krpc] address`` the Pi and ``rpc_port = 50010``,
   ``stream_port = 50011``; its scene context still asks 50002, so facility screens need the browser HMI.

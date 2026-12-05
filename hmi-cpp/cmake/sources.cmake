@@ -38,6 +38,7 @@ set(KSPHMI_CORE_SOURCES
   src/redux_source.cpp
   src/scenes.cpp
   src/shipreport.cpp
+  src/sourceswitch.cpp
   src/telemetry.cpp
   src/terrain.cpp
   src/vec.cpp

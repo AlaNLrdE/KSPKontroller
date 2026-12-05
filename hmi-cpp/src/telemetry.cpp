@@ -2341,6 +2341,13 @@ std::shared_ptr<const ShipReport> ShipReportPoller::poll(Client& c, double now) 
 KrpcSource::KrpcSource(Options options)
     : Source("KrpcSource"), options_(std::move(options)), configured_(options_.address) {
     period_ = 1.0 / std::max(options_.rate_hz, 0.5);
+    if (!options_.label.empty()) {  // labelled from the first frame, before any connection attempt
+        Snapshot first;
+        first.source_label = options_.label;
+        first.server = options_.label + "  \xC2\xB7  " + fmt::str("kRPC %s:%d", options_.address.c_str(), options_.rpc_port);
+        first.detail = "connecting to kRPC at " + options_.address + ":" + std::to_string(options_.rpc_port);
+        Source::publish(std::move(first));
+    }
 }
 
 KrpcSource::~KrpcSource() { stop(); }
@@ -2373,6 +2380,8 @@ std::string KrpcSource::choose_target() {
 
 void KrpcSource::publish(Snapshot snap) {
     snap.server = fmt::str("kRPC %s:%d", address().c_str(), options_.rpc_port);
+    if (!options_.label.empty()) snap.server = options_.label + "  \xC2\xB7  " + snap.server;
+    snap.source_label = options_.label;
     // The context channel (UDP 50002) also carries the simulator's skin choice: ask about once a second in every
     // state, flight included. Bounded (0.15 s) and on this thread, never on the frame loop.
     double now = monotonic();

@@ -35,6 +35,7 @@
 #include "mechjebinput.hpp"
 #include "keyboard.hpp"
 #include "redux_source.hpp"
+#include "sourceswitch.hpp"
 #include "log.hpp"
 #include "mapview.hpp"
 #include "png.hpp"
@@ -530,8 +531,21 @@ std::unique_ptr<Source> make_source(const Config& cfg, const Args& args) {
     // KSP 2 Redux (docs/hmi.rst "KSP 2 Redux source"): config source, or KSPHMI_SOURCE for older Pi drop-ins.
     const char* env = std::getenv("KSPHMI_SOURCE");
     const std::string mode = env && *env ? env : cfg.source;
-    if (mode == "redux" || mode == "auto") return std::make_unique<ReduxSource>(o, mode == "auto");
-    return std::make_unique<KrpcSource>(o);
+    auto game = [o, mode]() -> std::unique_ptr<Source> {
+        if (mode == "redux" || mode == "auto") return std::make_unique<ReduxSource>(o, mode == "auto");
+        return std::make_unique<KrpcSource>(o);
+    };
+    // The Pi screen: GAME or SIMULATOR, chosen live on kspsim's control page (sourceswitch.hpp). An explicit
+    // --address (tests, screenshots) or no control file (desktops) keeps the plain game source.
+    const std::string control = args.address.empty() ? screen_source_file() : "";
+    if (control.empty()) return game();
+    const KrpcSource::Options sim = simulator_options(o);
+    return std::make_unique<SwitchSource>(
+        [game, sim](ScreenTarget t) -> std::unique_ptr<Source> {
+            if (t == ScreenTarget::Sim) return std::make_unique<KrpcSource>(sim);
+            return game();
+        },
+        control, screen_applied_file(control));
 }
 
 /// --splash: before any settings, network or SDL video; --screenshot saves the same picture off-screen instead.

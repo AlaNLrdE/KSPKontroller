@@ -1510,6 +1510,71 @@ class ScenarioTest(unittest.TestCase):
             scenarios.apply(sim, "no_such")
 
 
+class PiScreenSwitchTest(unittest.TestCase):
+    """The control page's "Pi screen: GAME / SIMULATOR" switch (--pi-source-file): it writes ksphmi's source.toml
+    over HTTP and shows what ksphmi applied (source.applied, written here as ksphmi would)."""
+
+    def test_page_button_writes_the_choice_and_reads_back_the_hmi(self):
+        import json
+        import shutil
+        import tempfile
+        import urllib.error
+        import urllib.request
+        from kspsim.webcontrol import PAGE, WebControl
+        tmp = tempfile.mkdtemp(prefix="kspsim-pi-screen-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        control_file = os.path.join(tmp, "ksphmi", "source.toml")
+        web = WebControl(Simulator("orbit"), None, "127.0.0.1", 0, pi_source_file=control_file)
+        web.start()
+        self.addCleanup(web.stop)
+        base = "http://127.0.0.1:%d" % web.port
+
+        def state():
+            with urllib.request.urlopen(base + "/api/state", timeout=5) as r:
+                return json.load(r)["pi_screen"]
+
+        def post(value):
+            req = urllib.request.Request(base + "/api/action", json.dumps({"action": "pi_screen", "value": value}).encode(),
+                                         {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        self.assertIn('data-piscreen="sim"', PAGE)
+        self.assertIn('data-piscreen="game"', PAGE)
+        first = state()
+        self.assertEqual((first["available"], first["requested"], first["applied"]), (True, "game", ""))
+        self.assertFalse(os.path.exists(control_file))  # nothing chosen yet: ksphmi's default, the game
+
+        status, reply = post("sim")
+        self.assertEqual(status, 200, reply)
+        self.assertIn("SIMULATOR", reply["message"])
+        with open(control_file, encoding="utf-8") as f:
+            self.assertIn('source = "sim"', f.read())
+        self.assertEqual((state()["requested"], state()["applied"]), ("sim", ""))  # ksphmi has not answered
+        with open(os.path.join(tmp, "ksphmi", "source.applied"), "w", encoding="utf-8") as f:
+            f.write('# written by ksphmi\nsource = "sim"\napplied = 1764870000\npid = 4242\n')
+        s = state()
+        self.assertEqual((s["requested"], s["applied"], s["applied_at"], s["pid"]), ("sim", "sim", 1764870000.0, "4242"))
+
+        self.assertEqual(post("game")[0], 200)
+        with open(control_file, encoding="utf-8") as f:
+            self.assertIn('source = "game"', f.read())
+        self.assertEqual(state()["requested"], "game")
+        self.assertEqual(post("both")[0], 400)
+        self.assertEqual(state()["requested"], "game")
+        self.assertFalse(os.path.exists(control_file + ".tmp"))
+
+    def test_without_the_option_the_page_has_no_pi_screen_switch(self):
+        from kspsim.webcontrol import Control
+        control = Control(Simulator("orbit"))
+        self.assertEqual(control.state()["pi_screen"], {"available": False})
+        with self.assertRaises(ValueError):
+            control.act({"action": "pi_screen", "value": "sim"})
+
+
 class WebControlTest(unittest.TestCase):
     """kspsim headless with its web control page, as kspsim-web.service runs it on the Pi: a separate python
     WITHOUT site-packages (-S: no krpc / protobuf, as on the Pi), driven over HTTP; the stock krpc client checks

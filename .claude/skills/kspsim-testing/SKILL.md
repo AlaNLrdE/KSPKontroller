@@ -137,3 +137,7 @@ want COM5 and port 50000 (it checks).
   `./ci deploy_sim_web [--install]` -> `kspsim-web.service` (8090, kRPC 50010/50011, context 50012), browser HMI via
   `https://<pi>:8443/?game=sim` (ksphmi_web.py `/ws/sim/`, no PIN for the simulator). Test the deploy locally with a
   fake home: `script -qec "HOME=DIR HMI_HOST=local ./ci deploy_sim_web" /dev/null` (the target needs a tty).
+- Pi screen switch (2026-12-04): `--pi-source-file F` gives the control page a "Pi screen: GAME / SIMULATOR" pair of
+  buttons (`pi_screen` action writes `source = "game"|"sim"` atomically into F; `/api/state` `pi_screen` reads back
+  F and ksphmi's `source.applied`). kspsim-web.service passes `~/dev/run/ksphmi/source.toml`. Tested by
+  `PiScreenSwitchTest` (HTTP, writes source.applied as ksphmi would); the HMI side by test_core's `switch_source_*`.

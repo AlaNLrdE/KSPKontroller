@@ -20,6 +20,9 @@ Environment=KSPHMI_OUTPUT=auto
 Environment=SDL_VIDEODRIVER=kmsdrm
 Environment=KSPHMI_APP_DIR=%h/.local/share/ksphmi
 Environment=KSPHMI_LOCAL_CONFIG=%h/dev/run/ksphmi/config.local.toml
+# Pi screen GAME / SIMULATOR (docs/hmi.rst "Pi screen source"): kspsim's control page (kspsim-web.service, :8090)
+# writes source = "game" | "sim" here; ksphmi follows it live and writes source.applied next to it.
+Environment=KSPHMI_SOURCE_FILE=%h/dev/run/ksphmi/source.toml
 EnvironmentFile=-%h/dev/run/ksphmi/env
 WorkingDirectory=%h/.local/share/ksphmi
 ExecStart=%h/.local/bin/ksphmi

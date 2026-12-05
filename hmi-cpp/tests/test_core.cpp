@@ -35,6 +35,7 @@
 #include "endpoint.hpp"
 #include "events.hpp"
 #include "fake_krpc.hpp"
+#include "sourceswitch.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
 #include "keyboard.hpp"
@@ -5764,4 +5765,191 @@ TEST(docking_demo_approach_closes_then_docks) {
     const Docking docked = demo_docking(90);
     CHECK(!docked.geometry && docked.own_state == "docked" && !docked.docked_to.empty());
     CHECK(demo_docking(150).geometry);  // the loop starts again
+}
+
+// ------------------------------------------------------------------------------------------- Pi screen source switch
+TEST(screen_target_file_parses_game_and_sim_only) {
+    CHECK(parse_screen_target("source = \"sim\"\n") == ScreenTarget::Sim);
+    CHECK(parse_screen_target("# chosen on the page\nsource = \"game\"  # default\n") == ScreenTarget::Game);
+    std::string why;
+    CHECK(!parse_screen_target("source = \"both\"\n", &why));
+    CHECK(why.find("neither") != std::string::npos);
+    CHECK(!parse_screen_target("", &why));
+    CHECK(!parse_screen_target("source = \n", &why));
+    CHECK_EQ(std::string(screen_target_name(ScreenTarget::Sim)), "sim");
+    CHECK_EQ(screen_applied_file("/home/p/dev/run/ksphmi/source.toml"), "/home/p/dev/run/ksphmi/source.applied");
+}
+
+TEST(screen_source_file_comes_from_the_unit_or_the_private_state_folder) {
+    check::unset_env("KSPHMI_SOURCE_FILE");
+    check::set_env("KSPHMI_LOCAL_CONFIG", "/dev/null");  // tests and screenshots: no switch
+    CHECK_EQ(screen_source_file(), "");
+    check::set_env("KSPHMI_LOCAL_CONFIG", "/home/p/dev/run/ksphmi/config.local.toml");
+    CHECK_EQ(screen_source_file(), "/home/p/dev/run/ksphmi/source.toml");
+    check::set_env("KSPHMI_SOURCE_FILE", "/tmp/x/source.toml");
+    CHECK_EQ(screen_source_file(), "/tmp/x/source.toml");
+    check::unset_env("KSPHMI_SOURCE_FILE");
+    check::unset_env("KSPHMI_LOCAL_CONFIG");
+    CHECK_EQ(screen_source_file(), "");
+}
+
+TEST(simulator_target_is_the_pis_kspsim_without_discovery) {
+    KrpcSource::Options game;
+    game.address = "Alan-TR.local";
+    game.prefer_mac = "74:d4:dd:07:e7:ed";
+    game.rate_hz = 7;
+    const KrpcSource::Options sim = simulator_options(game);
+    CHECK_EQ(sim.address, "127.0.0.1");
+    CHECK(sim.rpc_port == 50010 && sim.stream_port == 50011 && sim.context_port == 50012);
+    CHECK(!sim.discovery && sim.prefer_mac.empty());
+    CHECK_EQ(sim.label, "SIMULATOR");
+    CHECK_NEAR(sim.rate_hz, 7, 1e-12);
+    CHECK(game.label.empty() && game.rpc_port == 50000);
+}
+
+namespace {
+// A target that records the commands and flags it receives.
+struct SwitchLog {
+    std::mutex mutex;
+    std::vector<std::string> lines;
+    void add(const std::string& s) {
+        std::lock_guard<std::mutex> lock(mutex);
+        lines.push_back(s);
+    }
+    int count(const std::string& s) {
+        std::lock_guard<std::mutex> lock(mutex);
+        return static_cast<int>(std::count(lines.begin(), lines.end(), s));
+    }
+};
+class RecordingTarget : public Source {
+public:
+    RecordingTarget(std::string tag, SwitchLog& log) : Source("Recording"), tag_(std::move(tag)), log_(log) {
+        Snapshot s;
+        s.source_label = tag_ == "sim" ? "SIMULATOR" : "";
+        s.detail = tag_;
+        Source::publish(s);
+    }
+    ~RecordingTarget() override {
+        stop();
+        log_.add(tag_ + " destroyed");
+    }
+    void command(const Command& c) override { log_.add(tag_ + " " + command_name(c)); }
+    void set_map(bool shown) override { log_.add(tag_ + (shown ? " map on" : " map off")); }
+
+protected:
+    void run() override {
+        while (!wait(1)) {
+        }
+    }
+
+private:
+    std::string tag_;
+    SwitchLog& log_;
+};
+
+void write_text(const std::string& path, const std::string& text) {
+    const std::string tmp = path + ".tmp";
+    {
+        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+        out << text;
+    }
+    std::filesystem::rename(tmp, path);
+}
+
+template <class F>
+bool wait_for(F ready, double seconds = 5) {
+    const double end = monotonic() + seconds;
+    while (monotonic() < end) {
+        if (ready()) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    return ready();
+}
+}  // namespace
+
+TEST(switch_source_follows_the_control_file_and_sends_commands_only_to_the_current_target) {
+    const std::string dir = check::make_temp_dir("ksphmi-switch");
+    const std::string control = dir + "/source.toml", applied = screen_applied_file(control);
+    SwitchLog log;
+    SwitchSource src([&](ScreenTarget t) { return std::make_unique<RecordingTarget>(screen_target_name(t), log); },
+                     control, applied, 0.05);
+    src.set_map(true);
+    src.start();
+    // No file: the game, the default.
+    CHECK(wait_for([&] { return src.latest()->detail == "game"; }));
+    CHECK(src.target() == ScreenTarget::Game);
+    CHECK_EQ(log.count("game map on"), 1);  // flags set before the switch reach the target
+    CHECK(wait_for([&] { return std::filesystem::exists(applied); }));
+    Command sas{Command::ToggleSas};
+    src.command(sas);
+    CHECK_EQ(log.count("game " + command_name(sas)), 1);
+
+    write_text(control, "source = \"sim\"\n");
+    CHECK(wait_for([&] { return src.latest()->source_label == "SIMULATOR"; }));
+    CHECK(src.target() == ScreenTarget::Sim);
+    CHECK(wait_for([&] { return log.count("game destroyed") == 1; }));  // the old target is stopped
+    CHECK_EQ(log.count("sim map on"), 1);
+    src.command(sas);
+    CHECK_EQ(log.count("sim " + command_name(sas)), 1);
+    CHECK_EQ(log.count("game " + command_name(sas)), 1);  // nothing more reached the game
+    {
+        std::ifstream in(applied);
+        std::stringstream text;
+        text << in.rdbuf();
+        CHECK(parse_screen_target(text.str()) == ScreenTarget::Sim);
+    }
+
+    // An invalid file keeps the current target; a valid one switches back.
+    write_text(control, "source = \"nonsense\"\n");
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+    CHECK(src.target() == ScreenTarget::Sim);
+    write_text(control, "source = \"game\"\n");
+    CHECK(wait_for([&] { return src.target() == ScreenTarget::Game && src.latest()->detail == "game"; }));
+    CHECK_EQ(src.switches(), 2);
+    src.stop();
+    check::remove_dir(dir);
+}
+
+TEST(switch_source_retargets_krpc_between_the_game_and_the_simulator_endpoints) {
+    // Two fake kRPC servers stand for the game PC and kspsim; neither has a vessel (NoVessel loop).
+    FakeServer game_server([](const std::string&, const std::vector<std::string>&) { return FakeResult{"", true}; });
+    FakeServer sim_server([](const std::string&, const std::vector<std::string>&) { return FakeResult{"", true}; });
+    KrpcSource::Options game;
+    game.address = "127.0.0.1";
+    game.rpc_port = game_server.rpc_port;
+    game.stream_port = game_server.stream_port;
+    game.context_port = 9;  // nobody answers: no scene
+    game.discovery = false;
+    game.retry_seconds = 0.1;
+    KrpcSource::Options sim = simulator_options(game);
+    sim.rpc_port = sim_server.rpc_port;
+    sim.stream_port = sim_server.stream_port;
+    sim.context_port = 9;
+    const std::string dir = check::make_temp_dir("ksphmi-switch-krpc");
+    const std::string control = dir + "/source.toml";
+    write_text(control, "source = \"sim\"\n");  // chosen before a restart: the simulator from the start
+    SwitchSource src(
+        [&](ScreenTarget t) -> std::unique_ptr<Source> {
+            return std::make_unique<KrpcSource>(t == ScreenTarget::Sim ? sim : game);
+        },
+        control, screen_applied_file(control), 0.05);
+    src.start();
+    CHECK(wait_for([&] { return src.latest()->state == State::NoVessel && sim_server.calls > 0; }));
+    auto s = src.latest();
+    CHECK_EQ(s->source_label, "SIMULATOR");
+    CHECK(s->server.find("SIMULATOR") == 0);
+    CHECK(s->server.find(std::to_string(sim_server.rpc_port)) != std::string::npos);
+    CHECK_EQ(game_server.calls.load(), 0);  // the game was never asked
+
+    write_text(control, "source = \"game\"\n");
+    CHECK(wait_for([&] {
+        auto now = src.latest();
+        return now->state == State::NoVessel && now->source_label.empty() && game_server.calls > 0;
+    }));
+    CHECK_EQ(src.latest()->server, "kRPC 127.0.0.1:" + std::to_string(game_server.rpc_port));
+    const int sim_calls = sim_server.calls;
+    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    CHECK_EQ(sim_server.calls.load(), sim_calls);  // the simulator's session is closed
+    src.stop();
+    check::remove_dir(dir);
 }
