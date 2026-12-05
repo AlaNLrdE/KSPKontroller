@@ -2315,7 +2315,10 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   SPACE PROGRAM strip in two rows (``PROGRAM_STRIP_PORTRAIT_U``), the building's data and the checklist's three cards
   each across the width (``facility_portrait``); the Tracking Station's radar across the width (as large as in
   landscape) above the fleet list. Render: ``ksphmi --dual --demo-scene space_center|tracking_station|... --screenshot
-  F.png``. Waiting and the editor (a ship report) still use their landscape layout fitted across the portrait width (letterboxed 1680x1120,
+  F.png``. The editor (VAB / SPH with a ship report) too:
+  construction stacks the delta-v group (or KSP1 / KSP2's STAGES) across the width above DESTINATIONS and VEHICLE,
+  the actions / crew / cargo pages stack their two tables (``--demo-scene vab [--demo-editor actions|crew]``).
+  Only waiting still uses its landscape layout fitted across the portrait width (letterboxed 1680x1120,
   centred); ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
   ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: indicator
   and names, then clock or odometer and status; Steampunk: plates, then its lamps beside the indicator), and the

@@ -173,7 +173,7 @@ double shown_body_radius(double true_px, double periapsis_px, double u) {
 }
 
 bool has_main_portrait_screen(const Snapshot& s) {
-    return s.state == State::NoVessel && !s.ship && find_view(s.scene) != nullptr;
+    return s.state == State::NoVessel && find_view(s.scene) != nullptr;
 }
 
 InstrumentsPortrait instruments_portrait(const Canvas& c, bool flight_deck) {
@@ -1474,14 +1474,17 @@ void Display::editor_report(const Snapshot& snap) {
     for (size_t i = 0; i < page.metrics.size(); ++i)
         tile(Rect::f(x + i * (metric_w + gap), 13 * u, metric_w, 7 * u),
              page.metrics[i].first, page.metrics[i].second, VALUE);
-    const double panel_w = (width - gap) / 2;
-    auto table = [&](double px, const std::string& title, const std::vector<EditorRow>& rows) {
-        const Rect box = Rect::f(px, 22 * u, panel_w, 72 * u);
+    // The main screen's portrait canvas (two displays): the two tables stacked, each across the width.
+    const bool tall = main_portrait(c_);
+    const double panel_w = tall ? width : (width - gap) / 2, panel_h = tall ? (c_.h - 28.5 * u - gap) / 2 : 72 * u;
+    auto table = [&](double px, const std::string& title, const std::vector<EditorRow>& rows, int index) {
+        const Rect box = tall ? Rect::f(x, 22 * u + index * (panel_h + gap), panel_w, panel_h) : Rect::f(px, 22 * u, panel_w, 72 * u);
         panel(c_, box);
         if (on_vab_panel) on_vab_panel(title, box);
         const double left = box.x + 1.3 * u, right = box.right() - 1.3 * u, room = right - left;
         c_.text(title, fit_units(c_, title, 2.3f, room), LABEL, left, box.y + u);
-        const PageSlice slice = page_slice(rows.size(), 10, snap.received);
+        const size_t per_page = size_t(std::clamp(int((box.h - 9.3 * u) / (6 * u)), 1, 10));
+        const PageSlice slice = page_slice(rows.size(), per_page, snap.received);
         for (size_t i = slice.begin; i < slice.end; ++i) {
             const auto& row = rows[i];
             const double y = box.y + 5.3 * u + (i - slice.begin) * 6 * u;
@@ -1495,17 +1498,23 @@ void Display::editor_report(const Snapshot& snap) {
         c_.text(fmt::str("PAGE %zu / %zu%s", slice.page + 1, slice.pages, slice.pages > 1 ? "  /  AUTO 8s" : ""),
                 1.8, MUTED, left, box.bottom() - 3.2 * u);
     };
-    table(x, page.left_title, page.left);
-    table(x + panel_w + gap, page.right_title, page.right);
-    c_.text("EDITOR SYNC  /  SAS NEXT  /  RCS PREVIOUS", 1.9, MUTED, x, 96 * u);
+    table(x, page.left_title, page.left, 0);
+    table(x + panel_w + gap, page.right_title, page.right, 1);
+    c_.text("EDITOR SYNC  /  SAS NEXT  /  RCS PREVIOUS", 1.9, MUTED, x, tall ? c_.h - 4.0 * u : 96 * u);
 }
 
 void Display::vab_report(const Snapshot& snap) {
     if (snap.ship->editor_mode != "construction") { editor_report(snap); return; }
     const ShipReport& r = *snap.ship;
     const double u = c_.u;
-    const double top = 13 * u, bottom = c_.h - 2.5 * u, x0 = 2.5 * u, gap = 1.6 * u;
-    const double left_r = c_.w * 0.44, x1 = left_r + gap, right_r = c_.w - 2.5 * u;
+    // The main screen's portrait canvas (two displays): the delta-v panel across the width on top, DESTINATIONS and
+    // VEHICLE across the width below it (the same contents; the stage table pages more often).
+    const bool tall = main_portrait(c_);
+    const double x0 = 2.5 * u, gap = 1.6 * u, top = 13 * u, foot = c_.h - 2.5 * u;
+    const double right_h = 7.4 * u + 6 * 4.4 * u + gap + 3.4 * u + 4 * 7.8 * u + 3.0 * u;  // DESTINATIONS + VEHICLE
+    const double bottom = tall ? foot - right_h - gap : foot;
+    const double left_r = tall ? c_.w - 2.5 * u : c_.w * 0.44, x1 = tall ? x0 : left_r + gap, right_r = c_.w - 2.5 * u;
+    const double right_top = tall ? bottom + gap : top;
     const float line = std::max(1.0f, static_cast<float>(static_cast<int>(0.2 * u)));
     const bool pending = r.delta_v_pending;
     // KSP's own totals (the app's situation) for comparison with the game; the mission delta-v judges destinations
@@ -1622,7 +1631,7 @@ void Display::vab_report(const Snapshot& snap) {
     const int n = static_cast<int>(cfg_.vab.destinations.size());
     const int cols = 2, drows = std::max(1, (std::min(n, MAX_DESTINATIONS) + cols - 1) / cols);
     const double dpitch = 4.4 * u, dest_h = 7.4 * u + 6 * dpitch;
-    const Rect dp = Rect::f(x1, top, right_r - x1, dest_h);
+    const Rect dp = Rect::f(x1, right_top, right_r - x1, dest_h);
     if (on_vab_panel) on_vab_panel("destinations", dp);
     panel(c_, dp);
     const double dx = dp.x + 1.3 * u, dw = dp.w - 2.6 * u, cell_w = (dw - u) / cols;
@@ -1684,7 +1693,7 @@ void Display::vab_report(const Snapshot& snap) {
         tile(t, tiles[i].label, tiles[i].value, color);
     }
     c_.text(fmt::str("SAS NEXT / RCS PREV | STAGES %zu/%zu", stages.page + 1, stages.pages), 2.2, MUTED, x1,
-            bottom - 2.6 * u);
+            foot - 2.6 * u);
 }
 
 void Display::facility(const Snapshot& snap) {

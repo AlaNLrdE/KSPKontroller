@@ -260,7 +260,7 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   Steampunk lamps with a one-character legend are jewels sized by the narrower side (tall action-group keys).
 - Main screen portrait (2026-12-05, group A): all eight of its flight scenes (INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL, CAMERAS, DOCKING, CONTRACTS) in flight fill 1680x2520 with u = width / 107
   (`set_main_portrait`, `Canvas::main_portrait`, `main_portrait(c)`; log `display main: portrait layout`); facility screens
-  too (`has_main_portrait_screen`, `facility_portrait`, two-row SPACE PROGRAM strip); waiting and the editor stay letterboxed. `instruments_portrait(c, flight_deck)` holds the panels and `flight_layout` returns its
+  too (`has_main_portrait_screen`, `facility_portrait`, two-row SPACE PROGRAM strip) and the editor (panels stacked); only waiting stays letterboxed. `instruments_portrait(c, flight_deck)` holds the panels and `flight_layout` returns its
   ORBIT / VESSEL / NAVBALL, so code keyed on flight_layout follows. A new portrait scene: add it to
   `has_main_portrait_layout`, branch its layout function on `main_portrait(c)`, keep header + two-row ribbon (12.4u).
   Tests `main_portrait_*` compare every string's height with the landscape draw (strings under 3 characters are

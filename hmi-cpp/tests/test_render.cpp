@@ -6729,12 +6729,71 @@ TEST(main_portrait_facility_screens_fill_the_canvas_in_every_skin) {
                     }
             }
         }
-        // the editor (a ship report) and the waiting screen keep their landscape layouts
-        Snapshot editor = demo_tracking(0);
-        editor.scene = "vab";
-        editor.ship = std::make_shared<const ShipReport>();
-        CHECK(!has_main_portrait_screen(editor));
+        // the waiting screen keeps its landscape layout
         Snapshot waiting;
         CHECK(!has_main_portrait_screen(waiting));
+    }
+}
+
+TEST(main_portrait_editor_fills_the_canvas_in_every_skin) {
+    // The VAB / SPH editor (a ship report) on the main screen's portrait canvas: construction (delta-v, destinations,
+    // vehicle) and the actions / crew / cargo pages, every panel inside the canvas without overlaps, no text smaller
+    // than in landscape.
+    std::ifstream file(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/editor_report_v1.txt");
+    std::stringstream text;
+    text << file.rdbuf();
+    const auto parsed = parse_ship_report(text.str());
+    CHECK(parsed.has_value());
+    if (!parsed) return;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Screen flat(2520, 1680, skin, repo_config());
+        Screen tallr(s.canvas->w, s.canvas->h, skin, repo_config());
+        set_main_portrait(*tallr.canvas);
+        tallr.canvas->scene_mask = s.canvas->scene_mask;
+        const Rect screen(0, 0, tallr.canvas->w, tallr.canvas->h);
+        for (const char* mode : {"construction", "actions", "crew", "cargo"}) {
+            for (const char* variant : {"", "kerbalx", "pending"}) {
+                if (*variant && std::string(mode) != "construction") continue;
+                auto data = *variant ? *sample_ship(variant) : *parsed;
+                data.editor_mode = mode;
+                Snapshot snap = vab(std::make_shared<const ShipReport>(data));
+                snap.received = 0;
+                CHECK(has_main_portrait_screen(snap));
+                const std::string who = sk + " " + mode + " " + variant;
+                std::vector<std::pair<std::string, Rect>> panels;
+                tallr.display->on_vab_panel = [&](const std::string& name, const Rect& r) { panels.emplace_back(name, r); };
+                tallr.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    if (!screen.contains(r)) check::fail(__FILE__, __LINE__, who + ": text outside the canvas: " + t);
+                };
+                tallr.display->draw(snap, 0);
+                tallr.canvas->on_text = nullptr;
+                tallr.display->on_vab_panel = nullptr;
+                CHECK(!panels.empty());
+                for (size_t i = 0; i < panels.size(); ++i) {
+                    if (!screen.contains(panels[i].second))
+                        check::fail(__FILE__, __LINE__, who + ": panel outside the canvas: " + panels[i].first);
+                    for (size_t j = i + 1; j < panels.size(); ++j)
+                        if (panels[i].first != panels[j].first && panels[i].second.collides(panels[j].second) &&
+                            !panels[i].second.contains(panels[j].second) && !panels[j].second.contains(panels[i].second))
+                            check::fail(__FILE__, __LINE__, who + ": panels overlap: " + panels[i].first + " / " + panels[j].first);
+                }
+                const auto tall = text_heights(tallr, FlightScene::Instruments, snap);
+                const auto wide = text_heights(flat, FlightScene::Instruments, snap);
+                for (const auto& [t, h] : tall) {
+                    const auto it = wide.find(t);
+                    if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                        check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + t + " " +
+                                                            std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
+                }
+                if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+                    tallr.display->draw(snap, 0);
+                    tallr.canvas->flush();
+                    save_png(tallr.surface, std::string(dir) + "/" + sk + "_main_portrait_editor_" + mode + variant + ".png");
+                }
+            }
+        }
     }
 }
