@@ -305,6 +305,14 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   macOS instead of `/proc/self/exe`; Canvas can use system Arial Bold when Linux fonts are absent.
 - Validate native support with `./ci test_hmi` and `./ci hmi --demo --screenshot build/hmi-macos-demo.png`.
   Core tests need loopback sockets; a sandbox that blocks binds can leave the fake server waiting.
+- A build tree OUTSIDE `hmi-cpp/` (e.g. `cmake -B ~/wk/devKSP/p2-builds/x`) cannot find `assets/`: ctest then fails
+  with "planet material ./assets/bodies/kerbin.bmp: Parameter 'src' is invalid" and vessel fixture counts. Run
+  `KSPHMI_APP_DIR=<checkout>/hmi-cpp ctest --test-dir <build>` (and the same for `ksphmi_render_tests`).
+- The `screenshots` / `web_service` ctests can fail when several agents build and test in parallel on one Mac;
+  `ctest --rerun-failed` passing alone shows it was contention, not the change.
+- Link status (R-007): `Snapshot::link_lost` is set in `Source::publish` (Connecting after a published link);
+  every skin's header word comes from `link_status()` in `cautions.hpp`. Apollo VAB lamp legends with a reach mark
+  (R-005) are part of the art key, so the cached art rebuilds when a destination's shortfall changes.
 
 ## VAB ship report (2026-11-15, phase 1)
 

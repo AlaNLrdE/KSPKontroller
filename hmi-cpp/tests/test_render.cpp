@@ -1870,6 +1870,52 @@ TEST(steampunk_destination_jewels_preserve_reachability_colours) {
     CHECK(green>20); CHECK(red>20);
 }
 
+// R-005 (owner, 2026-12-05): a destination out of reach shows its shortfall ("-20"), never cut; Classic draws it
+// as its own red text, KSP1/KSP2 at the end of the button legend, whole and inside the button. The cue follows
+// reach_mark(), which never reads "-0".
+TEST(vab_destinations_carry_the_shortfall_or_a_check_in_every_skin) {
+    CHECK(reach_mark(5070, 5090, false).shortfall == "-20");
+    CHECK(reach_mark(5089.8, 5090, false).shortfall == "-1");
+    CHECK(reach_mark(5090, 5090, false).reach && reach_mark(5090, 5090, false).shortfall.empty());
+    CHECK(!reach_mark(5070, 5090, true).known);
+    const Config cfg = repo_config();
+    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo", "steampunk"})
+        for (const auto& [width, height] : {std::pair<int, int>{2520, 1680}, {1024, 600}}) {
+            Screen s(width, height, skin, cfg);
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.emplace_back(t, r); };
+            const Snapshot snap = vab(sample_ship("heavy"));
+            s.display->draw(snap, 100.2);  // builds the art
+            texts.clear();
+            s.display->draw(snap, 100.2);
+            const double mission = mission_delta_v(*snap.ship, cfg.vab.atmosphere_dv).total;
+            int out = 0;
+            for (const auto& d : cfg.vab.destinations) out += mission < d.delta_v;
+            CHECK(out > 0 && out < int(cfg.vab.destinations.size()));  // the fixture has both kinds
+            const std::string name = skin;
+            if (name == "apollo" || name == "steampunk") continue;  // glyph-by-glyph labels: see the renders
+            int shown = 0;
+            for (const auto& d : cfg.vab.destinations) {
+                if (mission >= d.delta_v) continue;
+                const std::string mark = reach_mark(mission, d.delta_v, false).shortfall;
+                for (const auto& [t, r] : texts) {
+                    const bool hit = name == "classic" ? t == mark
+                                                       : t.size() > mark.size() + 2 &&
+                                                             t.compare(t.size() - mark.size() - 2, std::string::npos,
+                                                                       "  " + mark) == 0 &&
+                                                             t.find(destination_label(d.key)) == 0;
+                    if (!hit) continue;
+                    ++shown;
+                    CHECK(r.x >= 0 && r.right() <= s.canvas->w);
+                    break;
+                }
+            }
+            if (shown < out) std::fprintf(stderr, "  %s %dx%d: %d of %d shortfalls\n", skin, width, height, shown, out);
+            CHECK(shown >= out);
+            for (const auto& [t, r] : texts) CHECK(t.find("...") == std::string::npos || t.find("  -") == std::string::npos);
+        }
+}
+
 TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics) {
     for(const char* skin:{"ksp1","ksp2"}) {
         Screen screen(1260,840,skin);

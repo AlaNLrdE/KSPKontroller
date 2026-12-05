@@ -1049,10 +1049,23 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             const auto& d = ds[i];
             const Rect r = Rect::f(destinations.x + u + (i % 3) * cellw, destinations.y + (5 + (i / 3) * 5.5) * u,
                                    cellw - .7 * u, 4.4 * u);
-            p.button(r, destination_label(d.key) + " " + number(d.delta_v), !pending,
-                     pending                      ? p.muted
-                     : mission.total >= d.delta_v ? p.green
-                                                  : RED);
+            const Color on = pending ? p.muted : mission.total >= d.delta_v ? p.green : RED;
+            // R-005: the legend ends with the shortfall ("DUNA ORBIT 5090  -20") or, reached, a check mark in the
+            // legend's ink; sized to fit the button whole (never "...").
+            const ReachMark mark = reach_mark(mission.total, d.delta_v, pending);
+            const std::string legend = destination_label(d.key) + " " + number(d.delta_v) +
+                                       (mark.known && !mark.reach ? "  " + mark.shortfall : "");
+            p.button(r, "", !pending, on);
+            const Color ink = !pending ? (redux_ ? on : Color{12, 25, 11}) : p.muted;
+            float size = std::min(3.0f, float(r.h / u * .68));
+            const float check_h = float(std::max(.7 * size, 1.2) * u);
+            const double check_room = mark.reach ? Canvas::check_mark_width(check_h) + .5 * u : 0;
+            const double room = r.w - .7 * u - check_room;
+            size *= float(std::min(1.0, room / std::max(1, c.text_width(c.font(size), legend))));
+            while (size > .5f && c.text_width(c.font(size), legend) > room) size -= .05f;
+            const double tw = c.text_width(c.font(size), legend), x = r.centerx() - (tw + check_room) / 2;
+            p.text(legend, size, ink, x, r.centery(), Anchor::MidLeft, room);
+            if (mark.reach) c.check_mark(float(x + tw + .5 * u), float(r.centery()), check_h, ink);
             if (dest && dest->key == d.key) {
                 const Rect outline = r.inflate(.35 * u, .35 * u);
                 c.polyline({{float(outline.x), float(outline.y)},

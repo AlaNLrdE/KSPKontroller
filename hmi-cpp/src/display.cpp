@@ -1486,12 +1486,24 @@ void Display::vab_report(const Snapshot& snap) {
         const bool reach = !pending && mtotal >= d.delta_v;
         if (target && d.key == target->key) outline(c_, cell.inflate(.3 * u, .2 * u), line, ACCENT);
         c_.circle(float(cell.x + 1.4 * u), float(cell.centery()), float(.8 * u), pending ? MUTED : reach ? GOOD : BAD);
+        // R-005: beside the green / red dot, a check mark (1.4u, above the 1.9u digits' cap height) when reached,
+        // else the shortfall in red ("5090  -20"); the name shrinks to fit, never cut.
+        const ReachMark mark = reach_mark(mtotal, d.delta_v, pending);
+        double right = cell.right() - .6 * u;
+        if (mark.known && mark.reach) {
+            const float h = float(1.4 * u), cw = Canvas::check_mark_width(h);
+            c_.check_mark(float(right - cw), float(cell.centery()), h, GOOD);
+            right -= cw + .6 * u;
+        } else if (mark.known) {
+            const Rect m = c_.text(mark.shortfall, 1.9, BAD, right, cell.centery(), Anchor::MidRight);
+            right = m.x - 1.0 * u;
+        }
         const std::string value = fmt::str("%.0f", d.delta_v);
         const double vw = c_.text_width(c_.font(1.9f), value);
-        c_.text(value, 1.9, LABEL, cell.right() - .6 * u, cell.centery(), Anchor::MidRight);
+        c_.text(value, 1.9, LABEL, right, cell.centery(), Anchor::MidRight);
         const std::string name = destination_label(d.key);
-        c_.text(name, fit_units(c_, name, 2.1f, cell.w - 3.2 * u - vw - 1.2 * u), pending || reach ? VALUE : LABEL,
-                cell.x + 2.8 * u, cell.centery(), Anchor::MidLeft);
+        c_.text(name, fit_units(c_, name, 2.1f, right - vw - 1.2 * u - (cell.x + 2.8 * u)),
+                pending || reach ? VALUE : LABEL, cell.x + 2.8 * u, cell.centery(), Anchor::MidLeft);
     }
 
     // ---- right: vehicle summary

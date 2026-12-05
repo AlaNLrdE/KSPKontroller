@@ -1956,6 +1956,11 @@ segment digits and, in the VAB header, as the LAUNCH TWR and UPPER TWR lamps. Th
 PE ATMO, LOW FUEL, ...) are not shown in the VAB: only UPLINK / NO DATA / NO LINK and the two TWR lamps; the other
 housings stay blank for the phase-2 checklist lamps.
 
+Reachability never rests on colour alone (R-005): in every skin a destination out of reach ends its legend with
+the shortfall (``DUNA ORBIT 5090  -20``, ``reach_mark()`` in ``shipreport.hpp``), and a reachable one with a check
+mark drawn as two convex quads (``Canvas::check_mark``), both beside the approved green / red. MISSION delta-v and
+TARGET are requirements, drawn in the normal value colour; only MARGIN turns red or green (R-038).
+
 Destinations and the highlighted target are settings (``[vab]`` in ``config.toml``; ``config.local.toml`` may add
 destinations or change their delta-v):
 

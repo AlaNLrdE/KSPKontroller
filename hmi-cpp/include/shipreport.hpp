@@ -96,6 +96,16 @@ MissionDeltaV mission_delta_v(const ShipReport& report, double atmosphere_dv);
 /// "ASCENT DUNA - VACUUM (NO KERBIN ASL DATA), UPPER STAGES VAC".
 std::string mission_basis(const ShipReport& report, const MissionDeltaV& mission);
 
+/// The redundant reachability cue of a VAB destination legend (R-005), beside the approved green / red: nothing
+/// while KSP computes delta-v; a check mark (Canvas::check_mark) when the mission delta-v reaches the destination;
+/// otherwise the shortfall in whole m/s, the MARGIN figure of that destination: "DUNA ORBIT 5090  -20".
+struct ReachMark {
+    bool known = false;     ///< false while pending: no cue
+    bool reach = false;     ///< mission >= need: the check mark
+    std::string shortfall;  ///< "-20" when out of reach (never "-0"), "" otherwise
+};
+ReachMark reach_mark(double mission, double need, bool pending);
+
 /// The highlighted destination: the body of KSP's delta-v app when it is not Kerbin (its landing for sea level
 /// or altitude, its orbit for vacuum, else the other one of that body), otherwise the configured [vab] target.
 struct TargetChoice {

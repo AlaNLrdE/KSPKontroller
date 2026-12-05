@@ -140,6 +140,9 @@ public:
     void polyline(const std::vector<Pt>& points, bool closed, float width, Color c);
     /// Filled convex polygon; `feather` adds the anti-aliased edge (off for tiling cells).
     void polygon(const std::vector<Pt>& points, Color c, bool feather = true);
+    /// A check mark `h` pixels tall whose left edge is `x`, centred on `cy`: two convex quads (R-005).
+    void check_mark(float x, float cy, float h, Color c);
+    static float check_mark_width(float h) { return h * 1.15f; }
     /// Filled convex polygon with a colour per point, blended across the triangles (no feathered edge).
     void gradient_polygon(const std::vector<Pt>& points, const std::vector<Color>& colors);
     /// Arc on the square around (cx, cy): thickness inwards, angles counter-clockwise in radians.
