@@ -525,7 +525,7 @@ class ProfileTest(unittest.TestCase):
             text = daemon.run_prompt(ME, '#1', p)
             steps = [int(l[0]) for l in text.splitlines() if len(l) > 1 and l[0].isdigit() and l[1] == '.']
             self.assertEqual(steps, [1, 2, 3, 4, 5], name)
-            self.assertIn('3. Never deploy', text)
+            self.assertIn('3. What still applies' if name.endswith('hub') else '3. Never deploy', text)
 
     def test_rule_paths_for_windows_and_posix(self):
         self.assertEqual(daemon.rule_path(r'C:\Users\a\wk\K'), '//c/Users/a/wk/K')
@@ -939,7 +939,8 @@ class HomePointerTest(unittest.TestCase):
 
 
 class HubTest(unittest.TestCase):
-    """The machine hub (hubs.rst, approved, not in force): one identity per machine at the workspace root."""
+    """The machine hub (hubs.rst, in force since 2026-12-05): one identity per machine at the workspace root, with the
+    standing OK for hubs (agent-bus-handbook rules 3-4, user 2026-12-05)."""
     def setUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.root = Path(self.dir.name) / 'dev'
@@ -984,16 +985,14 @@ class HubTest(unittest.TestCase):
             for command in ('git -C %s status' % repo, 'git -C %s log -3' % repo,
                             'git -C %s worktree add .claude/worktrees/x -b agent/x main' % repo):
                 self.assertTrue(allows(allowed, denied, command), command)
-        self.assertFalse(any(r_.startswith('Edit(') and r_.endswith('/**)') and 'worktrees' not in r_
-                             for r_ in allowed))  # never unrestricted edits
-        self.assertTrue(allows(allowed, denied, 'git -C %s pull --ff-only' % t))  # the tools home only
+        self.assertEqual([r_ for r_ in allowed if r_.startswith('Edit(') and 'worktrees' not in r_],
+                         ['Edit(//**/GameData/KSPSerialIO/**)'])  # never unrestricted edits, only our own mod
         self.assertTrue(allows(allowed, denied, 'python3 -m unittest discover -s %s/tools' % t))
         self.assertTrue(allows(allowed, denied, 'python3 %s/tools/verify.py --docs-only' % t))
         for command in FORBIDDEN + [
-                'git -C %s pull --ff-only' % h, 'git -C %s status' % r, 'git -C %s/.claude/worktrees/w status' % t,
-                'git -C %s commit -m x' % t, 'git -C %s/.claude/worktrees/w commit -m x' % t, 'git commit -m x',
-                'python3 %s/tools/agent_daemon_install.py --identity pc-hub install' % t,
-                'systemctl --user restart agent-daemon@pc-hub', 'schtasks /Create /TN x', 'make', 'cmake ..']:
+                'git -C %s status' % r, 'git commit -m x', 'git add x', 'make', 'cmake ..', 'rm -rf %s/run' % r,
+                'sudo systemctl restart x', 'systemctl restart ssh', 'powershell -c x', 'taskkill /IM KSP_x64.exe',
+                'cat %s/run/agent-mailbox/pc-hub.json' % r, 'pkill ksphmi', 'kill -9 1']:
             self.assertFalse(allows(allowed, denied, command), command)
         self.assertIn('Read(%s/run/agent-mailbox/*.json)' % daemon.rule_path(self.root), denied)
         self.assertIn('Edit(%s/run/**)' % daemon.rule_path(self.root), denied)
@@ -1005,6 +1004,52 @@ class HubTest(unittest.TestCase):
                       prompt)
         argv = daemon.run_argv('x', p, self.root, self.config)
         self.assertIn('Agent', argv[argv.index('--allowedTools'):argv.index('--disallowedTools')])
+
+    def test_standing_ok_allows_commit_merge_push_deploy_flash_and_services(self):
+        allowed, denied, p = self.hub()
+        t, h = daemon.git_c_path(self.tools), daemon.git_c_path(self.handbook)
+        w = t + '/.claude/worktrees/w'
+        for command in ('git -C %s pull --ff-only' % h, 'git -C %s merge --ff-only agent/x' % t,
+                        'git -C %s push github main' % t, 'git -C %s push' % h, 'git -C %s add tools/x.py' % w,
+                        'git -C %s commit -F %s/.claude/worktrees/w.msg' % (w, t), 'git -C %s diff main' % w,
+                        'git -C %s worktree remove .claude/worktrees/w' % t,
+                        '%s/ci deploy_hmi' % t, '%s/ci install_hmi' % t, '%s/ci upload_sketch COM5' % t,
+                        '%s/ci deploy' % t, 'bash %s/ci test_hmi' % t, 'python3 %s/tools/verify.py' % t,
+                        'python3 %s/tools/merge_agent.py agent/x' % t, 'python3 -m pytest -q tools',
+                        'python3 %s/tools/agent_daemon_install.py --identity pc-hub install' % t,
+                        'systemctl --user restart agent-daemon@pc-hub', 'launchctl kickstart -k gui/501/x',
+                        '/mnt/c/Windows/System32/tasklist.exe /FI "IMAGENAME eq KSP_x64.exe"', 'pgrep -f KSP'):
+            self.assertTrue(allows(allowed, denied, command), command)
+        for command in ('git -C %s push --force github main' % t, 'git -C %s push -f' % t,
+                        'git -C %s push github +main' % t, 'git -C %s push github --delete x' % t,
+                        'git -C %s reset --hard' % t, 'git -C %s reset --hard' % w, 'git -C %s stash' % w,
+                        'git -C %s rebase main' % t, 'git -C %s clean -fdx' % w, 'git -C %s checkout -- .' % w,
+                        'git -C %s restore x' % w, 'git -C %s branch -D agent/x' % t,
+                        'git -C %s worktree remove --force .claude/worktrees/w' % t,
+                        'git -C %s commit -m "fix the reset timer"' % w,  # a denied word in -m: use -F
+                        'git -C /elsewhere commit -m x', 'git -C /elsewhere push'):
+            self.assertFalse(allows(allowed, denied, command), command)
+        self.assertNotIn('Edit(//**/GameData/**)', denied)
+        self.assertIn('Edit(//**/GameData/KSPSerialIO/**)', daemon.allowed_tools(self.root, self.config, p))
+        prompt = daemon.run_prompt('pc-hub', '#1', p)
+        for piece in ('standing OK for hubs', 'KSP must be closed before any GameData write',
+                      'GameData/KSPSerialIO, never other mods', 'green before every commit and push',
+                      'pi-deploy, ksp-gamedata, board-flash, push-main', 'never overlap deploys',
+                      'INFO to all for every deploy, push or flash', 'a RESULT for every accepted REQUEST',
+                      'Never print, commit or send tokens', 'never use sudo', 'Never reset --hard, stash',
+                      'needs user'):
+            self.assertIn(piece, prompt)
+        self.assertNotIn('Never deploy', prompt)
+
+    def test_legacy_profiles_keep_the_closed_allowlist(self):
+        for name in ('pi', 'workstation', 'foreign'):
+            allowed, denied, _ = profile(name)
+            self.assertIn('Agent', denied)
+            for rule in ('Bash(git -C * push*)', 'Bash(git -C * merge*)', 'Bash(./ci:*)', 'Bash(sudo:*)'):
+                self.assertIn(rule, denied, (name, rule))
+            for command in ('/repo/ci deploy_hmi', 'git -C /repo push', 'git -C /repo commit -m x',
+                            'systemctl --user restart ksphmi'):
+                self.assertFalse(allows(allowed, denied, command), (name, command))
 
     def test_subagent_types_that_change_the_permission_mode_are_denied(self):
         agents = self.handbook / '.claude' / 'agents'
@@ -1021,11 +1066,15 @@ class HubTest(unittest.TestCase):
         allowed, denied, p = self.hub('pi-hub')
         self.assertEqual(p['name'], 'pi-hub')
         self.assertIn('Agent', allowed)
-        self.assertTrue(allows(allowed, denied, 'systemctl --user restart agent-mailbox.service'))
-        self.assertTrue(allows(allowed, denied, 'journalctl _SYSTEMD_USER_UNIT=ksphmi.service -n 50'))
-        for command in FORBIDDEN + ['systemctl --user restart ksphmi.service', 'systemctl --user stop x',
-                                    'git -C %s commit -m x' % daemon.git_c_path(self.tools)]:
+        t = daemon.git_c_path(self.tools)
+        for command in ('systemctl --user restart agent-mailbox.service', 'systemctl --user restart ksphmi.service',
+                        'journalctl _SYSTEMD_USER_UNIT=ksphmi.service -n 50', '%s/ci install_hmi' % t,
+                        'git -C %s commit -F %s/.claude/worktrees/w.msg' % (t, t)):
+            self.assertTrue(allows(allowed, denied, command), command)
+        for command in FORBIDDEN + ['cmake ..', 'make -j4', 'sudo reboot', 'kill 1']:
             self.assertFalse(allows(allowed, denied, command), command)
+        self.assertIn('Edit(%s/ksphmi/**)' % daemon.rule_path(Path.home()), denied)
+        self.assertIn('never build hmi-cpp by hand', daemon.run_prompt('pi-hub', '#1', p))
 
     def test_workspace_option_sets_root_tools_home_and_config(self):
         old = (daemon.TOOLS, daemon.WORK, daemon.MAILBOX, daemon.WORKSPACE)
