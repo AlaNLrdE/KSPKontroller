@@ -2252,6 +2252,42 @@ TEST(cockpit_renders_inside_its_groups_in_every_skin) {
         }
 }
 
+TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
+    // R-027: ABORT, CUT and LOAD sit whole on a solid plate 0.8u inside the stripes, clear of the corner glint.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            CockpitInput input;
+            d.set_flight_scene(FlightScene::Cockpit);
+            d.set_cockpit_input(&input);
+            const CockpitLayout l = cockpit_layout(*s.canvas);
+            const double u = s.canvas->u;
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            for (const auto& [id, legend] : {std::pair<Ctl, std::string>{Ctl::Abort, "ABORT"}, {Ctl::Cut, "CUT"},
+                                             {Ctl::Quickload, QUICKLOAD_LEGEND}}) {
+                const Rect guard = guard_rect(l, id, u), plate = guard_plate(*s.canvas, guard);
+                CHECK(std::abs(plate.x - guard.x - GUARD_PLATE_INSET * u) <= 1);
+                const double corner = std::min(2.0 * u, std::min(plate.w, plate.h) * .32);
+                const Rect glint = Rect::f(plate.x, plate.y, corner, corner);
+                // Apollo and Steampunk letter-space their legends one character at a time: join what the plate holds.
+                std::string joined;
+                for (const auto& [t, r] : texts) {
+                    if (!plate.contains(r)) continue;
+                    joined += t;
+                    if (t.find('.') != std::string::npos || r.collides(glint))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": guard legend cut or under the glint: " + t);
+                }
+                if (joined.find(legend) == std::string::npos)
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": no whole legend on the plate: " + legend + " (" + joined + ")");
+                CHECK(plate.h >= 3.4 * u - 1);  // room for a readable legend
+            }
+        }
+}
+
 TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
         for (const auto& size : SIZES) {

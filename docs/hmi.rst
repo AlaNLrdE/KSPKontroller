@@ -522,7 +522,9 @@ blinks the control amber for 1.2 s (for example a SAS mode KSP refused); the log
 applied``). Controls whose result the game does not report (throttle, warp, map, saves) only flash "sent".
 
 **Dangerous controls.** STAGE needs ARM first (a 5 s window, one stage per arming; STAGE without ARM blinks the
-ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts. The keys
+ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts. A closed guard
+shows ARM's pattern (R-027): a solid plate in the skin's key cap colour 0.8u inside the stripes, the legend on it
+(QUICK LOAD reads LOAD over its F9 cap) and the cover's glint only across the plate's top-left corner. The keys
 (``Space``, ``Backspace``, ``F9``) act exactly as in KSP.
 
 **Data only while shown, never blocking.** ``Source::set_cockpit`` tells the telemetry thread whether the panel is

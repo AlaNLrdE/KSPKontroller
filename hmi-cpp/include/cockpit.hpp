@@ -48,6 +48,13 @@ struct CockpitLayout {
 };
 CockpitLayout cockpit_layout(const Canvas& c);
 
+/// The striped guard over ABORT, CUT or QUICK LOAD (inside the control's face).
+Rect guard_rect(const CockpitLayout& l, Ctl id, double u);
+/// A closed guard's plate (R-027, ARM's pattern): solid, in the key cap colour, 0.8u inside the stripes' outer edge.
+constexpr double GUARD_PLATE_INSET = .8;
+/// QUICK LOAD's engraved legend: "LOAD" over its F9 key cap (the click log keeps ctl_legend's "QUICK LOAD").
+constexpr const char* QUICKLOAD_LEGEND = "LOAD";
+
 /// The control under (x, y) in canvas pixels, if any.
 std::optional<Ctl> cockpit_hit(const CockpitLayout& l, int x, int y);
 
@@ -78,6 +85,8 @@ public:
     virtual Color well() const { return Color{8, 10, 12}; }
     virtual Color key_fill() const { return Color{26, 30, 34}; }
     virtual Color key_ink() const { return dim_ink(); }
+    /// The legend on a closed guard's plate (key_fill): at least 4.5:1 on it.
+    virtual Color plate_ink() const { return key_ink(); }
     /// Live values in data columns (ORBIT DATA): plain, and planned (maneuver) values.
     virtual Color value_ink() const { return theme::VALUE; }
     virtual Color plan_ink() const { return theme::MANEUVER; }
@@ -103,13 +112,19 @@ public:
     virtual void keycap(Canvas& c, const Rect& r, const std::string& key);
     /// A horizontal bar (throttle): art the track, live the fill.
     virtual void bar(Canvas& c, const Rect& r, double fraction, bool art);
-    /// The guard over ABORT / CUT / QUICK LOAD: striped when closed, a thin raised frame when open (live).
+    /// The guard over ABORT / CUT / QUICK LOAD: striped when closed (paint_guarded lays the plate inside), a thin
+    /// raised frame when open (live).
     virtual void guard(Canvas& c, const Rect& r, bool open);
     /// Grey veil over a control that cannot act now (not fitted, no target, stage lock) (live).
     virtual void veil(Canvas& c, const Rect& r);
     /// Click feedback around a control (live): "sent" outline, "rejected" amber outline.
     virtual void feedback(Canvas& c, const Rect& r, CockpitInput::Feedback f, double now);
 };
+
+/// A guarded control's live cover: closed, the stripes with a solid key cap coloured plate (guard_plate) carrying
+/// `legend` (lit by `lit` when the game reports it); open, the raised frame over the button itself.
+void paint_guarded(Canvas& c, CockpitPainter& p, const Rect& r, const std::string& legend, Lamp lit, bool open);
+Rect guard_plate(const Canvas& c, const Rect& guard);
 
 /// `s` shortened with "..." until measure(s, units) fits `room` (unchanged when it already fits).
 std::string shorten_to(CockpitPainter& p, Canvas& c, std::string s, float units, double room);
@@ -133,6 +148,7 @@ public:
     Color dim_ink() const override;
     Color unlit_ink() const override { return Color{196, 208, 222}; }
     Color key_fill() const override { return Color{30, 40, 54}; }
+    Color plate_ink() const override { return unlit_ink(); }  // #C4D0DE on #1E2836: 9.5:1 (key ink: 4.3:1)
     void frame(Canvas& c, const Rect& r, const std::string& title) override;
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override;
 };

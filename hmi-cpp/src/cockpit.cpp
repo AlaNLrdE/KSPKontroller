@@ -224,15 +224,20 @@ CockpitLayout cockpit_layout(const Canvas& c) {
             key_under(id, l.face[at(id)]);
             x += 6.2 * u;
         }
-        // 11u: "QUICK LOAD" / "QUICK SAVE" fit whole at the readable legend size (9u ended in "QUICK LO...").
+        // 11u: "QUICK SAVE" fits whole at the readable legend size (9u ended in "QUICK LO..."). 6u tall (R-027):
+        // the closed guard's plate 0.8u inside the stripes still carries a readable "LOAD"; SAVE and MAP match it.
         x = right - 11 * u;
         for (Ctl id : {Ctl::Quickload, Ctl::Quicksave, Ctl::Map}) {
-            l.face[at(id)] = R(x, y, 11 * u, 4.2 * u);
-            key_under(id, l.face[at(id)]);
+            l.face[at(id)] = R(x, y + .3 * u, 11 * u, 6 * u);
+            key_under(id, l.face[at(id)], .4);
             x -= 11.8 * u;
         }
     }
     return l;
+}
+
+Rect guard_rect(const CockpitLayout& l, Ctl id, double u) {
+    return l.face[at(id)].inflate(-(id == Ctl::Quickload ? .4 : .5) * u, -(id == Ctl::Quickload ? .4 : .5) * u);
 }
 
 std::optional<Ctl> cockpit_hit(const CockpitLayout& l, int x, int y) {
@@ -343,12 +348,32 @@ void CockpitPainter::guard(Canvas& c, const Rect& r, bool open) {
                       Color{242, 194, 48}, false);
     }
     c.set_clip(previous);
-    const Rect glass = r.inflate(-2 * band, -2 * band);
-    c.fill_rect(float(glass.x), float(glass.y), float(glass.w), float(glass.h), Color{255, 255, 255, 34});
-    c.line({float(glass.x + glass.w * .15), float(glass.bottom() - glass.h * .1)},
-           {float(glass.x + glass.w * .45), float(glass.y + glass.h * .1)}, std::max(1.5f, float(.25 * u)),
-           Color{255, 255, 255, 70});
     outline(c, r, std::max(2.0f, float(.2 * u)), Color{30, 30, 30});
+}
+
+Rect guard_plate(const Canvas& c, const Rect& guard) {
+    return guard.inflate(-2 * GUARD_PLATE_INSET * c.u, -2 * GUARD_PLATE_INSET * c.u);  // inflate() changes the whole size
+}
+
+void paint_guarded(Canvas& c, CockpitPainter& p, const Rect& r, const std::string& legend, Lamp lit, bool open) {
+    p.guard(c, r, open);
+    if (open) return;  // lifted: the button itself shows, its legend and lamp unchanged
+    // Closed (R-027): ARM's pattern. A solid plate in the key cap colour inside the stripes, the legend on it, and
+    // the cover's diagonal glint only across the plate's top-left corner, kept clear of the legend.
+    const double u = c.u;
+    const Rect plate = guard_plate(c, r);
+    const double corner = std::min(2.0 * u, std::min(plate.w, plate.h) * .32);
+    c.rounded_rect(plate, float(std::min(.5 * u, plate.h * .2)), p.key_fill());
+    // The legend is centred and stays clear of the corner glint: when its half height does not fit below the
+    // corner, it is centred in the columns right of the corner instead.
+    const float units = float(std::min(2.8, plate.h / u * .5));
+    const double half = c.font(readable_units(units)).height() / 2.0;
+    const bool below = plate.h / 2 - half >= corner + .2 * u;
+    const double left = below ? plate.x + .5 * u : plate.x + corner + .3 * u, room = plate.right() - .5 * u - left;
+    if (lit != Lamp::Off) p.lamp(c, plate, legend, lit, false);
+    else p.text(c, legend, units, p.plate_ink(), below ? plate.centerx() : left + room / 2, plate.centery(), Anchor::Center, room);
+    c.line({float(plate.x + .25 * u), float(plate.y + corner)}, {float(plate.x + corner), float(plate.y + .25 * u)},
+           std::max(1.5f, float(.25 * u)), mix(p.key_fill(), Color{255, 255, 255}, .45));
 }
 
 void CockpitPainter::veil(Canvas& c, const Rect& r) { c.rounded_rect(r, float(.4 * c.u), Color{20, 22, 24, 150}); }
@@ -475,8 +500,9 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
         p.text(c, "STAGE LOCK", 1.5f, p.lamp_color(Lamp::Amber), face(Ctl::Stage).centerx(),
                face(Ctl::Stage).bottom() - 1.6 * u, Anchor::Center, face(Ctl::Stage).w);
     }
-    p.lamp(c, face(Ctl::Abort), "ABORT", k && k->abort.value_or(false) ? Lamp::Red : Lamp::Off, art);
-    if (!art) p.guard(c, face(Ctl::Abort).inflate(-.5 * u, -.5 * u), in && in->cover_open(Ctl::Abort, now));
+    const Lamp abort_lit = k && k->abort.value_or(false) ? Lamp::Red : Lamp::Off;
+    p.lamp(c, face(Ctl::Abort), "ABORT", abort_lit, art);
+    if (!art) paint_guarded(c, p, guard_rect(l, Ctl::Abort, u), "ABORT", abort_lit, in && in->cover_open(Ctl::Abort, now));
 
     // Recovery: deploy, the parachutes' states and KSP's own deployment safety.
     const bool chutes_known = k && k->chutes.has_value();
@@ -492,7 +518,7 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     for (int i = 0; i < 4; ++i)
         p.lamp(c, l.chute_lamps[size_t(i)], chute_legends[i], chute_on[i] ? chute_lit[i] : Lamp::Off, art);
     p.lamp(c, face(Ctl::Cut), "CUT", Lamp::Off, art);
-    if (!art) p.guard(c, face(Ctl::Cut).inflate(-.5 * u, -.5 * u), in && in->cover_open(Ctl::Cut, now));
+    if (!art) paint_guarded(c, p, guard_rect(l, Ctl::Cut, u), "CUT", Lamp::Off, in && in->cover_open(Ctl::Cut, now));
     static const char* const safety[3] = {"SAFE", "RISKY", "UNSAFE"};
     const Lamp safety_lit[3] = {Lamp::Green, Lamp::Amber, Lamp::Red};
     for (int i = 0; i < 3; ++i)
@@ -521,8 +547,11 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     for (Ctl id : {Ctl::ThrottleFull, Ctl::ThrottleCut, Ctl::WarpDown, Ctl::WarpUp, Ctl::Map, Ctl::Quicksave})
         p.lamp(c, face(id), ctl_legend(id), Lamp::Off, art);
     p.lamp(c, face(Ctl::WarpStop), ctl_legend(Ctl::WarpStop), warp && *warp <= 1.0001 ? Lamp::Green : Lamp::Off, art);
-    p.lamp(c, face(Ctl::Quickload), ctl_legend(Ctl::Quickload), Lamp::Off, art);
-    if (!art) p.guard(c, face(Ctl::Quickload).inflate(-.4 * u, -.4 * u), in && in->cover_open(Ctl::Quickload, now));
+    // "LOAD" over its F9 cap (R-027): "QUICK LOAD" did not fit the guard's plate; F5 keeps "QUICK SAVE".
+    p.lamp(c, face(Ctl::Quickload), QUICKLOAD_LEGEND, Lamp::Off, art);
+    if (!art)
+        paint_guarded(c, p, guard_rect(l, Ctl::Quickload, u), QUICKLOAD_LEGEND, Lamp::Off,
+                      in && in->cover_open(Ctl::Quickload, now));
 
     // Click feedback on top of everything
     if (in)
