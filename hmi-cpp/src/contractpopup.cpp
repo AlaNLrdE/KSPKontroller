@@ -120,8 +120,8 @@ Rect paint_contract_popup(Canvas& c, CockpitPainter& p, const ContractEvent& e, 
     const Color ink = p.ink(), dim = p.dim_ink();
     const bool light = luma(ink) < 110;
     const Color back = light ? Color{238, 232, 214} : p.well();
-    const Color good = light ? Color{20, 112, 50} : theme::GOOD, red = light ? Color{176, 30, 30} : theme::BAD,
-                amber = light ? Color{168, 86, 0} : theme::WARN;
+    const Color good = light ? theme::PLATE_GOOD : theme::GOOD, red = light ? theme::PLATE_WARNING : theme::BAD,
+                amber = light ? theme::PLATE_CAUTION : theme::WARN;
     const Color accent = bad(e.kind) ? red : e.kind == Kind::Withdrawn || e.kind == Kind::Finished ? amber : good;
     c.rounded_rect(Rect::f(r.x - .5 * u, r.y - .5 * u, r.w + u, r.h + u), float(.8 * u), Color{0, 0, 0, 150});
     c.rounded_rect(r, float(.6 * u), back);

@@ -92,9 +92,9 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
     if (const auto& dv = d.last_descent; dv && !d.orbit_system) {
         // Status colours darkened on a light painted panel (dark lettering), as the Tracking Station does.
         const Color ink = p.ink();
-        const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;
-        const Color bad = light ? Color{176, 30, 30} : theme::BAD, warn = light ? Color{168, 86, 0} : theme::WARN;
-        const Color burn = light ? Color{150, 80, 0} : plan, good = light ? Color{20, 112, 50} : theme::GOOD;
+        const bool light = theme::dark_lettering(ink);
+        const Color bad = light ? theme::PLATE_WARNING : theme::BAD, warn = light ? theme::PLATE_CAUTION : theme::WARN;
+        const Color burn = light ? Color{150, 80, 0} : plan, good = light ? theme::PLATE_GOOD : theme::GOOD;
         const std::string kind = dv->water ? (*dv->water ? "SPLASHDOWN" : "LANDING") : "IMPACT";
         if (section(kind + (dv->terrain ? "" : " (SEA LEVEL)"))) {
             row("IMPACT IN", countdown(dv->impact_in), bad);

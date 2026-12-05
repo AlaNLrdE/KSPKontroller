@@ -86,9 +86,9 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         return;
     }
     const Color ink = p.ink();
-    const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;  // dark lettering on a light painted panel
-    const Color value = light ? ink : theme::VALUE, warn = light ? Color{168, 86, 0} : theme::WARN;
-    const Color good = light ? Color{20, 112, 50} : theme::GOOD;
+    const bool light = theme::dark_lettering(ink);  // dark lettering on a light painted panel
+    const Color value = light ? ink : theme::VALUE, warn = light ? theme::PLATE_CAUTION : theme::WARN;
+    const Color good = light ? theme::PLATE_GOOD : theme::GOOD;
     const int count = feed ? int(feed->list.cameras.size()) : 0;
     const CameraInfo* cam = feed ? feed->current() : nullptr;
     const bool ksp2 = s.game == "ksp2";

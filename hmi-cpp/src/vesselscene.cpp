@@ -17,11 +17,11 @@ struct Inks {
     Color text, dim, value, good, warn, bad;
     explicit Inks(CockpitPainter& p) {
         text = p.ink(), dim = p.dim_ink();
-        const bool light = text.r * .3 + text.g * .59 + text.b * .11 < 110;
+        const bool light = theme::dark_lettering(text);
         value = light ? text : theme::VALUE;
-        good = light ? Color{20, 112, 50} : theme::GOOD;
-        warn = light ? Color{168, 86, 0} : theme::WARN;
-        bad = light ? Color{176, 30, 30} : theme::BAD;
+        good = light ? theme::PLATE_GOOD : theme::GOOD;
+        warn = light ? theme::PLATE_CAUTION : theme::WARN;
+        bad = light ? theme::PLATE_WARNING : theme::BAD;
     }
 };
 

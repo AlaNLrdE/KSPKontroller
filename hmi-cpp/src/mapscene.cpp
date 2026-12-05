@@ -1894,8 +1894,8 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
 
     // The data column.
     const Color ink = p.ink();
-    const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;
-    const Color value = light ? ink : theme::VALUE, warn = light ? Color{168, 86, 0} : theme::WARN;
+    const bool light = theme::dark_lettering(ink);
+    const Color value = light ? ink : theme::VALUE, warn = light ? theme::PLATE_CAUTION : theme::WARN;
     const Color plan = light ? Color{150, 80, 0} : theme::MANEUVER;
     const double x = l.data.x + 1.6 * u, value_x = l.data.x + l.data.w * .44, room = l.data.right() - 1.2 * u - value_x;
     const double limit = l.data.bottom() - 1.0 * u;

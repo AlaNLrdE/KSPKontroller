@@ -15,6 +15,13 @@ constexpr Color BG{10, 14, 20}, PANEL{19, 26, 36}, GRID{34, 45, 60}, MUTED{116, 
 constexpr Color SKY{37, 133, 173}, GROUND{157, 91, 35}, INK{215, 226, 221}, GOLD{255, 194, 39}, WHITE{235, 242, 245},
     GREEN{180, 245, 38}, MAGENTA{240, 83, 213}, CYAN{65, 225, 234};
 
+/// Status inks for text on a light painted plate (Apollo, style review S-018): at least 4.7:1 on the darkest plate
+/// #B1B4AF. GOOD #17401E 5.6:1, CAUTION #6B3500 4.7:1 (as R-032), WARNING #6E1309 5.7:1. The lamp colours
+/// (#147032, #A85600, #B01E1E) were 2.5-3.3:1 there.
+constexpr Color PLATE_GOOD{23, 64, 30}, PLATE_CAUTION{107, 53, 0}, PLATE_WARNING{110, 19, 9};
+/// Dark lettering means a light painted panel (Apollo's plate): status text then takes the PLATE_ inks.
+inline bool dark_lettering(Color ink) { return ink.r * .3 + ink.g * .59 + ink.b * .11 < 110; }
+
 /// Dark legend on a filled caution / warning title band (S-004): 10.7:1 on #F8C72F, 5.2:1 on #F85543.
 constexpr Color BAND_INK{26, 29, 30};
 

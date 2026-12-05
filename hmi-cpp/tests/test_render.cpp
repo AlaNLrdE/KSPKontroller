@@ -1467,6 +1467,33 @@ TEST(apollo_unlit_caution_lamp_reads_caution) {
 // SURF BAD #FF5C5C), LIVE in GOOD #60DE8C when none; NO DATA stays WARN. KSP1/KSP2 keep their words (PE SURFACE,
 // LOW POWER) on the status button, amber #F8C72F / red #F85543. The colour is read from the Classic dot's centre and
 // from the left edge of the KSP button.
+// S-003 / S-004 / S-018: text tokens keep WCAG AA (4.5:1) on the surfaces they are drawn on.
+TEST(text_tokens_reach_aa_contrast_on_their_surfaces) {
+    auto lin = [](uint8_t v) {
+        const double c = v / 255.0;
+        return c <= .03928 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4);
+    };
+    auto lum = [&](Color c) { return .2126 * lin(c.r) + .7152 * lin(c.g) + .0722 * lin(c.b); };
+    auto ratio = [&](Color a, Color b) {
+        const double x = lum(a) + .05, y = lum(b) + .05;
+        return std::max(x, y) / std::min(x, y);
+    };
+    const Color apollo_plate{177, 180, 175}, apollo_light_plate{188, 191, 185};  // #B1B4AF darkest, #BCBFB9
+    for (Color ink : {theme::PLATE_GOOD, theme::PLATE_CAUTION, theme::PLATE_WARNING}) {
+        CHECK(ratio(ink, apollo_plate) >= 4.6);
+        CHECK(ratio(ink, apollo_light_plate) >= 4.6);
+    }
+    CHECK(ratio(theme::MUTED, theme::PANEL) >= 4.5);
+    CHECK(ratio(theme::MUTED, theme::BG) >= 4.5);
+    CHECK(lum(theme::MUTED) < lum(theme::LABEL));  // the hierarchy holds
+    CHECK(ratio(Color{124, 134, 160}, Color{14, 19, 29}) >= 4.5);  // KSP2 caption on its well
+    CHECK(ratio(Color{124, 134, 160}, Color{26, 29, 30}) >= 4.5);  // KSP1's
+    CHECK(ratio(theme::BAND_INK, Color{248, 199, 47}) >= 4.5);
+    CHECK(ratio(theme::BAND_INK, Color{248, 85, 67}) >= 4.5);
+    CHECK(ratio(theme::BAND_INK, theme::WARN) >= 4.5);
+    CHECK(ratio(theme::BAND_INK, theme::BAD) >= 4.5);
+}
+
 // S-004: a caution / warning tile value also fills its title row with the state colour and a dark mark (triangle /
 // square), so amber among green tiles does not rest on hue alone.
 TEST(caution_tiles_fill_their_title_row_with_a_mark_in_classic_and_game_skins) {

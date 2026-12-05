@@ -74,8 +74,8 @@ struct Inks {
 };
 Inks inks_for(CockpitPainter& p) {
     const Color ink = p.ink();
-    const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;  // dark lettering: light panel
-    if (light) return {ink, Color{18, 84, 140}, Color{168, 86, 0}, Color{20, 112, 50}};
+    const bool light = theme::dark_lettering(ink);  // dark lettering: light panel
+    if (light) return {ink, Color{18, 84, 140}, theme::PLATE_CAUTION, theme::PLATE_GOOD};
     return {theme::VALUE, theme::ACCENT, theme::WARN, theme::GOOD};
 }
 
