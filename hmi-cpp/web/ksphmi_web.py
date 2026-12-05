@@ -894,7 +894,9 @@ def tls_context(state: Path) -> ssl.SSLContext:
 async def serve(args: argparse.Namespace) -> None:
     service = Service(args)
     ctx = None if args.no_tls else tls_context(Path(args.state).expanduser())
-    server = await asyncio.start_server(service.handle, args.host, args.port, ssl=ctx, reuse_address=os.name != "nt",
+    # 0.0.0.0 means every interface, IPv6 too (None): Chrome may reach the Pi's .local name over IPv6 first.
+    listen_host = None if args.host in ("0.0.0.0", "::", "") else args.host
+    server = await asyncio.start_server(service.handle, listen_host, args.port, ssl=ctx, reuse_address=os.name != "nt",
                                         limit=1 << 16)
     address, rpc, stream = service.game()
     LOG.info("serving %s on %s://%s:%d; game PC %s (kRPC %d/%d, context UDP %d); PIN %s; read-only by default",

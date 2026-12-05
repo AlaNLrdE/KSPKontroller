@@ -205,6 +205,16 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(200, {"ok": True, "message": message})
 
 
+class _DualStackServer(ThreadingHTTPServer):
+    """IPv6 socket that also accepts IPv4 (IPV6_V6ONLY off): Chrome may try the Pi's .local IPv6 address first and
+    gave ERR_CONNECTION_REFUSED on an IPv4-only listener (user, 2026-12-04)."""
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+
+
 class WebControl:
     """The page's HTTP server on its own thread; port 0 picks a free one (tests)."""
 
@@ -213,7 +223,14 @@ class WebControl:
         self.control = Control(sim, server, hmi_url)
         handler = type("Handler", (_Handler,), {"control": self.control})
         ThreadingHTTPServer.allow_reuse_address = True
-        self.httpd = ThreadingHTTPServer((host, port), handler)
+        self.httpd = None
+        if host in ("0.0.0.0", "::", "") and socket.has_ipv6:
+            try:
+                self.httpd = _DualStackServer(("::", port), handler)
+            except OSError:  # no IPv6 on this machine: IPv4 only
+                self.httpd = None
+        if self.httpd is None:
+            self.httpd = ThreadingHTTPServer(("0.0.0.0" if host in ("::", "") else host, port), handler)
         self.httpd.daemon_threads = True
         self.port = self.httpd.server_address[1]
         self._thread = threading.Thread(target=self.httpd.serve_forever, name="kspsim-web", daemon=True)
