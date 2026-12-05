@@ -12,6 +12,7 @@ namespace ksphmi {
 namespace {
 
 constexpr double RH = 4.6, PITCH = 5.5, IN = 4.6, PAD = 1.2;  // row height, row pitch, below a title, inner pad
+constexpr double STEP = 4.8, STEP_HIT = 6.0;  // S-021: stepper keys and their hit areas, square
 
 std::string upper(std::string s) {
     for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
@@ -26,30 +27,33 @@ struct Rows {
     void caption(const std::string& text, float units, double cx, double cy, Anchor a, double room, bool dim = false) {
         l.captions.push_back({text, units, cx, cy, a, room, dim});
     }
-    /// The stepper of `key` at the right of the row; returns where the left part ends.
+    /// The stepper of `key` at the right of the row; returns where the left part ends. Style review S-021: the
+    /// - / + keys are 4.8 x 4.8u (hit area 6 x 6u, mechjeb_hit) and the value keeps its 11u; the unit column is
+    /// gone, the unit follows the label instead ("TURN START ALT  km").
     double stepper(const std::string& key) {
-        const MjField* f = mj_field(key);
-        const double uw = 5.2 * u, bw = 3.8 * u, vw = 11 * u, g = .4 * u;
-        const double ux = x + w - uw;
-        const Rect plus = Rect::f(ux - g - bw, y, bw, RH * u);
+        const double bw = STEP * u, vw = 11 * u, g = .5 * u, top = y + (RH - STEP) / 2 * u;
+        const Rect plus = Rect::f(x + w - bw, top, bw, STEP * u);
         const Rect value = Rect::f(plus.x - g - vw, y, vw, RH * u);
-        const Rect minus = Rect::f(value.x - g - bw, y, bw, RH * u);
+        const Rect minus = Rect::f(value.x - g - bw, top, bw, STEP * u);
         l.items.push_back({MjControl{MjControl::Minus, 0, key}, minus, "-"});
         l.items.push_back({MjControl{MjControl::Value, 0, key}, value, ""});
         l.items.push_back({MjControl{MjControl::Plus, 0, key}, plus, "+"});
-        if (f && *f->unit) caption(f->unit, 1.4f, ux + .5 * u, y + RH * u / 2, Anchor::MidLeft, uw - .6 * u, true);
         return minus.x - .8 * u;
+    }
+    static std::string with_unit(const std::string& label, const MjField* f) {
+        return f && *f->unit ? label + "  " + f->unit : label;
     }
     void number(const std::string& key) {
         const double left = stepper(key);
         const MjField* f = mj_field(key);
-        caption(f ? f->label : key, 1.5f, x, y + RH * u / 2, Anchor::MidLeft, left - x);
+        caption(with_unit(f ? f->label : key, f), 1.5f, x, y + RH * u / 2, Anchor::MidLeft, left - x);
         y += PITCH * u;
     }
     void flag_number(const std::string& flag, const std::string& key) {
         const double left = stepper(key);
         const MjField* f = mj_field(flag);
-        l.items.push_back({MjControl{MjControl::Flag, 0, flag}, Rect::f(x, y, left - x, RH * u), f ? f->label : flag});
+        l.items.push_back({MjControl{MjControl::Flag, 0, flag}, Rect::f(x, y, left - x, RH * u),
+                           with_unit(f ? f->label : flag, mj_field(key))});
         y += PITCH * u;
     }
     void flags(const std::vector<std::string>& keys) {
@@ -99,11 +103,11 @@ struct Rows {
     /// A reported number: its label, a window where the stepper would be and the unit.
     void readout(const std::string& key, const char* label = nullptr) {
         const MjField* f = mj_field(key);
-        const double uw = 5.2 * u, vw = 11 * u + 2 * (3.8 + .4) * u;
-        const Rect face = Rect::f(x + w - uw - .4 * u - vw, y, vw, RH * u);
+        const double vw = 11 * u + 2 * (STEP + .5) * u;  // where a stepper's keys and value would be (S-021)
+        const Rect face = Rect::f(x + w - vw, y, vw, RH * u);
         l.readouts.push_back({face, key, false});
-        if (f && *f->unit) caption(f->unit, 1.4f, x + w - uw + .5 * u, y + RH * u / 2, Anchor::MidLeft, uw - .6 * u, true);
-        caption(label ? label : f ? f->label : key, 1.5f, x, y + RH * u / 2, Anchor::MidLeft, face.x - .8 * u - x);
+        caption(with_unit(label ? label : f ? f->label : key, f), 1.5f, x, y + RH * u / 2, Anchor::MidLeft,
+                face.x - .8 * u - x);
         y += PITCH * u;
     }
     /// A reported text: its label on the left, the text in the rest of the row.
@@ -131,7 +135,7 @@ struct Rows {
             l.flight[size_t(i)] = Rect::f(fx, fy, fw, 4.2 * u);
             caption(names[i], 1.3f, fx, fy + 4.4 * u, Anchor::TopLeft, fw, true);
         }
-        y += 13.2 * u;
+        y += 14.2 * u;  // the last captions end ~12.9u down: keep them off the frame's bottom rail (S-015)
     }
 };
 
@@ -504,6 +508,12 @@ std::optional<MjControl> mechjeb_hit(const MechJebLayout& l, bool keypad_open, c
     }
     for (const MjItem& i : l.items)
         if (in(i.face)) return i.ctl;
+    // S-021: a stepper key answers within 6 x 6u around it (its face is 4.8u), where nothing else was hit.
+    for (const MjItem& i : l.items)
+        if (i.ctl.kind == MjControl::Minus || i.ctl.kind == MjControl::Plus) {
+            const int grow = int(std::lround(i.face.h * (STEP_HIT / STEP - 1)));
+            if (in(i.face.inflate(grow, grow))) return i.ctl;
+        }
     return std::nullopt;
 }
 
@@ -587,8 +597,23 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             case MjControl::Module: {
                 // The menu: the shown module lit; a dot at the left, green while that module's autopilot runs.
                 const bool shown = int(page) - 1 == k.index;
-                p.lamp(c, item.face, item.legend, shown ? Lamp::White : Lamp::Off, art);
+                {
+                    // S-020: the module list letters at up to 2.6u (Apollo / Steampunk lamps start from 2.24u).
+                    struct Base {
+                        CockpitPainter& p;
+                        ~Base() { p.legend_base = 0; }
+                    } base{p};
+                    p.legend_base = 2.6f;
+                    p.lamp(c, item.face, item.legend, shown ? Lamp::White : Lamp::Off, art);
+                }
                 const float dx = float(item.face.x + 1.6 * u), dy = float(item.face.centery()), dr = float(.6 * u);
+                // S-020: a working module says so in a word as well as with its green bar (the 0.6u dot alone was
+                // the only cue): FLYING for the one flying the ship (R-031), RUNNING for one engaged otherwise.
+                auto state_word = [&](const char* word) {
+                    const Color ink = shown ? p.face_ink(Lamp::White) : Color{155, 242, 139};  // #9BF28B on dark faces
+                    p.text(c, word, exact_units(2.2f), ink, item.face.right() - 1.0 * u, dy, Anchor::MidRight,
+                           item.face.w * .3);
+                };
                 if (art) {
                     c.ring(dx, dy, dr, float(.15 * u), p.dim_ink());
                 } else if (mj && mj_module_flying(k.index, *mj)) {
@@ -598,9 +623,13 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                     const float rx = float(item.face.x + 1.8 * u), rr = float(.8 * u);
                     c.circle(rx, dy, rr, green);
                     c.ring(rx, dy, rr, float(.18 * u), shown ? p.lit_ink() : p.dim_ink());
+                    state_word("FLYING");
                 } else if (mj && mj_module_engaged(k.index, *mj).value_or(false)) {
-                    c.circle(dx, dy, dr, p.lamp_color(Lamp::Green));
+                    const Color green = p.lamp_color(Lamp::Green);
+                    c.fill_rect(float(item.face.x), float(item.face.y), float(.8 * u), float(item.face.h), green);
+                    c.circle(dx, dy, dr, green);
                     c.ring(dx, dy, dr, float(.15 * u), shown ? p.lit_ink() : p.dim_ink());
+                    state_word("RUNNING");
                 }
                 if (!art && !MJ_MODULES[k.index].live) p.veil(c, item.face);
                 break;
@@ -648,7 +677,17 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 p.lamp(c, item.face, item.legend, lit, art);
                 break;
             }
-            default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;  // Back, Minus, Plus
+            case MjControl::Minus:
+            case MjControl::Plus: {  // S-021: a 3.0u legend on the larger key
+                struct Base {
+                    CockpitPainter& p;
+                    ~Base() { p.legend_base = 0; }
+                } base{p};
+                p.legend_base = 3.0f;
+                p.lamp(c, item.face, item.legend, Lamp::Off, art);
+                break;
+            }
+            default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;  // Back
         }
         // Without MechJeb data the page's controls cannot act: veiled, with no value behind them.
         const bool setting = k.kind != MjControl::Tab && k.kind != MjControl::Back && k.kind != MjControl::Module &&
@@ -703,7 +742,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 status = upper(mj->text("ascent.status").value_or(""));
                 if (status.empty()) status = "--";
                 const double t = mj->number("ascent.t_minus").value_or(0);
-                if (t > 0) status += fmt::str("  \xC2\xB7  T-%.0f S", std::ceil(t));
+                if (t > 0) status += "  \xC2\xB7  " + fmt::countdown(std::ceil(t));  // "T-0:12" (P2 m:ss rule)
                 if (engaged) status = std::string(*engaged ? "ENGAGED  \xC2\xB7  " : "OFF  \xC2\xB7  ") + status;
             }
             // One line when it fits, else two (split at the space nearest the middle), each shortened with "..."

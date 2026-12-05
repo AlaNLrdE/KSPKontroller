@@ -93,7 +93,16 @@ public:
     virtual Color plate_ink() const { return key_ink(); }
     /// Live values in data columns (ORBIT DATA): plain, and planned (maneuver) values.
     virtual Color value_ink() const { return theme::VALUE; }
-    virtual Color plan_ink() const { return theme::MANEUVER; }
+    virtual Color plan_ink() const { return theme::PLANNED; }  // S-005: violet, never caution amber
+    /// The painter for a data column inside `r` (style review S-019). Skins with a data module (Apollo: the charcoal
+    /// module of ORBIT DATA, P1-A) lay it in the art pass and return the module's painter; the default draws nothing
+    /// and returns this painter. Call it in both passes (live with any `r`) and letter the column with the result.
+    virtual CockpitPainter& data_module(Canvas& c, const Rect& r, bool art) {
+        (void)c, (void)r, (void)art;
+        return *this;
+    }
+    /// True for a data module's painter: its values take value_ink() instead of the caption ink.
+    virtual bool in_data_module() const { return false; }
 
     /// A group frame with its title (art).
     virtual void frame(Canvas& c, const Rect& r, const std::string& title) = 0;
@@ -106,8 +115,19 @@ public:
         return c.text_width(c.font(readable_units(units)), s);
     }
     /// A backlit lamp or push button: art draws the housing and unlit legend, live the lit face (when `lit` is
-    /// not Off) with its legend. The legend is fitted inside the face.
+    /// not Off) with its legend. The legend is fitted inside the face, never larger than legend_units when set.
     virtual void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) = 0;
+    /// The size lamp() would letter `legend` at in `r` (style review S-009: one size per ribbon, the largest that
+    /// fits its longest legend).
+    virtual float lamp_units(Canvas& c, const Rect& r, const std::string& legend) = 0;
+    /// When > 0, lamps letter their legend at no more than this size (paint_ribbon sets it for its tabs).
+    float legend_units = 0;
+    /// When > 0, the size Apollo / Steampunk lamps start fitting their legend from (S-020: MechJeb lists at 2.6u).
+    float legend_base = 0;
+    /// True while paint_ribbon draws the scene tabs (skins with a tab look of their own: Steampunk).
+    bool ribbon = false;
+    /// The ribbon's fill (art).
+    virtual Color ribbon_fill() const { return key_fill(); }
     /// A toggle lever: art draws its base, live the lever up (`on`) or down; `fitted` false greys it.
     virtual void lever(Canvas& c, const Rect& r, std::optional<bool> on, bool fitted, bool art);
     /// A numeric window: art its glass (and unlit segments for `pattern`), live `text` aligned right.
@@ -133,6 +153,30 @@ Rect guard_plate(const Canvas& c, const Rect& guard);
 /// `s` shortened with "..." until measure(s, units) fits `room` (unchanged when it already fits).
 std::string shorten_to(CockpitPainter& p, Canvas& c, std::string s, float units, double room);
 
+/// The size CockpitPainter::text() ends at for `s` at `units` in `room` (before any "...").
+float fitted_units(CockpitPainter& p, Canvas& c, const std::string& s, float units, double room);
+
+/// The painter units that draw at `size` text units (the inverse of readable_units, for sizes from the type ramp).
+inline float exact_units(float size) { return size >= 2.8f ? size : std::max(1.4f, size / 1.4f); }
+
+/// "250.0 km" -> number "250.0", unit "km"; "0.1111" -> no unit. False when the value is not a single number with an
+/// optional unit (text, durations such as "37m 17s", "--").
+bool split_number(const std::string& value, std::string& number, std::string& unit);
+
+/// Data columns (style review S-006): label | number on the decimal point + unit | countdown, right-aligned.
+/// Sizes from the type ramp: label 2.2u in the label ink, number 2.6u, unit and countdown 2.2u.
+struct DataColumns {
+    double label_x = 0, value_x = 0, right = 0;
+    static constexpr float LABEL = 2.2f, NUMBER = 2.6f, UNIT = 2.2f, COUNTDOWN = 2.2f;
+};
+/// The label of a row, in the painter's label ink, fitted between label_x and value_x.
+void data_label(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& label);
+/// The value of a row: a number with its decimal point at a fixed x (digits in fixed cells of the widest digit, so
+/// proportional figures do not jitter) and its unit one tier smaller in the label ink, or plain text from value_x;
+/// then `countdown` right-aligned at `right` in `countdown_ink`. Numbers are never shortened (P1-C).
+void data_value(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& value, Color ink,
+                const std::string& countdown = "", Color countdown_ink = Color{});
+
 /// The input state the live pass shows (armed, open guards, feedback); null in the art pass or without clicks.
 struct CockpitView {
     const CockpitInput* input = nullptr;
@@ -155,6 +199,7 @@ public:
     Color plate_ink() const override { return unlit_ink(); }  // #C4D0DE on #1E2836: 9.5:1 (key ink: 4.3:1)
     void frame(Canvas& c, const Rect& r, const std::string& title) override;
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override;
+    float lamp_units(Canvas& c, const Rect& r, const std::string& legend) override;
 };
 
 }  // namespace ksphmi

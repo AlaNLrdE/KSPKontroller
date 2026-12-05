@@ -123,7 +123,7 @@ void usage(FILE* out) {
                  "  --vessel-depth D   the VESSEL 3D view's hidden surfaces: zbuffer (CPU depth buffer) or painter (the old\n"
                  "                     painter's sort; overrides [display] vessel_depth)\n"
                  "  --vessel-spin DEG  hold the VESSEL drawing's spin at DEG degrees (offline renders of a dumped vessel)\n"
-                 "  --flight-scene S   first flight scene: instruments, cameras, cockpit, mechjeb, orbit, docking, vessel, contracts or map (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --flight-scene S   first flight scene: instruments, cameras, cockpit, mechjeb, orbit, docking, vessel, contracts, map or glance (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
                  "                     (degrees; FOCUS vessel, body or target), e.g. free,-40,25,30000,body\n"

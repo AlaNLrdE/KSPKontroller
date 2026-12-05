@@ -44,6 +44,28 @@ The two application roles are:
 * **keyboard** (``src/keyboard.cpp``): the HMI's keyboard is a remote KSP keyboard with the game's default
   flight bindings, on any platform (Pi, PC, Mac, Linux). See :ref:`hmi-keyboard`.
 
+**Text sizes** (style review S-001, owner 2026-12-05). A text size in the code is a nominal size in layout units
+(1u = 1 % of the screen height): ``Canvas::font`` opens the face at ``int(0.6875 * int(size * u))`` points. It is
+neither the font's own line height (0.77-0.94 of the size) nor the cap height: capitals measure 0.47-0.50 of the
+size in FreeSans/Arial Bold, Barlow Condensed, Roboto Condensed, Chakra Petch and Cinzel, and 0.40 in Crimson Pro
+(measured 2026-12-05 at 2520x1680). On the 15-inch panel 1u = 2.11 mm, so at 1 m a cap of *c* units subtends
+7.25 *c* arcmin and a size *s* about 3.5 *s* arcmin. The type ramp (``type_ramp`` in ``include/canvas.hpp``) gives
+each tier by size and by the cap height it must reach:
+
+=========  =====  ==========  ======  ==================================================================
+Tier       Size   Cap target  Angle   Use
+=========  =====  ==========  ======  ==================================================================
+HERO       6.4u   3.1u        22'     one or two values per scene
+CRITICAL   4.6u   2.2u        16'     values read in a glance: tiles, caution word
+VALUE      3.4u   1.65u       12'     other values, list rows
+LABEL      2.6u   1.25u       9'      labels, panel titles, ribbon, scene indicator
+CAPTION    2.2u   1.05u       7.6'    units, column headers, sub-lines; the floor for data (``VALUE_FLOOR``)
+=========  =====  ==========  ======  ==================================================================
+
+The render test ``type_ramp_cap_heights_meet_their_targets`` checks every shared face within 8 % of each cap target.
+The approved 3.2u STALE tag and scene indicator have a cap of 1.55u, so they subtend 11 arcmin (not 16): their
+size stays, only the rationale changed. Crimson Pro needs about 21 % larger sizes for the same caps.
+
 .. _hmi-keyboard:
 
 Remote keyboard
@@ -111,7 +133,10 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
    * - Ctrl+"+" / Ctrl+"-"
      - next / previous flight scene: instruments, :ref:`CAMERAS <hmi-cameras>`, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
        :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>`,
-       :ref:`CONTRACTS <hmi-contracts>` or :ref:`MAP VIEW <hmi-map-view>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
+       :ref:`CONTRACTS <hmi-contracts>`, :ref:`MAP VIEW <hmi-map-view>` or GLANCE (the 10th, last: from INSTRUMENTS
+       Ctrl+"-" wraps to it; the top caution, the next event with its m:ss countdown, altitude, vertical speed,
+       apoapsis, periapsis, stage delta-v, throttle, lowest resource and SAS mode at hero sizes; style review S-031).
+       The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
        the chord never ramps the throttle
    * - 0-9, ``.``, ``-``, Backspace, Enter, Esc
      - while the MechJeb scene's numeric keypad is open: type into it, delete, SET, CANCEL (Esc then only closes the
@@ -2459,6 +2484,12 @@ The altitude/speed plot records up to 180 seconds of received telemetry, shows a
 state before two samples, and resets on a different vessel name/body or UT rewind.
 Static art is cached per size/screen. The same materials and heading face extend to
 waiting, facility and editor screens. Select it with Ctrl+2 or ``--skin apollo``.
+
+Data columns sit on one charcoal module (#0D1010, style review S-019): ORBIT DATA (P1-A), DOCKING's PORTS /
+APPROACH / ALIGNMENT ERRORS, VESSEL DATA, the CAMERAS facts and MAP CAMERA's rows. ``CockpitPainter::data_module``
+lays it in the cached scene art and returns the module's painter (labels #EBECE0, values #9BF28B, captions
+#96A294, planned values #F6BE3E); other skins get their own painter back and draw nothing. Text left on the light
+plate uses the plate inks ``theme::PLATE_GOOD`` / ``PLATE_CAUTION`` / ``PLATE_WARNING`` (S-018, at least 4.7:1).
 
 ORBIT retains the inertial view axes, live Cartesian ship position, physically scaled
 body radius, conics and maneuver dashes of the shared renderer. Apollo supplies a separate

@@ -81,20 +81,22 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
         y += 2.6 * u;
         return true;
     };
-    auto row = [&](const std::string& label, const std::string& value, Color ink) {
+    // S-006: label | number on the decimal point + unit | countdown right-aligned.
+    const DataColumns columns{x, value_x, value_x + room};
+    const Color value = p.value_ink(), plan = p.plan_ink();
+    auto row = [&](const std::string& label, const std::string& text, Color ink, const std::string& when = "") {
         if (y + 2.2 * u > limit) return;
-        p.text(c, label, 1.75f, p.ink(), x, y, Anchor::MidLeft, value_x - x - u);
-        p.text(c, value, 1.9f, ink, value_x, y, Anchor::MidLeft, room);
+        data_label(c, p, columns, y, label);
+        data_value(c, p, columns, y, text, ink, when, ink == value ? p.ink() : ink);
         y += 2.7 * u;
     };
-    const Color value = p.value_ink(), plan = p.plan_ink();
     // Coming down: the DESCENT readouts first (the orbit's own rows follow while there is room).
     if (const auto& dv = d.last_descent; dv && !d.orbit_system) {
         // Status colours darkened on a light painted panel (dark lettering), as the Tracking Station does.
         const Color ink = p.ink();
-        const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;
-        const Color bad = light ? Color{176, 30, 30} : theme::BAD, warn = light ? Color{168, 86, 0} : theme::WARN;
-        const Color burn = light ? Color{150, 80, 0} : plan, good = light ? Color{20, 112, 50} : theme::GOOD;
+        const bool light = theme::dark_lettering(ink);
+        const Color bad = light ? theme::PLATE_WARNING : theme::BAD, warn = light ? theme::PLATE_CAUTION : theme::WARN;
+        const Color burn = light ? Color{150, 80, 0} : plan, good = light ? theme::PLATE_GOOD : theme::GOOD;
         const std::string kind = dv->water ? (*dv->water ? "SPLASHDOWN" : "LANDING") : "IMPACT";
         if (section(kind + (dv->terrain ? "" : " (SEA LEVEL)"))) {
             row("IMPACT IN", countdown(dv->impact_in), bad);
@@ -124,24 +126,25 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
                 if (dv->burn->possible)
                     row("BURN TIME", fmt::duration(dv->burn->duration) + fmt::str("  TWR %.2f", dv->burn->twr), burn);
             }
-            if (dv->atmosphere_in) row("ATMOSPHERE", countdown(*dv->atmosphere_in), value);
-            if (dv->drag_in) row("MECHJEB (DRAG)", countdown(*dv->drag_in), good);
+            if (dv->atmosphere_in) row("ATMOSPHERE", "", value, countdown(*dv->atmosphere_in));
+            if (dv->drag_in) row("MECHJEB (DRAG)", "", good, countdown(*dv->drag_in));
             else if (dv->in_atmosphere) row("DRAG", "not included", warn);
         }
     }
     if (section("ORBIT AROUND " + s.body)) {
-        row("APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : fmt::distance(s.apoapsis) + "  " + countdown(s.time_to_apoapsis), value);
-        row("PERIAPSIS", fmt::distance(s.periapsis) + "  " + countdown(s.time_to_periapsis),
-            s.periapsis < 0 ? theme::BAD : s.periapsis < s.atmosphere_depth ? theme::WARN : value);
+        row("APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : fmt::distance(s.apoapsis), value,
+            s.eccentricity >= 1 ? "" : countdown(s.time_to_apoapsis));
+        row("PERIAPSIS", fmt::distance(s.periapsis),
+            s.periapsis < 0 ? theme::BAD : s.periapsis < s.atmosphere_depth ? theme::WARN : value, countdown(s.time_to_periapsis));
         row("PERIOD", s.eccentricity >= 1 ? "--" : fmt::duration(s.period), value);
         row("INCLINATION", fmt::str("%.2f°", s.inclination), value);
         row("ECCENTRICITY", fmt::str("%.4f", s.eccentricity), value);
         row("ORBIT SPEED", fmt::speed(s.orbital_speed), value);
     }
-    if (s.nav && s.nav->node_time && section("MANEUVER NODE")) {
+    if (s.nav && s.nav->node_time && section("MANEUVER NODE (PLAN)")) {
         const std::optional<double> dv = s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv;
         row("DELTA-V", dv ? fmt::speed(std::max(0.0, *dv)) : "--", plan);
-        row("NODE IN", countdown(*s.nav->node_time), plan);
+        row("NODE IN", "", plan, countdown(*s.nav->node_time));
         row("BURN", s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--", plan);
     }
     const auto conic = s.orbit_state ? s.orbit_state->conic() : std::nullopt;
@@ -158,13 +161,13 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
                 auto v = conic->position(anomaly);
                 return v && dot(*v, *v) >= s.body_radius * s.body_radius;
             };
-            if (auto t = seconds_between(*conic, st.mu, now, nodes->an); t && above(nodes->an)) row("AN IN", countdown(*t), value);
-            if (auto t = seconds_between(*conic, st.mu, now, nodes->dn); t && above(nodes->dn)) row("DN IN", countdown(*t), value);
+            if (auto t = seconds_between(*conic, st.mu, now, nodes->an); t && above(nodes->an)) row("AN IN", "", value, countdown(*t));
+            if (auto t = seconds_between(*conic, st.mu, now, nodes->dn); t && above(nodes->dn)) row("DN IN", "", value, countdown(*t));
         }
         if (auto phase = phase_angle(st.position, st.velocity, s.target_orbit->position)) row("PHASE", deg(*phase), value);
         if (s.approach && std::isfinite(s.ut) && s.approach->ut > s.ut)
-            row("CLOSEST", fmt::distance(s.approach->distance()) + "  " + countdown(s.approach->ut - s.ut),
-                s.approach->planned ? plan : value);
+            row("CLOSEST", fmt::distance(s.approach->distance()), s.approach->planned ? plan : value,
+                countdown(s.approach->ut - s.ut));
     }
     if (!s.satellites.empty() && section(s.body == "Kerbol" ? "PLANETS" : "MOONS")) {
         std::string names;
@@ -175,8 +178,8 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
     const std::vector<FlightEvent> events = flight_events(s);
     if (!events.empty() && section("NEXT EVENTS"))
         for (size_t i = 0; i < events.size() && i < 4; ++i)
-            row(events[i].label, countdown(events[i].seconds),
-                events[i].warning ? theme::WARN : events[i].planned ? plan : value);
+            row(events[i].label, "", events[i].warning ? theme::WARN : events[i].planned ? plan : value,
+                countdown(events[i].seconds));
 }
 
 }  // namespace ksphmi

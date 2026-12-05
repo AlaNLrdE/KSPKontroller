@@ -15,6 +15,7 @@
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "glancescene.hpp"
 #include "labelplace.hpp"
 #include "dockingscene.hpp"
 #include "mapscene.hpp"
@@ -39,7 +40,7 @@ struct FlightLayout {
 };
 FlightLayout flight_layout(const Canvas& c, bool flight_deck = false);
 
-/// INSTRUMENTS has no scene ribbon: a discreet "<  INSTRUMENTS 1/9  >" indicator lets touch and mouse users step to the
+/// INSTRUMENTS has no scene ribbon: a discreet "<  INSTRUMENTS 1/10  >" indicator lets touch and mouse users step to the
 /// previous / next flight scene (the same step as Ctrl+- / Ctrl++). Each skin places it where its INSTRUMENTS layout
 /// has room (Classic: header centre; Apollo: the header's name plate; Steampunk: above ORBIT / VESSEL; KSP1 / KSP2:
 /// the header's left label), and each arrow is a square touch target as tall as the indicator (at least 4.3u, about
@@ -56,7 +57,7 @@ std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x
 struct SceneIndicatorStyle {
     Color fill, arrow_fill, arrow_ink, ink;
 };
-/// The indicator's text: the scene's name and its position among the flight scenes, "INSTRUMENTS 1/9".
+/// The indicator's text: the scene's name and its position among the flight scenes, "INSTRUMENTS 1/10" (GLANCE made ten, S-031).
 std::string scene_indicator_label();
 /// Draws the indicator: opaque rounded rects, two convex triangles and the label, 3.2u (owner, 2026-12-05), between
 /// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).
@@ -74,7 +75,7 @@ struct InstrumentButton {
 std::vector<InstrumentButton> instrument_buttons(const Canvas& c, const std::string& skin, bool eva);
 /// The face of `ctl` among `buttons` (empty when the skin has no such button).
 Rect instrument_face(const std::vector<InstrumentButton>& buttons, Ctl ctl);
-/// KSP1 / KSP2 NavBall: the NODE DELTA-V / TIME TO NODE / BURN TIME windows' top, above the 4u SAS RCS row (R-010).
+/// KSP1 / KSP2 NavBall: where the node windows' top was (removed by S-011); kept for reference layouts.
 constexpr double GAME_NODE_WINDOWS_UP = 12.4;
 
 /// Colours of the VESSEL schematic and legend, per skin.
@@ -258,6 +259,13 @@ public:
     int contracts_page() const { return contracts_page_; }
     /// Classic skin's CONTRACTS scene.
     void contracts_classic(const Snapshot& s, double now);
+    /// True when `s` is drawn as the GLANCE scene (style review S-031: in flight with that scene chosen).
+    bool glance_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Glance; }
+    bool glance_shown() const { return glance_shown_; }
+    /// The GLANCE scene's ribbon tab under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<GlanceHit> glance_hit(int x, int y) const;
+    /// Classic skin's GLANCE scene.
+    void glance_classic(const Snapshot& s, double now);
     /// True when `s` is drawn as the CAMERAS scene (in flight with that scene chosen).
     bool cameras_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Cameras; }
     /// Whether the last draw() showed the CAMERAS scene: only then do clicks hit its tabs, buttons and list.
@@ -359,6 +367,8 @@ public:
     /// the map view's), every skin draws the same KSP-like vector icons.
     struct OrbitStyle {
         Color target{240, 83, 213}, encounter{255, 214, 90};
+        /// Planned (post-maneuver) orbit, node, pins and values: violet (S-005); the KSP skins keep KSP's orange.
+        Color planned = theme::PLANNED;
         // KSP map view icons (pins with the label inside): the vessel's Ap/Pe, the target's, AN/DN, the two
         // closest approach hourglasses, moons and planets.
         Color apsis{130, 160, 32}, target_apsis{31, 128, 136}, nodes{104, 176, 30};
@@ -578,6 +588,7 @@ private:
     /// The DESCENT countdown chip of the last frame (descent_title_chips): a STALE tag steps left of it.
     Rect descent_chip_, descent_chip_keepout_;
     bool contracts_shown_ = false;
+    bool glance_shown_ = false;
     bool docking_shown_ = false;
     bool vessel_scene_shown_ = false;
     bool map_shown_ = false;

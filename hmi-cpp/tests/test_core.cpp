@@ -1305,13 +1305,20 @@ TEST(vessel_wire_fixture_parses_and_is_the_demo_vessel) {
 
 TEST(vessel_wire_colours_follow_vessel_viewer) {
     CHECK(vv_fuel_color(-1) == (Rgb{51, 51, 51}));
-    CHECK(vv_fuel_color(0) == (Rgb{255, 0, 0}));
-    CHECK(vv_fuel_color(500) == (Rgb{255, 255, 0}));
-    CHECK(vv_fuel_color(1000) == (Rgb{0, 255, 0}));
-    CHECK(vv_fuel_color(750) == (Rgb{128, 255, 0}));
-    CHECK(vv_heat_color(0) == (Rgb{51, 51, 51}));
-    CHECK(vv_heat_color(1000) == (Rgb{255, 51, 0}));
-    CHECK(vv_heat_color(500) == (Rgb{77, 51, 45}));  // t^3 = 0.125
+    // S-024: monotonic-lightness ramps (empty dark, full bright; black-body heat).
+    CHECK(vv_fuel_color(0) == (Rgb{27, 42, 94}));
+    CHECK(vv_fuel_color(1000) == (Rgb{255, 247, 168}));
+    CHECK(vv_fuel_color(400) == (Rgb{46, 143, 208}));
+    CHECK(vv_heat_color(0) == (Rgb{42, 10, 4}));
+    CHECK(vv_heat_color(1000) == (Rgb{255, 244, 208}));
+    CHECK(vv_heat_color(600) == (Rgb{255, 140, 0}));
+    {
+        auto luma = [](Rgb c) { return .2126 * c.r + .7152 * c.g + .0722 * c.b; };
+        for (int p = 0; p < 1000; p += 10) {
+            CHECK(luma(vv_fuel_color(p + 10)) >= luma(vv_fuel_color(p)));
+            CHECK(luma(vv_heat_color(p + 10)) >= luma(vv_heat_color(p)));
+        }
+    }
     CHECK(vv_state_color(true, 'a') == (Rgb{255, 0, 255}));
     CHECK(vv_state_color(false, 'a') == (Rgb{0, 0, 255}) && vv_state_color(false, 'd') == (Rgb{255, 0, 0}));
     CHECK(vv_state_color(false, 'x') == (Rgb{128, 128, 128}) && vv_state_color(false, 'i') == (Rgb{0, 255, 0}));
@@ -3806,19 +3813,28 @@ TEST(editor_report_contract_and_page_models) {
     report->selected_group = "sas";
     actions = editor_page(*report);
     CHECK_EQ(actions.right[1].detail, "Toggle stability assist");
+    // S-030: CREW and CARGO are one page in either KSP screen.
     report->editor_mode = "crew";
     auto crew = editor_page(*report);
-    CHECK_EQ(crew.metrics[0].second, "1");
-    CHECK_EQ(crew.metrics[2].second, "2");
+    CHECK_EQ(crew.title, "CREW & CARGO");
+    CHECK_EQ(crew.metrics[0].second, "1");   // assigned
+    CHECK_EQ(crew.metrics[1].second, "2");   // free seats
+    CHECK_EQ(crew.metrics[2].second, "3");   // items
+    CHECK_EQ(crew.metrics[3].second, "22.0");  // cargo kg
+    CHECK_EQ(crew.left.size(), size_t(3 + 3));  // three seats, then the complement
     report->editor_mode = "cargo";
     auto cargo = editor_page(*report);
-    CHECK_EQ(cargo.metrics[0].second, "3");
-    CHECK_EQ(cargo.metrics[1].second, "22.0");
-    CHECK_EQ(cargo.metrics[2].second, "84.0");
+    CHECK_EQ(cargo.metrics.size(), crew.metrics.size());
+    CHECK_EQ(cargo.right.size(), crew.right.size());
+    auto inventory_detail = [&](const char* text) {
+        for (const auto& row : editor_page(*report).right)
+            if (row.detail.find(text) != std::string::npos) return true;
+        return false;
+    };
     report->inventories[0].volume_capacity = -1;
-    CHECK(editor_page(*report).right[0].detail.find("NO LIMIT") != std::string::npos);
+    CHECK(inventory_detail("NO LIMIT"));
     report->inventories[0].volume_capacity.reset();
-    CHECK(editor_page(*report).right[0].detail.find("UNKNOWN") != std::string::npos);
+    CHECK(inventory_detail("UNKNOWN"));
     CHECK(parse_ship_report(golden_ship_report())->editor_mode == "construction");
     CHECK(rejects(golden_ship_report() + "editor=invalid,\n", "bad editor"));
     CHECK(rejects(golden_ship_report() + "seat=1,Pod,0,A,Pilot,NaN\n", "bad seat"));
@@ -3864,12 +3880,16 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(parse_flight_scene("docking") == FlightScene::Docking);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Docking)), "docking");
     CHECK(step_scene(FlightScene::Vessel, 1) == FlightScene::Contracts);
-    CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Vessel);  // numpad / three times from instruments
+    CHECK(step_scene(FlightScene::Instruments, -4) == FlightScene::Vessel);  // numpad / four times from instruments
     CHECK(parse_flight_scene("vessel") == FlightScene::Vessel);
     CHECK(step_scene(FlightScene::Contracts, 1) == FlightScene::Map);
-    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Instruments);
-    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Map);  // numpad / once from instruments
-    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Contracts);
+    // S-031: GLANCE is the 10th and last scene, so "/" once from INSTRUMENTS wraps to it, then MAP VIEW.
+    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Glance);
+    CHECK(step_scene(FlightScene::Glance, 1) == FlightScene::Instruments);
+    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Glance);  // numpad / once from instruments
+    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Map);
+    CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Contracts);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Glance)), "glance");
     CHECK(parse_flight_scene("contracts") == FlightScene::Contracts);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Contracts)), "contracts");
     CHECK(parse_flight_scene("mechjeb") == FlightScene::MechJeb);

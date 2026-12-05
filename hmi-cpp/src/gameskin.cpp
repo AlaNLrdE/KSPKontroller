@@ -20,6 +20,7 @@
 #include "log.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
+#include "theme.hpp"
 #include "resource_ui.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
@@ -56,6 +57,9 @@ struct Paint {
           green(r ? Color{76, 248, 53} : GREEN),
           accent(r ? Color{66, 73, 155} : Color{47, 87, 100}) {}
     void text(const std::string& s, float size, Color ink, double x, double y, Anchor anchor, double room) {
+        // Capitals' tracking (S-008) gives way before any letter does.
+        std::optional<Canvas::NoTracking> untracked;
+        if (c.text_width(c.font(size * .85f), s) > room) untracked.emplace(c);
         const int width = c.text_width(c.font(size), s);
         float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, width)));
         // Glyph sizes are whole pixels: the proportional size can still overflow by a pixel or two, which used to
@@ -118,7 +122,16 @@ struct Paint {
         }
         text(title, 3.0f, WHITE, r.x + 1.15 * u, r.y + 2.0 * u, Anchor::MidLeft, r.w - 2.3 * u);
     }
-    void button(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false) {
+    /// The size button() letters `label` at in `r` (S-009), as text() fits it.
+    float button_units(const Rect& r, const std::string& label) {
+        const float size = std::min(3.0f, float(r.h / u * .68));
+        const double room = r.w - .7 * u;
+        float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, c.text_width(c.font(size), label))));
+        for (const float least = fitted * .85f; fitted > least && c.text_width(c.font(fitted), label) > room;) fitted -= .05f;
+        return fitted;
+    }
+    void button(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false,
+                float cap = 0) {
         c.rounded_rect(r, float(.5 * u), active ? on : rail);
         const Rect inside = r.inflate(-.22 * u, -.22 * u);
         if (redux)
@@ -129,7 +142,8 @@ struct Paint {
                    {float(inside.right() - .3 * u), float(inside.y + .3 * u)}, 1,
                    active ? Color{201, 255, 119} : Color{137, 143, 152});
         }
-        text(label, std::min(3.0f, float(r.h / u * .68)), active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
+        const float size = std::min(3.0f, float(r.h / u * .68));
+        text(label, cap > 0 ? std::min(size, cap) : size, active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
              r.centerx(), r.centery(), Anchor::Center, r.w - .7 * u);
     }
     /// `unit_split`: KSP2 draws a short last word ("120 km") as a small cyan unit; off for words ("LINK LOST").
@@ -142,6 +156,12 @@ struct Paint {
                      redux ? Color{45, 51, 119} : Color{60, 65, 70});
             text(label, 2.7f, WHITE, r.centerx(), r.y + 1.85 * u, Anchor::Center, r.w - 1.0 * u);
         } else {
+            if (ink == AMBER || ink == RED) {  // S-004: the title tab fills with the state colour, plus its mark
+                const Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
+                c.fill_rect(float(title.x), float(title.y), float(title.w), float(title.h), ink);
+                theme::caution_mark(c, title.x + .5 * u, title.centery(), 1.4 * u, ink == RED, theme::BAND_INK);
+                text(label, 2.7f, theme::BAND_INK, r.centerx() + .9 * u, r.y + 1.85 * u, Anchor::Center, r.w - 3.8 * u);
+            }
             const auto split = value.find_last_of(' ');
             if (unit_split && redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
                 number(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
@@ -278,6 +298,8 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
     gpu::destroy(t);
 }
 Rect ball_rect(const Canvas& c, const Rect& r) { return Rect(r.x, r.y, r.w, r.h - int(5 * c.u)); }
+/// S-022: a kerbal on EVA with no upcoming event: its card moves to the left column under a collapsed NEXT EVENTS.
+bool eva_card_left(const Snapshot& s) { return s.eva() && flight_events(s).empty(); }
 std::string context(const Snapshot& s) {
     if (s.state == State::Flight) return upper(s.body) + " / " + upper(fmt::situation(s.situation));
     if (s.state == State::NoVessel && s.ship) return "VAB / " + editor_mode_label(s.ship->editor_mode);
@@ -286,10 +308,11 @@ std::string context(const Snapshot& s) {
     return s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
 }
 void mode_strip(Paint& p, const Rect& r, const std::string& mode) {
-    static const char* keys[] = {"construction", "actions", "crew", "cargo"};
-    static const char* labels[] = {"BUILD", "ACTIONS", "CREW", "CARGO"};
-    for (int i = 0; i < 4; ++i)
-        p.button(Rect::f(r.x + i * r.w / 4.0, r.y, r.w / 4.0 - .6 * p.u, r.h), labels[i], mode == keys[i], p.green);
+    // S-030: three editor pages; CREW & CARGO lit on either of KSP's two screens.
+    static const char* labels[] = {"BUILD", "ACTIONS", "CREW & CARGO"};
+    const int shown = mode == "actions" ? 1 : mode == "crew" || mode == "cargo" ? 2 : 0;
+    for (int i = 0; i < 3; ++i)
+        p.button(Rect::f(r.x + i * r.w / 3.0, r.y, r.w / 3.0 - .6 * p.u, r.h), labels[i], i == shown, p.green);
 }
 struct OrbitScope {
     Display& d;
@@ -321,6 +344,7 @@ public:
     Color key_fill() const override { return p_.redux ? Color{30, 36, 62} : Color{59, 64, 70}; }
     Color key_ink() const override { return Color{214, 220, 228}; }
     Color unlit_ink() const override { return p_.muted; }
+    Color plan_ink() const override { return CYAN; }  // as the NEXT EVENTS "(PLAN)" rows (S-005)
     void readout(Canvas& c, const Rect& r, const std::string& pattern, const std::string& text, bool art) override {
         if (art) p_.box(r, true);
         else CockpitPainter::readout(c, r, pattern, text, art);
@@ -339,9 +363,10 @@ public:
         p_.text(s, readable_units(units), color, x, y, a, room > 0 ? room : 1e9);
     }
     void lamp(Canvas&, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
-        if (art) p_.button(r, legend, false);
-        else if (lit != Lamp::Off) p_.button(r, legend, true, lamp_color(lit), true);
+        if (art) p_.button(r, legend, false, GREEN, false, legend_units);
+        else if (lit != Lamp::Off) p_.button(r, legend, true, lamp_color(lit), true, legend_units);
     }
+    float lamp_units(Canvas&, const Rect& r, const std::string& legend) override { return p_.button_units(r, legend); }
     Color lit_ink() const override { return Color{12, 25, 11}; }
     void bar(Canvas& c, const Rect& r, double fraction, bool art) override {
         if (art) p_.bar(r, 0, p_.green);
@@ -392,7 +417,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
         std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + std::to_string(int(s.state)) + ":" + s.scene;
     if (s.state == State::Flight) {
         key += ":" + s.game;  // KSP 2 has no staging panel
-        if (s.eva()) key += ":eva";  // nor a kerbal on EVA, which has no throttle, node or SAS either
+        if (s.eva()) key += eva_card_left(s) ? ":eva-left" : ":eva";  // nor a kerbal on EVA (no throttle, node, SAS)
         for (const auto& item : visible_resources(s)) key += ":" + item.first;
     }
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
@@ -400,6 +425,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
     if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
     if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
+    if (d_.glance_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":glance";
     if (d_.docking_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":docking";
     if (d_.vessel_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":vessel" + (s.eva() ? ":eva" : "");
     if (d_.map_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":map";
@@ -457,6 +483,9 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.contracts_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());
+    } else if (d_.glance_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_glance_scene(c, art, s, painter, now);
     } else if (d_.cameras_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
@@ -483,17 +512,35 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         p.box(r);
         return;
     }
+    // S-010: the same four header slots as every skin. A: the scene indicator on INSTRUMENTS, else the vessel (ship,
+    // building) name 3.4u; B: body / situation 2.6u (on INSTRUMENTS the vessel name leads it); C: KSP 1's altitude
+    // odometer in flight, else the game clock 2.6u; D: the status button. The product label only while waiting.
     const bool flight = s.state == State::Flight;
-    if (flight && d_.flight_scene() == FlightScene::Instruments)  // no ribbon here: the scene indicator instead
+    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments;
+    const bool waiting = !flight && !s.ship && !find_view(s.scene);
+    const Color name_ink = redux_ ? WHITE : AMBER;
+    const std::string title = flight ? s.vessel : s.ship ? s.ship->name : find_view(s.scene) ? find_view(s.scene)->title : "";
+    if (instruments)  // no ribbon here: the scene indicator instead
         paint_scene_indicator(c, scene_indicator(c, redux_ ? "ksp2" : "ksp1"),
                               redux_ ? SceneIndicatorStyle{Color{20, 22, 44}, Color{62, 66, 156}, WHITE, WHITE}
                                      : SceneIndicatorStyle{Color{24, 28, 30}, Color{70, 78, 84}, WHITE, WHITE},
                               scene_indicator_label());
-    else
+    else if (waiting)
         p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
-               Anchor::MidLeft, c.w * .29);
-    const std::string title = flight ? s.vessel : s.ship ? s.ship->name : context(s);
-    p.text(upper(title), 2.4f, redux_ ? WHITE : AMBER, c.w * .34, r.centery(), Anchor::MidLeft, c.w * .28);
+               Anchor::MidLeft, c.w * .31);
+    else
+        p.text(upper(title), 3.4f, name_ink, r.x + u, r.centery(), Anchor::MidLeft, c.w * .31);
+    const std::string where = flight     ? upper(s.body) + " \xC2\xB7 " + upper(fmt::situation(s.situation))
+                              : s.ship   ? "VAB \xC2\xB7 " + editor_mode_label(s.ship->editor_mode)
+                              : !waiting ? std::string("FACILITY")
+                              : s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
+    if (instruments) {
+        const std::string name = upper(title);
+        const double room = c.w * .29, name_w = std::min(room * .55, double(c.text_width(c.font(2.6f), name)));
+        p.text(name, 2.6f, name_ink, c.w * .34, r.centery(), Anchor::MidLeft, name_w);
+        p.text(where, 2.6f, p.muted, c.w * .34 + name_w + 1.5 * u, r.centery(), Anchor::MidLeft, room - name_w - 1.5 * u);
+    } else
+        p.text(where, 2.6f, p.muted, c.w * .34, r.centery(), Anchor::MidLeft, c.w * .29);
     if (!redux_ && flight) {
         const Rect odo = Rect::f(c.w * .64, 1.1 * u, c.w * .20, 4.1 * u);
         p.box(odo, true);
@@ -510,12 +557,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
                    {95, 107, 112});
         }
         p.text(reading.unit, 2.2f, AMBER, odo.right() - u, odo.centery(), Anchor::Center, 1.7 * u);
-    } else
-        p.text(flight               ? upper(s.body)
-               : s.ship             ? "EDITOR"
-               : find_view(s.scene) ? "FACILITY"
-                                    : "NO TELEMETRY",
-               1.75f, p.muted, c.w * .66, r.centery(), Anchor::MidLeft, c.w * .18);
+    } else if (std::isfinite(s.ut) && s.ut > 0 && !waiting)
+        p.text(fmt::clock(s.ut, d_.config().format.day_hours), 2.6f, WHITE, c.w * .845, r.centery(), Anchor::MidRight,
+               c.w * .2);
     // The shared caution order (cautions.hpp) in this skin's words, PE SURFACE red, with the count of the other
     // active cautions. LOW FUEL here is the lowest of KSP's native propellants (or LiquidFuel).
     const auto* fuel = resource(s, "LiquidFuel");
@@ -615,7 +659,20 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place
     // instead of an empty table.
-    if (s.game == "ksp2" || s.eva()) {
+    // S-022: a kerbal on EVA with nothing coming up: NEXT EVENTS collapses to its title and one line, the KERBAL card
+    // takes the freed left column and ORBIT the whole right-column row.
+    const bool kerbal_left = eva_card_left(s);
+    if (kerbal_left) {
+        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 11 * u);
+        const Rect card = Rect::f(1.1 * u, 63.5 * u, left - 1.1 * u, 35 * u);
+        events(c, art, ev, s);
+        if (art) p.group(card, "KERBAL");
+        else {
+            d_.left_panel(ev), d_.left_panel(card);
+            const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
+            d_.vessel_contents(Rect::f(card.x + u, card.y + 5 * u, card.w - 2 * u, card.h - 6 * u), s, style);
+        }
+    } else if (s.game == "ksp2" || s.eva()) {
         const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u);
         events(c, art, ev, s);
         if (!art) d_.left_panel(ev);
@@ -626,10 +683,16 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         if (!art) d_.left_panel(ev), d_.left_panel(stages);
     }
     const auto layout = flight_layout(c, true);
+    // S-022: with the KERBAL card on the left, ORBIT spans the ORBIT | VESSEL row.
+    const Rect orbit_rect = kerbal_left ? Rect(layout.orbit.x, layout.orbit.y, layout.vessel.right() - layout.orbit.x,
+                                                std::max(layout.orbit.h, layout.vessel.h))
+                                        : layout.orbit;
     if (art) {
-        p.group(layout.orbit, "ORBIT");
-        p.group(layout.vessel, s.eva() ? "KERBAL" : "VESSEL");
+        p.group(orbit_rect, "ORBIT");
+        if (!kerbal_left) p.group(layout.vessel, s.eva() ? "KERBAL" : "VESSEL");
         p.group(layout.navball, "NAVBALL");
+    } else if (kerbal_left) {
+        orbit(c, orbit_rect, s);
     } else {
         orbit(c, layout.orbit, s);
         const Rect inside =
@@ -693,22 +756,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         }
         p.metric(r, labels[i], value, p.green, art);
     }
-    const Rect& nav = layout.navball;
-    const std::optional<double> dv =
-        s.nav ? (s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv) : std::nullopt;
-    const std::string node_values[] = {dv ? number(*dv) + " m/s" : "--",
-                                       s.nav && s.nav->node_time ? fmt::mmss(*s.nav->node_time) : "--",
-                                       s.nav && s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--"};
-    const char* node_labels[] = {"NODE DELTA-V", "TIME TO NODE", "BURN TIME"};
-    for (int i = 0; i < 3 && !s.eva(); ++i) {  // a kerbal on EVA cannot plan maneuvers
-        const Rect r = Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - GAME_NODE_WINDOWS_UP * u,
-                               (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
-        if (art) {
-            p.box(r, true);
-            p.text(node_labels[i], 1.25f, p.muted, r.x + .5 * u, r.y + .7 * u, Anchor::MidLeft, r.w - u);
-        } else
-            p.text(node_values[i], VALUE_FLOOR, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
-    }
+    // S-011: no NODE DELTA-V / TIME TO NODE / BURN TIME windows: NEXT EVENTS shows the node (R-017); their band
+    // went to the SAS / reference and SAS mode rows (instrument_buttons, about 5u each).
     if (!art) {
         // Clickable as COCKPIT's controls (R-010): instrument_buttons() places them, lit from the game's state only.
         const auto buttons = instrument_buttons(c, redux_ ? "ksp2" : "ksp1", s.eva());
@@ -751,14 +800,17 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     // yellow, olive apsis pins (teal for the target's), green AN/DN, orange / magenta closest approach hourglasses.
     Display::OrbitStyle style;
     style.target = Color{214, 70, 190}, style.encounter = Color{255, 200, 72};
+    style.planned = theme::MANEUVER;  // KSP's own orange post-burn patch (S-005 changes Classic / Steampunk only)
     d_.orbit_style = style;
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_.body(c, s.body, x, y, radius, false); };
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {
         if (value == s.body) return Rect();
-        return c.text(value, std::min(VALUE_FLOOR, size), ink, x, y, a);  // R-006: values arrive at the floor
+        if (ink == theme::MUTED) ink = Color{124, 134, 160};  // S-003: #7C86A0 caption, 5.1:1 on KSP2's well, 4.7:1 on KSP1's
+        // R-006: the inset's values arrive at the floor; the ORBIT scene keeps its larger plot sizes (S-016).
+        return c.text(value, d_.orbit_detail ? size : std::min(VALUE_FLOOR, size), ink, x, y, a);
     };
     d_.orbit(Rect::f(r.x + .5 * c.u, r.y, r.w - c.u, r.h - 1.0 * c.u), s);
-    p.text(s.body, 1.7f, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
+    p.text(s.body, VALUE_FLOOR, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
 }
 // NEXT EVENTS: what happens to the vessel next and when (apsides, node, atmosphere, surface, SOI, closest
 // approach), soonest first. Replaced the altitude/speed history (user, 2026-12-01): the plot repeated the
@@ -791,7 +843,7 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const double y = top + (i + .5) * row;
         const Color ink = ev.warning ? (ev.label == "SURFACE" ? RED : AMBER) : ev.planned ? CYAN : WHITE;
         p.text(ev.planned ? ev.label + " (PLAN)" : ev.label, 2.4f, ink, r.x + 1.2 * u, y, Anchor::MidLeft, label_w);
-        p.text("T- " + fmt::mmss(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
+        p.text("T-" + fmt::mmss(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
                time_x - (r.x + 1.6 * u + label_w));
         p.text(ev.detail, 2.2f, p.muted, detail_x, y, Anchor::MidLeft, r.right() - u - detail_x);
     }
@@ -803,15 +855,16 @@ void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
     const double u = c.u, half = r.w * .5;
     const Rect cur = Rect::f(r.x + u, r.y + 4.4 * u, half - 1.6 * u, r.h - 5.2 * u);
     const Rect oth = Rect::f(r.x + half + .6 * u, cur.y, half - 1.6 * u, cur.h);
-    const double cell_w = cur.w * .5, cell_top = cur.y + 3.2 * u, cell_h = (cur.bottom() - cell_top) / 3;
-    const char* cell_labels[] = {"DELTA-V", "BURN TIME", "TWR", "ISP", "THRUST", "MASS (FULL > EMPTY)"};
+    // S-032: the left half keeps the stage, its delta-v and burn time at VALUE 3.4u; TWR, ISP, thrust and mass moved
+    // to VESSEL > VESSEL DATA > STAGE n.
+    const double cell_w = cur.w * .5, cell_top = cur.y + 3.6 * u, cell_h = cur.bottom() - cell_top;
+    const char* cell_labels[] = {"DELTA-V", "BURN TIME"};
     const double columns[] = {.10, .33, .60, .88};
     if (art) {
         p.group(r, "STAGING / READ ONLY");
         c.line({float(r.x + half), float(cur.y)}, {float(r.x + half), float(cur.bottom())}, 1, p.rail);
-        for (int i = 0; i < 6; ++i)
-            p.text(cell_labels[i], 1.5f, p.muted, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + .9 * u,
-                   Anchor::MidLeft, cell_w - u);
+        for (int i = 0; i < 2; ++i)
+            p.text(cell_labels[i], 2.2f, p.muted, cur.x + i * cell_w, cell_top + 1.2 * u, Anchor::MidLeft, cell_w - u);
         const char* labels[] = {"STG", "PARTS", "DELTA-V", "STATUS"};
         for (int i = 0; i < 4; ++i)
             p.text(labels[i], 1.6f, p.muted, oth.x + oth.w * columns[i], oth.y + 1.2 * u, Anchor::Center, oth.w * .24);
@@ -839,22 +892,11 @@ void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const bool active = current && t.number == *current;
         p.text(fmt::str("STAGE %d  %s", t.number, active ? "ACTIVE" : "NEXT BURN"), 2.4f, active ? p.green : WHITE, cur.x,
                cur.y + 1.2 * u, Anchor::MidLeft, cur.w);
-        std::string mass = "--";
-        if (t.start_mass && t.end_mass && std::isfinite(*t.start_mass) && std::isfinite(*t.end_mass))
-            mass = number(*t.start_mass / 1000, 1) + " > " + number(*t.end_mass / 1000, 1) + " t";
-        const std::string values[] = {
-            opt(t.delta_v, [](double v) { return number(v) + " m/s"; }),
-            opt(t.burn_time, [](double v) { return fmt::duration(v); }),
-            opt(t.twr, [](double v) { return number(v, 2); }),
-            opt(t.isp, [](double v) { return number(v) + " s"; }),
-            opt(t.thrust, [](double v) { return number(v / 1000) + " kN"; }),
-            mass};
-        for (int i = 0; i < 6; ++i) {
-            Color ink = values[i] == "--" ? p.muted : p.green;
-            if (i == 2 && active && t.twr && *t.twr < 1 && *t.twr > 0) ink = AMBER;  // cannot lift off / climb here
-            p.text(values[i], 2.6f, ink, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + 2.9 * u,
-                   Anchor::MidLeft, cell_w - u);
-        }
+        const std::string values[] = {opt(t.delta_v, [](double v) { return number(v) + " m/s"; }),
+                                      opt(t.burn_time, [](double v) { return fmt::duration(v); })};
+        for (int i = 0; i < 2; ++i)
+            p.text(values[i], 3.4f, values[i] == "--" ? p.muted : p.green, cur.x + i * cell_w,
+                   cell_top + std::min(cell_h * .55, 5.2 * u), Anchor::MidLeft, cell_w - u);
     }
     if (stages.size() < 2) {
         p.text(stages.empty() ? "--" : "NO LATER STAGES", 2.0f, p.muted, oth.centerx(), oth.centery() + u,
@@ -869,20 +911,21 @@ void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const std::string values[] = {std::to_string(t.number), t.parts ? std::to_string(*t.parts) : "--",
                                       opt(t.delta_v, [](double v) { return number(v); }), status(t)};
         const bool active = current && t.number == *current;
-        for (int j = 0; j < 4; ++j)
-            p.text(values[j], 2.3f, active ? p.green : p.muted, oth.x + oth.w * columns[j], y, Anchor::Center, oth.w * .24);
+        for (int j = 0; j < 4; ++j)  // the stage table at LABEL 2.6u (S-032)
+            p.text(values[j], 2.6f, active ? p.green : p.muted, oth.x + oth.w * columns[j], y, Anchor::Center, oth.w * .24);
     }
 }
 void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     Paint p(c, redux_);
     const double u = c.u;
-    const Rect outer = Rect::f(2 * u, 10 * u, c.w - 4 * u, 76 * u);
-    const Rect left = Rect::f(3 * u, 17 * u, c.w * .21 - 3 * u, 60 * u);
-    const Rect middle = Rect::f(c.w * .23, 17 * u, c.w * .42, 60 * u);
-    const Rect right = Rect::f(c.w * .67, 17 * u, c.w * .30 - 2 * u, 60 * u);
+    // S-028: no outer TELEMETRY LINK band around the three panels (three nested title bands said nothing more):
+    // the panels move up 6u.
+    const Rect outer = Rect::f(2 * u, 10 * u, c.w - 4 * u, 70 * u);  // where the address line is centred
+    const Rect left = Rect::f(3 * u, 11 * u, c.w * .21 - 3 * u, 60 * u);
+    const Rect middle = Rect::f(c.w * .23, 11 * u, c.w * .42, 60 * u);
+    const Rect right = Rect::f(c.w * .67, 11 * u, c.w * .30 - 2 * u, 60 * u);
     const double cx = middle.centerx(), cy = middle.y + middle.h * .51, radius = std::min(middle.w * .39, 20 * u);
     if (art) {
-        p.group(outer, "TELEMETRY LINK");
         p.group(left, "LINK STATUS");
         p.group(middle, "LINK SEARCH");
         p.group(right, "CONNECTION");
@@ -901,11 +944,12 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
         const double ang = waiting_sweep_angle(redux_ ? "ksp2" : "ksp1", now);  // the radar ping follows it
         c.circle(float(cx + 12 * u * std::cos(ang)), float(cy + 12 * u * std::sin(ang)), float(.5 * u),
                  s.state == State::Connecting ? AMBER : p.green);
+        // S-028: green is kept for CONNECTED (R-007); NOT IN FLIGHT is a plain fact in white.
         p.text(s.state == State::Connecting ? "WAITING FOR GAME" : "NOT IN FLIGHT", 3.8f,
-               s.state == State::Connecting ? AMBER : p.green, left.centerx(), left.y + 29 * u, Anchor::Center,
+               s.state == State::Connecting ? AMBER : WHITE, left.centerx(), left.y + 29 * u, Anchor::Center,
                left.w - 3 * u);
         p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
-        p.text(shown_address(s.detail, {d_.config().krpc.address}), 2.0f, p.muted, outer.centerx(), 81 * u, Anchor::Center, outer.w - 6 * u);
+        p.text(shown_address(s.detail, {d_.config().krpc.address}), 2.2f, p.muted, outer.centerx(), 75 * u, Anchor::Center, outer.w - 6 * u);
         p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, 94 * u, Anchor::Center, c.w - 5 * u);
         p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, 98 * u, Anchor::Center,
                c.w - 5 * u);
@@ -929,10 +973,13 @@ void GameSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     const double u = c.u;
     const auto* view = find_view(s.scene);
     if (!view) return;
+    // S-029: the SPACE PROGRAM strip under the title, the checklist cards below it.
+    GameCockpitPainter painter(c, redux_);
+    paint_program_strip(c, art, s, painter, Rect::f(3 * u, 18 * u, c.w - 6 * u, 10 * u));
     if (art) {
         p.text(upper(view->title), 4.5f, WHITE, 3 * u, 12 * u, Anchor::TopLeft, c.w - 6 * u);
         for (int i = 0; i < 3; ++i) {
-            const Rect r = Rect::f(3 * u, (24 + i * 21) * u, c.w - 6 * u, 18 * u);
+            const Rect r = Rect::f(3 * u, (30 + i * 20) * u, c.w - 6 * u, 18 * u);
             p.group(r, upper(view->cards[i].label));
             p.text(std::to_string(i + 1), 4.0f, p.green, r.x + 3 * u, r.y + 9 * u, Anchor::Center, 5 * u);
             p.text(view->cards[i].heading, 3.4f, WHITE, r.x + 8 * u, r.y + 6.5 * u, Anchor::TopLeft, r.w - 11 * u);

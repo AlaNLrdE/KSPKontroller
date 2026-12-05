@@ -77,6 +77,8 @@ struct Art {
 void text(Canvas& c, const std::string& s, float units, Color ink, double x, double y, Anchor anchor, double room) {
     const int width = c.text_width(c.font(units), s);
     units *= float(std::min(1.0, room / std::max(1, width)));
+    // Capitals' tracking (S-008) and pixel sizes are not linear in the size: step down until it really fits.
+    while (units > .8f && c.text_width(c.font(units), s) > room) units -= .05f;
     c.text(s, units, ink, x, y, anchor);
 }
 void group(Canvas& c, Art& a, const Rect& r, const char* title, bool dark = false) {
@@ -374,17 +376,19 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                  v.w * .17);
         }
     }
-    // NavBall B: steel/black annulus, eight recessed side instruments (the bottom pair is the maneuver node, as
-    // Classic and Steampunk show it; user 2026-11-16), mode lamps below. The rows share the height above the lamps.
+    // NavBall B: steel/black annulus, six recessed side instruments, mode lamps below. The rows share the height above
+    // the lamps. Style review S-011: the maneuver node pair (NODE DV, TIME TO NODE) is gone: NEXT EVENTS shows it
+    // ("MANEUVER T-9:39 dv 114.4 m/s burn 8s", R-017); the six left take the height.
     const Rect nav = layout.navball;
     const auto g = Navball::globe_geometry(c, nav, false, true);
     const double outer = g.r + 3.1 * u, side = std::max(5 * u, (nav.w - 2 * outer - 5 * u) / 2), lx = nav.x + 1.6 * u,
                  rx = nav.right() - side - 1.6 * u;
     const char* read_labels[] = {"SPEED", "HEADING", "PITCH", "NODE DV", "ROLL", "THROTTLE", "G-FORCE", "TIME TO NODE"};
     const double rows_top = nav.y + 5 * u, rows_bottom = nav.bottom() - 8.5 * u;
-    const double pitch = (rows_bottom - rows_top) / 4, read_h = std::min(9 * u, pitch - 1.2 * u);
+    const double pitch = (rows_bottom - rows_top) / 3, read_h = std::min(10.3 * u, pitch - 1.2 * u);
     for (int i = 0; i < 8; ++i) {
-        if ((i == 3 || i == 5 || i == 7) && s.eva()) continue;  // node and throttle: a kerbal on EVA has neither
+        if (i == 3 || i == 7) continue;  // S-011: the node pair
+        if (i == 5 && s.eva()) continue;  // throttle: a kerbal on EVA has none
         const int j = i % 4;
         const double x = i < 4 ? lx : rx;
         const Rect r = Rect::f(x, rows_top + j * pitch, side, read_h);
@@ -409,11 +413,6 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                     n = number(t.pitch, 1);
                     unit = "deg";
                 }
-                if (i == 3) {  // remaining delta-v of the next node (its total when the source has no progress)
-                    if (t.node_remaining || t.node_dv)
-                        n = number(std::max(0.0, t.node_remaining.value_or(t.node_dv.value_or(0))), 1);
-                    unit = "m/s";
-                }
                 if (i == 4) {
                     n = number(t.roll, 1);
                     unit = "deg";
@@ -426,7 +425,6 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                     n = number(t.g_force, 2);
                     unit = "g";
                 }
-                if (i == 7 && t.node_time) n = fmt::mmss(*t.node_time);  // a countdown: "9:39", seven segments
             }
             value(c, window, n, unit);
         }

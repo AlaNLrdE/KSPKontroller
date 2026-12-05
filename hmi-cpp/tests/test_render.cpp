@@ -652,7 +652,7 @@ TEST(orbit_scene_views_and_relative_nodes) {
         CHECK(screen.display->orbit_scene_shown());
         CHECK(screen.display->last_vessel_marker.has_value() && screen.display->last_sun_marker.has_value());
         const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";  // letter by letter
-        CHECK(lettered || (has("APOAPSIS") && has("MANEUVER NODE")));
+        CHECK(lettered || (has("APOAPSIS") && has("MANEUVER NODE (PLAN)")));
         // The buttons and tabs answer clicks only while the scene is shown.
         const OrbitSceneLayout l = orbit_scene_layout(*screen.canvas);
         auto hit = screen.display->orbit_hit(l.side.centerx(), l.side.centery());
@@ -725,7 +725,7 @@ int maneuver_pixels(const Screen& s, const Rect& r) {
     int n = 0;
     for (int y = r.y; y < r.bottom(); ++y)
         for (int x = r.x; x < r.right(); ++x)
-            if (s.pixel(x, y) == (uint32_t(theme::MANEUVER.r) << 16 | theme::MANEUVER.g << 8 | theme::MANEUVER.b)) ++n;
+            if (s.pixel(x, y) == (uint32_t(theme::PLANNED.r) << 16 | theme::PLANNED.g << 8 | theme::PLANNED.b)) ++n;
     return n;
 }
 }  // namespace
@@ -802,7 +802,7 @@ TEST(orbit_fills_the_panel_and_navball_stays_dominant) {
             for (int x = panel.x; x < panel.right(); ++x) {
                 uint32_t p = s.pixel(x, y);
                 bool curve = p == (uint32_t(theme::ACCENT.r) << 16 | theme::ACCENT.g << 8 | theme::ACCENT.b) ||
-                             p == (uint32_t(theme::MANEUVER.r) << 16 | theme::MANEUVER.g << 8 | theme::MANEUVER.b);
+                             p == (uint32_t(theme::PLANNED.r) << 16 | theme::PLANNED.g << 8 | theme::PLANNED.b);
                 if (curve) top = std::min(top, y), bottom = std::max(bottom, y);
             }
         // The conics span most of the drawable height (panel minus title and label margins).
@@ -884,6 +884,66 @@ TEST(segment_text_aligns_right_with_decimal_points_and_separators) {
     CHECK_EQ(int(over[0].segments), int(seg::bits('3')));
     auto l = seg::layout("888:88:88", 40);
     CHECK(l.w > 0 && l.h > 40);
+}
+
+// S-001: text sizes are nominal sizes, not cap heights. Every face that letters the shared type ramp must give each
+// tier its cap height (within 8 %) at the Pi's 2520x1680. Crimson Pro (Steampunk figures) has small capitals
+// (0.40 of the size) and is held to its own measured ratio until the owner sets its per-face sizes.
+TEST(data_columns_split_numbers_from_units_and_align_the_decimal_point) {
+    std::string n, unit;
+    CHECK(split_number("250.0 km", n, unit) && n == "250.0" && unit == "km");
+    CHECK(split_number("0.1111", n, unit) && n == "0.1111" && unit.empty());
+    CHECK(split_number("2.50°", n, unit) && n == "2.50" && unit == "°");
+    CHECK(split_number("-12 m/s", n, unit) && n == "-12" && unit == "m/s");
+    CHECK(!split_number("37m 17s", n, unit) && !split_number("--", n, unit) && !split_number("3 of 4", n, unit));
+    // The decimal points of "250.0 km" and "2400.6 m/s" land on one x.
+    Screen screen(1920, 1080, "classic");
+    Canvas& c = *screen.canvas;
+    ClassicCockpitPainter p;
+    std::vector<std::pair<std::string, Rect>> drawn;
+    c.on_text = [&](const std::string& v, const Rect& r) { drawn.push_back({v, r}); };
+    const DataColumns col{10 * c.u, 30 * c.u, 70 * c.u};
+    data_value(c, p, col, 20 * c.u, "250.0 km", theme::VALUE, "T-1:00", theme::VALUE);
+    data_value(c, p, col, 30 * c.u, "2400.6 m/s", theme::VALUE);
+    std::vector<int> points;
+    for (const auto& d : drawn)
+        if (d.first == ".") points.push_back(d.second.x);
+    CHECK(points.size() == 2 && points[0] == points[1]);
+    c.on_text = nullptr;
+}
+
+TEST(type_ramp_cap_heights_meet_their_targets) {
+    Screen s(2520, 1680);
+    Canvas& c = *s.canvas;
+    const std::string fonts = std::string(KSPHMI_SOURCE_DIR) + "/assets/fonts/";
+    const std::string shared[] = {c.font_path(), fonts + "BarlowCondensed-SemiBold.ttf",
+                                  fonts + "RobotoCondensed-SemiBold.ttf", fonts + "ChakraPetch-SemiBold.ttf",
+                                  fonts + "Cinzel.ttf"};
+    auto cap_units = [&](const std::string& face, float size) {
+        const std::string previous = c.use_font(face);
+        s.fill(Color{0, 0, 0});
+        c.text("H", size, Color{255, 255, 255}, 20, 20);
+        c.flush();
+        c.use_font(previous);
+        int top = -1, bottom = -1;
+        for (int y = 0; y < 300; ++y)
+            for (int x = 0; x < 300; ++x)
+                if ((s.pixel(x, y) & 0xFF) >= 128) {
+                    if (top < 0) top = y;
+                    bottom = y;
+                }
+        return top < 0 ? 0.0 : (bottom - top + 1) / c.u;
+    };
+    for (const std::string& face : shared)
+        for (const TypeTier& tier : type_ramp::ALL) {
+            const double cap = cap_units(face, tier.size);
+            if (std::fabs(cap - tier.cap) > .08 * tier.cap) std::printf("  %s size %.1f\n", face.c_str(), tier.size);
+            CHECK_NEAR(cap, tier.cap, .08 * tier.cap);
+        }
+    for (const TypeTier& tier : type_ramp::ALL) {
+        const double ratio = cap_units(fonts + "CrimsonPro.ttf", tier.size) / tier.size;
+        CHECK_NEAR(ratio, .40, .03);
+    }
 }
 
 TEST(instrument_skins_keep_the_layout_zones_and_text_inside_their_tiles) {
@@ -1054,7 +1114,11 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             const bool deck = std::string(skin) != "classic" && std::string(skin) != "steampunk";
-            const Rect card = flight_layout(*s.canvas, deck).vessel;
+            Rect card = flight_layout(*s.canvas, deck).vessel;
+            // S-022: KSP1/KSP2 move the card to the left column when nothing is coming up (NEXT EVENTS collapses).
+            const std::string sk = skin;
+            if ((sk == "ksp1" || sk == "ksp2") && flight_events(demo_eva(0)).empty())
+                card = Rect::f(1.1 * s.canvas->u, 63.5 * s.canvas->u, w * .48 - 1.1 * s.canvas->u, 35 * s.canvas->u);
             std::map<std::string, Rect> seen;
             s.canvas->on_text = [&](const std::string& t, const Rect& r) {
                 seen[t] = r;
@@ -1079,6 +1143,77 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
             s.canvas->on_text = [&](const std::string& t, const Rect& r) { seen[t] = r; };
             s.display->draw(demo(), monotonic());
             CHECK(!seen.count("PILOT"));
+        }
+}
+
+TEST(glance_scene_shows_hero_values_in_every_skin) {
+    // S-031 (owner Q2): GLANCE is the 10th scene, appended last; "<" on INSTRUMENTS wraps to it. Its values are drawn
+    // at HERO / CRITICAL sizes, inside the screen, and its ribbon tabs are hit.
+    CHECK_EQ(FLIGHT_SCENES, 10);
+    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Glance);
+    CHECK(step_scene(FlightScene::Glance, 1) == FlightScene::Instruments);
+    CHECK(parse_flight_scene("glance") == FlightScene::Glance);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::map<std::string, Rect> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (!seen.count(t) || seen[t].h < r.h) seen[t] = r;  // the tallest of equal strings
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            s.display->set_flight_scene(FlightScene::Glance);
+            const Snapshot snap = demo(0);
+            for (int i = 0; i < 2; ++i) s.display->draw(snap, monotonic());
+            CHECK(s.display->glance_shown());
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            if (!lettered) {
+                const auto events = flight_events(snap);
+                CHECK(!events.empty());
+                auto it = events.empty() ? seen.end() : seen.find("T-" + fmt::mmss(events.front().seconds));
+                CHECK(it != seen.end());
+                // the countdown at HERO size or larger (cap >= 3.1u): its line is at least 6u tall
+                if (it != seen.end()) CHECK(it->second.h >= 6 * s.canvas->u * .77);
+            }
+            const GlanceSceneLayout l = glance_scene_layout(*s.canvas);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                const auto hit = s.display->glance_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->index == i);
+            }
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 2520) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_glance.png"));
+        }
+}
+
+TEST(facility_screens_show_the_space_program_strip_in_every_skin) {
+    // S-029: the Tracking Station's SPACE PROGRAM strip on every facility screen, from the same fleet report; without
+    // one, a dim line and no values (owner Q3: only what is received).
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const char* scene : {"mission_control", "astronaut_complex", "space_center"}) {
+            Screen s(1920, 1080, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, 1920, 1080).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            Snapshot snap = demo_tracking(0);
+            snap.scene = scene;
+            for (int i = 0; i < 2; ++i) s.display->draw(snap, monotonic());
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            if (!lettered)
+                for (const char* text : {"FUNDS", "2,087,801", "CREW IN FLIGHT"})
+                    if (!seen.count(text)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + scene + ": missing " + text);
+            snap.fleet.reset();
+            seen.clear();
+            s.display->draw(snap, monotonic());
+            CHECK(!seen.count("2,087,801"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (std::string(scene) == "mission_control") {
+                    snap = demo_tracking(0), snap.scene = scene;
+                    s.display->draw(snap, monotonic());
+                    CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mission_control_program.png"));
+                }
         }
 }
 
@@ -1430,6 +1565,91 @@ TEST(apollo_unlit_caution_lamp_reads_caution) {
 // SURF BAD #FF5C5C), LIVE in GOOD #60DE8C when none; NO DATA stays WARN. KSP1/KSP2 keep their words (PE SURFACE,
 // LOW POWER) on the status button, amber #F8C72F / red #F85543. The colour is read from the Classic dot's centre and
 // from the left edge of the KSP button.
+// S-003 / S-004 / S-018: text tokens keep WCAG AA (4.5:1) on the surfaces they are drawn on.
+TEST(text_tokens_reach_aa_contrast_on_their_surfaces) {
+    auto lin = [](uint8_t v) {
+        const double c = v / 255.0;
+        return c <= .03928 ? c / 12.92 : std::pow((c + .055) / 1.055, 2.4);
+    };
+    auto lum = [&](Color c) { return .2126 * lin(c.r) + .7152 * lin(c.g) + .0722 * lin(c.b); };
+    auto ratio = [&](Color a, Color b) {
+        const double x = lum(a) + .05, y = lum(b) + .05;
+        return std::max(x, y) / std::min(x, y);
+    };
+    const Color apollo_plate{177, 180, 175}, apollo_light_plate{188, 191, 185};  // #B1B4AF darkest, #BCBFB9
+    for (Color ink : {theme::PLATE_GOOD, theme::PLATE_CAUTION, theme::PLATE_WARNING}) {
+        CHECK(ratio(ink, apollo_plate) >= 4.6);
+        CHECK(ratio(ink, apollo_light_plate) >= 4.6);
+    }
+    CHECK(ratio(theme::MUTED, theme::PANEL) >= 4.5);
+    CHECK(ratio(theme::MUTED, theme::BG) >= 4.5);
+    CHECK(lum(theme::MUTED) < lum(theme::LABEL));  // the hierarchy holds
+    CHECK(ratio(Color{124, 134, 160}, Color{14, 19, 29}) >= 4.5);  // KSP2 caption on its well
+    CHECK(ratio(Color{124, 134, 160}, Color{26, 29, 30}) >= 4.5);  // KSP1's
+    CHECK(ratio(theme::BAND_INK, Color{248, 199, 47}) >= 4.5);
+    CHECK(ratio(theme::BAND_INK, Color{248, 85, 67}) >= 4.5);
+    CHECK(ratio(theme::BAND_INK, theme::WARN) >= 4.5);
+    CHECK(ratio(theme::BAND_INK, theme::BAD) >= 4.5);
+}
+
+// S-019: Apollo letters its data columns on the charcoal module of ORBIT DATA (#0D1010); Steampunk keeps its plate.
+TEST(apollo_data_columns_sit_on_the_charcoal_module) {
+    for (const char* skin : {"apollo", "steampunk"}) {
+        const bool apollo = std::string(skin) == "apollo";
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u;
+        auto module_at = [&](const Rect& frame) {  // a pixel inside the module, clear of any lettering
+            return s.pixel(int(frame.right() - 1.4 * u), int(frame.bottom() - 1.4 * u)) == 0x0D1010;
+        };
+        const double now = monotonic();
+        s.display->set_flight_scene(FlightScene::Docking);
+        s.display->draw(demo(), now);
+        const DockingSceneLayout dl = docking_scene_layout(*s.canvas);
+        CHECK(module_at(dl.approach) == apollo);
+        CHECK(module_at(dl.alignment) == apollo);
+        s.display->set_flight_scene(FlightScene::Vessel);
+        s.display->draw(demo(), now);
+        CHECK(module_at(vessel_scene_layout(*s.canvas).data) == apollo);
+    }
+}
+
+// S-004: a caution / warning tile value also fills its title row with the state colour and a dark mark (triangle /
+// square), so amber among green tiles does not rest on hue alone.
+TEST(caution_tiles_fill_their_title_row_with_a_mark_in_classic_and_game_skins) {
+    struct Case {
+        double periapsis;
+        uint32_t classic, game;
+    };
+    const Case cases[] = {{40000, 0xFFBA48, 0xF8C72F}, {-50000, 0xFF5C5C, 0xF85543}, {250000, 0, 0}};
+    for (const char* skin : {"classic", "ksp1", "ksp2"}) {
+        const bool classic = std::string(skin) == "classic";
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u;
+        for (const Case& k : cases) {
+            std::optional<Rect> label;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (t == "PERIAPSIS" && r.y < 40 * u) label = r;
+            };
+            const double now = monotonic();
+            s.display->draw(caution_snapshot(now, false, k.periapsis, 1, 1), now);
+            const uint32_t fill = classic ? k.classic : k.game;
+            CHECK(label.has_value() || (!fill && !classic));  // game skins letter a plain title in their cached art
+            if (!label) continue;
+            const int y = label->centery();
+            const uint32_t gap = s.pixel(int(label->x - .3 * u), y);
+            int marks = 0;
+            for (int x = int(label->x - 2.4 * u); x < int(label->x - .4 * u); ++x) marks += s.pixel(x, y) == 0x1A1D1E;
+            if (fill) {
+                if (gap != fill) std::fprintf(stderr, "  %s pe %.0f: band %06X, want %06X\n", skin, k.periapsis, gap, fill);
+                CHECK(gap == fill);
+                CHECK(marks > int(.4 * u));
+            } else {
+                CHECK(marks == 0);
+            }
+        }
+    }
+}
+
 TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
     struct Case {
         bool stale;
@@ -1999,8 +2219,9 @@ TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics)
         CHECK(std::find(text.begin(),text.end(),"UNKNOWN")!=text.end());
         CHECK(std::find(gauges.begin(),gauges.end(),"LiquidFuel")==gauges.end());
         auto has=[&](const char* v){return std::find(text.begin(),text.end(),v)!=text.end();};
-        // STAGING: the burning stage in detail, the others as rows.
-        CHECK(has("STAGE 2  ACTIVE")&&has("1430 m/s")&&has("1.42")&&has("285 s")&&has("215 kN")&&has("18.4 > 11.2 t"));
+        // STAGING: the burning stage's delta-v and burn time, the others as rows (S-032: TWR, ISP, thrust and mass
+        // are in VESSEL DATA now).
+        CHECK(has("STAGE 2  ACTIVE")&&has("1430 m/s")&&!has("285 s")&&!has("215 kN")&&!has("18.4 > 11.2 t"));
         CHECK(has("PENDING")&&has("820"));
         // An active stage without engines (a decoupler): the next stage with delta-v is the detail, the active one a row.
         snap.systems->stages[0].delta_v=0;text.clear();screen.display->draw(snap,0);
@@ -2014,7 +2235,7 @@ TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics)
         CHECK(has("LOW FUEL"));
         snap.ut=std::numeric_limits<double>::quiet_NaN();text.clear();screen.display->draw(snap,0);
         // NEXT EVENTS: apsides need no UT; with nothing ahead the panel says so.
-        CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T- ",0)==0;}));
+        CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T-",0)==0;}));
         CHECK(!has("WARP 50x"));snap.warp_rate=50;text.clear();screen.display->draw(snap,0);CHECK(has("WARP 50x"));
         snap.time_to_apoapsis=snap.time_to_periapsis=-1;snap.nav.reset();snap.encounters.clear();snap.approach.reset();
         snap.periapsis=std::max(snap.periapsis,snap.atmosphere_depth+1);
@@ -2123,7 +2344,7 @@ TEST(apollo_and_steampunk_list_next_events_instead_of_the_flight_history) {
             if (std::string(skin) == "apollo")
                 CHECK(seen.count(list[0].planned ? list[0].label + " (PLAN)" : list[0].label));
             else  // Cinzel names are lettered one character at a time; the Crimson Pro time is one text
-                CHECK(seen.count("T- " + fmt::mmss(list[0].seconds)));  // the owner's m:ss rule (2026-12-05)
+                CHECK(seen.count("T-" + fmt::mmss(list[0].seconds)));  // the owner's m:ss rule (2026-12-05)
         }
 }
 
@@ -2358,7 +2579,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
             const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCameras || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
                              Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabDocking || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
-                             Ctl(i) == Ctl::TabMap;
+                             Ctl(i) == Ctl::TabMap || Ctl(i) == Ctl::TabGlance;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
@@ -2611,7 +2832,7 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
             d.draw(demo(30), 2);
             s.canvas->on_text = nullptr;
             const std::string label = scene_indicator_label();
-            CHECK_EQ(label, "INSTRUMENTS 1/9");  // the scene's name and its position among the flight scenes
+            CHECK_EQ(label, "INSTRUMENTS 1/10");  // the scene's name and its position among the flight scenes
             for (const auto& [t, r] : texts)
                 if (t != label && r.collides(si.box))
                     check::fail(__FILE__, __LINE__, std::string(skin) + ": text under the scene indicator: " + t);
@@ -4913,16 +5134,13 @@ TEST(countdowns_read_as_clocks_in_every_skin) {
             s.display->draw(snap, monotonic());
             no_worded("INSTRUMENTS");
             const std::string sk = skin;
-            if (sk == "apollo") {  // NEXT EVENTS and TIME TO NODE in seven segments, no "T-" inside the window
+            if (sk == "apollo") {  // NEXT EVENTS in seven segments, no "T-" inside the window (S-011: no TIME TO NODE)
                 const auto n = std::count(segments.begin(), segments.end(), want);
-                if (n < 2) check::fail(__FILE__, __LINE__, who + ": Apollo windows lack " + want);
-            } else {  // NEXT EVENTS "T- 9:39" (KSP1/KSP2/Steampunk) or the Classic NavBall's "T-9:39"
-                if (!has(texts, [&](const std::string& t) { return t.find("T- " + want) != std::string::npos ||
-                                                                   t.find("T-" + want) != std::string::npos; }))
+                if (n < 1) check::fail(__FILE__, __LINE__, who + ": Apollo windows lack " + want);
+            } else {  // NEXT EVENTS "T-9:39" (KSP1/KSP2/Steampunk) or the Classic NavBall's "T-9:39"
+                if (!has(texts, [&](const std::string& t) { return t.find("T-" + want) != std::string::npos; }))
                     check::fail(__FILE__, __LINE__, who + ": no node countdown " + want);
             }
-            if (sk == "ksp1" || sk == "ksp2")  // TIME TO NODE window
-                CHECK(has(texts, [&](const std::string& t) { return t == want; }));
             if (sk == "classic") {
                 CHECK(has(texts, [&](const std::string& t) { return t.rfind("START IN ", 0) == 0 && t.find(':') != std::string::npos; }));
                 CHECK(has(texts, [&](const std::string& t) { return std::regex_match(t, std::regex(R"(T-\d+:\d\d)")); }));  // tiles

@@ -83,12 +83,14 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         p.lamp(c, l.next, "NEXT", Lamp::Off, true);
         p.keycap(c, l.prev_key, "Ctrl+6");
         p.keycap(c, l.next_key, "Ctrl+7");
+        // S-019: the facts on the skin's data module (Apollo's charcoal module, as ORBIT DATA).
+        p.data_module(c, Rect::f(l.info.x + .8 * u, l.info.y, l.info.w - 1.6 * u, l.info.h - 1.0 * u), true);
         return;
     }
     const Color ink = p.ink();
-    const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;  // dark lettering on a light painted panel
-    const Color value = light ? ink : theme::VALUE, warn = light ? Color{168, 86, 0} : theme::WARN;
-    const Color good = light ? Color{20, 112, 50} : theme::GOOD;
+    const bool light = theme::dark_lettering(ink);  // dark lettering on a light painted panel
+    const Color value = light ? ink : theme::VALUE, warn = light ? theme::PLATE_CAUTION : theme::WARN;
+    const Color good = light ? theme::PLATE_GOOD : theme::GOOD;
     const int count = feed ? int(feed->list.cameras.size()) : 0;
     const CameraInfo* cam = feed ? feed->current() : nullptr;
     const bool ksp2 = s.game == "ksp2";
@@ -158,36 +160,40 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         p.text(c, fmt::str("%d-%d OF %d", first + 1, std::min(count, first + int(l.rows.size())), count), 1.5f,
                p.dim_ink(), l.list.right(), l.list.y + 1.2 * u, Anchor::MidRight, l.list.w * .4);
 
-    // The facts.
+    // The facts, lettered by the data module's painter (its own inks when it has one).
+    CockpitPainter& data = p.data_module(c, Rect(), false);
+    const bool module = data.in_data_module();
+    const Color fact_ink = module ? data.ink() : ink, fact_value = module ? data.value_ink() : value;
+    const Color fact_warn = module ? theme::WARN : warn, fact_good = module ? theme::GOOD : good;
     const double x = l.info.x + 1.6 * u, value_x = l.info.x + l.info.w * .40, room = l.info.right() - 1.2 * u - value_x;
     double y = l.info.y + 1.8 * u;
     auto row = [&](const std::string& label, const std::string& text, Color color) {
         if (y + 2.2 * u > l.info.bottom()) return;
-        p.text(c, label, 1.75f, ink, x, y, Anchor::MidLeft, value_x - x - u);
-        p.text(c, text, 1.9f, color, value_x, y, Anchor::MidLeft, room);
+        data.text(c, label, 1.75f, fact_ink, x, y, Anchor::MidLeft, value_x - x - u);
+        data.text(c, text, 1.9f, color, value_x, y, Anchor::MidLeft, room);
         y += 2.7 * u;
     };
     const CameraFrame* f = feed && feed->frame ? feed->frame.get() : nullptr;
-    row("PART", cam ? cam->part : "--", value);
-    row("KIND", cam ? camera_kind_label(cam->kind) : "--", value);
-    row("FIELD", cam ? fmt::str("%.0f°", cam->fov) : "--", value);
+    row("PART", cam ? cam->part : "--", fact_value);
+    row("KIND", cam ? camera_kind_label(cam->kind) : "--", fact_value);
+    row("FIELD", cam ? fmt::str("%.0f°", cam->fov) : "--", fact_value);
     const double age = feed ? feed->frame_age(now) : -1;
-    row("FRAME AGE", camera_age_text(age), age > 1 ? warn : age >= 0 ? good : value);
-    row("RATE", f && feed->fps > 0 ? fmt::str("%.1f FPS (ASKED %d)", feed->fps, feed->rate) : "--", value);
+    row("FRAME AGE", camera_age_text(age), age > 1 ? fact_warn : age >= 0 ? fact_good : fact_value);
+    row("RATE", f && feed->fps > 0 ? fmt::str("%.1f FPS (ASKED %d)", feed->fps, feed->rate) : "--", fact_value);
     // The frame's own size: the plugin sends a smaller picture (640 wide) while a render costs the game too much or
     // the link backs up, so a size below the asked one says so.
     const bool smaller = f && feed->width > 0 && (f->w < feed->width || f->h < feed->height);
     row("SIZE", !f ? "--" : smaller ? fmt::str("%dx%d OF %dx%d  %.0f KB", f->w, f->h, feed->width, feed->height, feed->kb_per_frame)
                                     : fmt::str("%dx%d  %.0f KB", f->w, f->h, feed->kb_per_frame),
-        smaller ? warn : value);
-    row("GAME RENDER", f ? fmt::str("%.1f ms", f->render_ms) : "--", f && f->render_ms > 8 ? warn : value);
+        smaller ? fact_warn : fact_value);
+    row("GAME RENDER", f ? fmt::str("%.1f ms", f->render_ms) : "--", f && f->render_ms > 8 ? fact_warn : fact_value);
     std::string link = "--";
-    Color link_ink = value;
+    Color link_ink = fact_value;
     if (feed) {
         switch (feed->link) {
-            case CameraFeedState::Link::Linked: link = feed->status.state.empty() ? "LINKED" : "LINKED, " + feed->status.state; link_ink = good; break;
+            case CameraFeedState::Link::Linked: link = feed->status.state.empty() ? "LINKED" : "LINKED, " + feed->status.state; link_ink = fact_good; break;
             case CameraFeedState::Link::Connecting: link = "CONNECTING"; break;
-            case CameraFeedState::Link::Unreachable: link = "NO LINK"; link_ink = warn; break;
+            case CameraFeedState::Link::Unreachable: link = "NO LINK"; link_ink = fact_warn; break;
             case CameraFeedState::Link::Off: link = "OFF"; break;
         }
         for (char& ch : link) ch = char(std::toupper(static_cast<unsigned char>(ch)));

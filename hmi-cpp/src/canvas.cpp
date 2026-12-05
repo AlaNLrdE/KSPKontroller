@@ -72,8 +72,9 @@ std::string find_font() {
 }
 
 // =============================================================================================== Font
-Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) : renderer_(renderer) {
-    // Font sizes are given as line heights: the point size is 0.6875 of them (the layout was tuned that way).
+Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) : renderer_(renderer), px_(px) {
+    // Font sizes are nominal pixel sizes (size units * u): the point size is 0.6875 of them (the layout was tuned
+    // that way). Capitals come out at about 0.485 of the size, Crimson Pro 0.40 (see type_ramp in canvas.hpp).
     font_ = TTF_OpenFont(path.c_str(), std::max(1, static_cast<int>(px * 0.6875)));
     if (!font_) throw std::runtime_error("cannot open font " + path + ": " + TTF_GetError());
     if (bold) TTF_SetFontStyle(font_, TTF_STYLE_BOLD);
@@ -520,15 +521,29 @@ Font& Canvas::font_px(int px, bool bold) {
 
 Font& Canvas::font(float size_units, bool bold) { return font_px(std::max(8, static_cast<int>(size_units * u)), bold); }
 
+int Canvas::tracking(Font& f, const std::vector<uint32_t>& codepoints) const {
+    if (!track_caps || codepoints.size() < 2 || u <= 0) return 0;
+    bool capital = false;
+    for (uint32_t cp : codepoints) {
+        if (cp >= 'a' && cp <= 'z') return 0;
+        capital = capital || (cp >= 'A' && cp <= 'Z');
+    }
+    if (!capital) return 0;
+    const double size = f.px() / u, em = f.px() * 0.6875;  // the point size (Font::Font)
+    const double track = size <= 2.6 + 1e-6 ? .08 : size <= 3.4 + 1e-6 ? .04 : 0;
+    return static_cast<int>(std::lround(track * em));
+}
+
 int Canvas::text_width(Font& f, const std::string& s) {
     int width = 0;
     uint32_t previous = 0;
-    for (uint32_t cp : utf8_decode(s)) {
+    const std::vector<uint32_t> cps = utf8_decode(s);
+    for (uint32_t cp : cps) {
         if (previous) width += f.kerning(previous, cp);
         width += f.glyph(cp).advance;
         previous = cp;
     }
-    return width;
+    return width + tracking(f, cps) * std::max(0, int(cps.size()) - 1);
 }
 
 Rect Canvas::text(const std::string& s, float size_units, Color c, double x, double y, Anchor anchor) {
@@ -555,8 +570,10 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
     }
     int pen = r.x;
     uint32_t previous = 0;
-    for (uint32_t cp : utf8_decode(s)) {
-        if (previous) pen += f.kerning(previous, cp);
+    const std::vector<uint32_t> cps = utf8_decode(s);
+    const int track = tracking(f, cps);
+    for (uint32_t cp : cps) {
+        if (previous) pen += f.kerning(previous, cp) + track;
         const Font::Glyph& g = f.glyph(cp);
         if (g.src.w > 0 && !aa_) {
             copy(atlas, g.src, SDL_FRect{static_cast<float>(pen + g.xoff), static_cast<float>(r.y),

@@ -38,10 +38,10 @@ struct Inks {
     Color text, dim, good, warn, bad;
     explicit Inks(CockpitPainter& p) {
         text = p.ink(), dim = p.dim_ink();
-        const bool light = text.r * .3 + text.g * .59 + text.b * .11 < 110;
-        good = light ? Color{20, 112, 50} : theme::GOOD;
-        warn = light ? Color{168, 86, 0} : theme::WARN;
-        bad = light ? Color{176, 30, 30} : theme::BAD;
+        const bool light = theme::dark_lettering(text);
+        good = light ? theme::PLATE_GOOD : theme::GOOD;
+        warn = light ? theme::PLATE_CAUTION : theme::WARN;
+        bad = light ? theme::PLATE_WARNING : theme::BAD;
     }
 };
 
@@ -60,7 +60,12 @@ void star(Canvas& c, double cx, double cy, double r, Color col) {
 /// The deadline's countdown colour: under a KSP day red, under five days amber.
 Color deadline_ink(double left, const Inks& k) { return left < 6 * 3600 ? k.bad : left < 5 * 6 * 3600 ? k.warn : k.text; }
 
-std::string countdown(double left) { return left > 0 ? "T-" + fmt::duration(left) : "DUE"; }
+// Under one KSP day a clock like every other countdown ("T-4:12:07", P2 m:ss rule); longer deadlines keep days
+// ("T-8d 4h"), which no clock form reads as well.
+std::string countdown(double left) {
+    if (!(left > 0)) return "DUE";
+    return left < 6 * 3600 ? fmt::countdown(left) : "T-" + fmt::duration(left);
+}
 
 /// The game's UT now: the vessel's, else the report's own.
 double game_ut(const Snapshot& s) {

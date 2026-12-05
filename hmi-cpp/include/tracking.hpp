@@ -21,6 +21,11 @@ struct TrackingLayout {
 /// `top`: where the skin's header ends.
 TrackingLayout tracking_layout(const Canvas& c, double top);
 
+/// The SPACE PROGRAM strip in `r` (style review S-029: the Tracking Station's, reused on every facility screen):
+/// the frame in the art pass; live, a label / value cell per figure the fleet report holds (date, funds, science,
+/// reputation, contracts, vessels, crew in flight), or one dim line when no report came (nothing looks like a value).
+void paint_program_strip(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, const Rect& r);
+
 /// Draw the scene below the skin's header: the art pass (frames) or the live pass (everything else; `now` turns the
 /// radar sweep and pages the fleet list).
 void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, double now, double top);

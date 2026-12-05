@@ -1,6 +1,7 @@
 #include "cockpit.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 
 #include "fmt.hpp"
@@ -112,10 +113,20 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
     if (art) {
-        c.rounded_rect(r.ribbon, float(.5 * u), p.key_fill());
+        c.rounded_rect(r.ribbon, float(.5 * u), p.ribbon_fill());
         p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft);
         p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight);
     }
+    // S-009: one legend size for the whole ribbon, the largest at which its longest legend still fits.
+    float units = 1e9f;
+    p.ribbon = true;
+    for (int i = 0; i < FLIGHT_SCENES; ++i)
+        units = std::min(units, p.lamp_units(c, r.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))));
+    struct Scope {
+        CockpitPainter& p;
+        ~Scope() { p.legend_units = 0, p.ribbon = false; }
+    } scope{p};
+    p.legend_units = units, p.ribbon = true;
     for (int i = 0; i < FLIGHT_SCENES; ++i) {
         const Ctl tab = ctl_at(Ctl::TabInstruments, i);
         p.lamp(c, r.tabs[size_t(i)], ctl_legend(tab), static_cast<FlightScene>(i) == shown ? Lamp::White : Lamp::Off, art);
@@ -176,7 +187,7 @@ CockpitLayout cockpit_layout(const Canvas& c) {
         const double rw = (iw - 1.6 * u) / 3;
         for (int i = 0; i < 3; ++i) l.face[at(ctl_at(Ctl::RefOrbit, i))] = R(ix + i * (rw + .8 * u), T + 47.8 * u, rw, 4.2 * u);
         l.speed_readout = R(ix, T + 53.8 * u, iw, 6.2 * u);
-        caption("SPEED  M/S", 1.3f, ix, T + 60.7 * u, Anchor::TopLeft);
+        caption("SPEED  m/s", 1.3f, ix, T + 60.7 * u, Anchor::TopLeft);
     }
     // STAGING & ABORT
     {
@@ -286,12 +297,94 @@ std::string shorten_to(CockpitPainter& p, Canvas& c, std::string s, float units,
     return s.empty() ? s : s + "...";
 }
 
+float fitted_units(CockpitPainter& p, Canvas& c, const std::string& s, float units, double room) {
+    float size = units;
+    const int w = p.measure(c, s, units);
+    if (w > room) size = std::max(.8f, float(units * room / std::max(1, w)));
+    while (size > .8f && p.measure(c, s, size) > room) size = std::max(.8f, size - .05f);
+    return size;
+}
+
+bool split_number(const std::string& value, std::string& number, std::string& unit) {
+    size_t i = 0;
+    if (i < value.size() && (value[i] == '-' || value[i] == '+')) ++i;
+    const size_t digits = i;
+    while (i < value.size() && (std::isdigit(static_cast<unsigned char>(value[i])) || value[i] == ',')) ++i;
+    if (i == digits || !std::isdigit(static_cast<unsigned char>(value[digits]))) return false;
+    if (i < value.size() && value[i] == '.') {
+        ++i;
+        while (i < value.size() && std::isdigit(static_cast<unsigned char>(value[i]))) ++i;
+    }
+    number = value.substr(0, i);
+    size_t j = i;
+    while (j < value.size() && value[j] == ' ') ++j;
+    unit = value.substr(j);
+    for (char ch : unit)  // one unit word: no spaces, no figures ("37m 17s", "3 of 4" are text)
+        if (ch == ' ' || std::isdigit(static_cast<unsigned char>(ch))) return false;
+    return true;
+}
+
+void data_label(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& label) {
+    p.text(c, label, exact_units(DataColumns::LABEL), p.dim_ink(), col.label_x, y, Anchor::MidLeft,
+           col.value_x - col.label_x - c.u);
+}
+
+void data_value(Canvas& c, CockpitPainter& p, const DataColumns& col, double y, const std::string& value, Color ink,
+                const std::string& countdown, Color countdown_ink) {
+    const double u = c.u;
+    const float number_units = exact_units(DataColumns::NUMBER), small = exact_units(DataColumns::UNIT);
+    double end = col.value_x;
+    std::string number, unit;
+    const bool numeric = split_number(value, number, unit);
+    if (numeric) {
+        // Fixed digit cells: the widest digit's advance, every digit centred in its cell.
+        int cell = 0;
+        for (char d = '0'; d <= '9'; ++d) cell = std::max(cell, p.measure(c, std::string(1, d), number_units));
+        const size_t point = std::min(number.find('.'), number.size());
+        auto width = [&](const std::string& part) {
+            double w = 0;
+            for (char ch : part)
+                w += std::isdigit(static_cast<unsigned char>(ch)) ? cell : p.measure(c, std::string(1, ch), number_units);
+            return w;
+        };
+        // The decimal point sits five digit cells right of value_x; a longer whole part pushes it right.
+        const double dec_x = col.value_x + std::max(5.0 * cell, width(number.substr(0, point)));
+        double x = dec_x - width(number.substr(0, point));
+        for (char ch : number) {
+            const std::string g(1, ch);
+            const double w = std::isdigit(static_cast<unsigned char>(ch)) ? cell : p.measure(c, g, number_units);
+            p.text(c, g, number_units, ink, x + w / 2, y, Anchor::Center);
+            x += w;
+        }
+        end = x;
+        if (!unit.empty()) {
+            const double gap = unit == "°" || unit == "%" ? .1 * u : .5 * u;
+            p.text(c, unit, small, p.dim_ink(), end + gap, y + .15 * u, Anchor::MidLeft);
+            end += gap + p.measure(c, unit, small);
+        }
+    }
+    double countdown_left = col.right;
+    if (!countdown.empty()) {
+        const double room = std::max(4 * u, col.right - std::max(end, col.value_x) - u);
+        p.text(c, countdown, small, countdown_ink, col.right, y, Anchor::MidRight, room);
+        countdown_left = col.right - std::min(room, double(p.measure(c, countdown, small))) - u;
+    }
+    if (!numeric && !value.empty())
+        p.text(c, value, number_units, ink, col.value_x, y, Anchor::MidLeft, countdown_left - col.value_x);
+}
+
 void CockpitPainter::text(Canvas& c, const std::string& s, float units, Color color, double x, double y, Anchor a,
                           double room) {
     if (s.empty()) return;
     float size = units;
     std::string shown = s;
+    std::optional<Canvas::NoTracking> untracked;
     if (room > 0) {
+        if (measure(c, s, units) > room) {  // at the smallest readable size, would it still need "..."?
+            float least = units;
+            while (least > .8f && measure(c, s, least) > room) least = std::max(.8f, least - .05f);
+            if (measure(c, s, least) > room || readable_units(least) <= 1.95f) untracked.emplace(c);
+        }
         const int w = measure(c, s, units);
         if (w > room) size = std::max(.8f, float(units * room / std::max(1, w)));
         while (size > .8f && measure(c, s, size) > room) size = std::max(.8f, size - .05f);
@@ -588,19 +681,23 @@ void ClassicCockpitPainter::frame(Canvas& c, const Rect& r, const std::string& t
     text(c, title, 2.0f, theme::LABEL, r.x + 1.6 * c.u, r.y + 1.0 * c.u, Anchor::TopLeft, r.w - 3.2 * c.u);
 }
 
+float ClassicCockpitPainter::lamp_units(Canvas& c, const Rect& r, const std::string& legend) {
+    return fitted_units(*this, c, legend, std::min(1.7f, float(r.h / c.u * .5)), r.w - .8 * c.u);
+}
+
 void ClassicCockpitPainter::lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) {
     const double u = c.u;
     const float rad = float(std::min(.9 * u, r.h * .3));
+    float units = std::min(1.7f, float(r.h / u * .5));
+    if (legend_units > 0) units = std::min(units, legend_units);
     if (art) {
         c.rounded_rect(r, rad, Color{38, 50, 68});
-        text(c, legend, std::min(1.7f, float(r.h / u * .5)), Color{196, 208, 222}, r.centerx(), r.centery(),
-             Anchor::Center, r.w - .8 * u);
+        text(c, legend, units, Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center, r.w - .8 * u);
         return;
     }
     if (lit == Lamp::Off) return;
     c.rounded_rect(r, rad, lamp_color(lit));
-    text(c, legend, std::min(1.7f, float(r.h / u * .5)), lit_ink(), r.centerx(), r.centery(), Anchor::Center,
-         r.w - .8 * u);
+    text(c, legend, units, lit_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .8 * u);
 }
 
 }  // namespace ksphmi
