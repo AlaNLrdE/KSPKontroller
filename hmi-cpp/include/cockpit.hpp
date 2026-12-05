@@ -122,6 +122,8 @@ public:
     virtual float lamp_units(Canvas& c, const Rect& r, const std::string& legend) = 0;
     /// When > 0, lamps letter their legend at no more than this size (paint_ribbon sets it for its tabs).
     float legend_units = 0;
+    /// When > 0, the size Apollo / Steampunk lamps start fitting their legend from (S-020: MechJeb lists at 2.6u).
+    float legend_base = 0;
     /// True while paint_ribbon draws the scene tabs (skins with a tab look of their own: Steampunk).
     bool ribbon = false;
     /// The ribbon's fill (art).

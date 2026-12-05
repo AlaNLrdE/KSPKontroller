@@ -587,8 +587,23 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             case MjControl::Module: {
                 // The menu: the shown module lit; a dot at the left, green while that module's autopilot runs.
                 const bool shown = int(page) - 1 == k.index;
-                p.lamp(c, item.face, item.legend, shown ? Lamp::White : Lamp::Off, art);
+                {
+                    // S-020: the module list letters at up to 2.6u (Apollo / Steampunk lamps start from 2.24u).
+                    struct Base {
+                        CockpitPainter& p;
+                        ~Base() { p.legend_base = 0; }
+                    } base{p};
+                    p.legend_base = 2.6f;
+                    p.lamp(c, item.face, item.legend, shown ? Lamp::White : Lamp::Off, art);
+                }
                 const float dx = float(item.face.x + 1.6 * u), dy = float(item.face.centery()), dr = float(.6 * u);
+                // S-020: a working module says so in a word as well as with its green bar (the 0.6u dot alone was
+                // the only cue): FLYING for the one flying the ship (R-031), RUNNING for one engaged otherwise.
+                auto state_word = [&](const char* word) {
+                    const Color ink = shown ? p.face_ink(Lamp::White) : Color{155, 242, 139};  // #9BF28B on dark faces
+                    p.text(c, word, exact_units(2.2f), ink, item.face.right() - 1.0 * u, dy, Anchor::MidRight,
+                           item.face.w * .3);
+                };
                 if (art) {
                     c.ring(dx, dy, dr, float(.15 * u), p.dim_ink());
                 } else if (mj && mj_module_flying(k.index, *mj)) {
@@ -598,9 +613,13 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                     const float rx = float(item.face.x + 1.8 * u), rr = float(.8 * u);
                     c.circle(rx, dy, rr, green);
                     c.ring(rx, dy, rr, float(.18 * u), shown ? p.lit_ink() : p.dim_ink());
+                    state_word("FLYING");
                 } else if (mj && mj_module_engaged(k.index, *mj).value_or(false)) {
-                    c.circle(dx, dy, dr, p.lamp_color(Lamp::Green));
+                    const Color green = p.lamp_color(Lamp::Green);
+                    c.fill_rect(float(item.face.x), float(item.face.y), float(.8 * u), float(item.face.h), green);
+                    c.circle(dx, dy, dr, green);
                     c.ring(dx, dy, dr, float(.15 * u), shown ? p.lit_ink() : p.dim_ink());
+                    state_word("RUNNING");
                 }
                 if (!art && !MJ_MODULES[k.index].live) p.veil(c, item.face);
                 break;

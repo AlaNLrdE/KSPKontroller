@@ -729,7 +729,8 @@ public:
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
         const double u = c.u;
         // Legends as readable as the scenes' text (readable_units), never taller than the lamp or wider than its face.
-        float units = std::min(float(r.h / u * .5), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * u));
+        const float base = legend_base > 0 ? legend_base : readable_units(1.6f);
+        float units = std::min(float(r.h / u * .5), fit(c, {legend.empty() ? " " : legend}, base, r.w - 1.8 * u));
         if (legend_units > 0) units = std::min(units, legend_units);
         const Color color = lamp_color(lit);
         if (brass && ribbon) {  // S-009: steampunk tabs, cream legends on the dark brass; the shown tab a cream plate
