@@ -7,6 +7,7 @@
 #include "resource_ui.hpp"
 
 #include <algorithm>
+#include <tuple>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -671,6 +672,24 @@ ApolloSkin::~ApolloSkin() {
     if (panel_) gpu::destroy(panel_);
 }
 
+namespace {
+constexpr int STAGE_ROWS = 4;
+// R-016: how many STAGING rows have a stage (frames and jewels are drawn only for these) and which one is the
+// current stage (lit jewel, ACTIVE); -1 when none of them is.
+std::pair<int, int> stage_rows(const Snapshot& s) {
+    const auto& data = s.systems;
+    if (!data) return {0, -1};
+    const int n = static_cast<int>(std::min<size_t>(data->stages.size(), STAGE_ROWS));
+    int active = -1;
+    for (int i = 0; i < n && data->current_stage; ++i)
+        if (data->stages[i].number == *data->current_stage) {
+            active = i;
+            break;
+        }
+    return {n, active};
+}
+}  // namespace
+
 ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
     Key k;
     k.w = d_.w(), k.h = d_.h();
@@ -693,6 +712,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
         if (s.eva()) k.scene = "eva";  // no staging, throttle, node or SAS art for a kerbal
+        else std::tie(k.stage_rows, k.stage_active) = stage_rows(s);
         const auto resource_names = hmi_resource_names(s);
         k.resource_names = resource_names;
         for (int i = 0; i < static_cast<int>(resource_names.size()); ++i) {
@@ -1537,9 +1557,13 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         label(c, "DELTA-V  M/S", 1.3f, dx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         label(c, "CURRENT", 1.5f, cx + current.w / 2, cy + current.h + .5 * u, Anchor::MidTop);
         instrument_window(c, cx, cy, current);
-        for (int i = 0; i < 4; ++i) {
+        // R-016: a row per stage only (none beyond the last one), ACTIVE on the current stage and PENDING on the
+        // others; the cache key (Key::stage_rows, stage_active) follows both.
+        const auto [rows, active_row] = stage_rows(s);
+        for (int i = 0; i < rows; ++i) {
             double y = row0 + i * pitch;
-            lamp(c, Rect::f(lamp_x, y + (stage.h - 2.7 * u) / 2, lamp_w, 2.7 * u), "ACTIVE", 1.15f, true, nullptr);
+            lamp(c, Rect::f(lamp_x, y + (stage.h - 2.7 * u) / 2, lamp_w, 2.7 * u), i == active_row ? "ACTIVE" : "PENDING",
+                 1.15f, true, nullptr);
             instrument_window(c, float(sx), float(y), stage);
             instrument_window(c, float(ppx), float(y), parts);
             instrument_window(c, float(dx), float(y), dv);
@@ -1555,7 +1579,7 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
               (dx + dv.w + cx) / 2, row0 + 1.5 * pitch, Anchor::Center, palette.DIM_INK);
         return;
     }
-    for (size_t index = 0; index < data->stages.size() && index < 4; ++index) {
+    for (size_t index = 0; index < data->stages.size() && index < STAGE_ROWS; ++index) {
         const Stage& st = data->stages[index];
         double y = row0 + index * pitch;
         bool active = data->current_stage && st.number == *data->current_stage;

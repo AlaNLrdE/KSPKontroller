@@ -48,9 +48,10 @@ private:
         std::string scene;
         std::vector<std::string> resource_names;
         std::vector<int> resources;  // index in the resource names * 4 + state
+        int stage_rows = 0, stage_active = -1;  // R-016: STAGING frames only for these rows, ACTIVE/PENDING legends
         bool operator==(const Key& o) const {
             return w == o.w && h == o.h && screen == o.screen && scene == o.scene && resources == o.resources &&
-                   resource_names == o.resource_names;
+                   resource_names == o.resource_names && stage_rows == o.stage_rows && stage_active == o.stage_active;
         }
     };
     Key key_for(const Snapshot& s) const;
