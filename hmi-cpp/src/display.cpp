@@ -44,7 +44,7 @@ float rnd(double v) { return static_cast<float>(py_round(v)); }
 std::string amount_text(double v) { return fmt::str(std::fabs(v) >= 100 ? "%.0f" : "%.1f", v); }
 
 // Text sizes (units) below each dial: label, amount and the gap between them.
-constexpr float GAUGE_LABEL = 1.9f, GAUGE_AMOUNT = 1.8f, GAUGE_GAP = .3f;
+constexpr float GAUGE_LABEL = 1.9f, GAUGE_AMOUNT = VALUE_FLOOR, GAUGE_GAP = .3f;  // R-006: amounts are values
 
 // Ring between two radii and two fractions of the dial, as convex quads (Canvas::polygon wants convex shapes).
 void dial_sector(Canvas& c, double cx, double cy, double r_out, double r_in, double f0, double f1, Color color,
@@ -1619,7 +1619,7 @@ void Display::tile(const Rect& rect, const std::string& label, const std::string
     panel(c_, rect);
     c_.text(label, 1.9, caption.value_or(LABEL), rect.x + pad, rect.y + .7 * u);
     c_.text(value, 4.0, color, rect.x + pad, rect.y + 2.9 * u);
-    if (!note.empty()) c_.text(note, 1.6, LABEL, rect.right() - pad, rect.y + .7 * u, Anchor::TopRight);
+    if (!note.empty()) c_.text(note, VALUE_FLOOR, LABEL, rect.right() - pad, rect.y + .5 * u, Anchor::TopRight);  // R-006
     if (on_tile_end) on_tile_end(rect);
 }
 
@@ -1820,7 +1820,7 @@ void Display::staging(const Rect& rect, const Snapshot& snap) {
         bool active = data->current_stage && stage.number == *data->current_stage;
         Color color = active ? ACCENT : VALUE;
         c_.text(fmt::str("%02d  %s", stage.number, active ? "CURRENT" : "PENDING"), 2.2, color, rect.x + 1.3 * u, y);
-        c_.text((stage.parts ? std::to_string(*stage.parts) : std::string("--")) + " parts", 2.0, LABEL, rect.centerx(), y);
+        c_.text((stage.parts ? std::to_string(*stage.parts) : std::string("--")) + " parts", VALUE_FLOOR, LABEL, rect.centerx(), y);
         c_.text(stage.delta_v ? "DV " + fmt::speed(*stage.delta_v) : "DV --", 2.2, color, rect.right() - 1.3 * u, y,
                 Anchor::TopRight);
     }
@@ -1927,7 +1927,8 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
 
 void Display::pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink) {
     const double u = c_.u;
-    const float big = orbit_detail ? 2.0f : 1.6f, small = orbit_detail ? 1.7f : 1.4f;
+    // R-006: in the INSTRUMENTS inset both lines carry values (distances, T- times): the 2.2u value floor.
+    const float big = orbit_detail ? 2.0f : VALUE_FLOOR, small = orbit_detail ? 1.7f : VALUE_FLOOR;
     const double w = std::max(c_.text_width(c_.font(big), top), bottom.empty() ? 0 : c_.text_width(c_.font(small), bottom));
     const double h = (bottom.empty() ? 1.1 * big : 1.1 * big + 1.2 * small) * u;
     const double cy = box.y + box.h / 2.0, gap = .5 * u;
@@ -1949,7 +1950,7 @@ void Display::pin_value(const Rect& box, double away_from, const std::string& to
         return;
     }
     orbit_text(top, big, ink, at.x, at.y + .55 * big * u, Anchor::MidLeft);
-    orbit_text(bottom, small, MUTED, at.x, at.bottom() - .6 * small * u, Anchor::MidLeft);
+    orbit_text(bottom, small, LABEL, at.x, at.bottom() - .6 * small * u, Anchor::MidLeft);  // R-006: LABEL, not MUTED
 }
 
 void Display::vessel_icon(Pt p, const std::string& type) {
@@ -2437,7 +2438,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                     if (auto t = seconds_between(*conic, state.mu, now_anomaly, an)) when = "T-" + fmt::duration(*t);
                 const bool right = i == 0;
                 const double x = right ? box.right() + .5 * u : box.x - .5 * u;
-                orbit_text(degrees(nodes->inclination) + (when.empty() ? "" : "  " + when), orbit_detail ? 1.8f : 1.5f,
+                orbit_text(degrees(nodes->inclination) + (when.empty() ? "" : "  " + when), orbit_detail ? 1.8f : VALUE_FLOOR,
                            VALUE, x, box.y + box.h / 2.0, right ? Anchor::MidLeft : Anchor::MidRight);
                 (i == 0 ? last_an_marker : last_dn_marker) = p;
             }
@@ -2458,15 +2459,16 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // the Sun's direction on the plot's edge.
     const Rect plot = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
     const float small = orbit_detail ? 1.9f : 1.5f;
+    const float value_small = orbit_detail ? small : VALUE_FLOOR;  // R-006: SEP / scale bar carry values
     if (target && conic && s.target_orbit && !orbit_detail) {  // the ORBIT scene lists it in its data column
         const Vec3 gap = s.target_orbit->position - state.position;
         std::string line = "SEP " + fmt::distance(std::sqrt(dot(gap, gap)));
         if (auto nodes = relative_nodes(*conic, state.position, state.velocity, s.target_orbit->position, s.target_orbit->velocity))
             line += "   REL INC " + degrees(nodes->inclination);  // an angle: right in either handedness
         if (auto phase = phase_angle(state.position, state.velocity, s.target_orbit->position)) line += "   PHASE " + degrees(*phase);
-        const double lw = c_.text_width(c_.font(small), line), lh = small * 1.1 * u;
+        const double lw = c_.text_width(c_.font(value_small), line), lh = value_small * 1.1 * u;
         const Rect where = Rect::f(plot.x + plot.w / 2.0 - lw / 2, plot.bottom() - 1.0 * u - lh / 2, lw, lh);
-        if (label_free(where)) orbit_text(line, small, VALUE, plot.x + plot.w / 2.0, plot.bottom() - 1.0 * u, Anchor::Center);
+        if (label_free(where)) orbit_text(line, value_small, VALUE, plot.x + plot.w / 2.0, plot.bottom() - 1.0 * u, Anchor::Center);
     }
     {
         const double length = nice_length(plot.w * .22 / scale);
@@ -2480,7 +2482,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
             std::string text = fmt::distance(length);  // "500.0 km" -> "500 km"
             for (const char* zero : {".00 ", ".0 "})
                 if (auto at = text.find(zero); at != std::string::npos) text.erase(at, std::string(zero).size() - 1);
-            orbit_text(text, small, MUTED, x + px / 2, y - .9 * u, Anchor::Center);
+            orbit_text(text, value_small, LABEL, x + px / 2, y - (orbit_detail ? .9 : 1.3) * u, Anchor::Center);
         }
         std::string mode = std::string(orbit_side ? "SIDE VIEW" : "") + (orbit_side && orbit_system ? "  " : "") +
                            (orbit_system ? "SYSTEM" : "");

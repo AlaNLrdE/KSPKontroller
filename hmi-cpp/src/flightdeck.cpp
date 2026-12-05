@@ -363,7 +363,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
             const Rect bar = Rect::f(v.x + v.w * .52, y + 1.1 * u, v.w * .41, 1.5 * u);
             c.rounded_rect(bar, 2, Color{42, 48, 43});
             if (f) c.fill_rect(float(bar.x), float(bar.y), float(bar.w * *f), float(bar.h), GREEN);
-            text(c, f ? fmt::str("%.0f%%", 100 * *f) : "--", 1.6f, GREEN, v.right() - 2 * u, y, Anchor::MidRight,
+            text(c, f ? fmt::str("%.0f%%", 100 * *f) : "--", VALUE_FLOOR, GREEN, v.right() - 2 * u, y, Anchor::MidRight,
                  v.w * .17);
         }
     }
@@ -470,10 +470,12 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
     d_.panel_titles = false;
     d_.orbit_crt = true;
     d_.orbit_body = [&](double x, double y, double r) { orbit_art_.body(c, s.body, x, y, r, true); };
-    d_.orbit_label = [&](const std::string& label, float, Color color, double x, double y, Anchor anchor) {
+    d_.orbit_label = [&](const std::string& label, float units, Color color, double x, double y, Anchor anchor) {
         if (label == s.body) return Rect();
-        c.text(label, 1.8f, Color{9, 63, 25}, x + 1, y + 1, anchor);
-        return c.text(label, 1.8f, color, x, y, anchor);
+        // R-006: value labels (pin distances, T- times) arrive at VALUE_FLOOR; captions keep the CRT's 1.8u.
+        const float size = std::max(1.8f, std::min(VALUE_FLOOR, units));
+        c.text(label, size, Color{9, 63, 25}, x + 1, y + 1, anchor);
+        return c.text(label, size, color, x, y, anchor);
     };
     {
         const DescentTitleScope title(d_, Rect::f(rect.x, rect.y + .1 * u, rect.w - 2.2 * u, 3.4 * u));
@@ -484,13 +486,13 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
     const std::string pe = "Pe " + fmt::distance(s.periapsis);
     const std::string ap = s.eccentricity >= 1 ? "ESCAPE" : "Ap " + fmt::distance(s.apoapsis);
     if (!d_.last_descent || d_.orbit_system)  // the DESCENT view's badge sits there
-        text(c, ap, 1.65f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
-    text(c, pe, 1.65f, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.bottom() - 2.8 * u, Anchor::MidRight,
+        text(c, ap, VALUE_FLOOR, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
+    text(c, pe, VALUE_FLOOR, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.bottom() - 2.8 * u, Anchor::MidRight,
          rect.w * .48);
     text(c,
          "a " + fmt::distance(s.semi_major_axis) + "  e " + number(s.eccentricity, 4) + "  i " +
              number(s.inclination, 2) + " deg",
-         1.6f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.bottom() - 2.8 * u, Anchor::MidLeft, rect.w * .62);
+         VALUE_FLOOR, Color{105, 241, 142}, rect.x + 2.8 * u, rect.bottom() - 2.8 * u, Anchor::MidLeft, rect.w * .62);
     orbit_art_.glass(c, screen);
 }
 void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s) {
@@ -555,8 +557,9 @@ void FlightDeck::history(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         altitude = std::max(altitude, sample.altitude), speed = std::max(speed, sample.speed);
     for (int i = 0; i <= 4; ++i) {
         const double y = plot.bottom() - i * plot.h / 4.0;
-        text(c, number(altitude / 1000 * i / 4, 0), 1.5f, GREEN, plot.x - .7 * u, y, Anchor::MidRight, 3 * u);
-        text(c, number(speed * i / 4, 0), 1.5f, AMBER, plot.right() + .7 * u, y, Anchor::MidLeft, 4 * u);
+        // R-006: the scale values at the floor; the plot's margins (4.5u left, 5.5u right) hold four digits.
+        text(c, number(altitude / 1000 * i / 4, 0), VALUE_FLOOR, GREEN, plot.x - .5 * u, y, Anchor::MidRight, 3.8 * u);
+        text(c, number(speed * i / 4, 0), VALUE_FLOOR, AMBER, plot.right() + .5 * u, y, Anchor::MidLeft, 4.8 * u);
     }
     const Rect previous = c.clip();
     c.set_clip(previous.clip(plot));

@@ -691,7 +691,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.box(r, true);
             p.text(node_labels[i], 1.25f, p.muted, r.x + .5 * u, r.y + .7 * u, Anchor::MidLeft, r.w - u);
         } else
-            p.text(node_values[i], 2.0f, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
+            p.text(node_values[i], VALUE_FLOOR, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
     }
     if (!art) {
         for (int i = s.eva() ? 2 : 0; i < 5; ++i) {  // a kerbal on EVA has no SAS or RCS, only the speed modes
@@ -738,7 +738,7 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_.body(c, s.body, x, y, radius, false); };
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {
         if (value == s.body) return Rect();
-        return c.text(value, std::min(2.1f, size), ink, x, y, a);
+        return c.text(value, std::min(VALUE_FLOOR, size), ink, x, y, a);  // R-006: values arrive at the floor
     };
     d_.orbit(Rect::f(r.x + .5 * c.u, r.y, r.w - c.u, r.h - 1.0 * c.u), s);
     p.text(s.body, 1.7f, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
@@ -761,7 +761,7 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
     }
     const std::optional<double> warp = s.warp_rate ? s.warp_rate : s.cockpit ? s.cockpit->warp_rate : std::nullopt;
     if (warp && std::isfinite(*warp) && *warp > 1)
-        p.text(fmt::str("WARP %.0fx", *warp), 1.45f, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
+        p.text(fmt::str("WARP %.0fx", *warp), VALUE_FLOOR, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
     const std::vector<FlightEvent> list = flight_events(s);
     if (list.empty()) {
         // In the middle row, between two rails, never across one.

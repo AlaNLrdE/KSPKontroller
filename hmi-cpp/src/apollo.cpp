@@ -481,8 +481,9 @@ void tile(Canvas& c, bool art, Display& d, const Rect& r, const char* name, cons
                r.centerx(), time ? r.y + 3.8 * u : r.y + r.h * .58, Anchor::Center);
         if (time && !time->text.empty()) {
             const std::string caption = std::string(time_label) + " " + time->text;
-            label(c, caption, fit(c, {caption}, 1.5f, r.w - 4 * u), r.centerx(), r.bottom() - 1.1 * u, Anchor::Center,
-                  palette.DIM_INK, false, .03f);
+            // R-006: "TIME TO AP 12m 17s" carries a value: the 2.2u floor (fit() may only shrink it if it cannot fit).
+            label(c, caption, fit(c, {caption}, VALUE_FLOOR, r.w - 2 * u), r.centerx(), r.bottom() - 1.4 * u,
+                  Anchor::Center, palette.DIM_INK, false, .03f);
         }
         if (d.on_tile_end) d.on_tile_end(r);
         return;
@@ -1202,6 +1203,9 @@ void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s
     d_.orbit_crt = false;
     d_.orbit_label = [&c, &s](const std::string& t, float units, Color color, double x, double y, Anchor a) {
         if (t == s.body) return Rect();
+        // R-006: value labels (distances, T- times) arrive at VALUE_FLOOR and keep it, drawn plain like the tiles'
+        // readouts ("132.3 km") so they take exactly the room Display::pin_value measured; captions stay engraved.
+        if (units >= VALUE_FLOOR) return c.text(t, units, color, x, y, a);
         return label(c, t.size() > 2 ? upper(t) : t, units * .8f, x, y, a, color, false, .08f);
     };
     d_.orbit(orbit_well, s);
@@ -1395,8 +1399,9 @@ void ApolloSkin::history(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     double altitude = 1, speed = 1;
     for (const auto& sample : history_)
         altitude = std::max(altitude, sample.altitude), speed = std::max(speed, sample.speed);
-    c.text(fmt::distance(altitude), 1.4f, seg::AMBER, plot.x, plot.y - 1.1 * u, Anchor::MidLeft);
-    c.text(fmt::speed(speed), 1.4f, Color{123, 197, 212}, plot.right(), plot.y - 1.1 * u, Anchor::MidRight);
+    // R-006: the plot's full-scale values at the 2.2u floor.
+    c.text(fmt::distance(altitude), VALUE_FLOOR, seg::AMBER, plot.x, plot.y - 1.4 * u, Anchor::MidLeft);
+    c.text(fmt::speed(speed), VALUE_FLOOR, Color{123, 197, 212}, plot.right(), plot.y - 1.4 * u, Anchor::MidRight);
     const Rect previous = c.clip();
     c.set_clip(previous.clip(plot));
     for (int series = 0; series < 2; ++series) {

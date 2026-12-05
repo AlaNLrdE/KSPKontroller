@@ -68,6 +68,10 @@ struct Pt {
 
 enum class Anchor { TopLeft, TopRight, Center, MidTop, MidLeft, MidRight };
 
+/// The smallest text, in units of screen height / 100, for anything that carries a value on INSTRUMENTS (owner
+/// 2026-12-05, R-006): ORBIT inset distances and T- times, node data, percentages. Captions may stay smaller.
+constexpr float VALUE_FLOOR = 2.2f;
+
 /// One font size of FreeSansBold with a glyph atlas texture.
 class Font {
 public:

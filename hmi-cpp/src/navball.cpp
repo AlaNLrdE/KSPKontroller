@@ -283,7 +283,7 @@ void Navball::draw(Canvas& c, const Rect& rect, const std::optional<Navigation>&
     const Navigation& n = *nav;
     advance(n.rotation);
     if (chrome)
-        c.text(fmt::str("P %+.1f\xC2\xB0   R %+.1f\xC2\xB0", n.pitch, n.roll), 2, INK, rect.right() - 1.8 * u,
+        c.text(fmt::str("P %+.1f\xC2\xB0   R %+.1f\xC2\xB0", n.pitch, n.roll), VALUE_FLOOR, INK, rect.right() - 1.8 * u,
                rect.y + 1.8 * u, Anchor::TopRight);
     last_nav_ = n, last_rect_ = rect, last_chrome_ = chrome;
     last_font_ = c.font_path();
@@ -533,7 +533,7 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         c.polyline(filled, false, std::max(2.0f, rnd(.45 * u)), color);
         double x = cx + side * (r + 5.8 * u);
         c.text(label, 2, INK, x, cy - 2 * u, Anchor::Center);
-        c.text(side == -1 ? fmt::str("%lld%%", py_round(n.throttle * 100)) : fmt::str("%.1f", n.g_force), 2.1, color, x,
+        c.text(side == -1 ? fmt::str("%lld%%", py_round(n.throttle * 100)) : fmt::str("%.1f", n.g_force), VALUE_FLOOR, color, x,
                cy + 1 * u, Anchor::Center);
     }
     if (n.node_remaining) {
@@ -547,7 +547,7 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         double fraction = std::min(1.0, remaining / std::max(dv, 1.0));
         long long count = std::max(1LL, py_round(100 * fraction));
         c.polyline(std::vector<Pt>(arc.end() - count - 1, arc.end()), false, std::max(2.0f, rnd(.4 * u)), GREEN);
-        c.text(fmt::speed(remaining), 2, GREEN, cx + r + 7 * u, cy - r - 3 * u, Anchor::Center);
+        c.text(fmt::speed(remaining), VALUE_FLOOR, GREEN, cx + r + 7 * u, cy - r - 3 * u, Anchor::Center);
     }
     // SAS mode gadgets: read-only indicators following the game's selected mode. A kerbal on EVA has no SAS and
     // cannot plan maneuvers: neither the gadgets nor "NO MANEUVER NODE" are shown.
@@ -570,14 +570,15 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         c.rect(Rect(bar.x, bar.y, static_cast<int>(bar.w * std::min(1.0, remaining / total)), bar.h), GREEN);
         std::string burn = n.burn_seconds ? fmt::duration(*n.burn_seconds) : "--";
         std::string countdown = n.node_time ? fmt::duration(*n.node_time) : "--";
-        c.text("NODE " + fmt::speed(remaining) + "   T " + countdown + "   EST BURN " + burn, 2.1, GREEN,
-               rect.centerx(), rect.bottom() - 3.8 * u, Anchor::MidTop);
+        // R-006: node data at the 2.2u value floor; both lines move up to keep inside the panel.
+        c.text("NODE " + fmt::speed(remaining) + "   T " + countdown + "   EST BURN " + burn, VALUE_FLOOR, GREEN,
+               rect.centerx(), rect.bottom() - 4.3 * u, Anchor::MidTop);
         if (n.burn_seconds && n.node_time)
-            c.text("START IN " + fmt::duration(*n.node_time - *n.burn_seconds / 2), 1.8, INK, rect.centerx(),
-                   rect.bottom() - 1.6 * u, Anchor::MidTop);
+            c.text("START IN " + fmt::duration(*n.node_time - *n.burn_seconds / 2), VALUE_FLOOR, INK, rect.centerx(),
+                   rect.bottom() - 2.0 * u, Anchor::MidTop);
     } else if (n.node_dv) {  // known node, no burn progress estimate
-        c.text("NODE " + fmt::speed(*n.node_dv) + "   T " + (n.node_time ? fmt::duration(*n.node_time) : "--"), 2.1,
-               GREEN, rect.centerx(), rect.bottom() - 3.8 * u, Anchor::MidTop);
+        c.text("NODE " + fmt::speed(*n.node_dv) + "   T " + (n.node_time ? fmt::duration(*n.node_time) : "--"),
+               VALUE_FLOOR, GREEN, rect.centerx(), rect.bottom() - 4.3 * u, Anchor::MidTop);
     } else {
         c.text("NO MANEUVER NODE", 2.1, {108, 126, 141}, rect.centerx(), rect.bottom() - 3.8 * u, Anchor::MidTop);
     }
