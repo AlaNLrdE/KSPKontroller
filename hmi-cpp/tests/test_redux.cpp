@@ -212,8 +212,12 @@ TEST(redux_unresolved_name_keeps_the_source_alive) {
     o.discovery = false;
     ReduxSource src(o, false);
     src.start();
-    std::this_thread::sleep_for(std::chrono::milliseconds(400));
+    // Poll instead of a fixed 400 ms: a failing lookup takes longer on the Pi, and deploy tests run at nice 15.
     auto snap = src.latest();
+    for (int i = 0; i < 100 && !(snap && snap->detail.find("Redux") != std::string::npos); ++i) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        snap = src.latest();
+    }
     src.stop();
     CHECK(snap && snap->state == State::Connecting);
     CHECK(snap && snap->detail.find("Redux") != std::string::npos);
