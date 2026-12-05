@@ -18,6 +18,19 @@ from kspsim import arduino, physics, vesselmodel  # noqa: E402
 from kspsim.sim import Simulator  # noqa: E402
 
 
+def krpc_client(test):
+    """The stock krpc Python client (tools/requirements.txt, in build/venv), or skip the test. tools/ is on sys.path
+    and tools/krpc/ (the server settings template) is a directory without __init__.py, so without the real package
+    ``import krpc`` succeeds as an empty namespace package: check for connect() instead of trusting the import."""
+    try:
+        import krpc
+    except ImportError:
+        krpc = None
+    if not hasattr(krpc, "connect"):
+        test.skipTest("needs the krpc client (pip install -r tools/requirements.txt, or ./ci test_sim)")
+    return krpc
+
+
 class VesselModelTest(unittest.TestCase):
     """The 3D model format v1: kspsim's writer agrees with the plugin's contract fixture, and the Kerbal X demo
     model (tools/vessel_model_fixture.py) is current, complete and keyed by content."""
@@ -571,7 +584,7 @@ class KrpcTest(unittest.TestCase):
 
     def test_cockpit_panel_procedures(self):
         """What the HMI cockpit panel reads and clicks (hmi-cpp/src/telemetry.cpp CockpitStreams, send_command)."""
-        import krpc
+        krpc = krpc_client(self)
         from kspsim.krpcserver import KrpcServer
 
         sim = Simulator("orbit")
@@ -610,7 +623,7 @@ class KrpcTest(unittest.TestCase):
         """The DESCENT ground map (docs/hmi.rst "DESCENT view"): the tile format reproduces the shared fixture the
         plugin's TerrainFormat writes, the Descent fixture carries its sites= word, and the server answers
         KSPHMIFlight.TerrainTile with synthetic ground and Descent with the fixture (none: an older plugin)."""
-        import krpc
+        krpc = krpc_client(self)
         from kspsim import terrain
         from kspsim.krpcserver import KrpcServer, descent_fixture
 
@@ -645,7 +658,7 @@ class KrpcTest(unittest.TestCase):
         """The HMI DOCKING scene's reads (hmi-cpp/src/telemetry.cpp DockingStreams): without --docking a vessel with
         no port and no target; with it, the controlling port, the targeted port on Demo Station and the approach of
         kspsim/docking.py in the own port's frame, then docked."""
-        import krpc
+        krpc = krpc_client(self)
         from kspsim import docking
         from kspsim.krpcserver import KrpcServer
 
@@ -705,7 +718,7 @@ class KrpcTest(unittest.TestCase):
     def test_mechjeb_procedures(self):
         """The HMI MechJeb scene's procedures (hmi-cpp/src/telemetry.cpp MechJebPoller, send_mechjeb): the report
         starts as the shared fixture, MechJebSet validates like the plugin, actions change ascent.enabled/status."""
-        import krpc
+        krpc = krpc_client(self)
         from kspsim.krpcserver import KrpcServer
         from kspsim.mechjeb import fixture_values
 
@@ -811,7 +824,7 @@ class KrpcTest(unittest.TestCase):
             server.stop()
 
     def test_krpc_client_end_to_end(self):
-        import krpc
+        krpc = krpc_client(self)
         from kspsim.krpcserver import KrpcServer
 
         sim = Simulator("orbit")
@@ -1025,7 +1038,7 @@ class ShipReportTest(unittest.TestCase):
             ships.ship("saturn_v")
 
     def test_ksphmi_service_with_the_krpc_client(self):
-        import krpc
+        krpc = krpc_client(self)
         from kspsim.krpcserver import KrpcServer
 
         sim = Simulator("orbit")
@@ -1432,7 +1445,7 @@ class KrpcProtoTest(unittest.TestCase):
         self.assertEqual((parsed.procedure, parsed.arguments[0].position, parsed.arguments[0].value), ("get_UT", 1, b"ab"))
         try:
             from krpc.schema import KRPC_pb2 as G  # the generated classes, where krpc is installed (the venv)
-        except ImportError:
+        except ImportError:  # also when krpc is only the tools/krpc namespace directory
             self.skipTest("no krpc package to compare with")
         for msg, typ in ((services_message(True), G.Services), (r, G.Response), (call, G.ProcedureCall)):
             g = typ()
@@ -1656,10 +1669,7 @@ class WebControlTest(unittest.TestCase):
         import tempfile
         import urllib.error
         import urllib.request
-        try:
-            import krpc
-        except ImportError:
-            self.skipTest("needs the krpc client (the venv)")
+        krpc = krpc_client(self)
         rpc, stream, context, web = _free_ports(4)
         tmp = tempfile.mkdtemp(prefix="kspsim-web-")
         proc = subprocess.Popen(
