@@ -283,21 +283,30 @@ uint8_t channel(double v) { return static_cast<uint8_t>(std::lround(std::clamp(v
 Rgb rgb(double r, double g, double b) { return {channel(r), channel(g), channel(b)}; }
 }  // namespace
 
-Rgb vv_fraction_color(double f) {
-    if (!std::isfinite(f)) f = 0;
-    if (f <= .5) return rgb(1, f * 2, 0);
-    return rgb((1 - f) * 2, 1, 0);
+namespace {
+// Style review S-024: ramps whose lightness rises monotonically, so the order survives colour-vision deficiencies
+// (the red-yellow-green FUEL ramp made "57 %" and "full" the same yellow under deuteranopia) and red keeps meaning
+// warning elsewhere. Six equally spaced stops, linear between them.
+Rgb ramp(const Rgb (&stops)[6], double t) {
+    if (!std::isfinite(t)) t = 0;
+    t = std::clamp(t, 0.0, 1.0) * 5;
+    const int i = std::min(4, int(t));
+    const double f = t - i;
+    auto mix = [f](uint8_t a, uint8_t b) { return uint8_t(std::lround(a + (b - a) * f)); };
+    return {mix(stops[i].r, stops[i + 1].r), mix(stops[i].g, stops[i + 1].g), mix(stops[i].b, stops[i + 1].b)};
 }
+constexpr Rgb FUEL[6] = {{27, 42, 94}, {43, 76, 155}, {46, 143, 208}, {127, 211, 196}, {232, 227, 75}, {255, 247, 168}};
+constexpr Rgb HEAT[6] = {{42, 10, 4}, {122, 26, 6}, {208, 58, 0}, {255, 140, 0}, {255, 210, 74}, {255, 244, 208}};
+}  // namespace
+
+Rgb vv_fraction_color(double f) { return ramp(FUEL, f); }
 
 Rgb vv_fuel_color(int permille) {
     if (permille < 0) return rgb(.2, .2, .2);
     return vv_fraction_color(permille / 1000.0);
 }
 
-Rgb vv_heat_color(int permille) {
-    const double t = std::clamp(permille / 1000.0, 0.0, 1.0), t3 = t * t * t;  // cubed: overheating stands out
-    return rgb(.2 + t3 * .8, .2, .2 * (1 - t3));
-}
+Rgb vv_heat_color(int permille) { return ramp(HEAT, permille / 1000.0); }
 
 Rgb vv_state_color(bool root, char state) {
     if (root) return rgb(1, 0, 1);

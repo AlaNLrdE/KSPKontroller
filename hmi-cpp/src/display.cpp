@@ -304,19 +304,9 @@ std::string upper_text(std::string text) {
     return text;
 }
 
-Color heat_color(int percent) {
-    static const std::pair<double, Color> stops[] = {
-        {0, {40, 90, 220}}, {.4, {60, 200, 120}}, {.65, {240, 220, 60}}, {.85, {250, 140, 40}}, {1, {235, 40, 40}}};
-    const double t = std::clamp(percent, 0, 100) / 100.0;
-    for (size_t i = 1; i < std::size(stops); ++i) {
-        if (t <= stops[i].first) {
-            const double f = (t - stops[i - 1].first) / (stops[i].first - stops[i - 1].first);
-            const Color a = stops[i - 1].second, b = stops[i].second;
-            auto mix = [f](uint8_t x, uint8_t y) { return uint8_t(std::lround(x + (y - x) * f)); };
-            return Color{mix(a.r, b.r), mix(a.g, b.g), mix(a.b, b.b)};
-        }
-    }
-    return stops[std::size(stops) - 1].second;
+Color heat_color(int percent) {  // the same black-body ramp as VESSEL's HEAT mode (S-024)
+    const Rgb c = vv_heat_color(std::clamp(percent, 0, 100) * 10);
+    return Color{c.r, c.g, c.b};
 }
 
 /// `c` lit like a vertical cylinder at `t` across it (-1 left edge, +1 right edge): light from the upper left, a
@@ -612,7 +602,7 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
     auto swatch = [&](double x, Rgb rgb, const std::string& name, double cell) {
         const double sw = std::min(1.6 * u, cell * .25);
         c_.fill_rect(float(x), float(ly), float(sw), float(bar_h), Color{rgb.r, rgb.g, rgb.b});
-        c_.text(name, fit_units(c_, name, 1.5f, cell - sw - .8 * u, .9f), ink, x + sw + .4 * u, ly + bar_h / 2, Anchor::MidLeft);
+        c_.text(name, fit_units(c_, name, VALUE_FLOOR, cell - sw - .8 * u, .9f), ink, x + sw + .4 * u, ly + bar_h / 2, Anchor::MidLeft);
     };
     auto gradient_bar = [&](double x0, double x1, const std::function<Rgb(double)>& color) {
         const int steps = 32;
@@ -629,7 +619,7 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
             const double split = lx + (lr - lx) * .26;
             swatch(lx, vv_fuel_color(-1), "NONE", split - lx);
             gradient_bar(split, lr, [](double f) { return vv_fraction_color(f); });
-            const float units = fit_units(c_, "EMPTY  RESOURCES  FULL", 1.5f, lr - split);
+            const float units = fit_units(c_, "EMPTY  RESOURCES  FULL", VALUE_FLOOR, lr - split);  // S-024: 2.2u
             c_.text("EMPTY", units, dim, split, label_y);
             c_.text("RESOURCES", units, ink, (split + lr) / 2, label_y, Anchor::MidTop);
             c_.text("FULL", units, dim, lr, label_y, Anchor::TopRight);
@@ -637,7 +627,7 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         }
         case VesselMode::Heat: {
             gradient_bar(lx, lr, [](double f) { return vv_heat_color(int(std::lround(f * 1000))); });
-            const float units = fit_units(c_, "100  % OF MAX TEMP  100", 1.5f, lr - lx);
+            const float units = fit_units(c_, "100  % OF MAX TEMP  100", VALUE_FLOOR, lr - lx);
             c_.text("0", units, dim, lx, label_y);
             c_.text("% OF MAX TEMP", units, ink, (lx + lr) / 2, label_y, Anchor::MidTop);
             c_.text("100", units, dim, lr, label_y, Anchor::TopRight);

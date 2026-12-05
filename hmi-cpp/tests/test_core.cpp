@@ -1304,13 +1304,20 @@ TEST(vessel_wire_fixture_parses_and_is_the_demo_vessel) {
 
 TEST(vessel_wire_colours_follow_vessel_viewer) {
     CHECK(vv_fuel_color(-1) == (Rgb{51, 51, 51}));
-    CHECK(vv_fuel_color(0) == (Rgb{255, 0, 0}));
-    CHECK(vv_fuel_color(500) == (Rgb{255, 255, 0}));
-    CHECK(vv_fuel_color(1000) == (Rgb{0, 255, 0}));
-    CHECK(vv_fuel_color(750) == (Rgb{128, 255, 0}));
-    CHECK(vv_heat_color(0) == (Rgb{51, 51, 51}));
-    CHECK(vv_heat_color(1000) == (Rgb{255, 51, 0}));
-    CHECK(vv_heat_color(500) == (Rgb{77, 51, 45}));  // t^3 = 0.125
+    // S-024: monotonic-lightness ramps (empty dark, full bright; black-body heat).
+    CHECK(vv_fuel_color(0) == (Rgb{27, 42, 94}));
+    CHECK(vv_fuel_color(1000) == (Rgb{255, 247, 168}));
+    CHECK(vv_fuel_color(400) == (Rgb{46, 143, 208}));
+    CHECK(vv_heat_color(0) == (Rgb{42, 10, 4}));
+    CHECK(vv_heat_color(1000) == (Rgb{255, 244, 208}));
+    CHECK(vv_heat_color(600) == (Rgb{255, 140, 0}));
+    {
+        auto luma = [](Rgb c) { return .2126 * c.r + .7152 * c.g + .0722 * c.b; };
+        for (int p = 0; p < 1000; p += 10) {
+            CHECK(luma(vv_fuel_color(p + 10)) >= luma(vv_fuel_color(p)));
+            CHECK(luma(vv_heat_color(p + 10)) >= luma(vv_heat_color(p)));
+        }
+    }
     CHECK(vv_state_color(true, 'a') == (Rgb{255, 0, 255}));
     CHECK(vv_state_color(false, 'a') == (Rgb{0, 0, 255}) && vv_state_color(false, 'd') == (Rgb{255, 0, 0}));
     CHECK(vv_state_color(false, 'x') == (Rgb{128, 128, 128}) && vv_state_color(false, 'i') == (Rgb{0, 255, 0}));

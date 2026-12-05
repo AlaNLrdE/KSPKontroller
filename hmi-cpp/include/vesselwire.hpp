@@ -102,7 +102,7 @@ std::shared_ptr<const VesselWire> embedded_vessel_wire();
 std::shared_ptr<const VesselWire> demo_vessel_wire();
 
 // Vessel Viewer's colour rules (getPartColor, genFractColor, renderEngineThrusts).
-Rgb vv_fraction_color(double fraction);  ///< red (0) -> yellow (0.5) -> green (1)
+Rgb vv_fraction_color(double fraction);  ///< dark blue (empty) -> pale yellow (full), lightness rising (S-024)
 Rgb vv_fuel_color(int permille);         ///< -1: grey 0.2
 Rgb vv_heat_color(int permille);
 Rgb vv_state_color(bool root, char state);
