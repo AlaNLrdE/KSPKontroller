@@ -1338,6 +1338,34 @@ def check_ship_report_contract(ctx):
     report("PASS" if result.returncode == 0 else "FAIL", "ship report: plugin format", (result.stdout + result.stderr).strip()[-600:])
 
 
+def check_game_art_contract(ctx):
+    """The KSP1 skin's game icons (plugin 0.19.23.0, docs/hmi.rst "The game's own icons"): plugin and HMI agree on
+    KSPHMIBodies.GameArt / GameArtPart and format v1, the shared fixture is the synthetic atlas the tool draws, and no
+    game-derived image (KSP's OrbitIcons / navBall_vectors / waypoint art, a PluginData/GameArt or ksphmi gameart
+    cache) is tracked by git: the game's art only travels from the user's install to the user's own HMI."""
+    service = read(os.path.join(HMI_PLUGIN_DIR, "HmiBodiesService.cs"))
+    telemetry = read(os.path.join(HMI_DIR, "src", "telemetry.cpp"))
+    fixture = read(os.path.join(HMI_DIR, "tests", "data", "game_art_v1.txt"))
+    problems = []
+    for what, ok in (("plugin serves GameArt and GameArtPart", "public static string GameArt()" in service and
+                      "public static string GameArtPart(string name, string hash, int offset)" in service),
+                     ("HMI calls them", '"GameArt"' in telemetry and '"GameArtPart"' in telemetry),
+                     ("fixture is format v1 with synthetic atlases", fixture.startswith("v1 gameart\n") and
+                      all(line.split(" ")[8].startswith("synthetic") for line in fixture.split("\n") if line.startswith("atlas ")))):
+        if not ok:
+            problems.append(what)
+    try:
+        tracked = subprocess.run(["git", "-C", ROOT, "ls-files"], capture_output=True, text=True, timeout=30).stdout.split("\n")
+    except (OSError, subprocess.SubprocessError):
+        tracked = []
+    pattern = re.compile(r"(OrbitIcons|navBall_vectors|NavBallCursor)[^/]*\.(png|dds|tga|bmp)$|PluginData/GameArt/|/gameart/[^/]+\.png$", re.I)
+    leaked = [f for f in tracked if pattern.search(f)]
+    if leaked:
+        problems.append("game-derived images tracked: " + ", ".join(leaked[:5]))
+    report("FAIL" if problems else "PASS", "game art: contract",
+           "; ".join(problems) or "GameArt/GameArtPart v1 in plugin and HMI, synthetic fixture, no game art in git")
+
+
 def check_editor_modes(ctx):
     """Editor screens preserve the shared wire extension and isolate serial controls from flight."""
     import runpy
@@ -1557,7 +1585,7 @@ def check_board(ctx):
 
 
 CHECKS = [check_protocol_sizes, check_pins, check_baud, check_versions, check_config_defaults, check_ci_deploy, check_firmware_receiver, check_firmware_matrix, check_button_events, check_plugin_receiver, check_plugin_connection, check_plugin_safety, check_no_direct_debug_log,
-          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_hmi_cpp_layout, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
+          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_hmi_cpp_layout, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
 
 
 def main():

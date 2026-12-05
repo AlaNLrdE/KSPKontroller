@@ -134,6 +134,11 @@ foreach (var spec in args.Skip(1))
                 {
                     case OperandType.InlineNone: break;
                     case OperandType.ShortInlineBrTarget:
+                    {
+                        var d = il.ReadSByte();
+                        if (all) text = "IL_" + (il.Offset + d).ToString("x4");
+                        break;
+                    }
                     case OperandType.ShortInlineVar:
                         il.ReadByte(); break;
                     case OperandType.ShortInlineI:
@@ -162,6 +167,11 @@ foreach (var spec in args.Skip(1))
                         break;
                     }
                     case OperandType.InlineBrTarget:
+                    {
+                        var d = il.ReadInt32();
+                        if (all) text = "IL_" + (il.Offset + d).ToString("x4");
+                        break;
+                    }
                     case OperandType.InlineSig:
                         il.ReadInt32(); break;
                     case OperandType.InlineI8:
@@ -169,7 +179,10 @@ foreach (var spec in args.Skip(1))
                     case OperandType.InlineSwitch:
                     {
                         var n = il.ReadInt32();
-                        for (var i = 0; i < n; i++) il.ReadInt32();
+                        var deltas = new int[n];
+                        for (var i = 0; i < n; i++) deltas[i] = il.ReadInt32();
+                        if (all)  // case i -> target (IL_ALL=1: needed to read enum-to-index tables)
+                            text = string.Join(" ", deltas.Select((d, i) => i + ":IL_" + (il.Offset + d).ToString("x4")));
                         break;
                     }
                     case OperandType.InlineString:

@@ -15,6 +15,7 @@
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "dockingscene.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
 #include "vesselscene.hpp"
@@ -165,6 +166,15 @@ public:
     /// Classic skin's ORBIT scene.
     void orbit_scene_classic(const Snapshot& s);
 
+    /// True when `s` is drawn as the DOCKING scene (in flight with that scene chosen).
+    bool docking_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Docking; }
+    /// Whether the last draw() showed the DOCKING scene: only then do clicks hit its tabs.
+    bool docking_shown() const { return docking_shown_; }
+    /// The DOCKING scene's tab under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<DockingHit> docking_hit(int x, int y) const;
+    /// Classic skin's DOCKING scene.
+    void docking_classic(const Snapshot& s);
+
     /// True when `s` is drawn as the VESSEL scene (in flight with that scene chosen).
     bool vessel_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Vessel; }
     /// Whether the last draw() showed the VESSEL scene: only then do clicks hit its tabs and buttons.
@@ -236,6 +246,11 @@ public:
 
     Canvas& canvas() { return c_; }
     Navball& navball() { return navball_; }
+    /// The game's own icons when the skin draws with them (ksp1 with game art), else null: every other skin, and
+    /// ksp1 without the art (older plugin), keeps its drawn icons.
+    const GameIcons* game_icons() const { return skin_ == "ksp1" && icons_.ready() ? &icons_ : nullptr; }
+    /// Use this art until a snapshot brings the game's (tests, --demo).
+    void set_game_art(std::shared_ptr<const GameArt> art) { game_art_ = std::move(art); }
     int w() const { return c_.w; }
     int h() const { return c_.h; }
     double u() const { return c_.u; }
@@ -400,6 +415,10 @@ private:
     std::string server_text_;
     NetInfo net_;
     Navball navball_;
+    /// The game's own icons (plugin 0.19.23.0, KSPHMIBodies.GameArt), used by the ksp1 skin only; the last art a
+    /// snapshot brought is kept (or KSPHMI_GAME_ART=FILE's, for --demo and screenshots).
+    GameIcons icons_;
+    std::shared_ptr<const GameArt> game_art_;
     Config cfg_;
     std::string config_skin_, skin_, chosen_skin_;
     VesselMode vessel_mode_ = VesselMode::Real;
@@ -444,6 +463,7 @@ private:
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
     bool contracts_shown_ = false;
+    bool docking_shown_ = false;
     bool vessel_scene_shown_ = false;
     bool map_shown_ = false;
     bool cameras_shown_ = false;

@@ -507,6 +507,217 @@ private:
     double next_poll_ = -1e9;
 };
 
+// ------------------------------------------------------------------------------------------- docking
+/// The DOCKING scene's kRPC reads (docking.hpp), created only while that scene is shown (KrpcSource::set_docking).
+///
+/// Which ports: the target and the vessel's "control from here" part are streams (2 Hz). When one of them changes,
+/// and every RESELECT seconds while the choice is automatic (no controlling port, or a target vessel rather than a
+/// port), the ports are chosen again with a few synchronous calls: the own port is the controlling part's port, else
+/// the first free port facing the target; the target is the targeted port, else the target vessel's nearest free
+/// port, else its centre of mass. The geometry is then streamed at GEOMETRY_RATE in the own port's ReferenceFrame:
+/// the target port's position, direction, its bottom axis (TransformDirection) and its part's velocity, or the target
+/// vessel's position and velocity. At most MAX_PORTS ports are looked at per vessel. Read only.
+class DockingStreams {
+public:
+    static constexpr double KEY_RATE = 2, GEOMETRY_RATE = 15, RESELECT = 5;
+    static constexpr size_t MAX_PORTS = 8;
+
+    DockingStreams(Client& c, uint64_t vessel) : c_(c), keys_(c), geometry_(c) {
+        parts_ = object(c, sc("Vessel_get_Parts", {obj(vessel)}));
+        vessel_frame_ = object(c, sc("Vessel_get_ReferenceFrame", {obj(vessel)}));
+        if (!parts_ || !vessel_frame_) throw RpcError("no vessel parts or reference frame");
+        keys_.add("port", sc("get_TargetDockingPort"), KEY_RATE);
+        keys_.add("vessel", sc("get_TargetVessel"), KEY_RATE);
+        keys_.add("body", sc("get_TargetBody"), KEY_RATE);
+        keys_.add("control", sc("Parts_get_Controlling", {obj(parts_)}), KEY_RATE);
+        keys_.add("ports", sc("Parts_get_DockingPorts", {obj(parts_)}), KEY_RATE);
+    }
+
+    Docking sample(double now) {
+        Key key;
+        key.port = stream_object(c_, keys_.id("port"));
+        key.vessel = stream_object(c_, keys_.id("vessel"));
+        key.body = stream_object(c_, keys_.id("body"));
+        key.control = stream_object(c_, keys_.id("control"));
+        for (const auto& item : pb::dec_items(c_.stream(keys_.id("ports")).data)) {
+            key.ports.push_back(pb::dec_object(item));
+            if (key.ports.size() == MAX_PORTS) break;
+        }
+        if (!chosen_ || !(key == key_) || (automatic_ && now >= reselect_at_)) {
+            key_ = key;
+            choose();
+            reselect_at_ = now + RESELECT;
+        }
+        Docking d = base_;
+        if (geometry_.has("own_state")) d.own_state = state(geometry_.id("own_state"));
+        if (geometry_.has("target_state")) d.target_state = state(geometry_.id("target_state"));
+        if (geometry_.has("docked")) {
+            const uint64_t part = stream_object(c_, geometry_.id("docked"));
+            if (part != docked_part_) {
+                docked_part_ = part;
+                docked_title_ = part ? get_string(c_, sc("Part_get_Title", {obj(part)})) : "";
+            }
+            d.docked_to = docked_title_;
+        }
+        if (geometry_.has("pos") && geometry_.has("vel")) {
+            try {
+                d.position = vec3(c_.stream(geometry_.id("pos")).data);
+                d.velocity = vec3(c_.stream(geometry_.id("vel")).data);
+                if (geometry_.has("dir")) d.facing = vec3(c_.stream(geometry_.id("dir")).data);
+                if (geometry_.has("bottom")) d.bottom = vec3(c_.stream(geometry_.id("bottom")).data);
+                d.geometry = d.position.finite() && d.velocity.finite();
+            } catch (const krpc::ConnectionError&) {
+                throw;
+            } catch (const std::exception&) {  // the target left physics range or was destroyed: choose again soon
+                d.geometry = false, d.facing.reset(), d.bottom.reset();
+                reselect_at_ = std::min(reselect_at_, now + 1);
+                automatic_ = true;
+            }
+        }
+        return d;
+    }
+
+private:
+    struct Key {
+        uint64_t port = 0, vessel = 0, body = 0, control = 0;
+        std::vector<uint64_t> ports;
+        bool operator==(const Key& o) const {
+            return port == o.port && vessel == o.vessel && body == o.body && control == o.control && ports == o.ports;
+        }
+    };
+
+    std::string state(uint64_t id) {
+        static const char* const names[] = {"ready", "docked", "docking", "undocking", "shielded", "moving"};
+        return enum_name(names, pb::dec_sint32(c_.stream(id).data));
+    }
+    std::string port_state(uint64_t port) {
+        static const char* const names[] = {"ready", "docked", "docking", "undocking", "shielded", "moving"};
+        return enum_name(names, pb::dec_sint32(c_.invoke(sc("DockingPort_get_State", {obj(port)})).data));
+    }
+    uint64_t port_frame(uint64_t port) {
+        auto it = frames_.find(port);
+        if (it != frames_.end()) return it->second;
+        const uint64_t f = object(c_, sc("DockingPort_get_ReferenceFrame", {obj(port)}));
+        return frames_[port] = f;
+    }
+    std::string title(uint64_t part) {
+        auto it = titles_.find(part);
+        if (it != titles_.end()) return it->second;
+        return titles_[part] = get_string(c_, sc("Part_get_Title", {obj(part)}));
+    }
+    std::string port_title(uint64_t port) { return title(object(c_, sc("DockingPort_get_Part", {obj(port)}))); }
+    /// The target (port or vessel) position in `frame`.
+    Vec3 target_position(uint64_t target, bool port, uint64_t frame) {
+        return vec3(c_.invoke(sc(port ? "DockingPort_Position" : "Vessel_Position", {obj(target), obj(frame)})).data);
+    }
+
+    /// Choose both ports and rebuild the geometry streams (synchronous calls; see the class comment).
+    void choose() {
+        geometry_.clear();
+        chosen_ = true;
+        automatic_ = false;
+        base_ = Docking{};
+        base_.own_ports = int(key_.ports.size());
+        // The target first: the own port that faces it depends on where it is.
+        uint64_t target = 0;
+        bool target_port = false;
+        if (key_.port) {
+            target = key_.port, target_port = true;
+            base_.target = Docking::Target::Port;
+        } else if (key_.vessel) {
+            base_.target = Docking::Target::Vessel;
+            base_.target_name = get_string(c_, sc("Vessel_get_Name", {obj(key_.vessel)}));
+            base_.target_vessel = base_.target_name;
+            target = key_.vessel;
+            automatic_ = true;  // its nearest free port changes as we move
+        } else if (key_.body) {
+            base_.target = Docking::Target::Body;
+            base_.target_name = get_string(c_, sc("CelestialBody_get_Name", {obj(key_.body)}));
+        }
+        // The own port: "control from here", else the first free port facing the target, else the first port.
+        uint64_t own = 0;
+        if (key_.control) {
+            if (key_.control != control_part_)
+                control_part_ = key_.control, control_port_ = object(c_, sc("Part_get_DockingPort", {obj(key_.control)}));
+            own = control_port_;
+            base_.own_controlling = own != 0;
+        }
+        if (!own && !key_.ports.empty()) {
+            if (key_.ports.size() > 1) automatic_ = true;
+            double best = -2;
+            for (const uint64_t p : key_.ports) {
+                if (port_state(p) != "ready") continue;
+                double facing = -1;
+                if (target) {
+                    const Vec3 at = target_position(target, target_port, port_frame(p));
+                    const double len = std::sqrt(dot(at, at));
+                    facing = len > 1e-6 ? at.y / len : -1;
+                }
+                if (facing > best) best = facing, own = p;
+            }
+            if (!own) own = key_.ports.front();
+        }
+        const uint64_t frame = own ? port_frame(own) : vessel_frame_;
+        if (own) {
+            base_.own_name = port_title(own);
+            geometry_.add("own_state", sc("DockingPort_get_State", {obj(own)}), KEY_RATE);
+            geometry_.add("docked", sc("DockingPort_get_DockedPart", {obj(own)}), KEY_RATE);
+        }
+        // A target vessel: its nearest free port, else its centre of mass.
+        if (base_.target == Docking::Target::Vessel) {
+            const uint64_t parts = object(c_, sc("Vessel_get_Parts", {obj(key_.vessel)}));
+            const auto ports = parts ? pb::dec_items(c_.invoke(sc("Parts_get_DockingPorts", {obj(parts)})).data)
+                                     : std::vector<std::string>{};
+            double nearest = 1e300;
+            for (size_t i = 0; i < ports.size() && i < MAX_PORTS; ++i) {
+                const uint64_t p = pb::dec_object(ports[i]);
+                if (port_state(p) != "ready") continue;
+                const Vec3 at = target_position(p, true, frame);
+                const double d2 = dot(at, at);
+                if (d2 < nearest) nearest = d2, target = p, target_port = true;
+            }
+            if (target_port) base_.target = Docking::Target::VesselPort;
+        }
+        if (target_port) {
+            const uint64_t part = object(c_, sc("DockingPort_get_Part", {obj(target)}));
+            base_.target_name = title(part);
+            if (base_.target_vessel.empty()) {
+                const uint64_t vessel = object(c_, sc("Part_get_Vessel", {obj(part)}));
+                if (vessel) base_.target_vessel = get_string(c_, sc("Vessel_get_Name", {obj(vessel)}));
+            }
+            geometry_.add("target_state", sc("DockingPort_get_State", {obj(target)}), KEY_RATE);
+            geometry_.add("pos", sc("DockingPort_Position", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("vel", sc("Part_Velocity", {obj(part), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("dir", sc("DockingPort_Direction", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("bottom", sc("TransformDirection", {pb::enc_tuple({0, 0, 1}), obj(port_frame(target)), obj(frame)}),
+                          GEOMETRY_RATE);
+        } else if (base_.target == Docking::Target::Vessel) {
+            geometry_.add("pos", sc("Vessel_Position", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("vel", sc("Vessel_Velocity", {obj(target), obj(frame)}), GEOMETRY_RATE);
+        }
+        static const char* const kinds[] = {"none", "body", "port", "nearest free port", "centre of mass"};
+        const std::string line =
+            "docking: own " + (own ? base_.own_name + (base_.own_controlling ? " (control from here)" : " (facing the target)")
+                                   : std::string("vessel centre (no port)")) +
+            ", target " + kinds[int(base_.target)] +
+            (base_.target_name.empty() ? "" : " " + base_.target_name) +
+            (base_.target_vessel.empty() || base_.target_vessel == base_.target_name ? "" : " on " + base_.target_vessel);
+        if (line != logged_) log::info(LOG, line), logged_ = line;
+    }
+
+    Client& c_;
+    uint64_t parts_ = 0, vessel_frame_ = 0;
+    Group keys_, geometry_;
+    Key key_;
+    bool chosen_ = false, automatic_ = false;
+    double reselect_at_ = 0;
+    Docking base_;
+    uint64_t control_part_ = 0, control_port_ = 0, docked_part_ = 0;
+    std::string docked_title_, logged_;
+    std::map<uint64_t, uint64_t> frames_;
+    std::map<uint64_t, std::string> titles_;
+};
+
 // ------------------------------------------------------------------------------------------- maneuver orbit
 /// The orbit after the first maneuver node (Node.orbit) as state vectors at the node's UT, read with
 /// Orbit.position_at / velocity_at in the body's non-rotating frame, the frame of the current orbit. Only the node
@@ -1563,13 +1774,44 @@ std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, con
     return set_;
 }
 
+std::shared_ptr<const CloudReport> CloudPoller::poll(Client& c, double now, bool wanted) {
+    if (!wanted || now < next_) return report_;
+    next_ = now + 10;
+    try {
+        ++calls;
+        auto r = parse_cloud_report(get_string(c, Call{"KSPHMIBodies", "Clouds", {}}));
+        if (!r) throw pb::DecodeError("KSPHMIBodies.Clouds is not format v1");
+        if (!report_ || report_->layers.size() != r->layers.size())
+            log::info(LOG, fmt::str("clouds: %zu EVE layers from the game", r->layers.size()));
+        report_ = std::make_shared<const CloudReport>(std::move(*r));
+        problem_.clear();
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi before 0.19.24.0: no clouds
+        if (short_error(e) != problem_) log::info(LOG, "clouds unavailable: " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 60;
+        report_.reset();
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("clouds: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 60;
+        report_.reset();
+    }
+    return report_;
+}
+
 std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now, const std::vector<std::string>& asked) {
-    // The two bodies asked for last, each with its normal look when asked for too (plugin 0.19.22.0's "BODY#normal").
+    // The two bodies asked for last, each with its normal look (plugin 0.19.22.0's "BODY#normal") and up to three cloud
+    // layers ("BODY#clouds:LAYER", 0.19.24.0) when asked for too.
     std::vector<std::string> wanted;
     for (const std::string& name : asked)
         if (name.find('#') == std::string::npos && wanted.size() < 2) wanted.push_back(name);
-    for (size_t i = 0, n = wanted.size(); i < n; ++i)
+    for (size_t i = 0, n = wanted.size(); i < n; ++i) {
         if (std::find(asked.begin(), asked.end(), wanted[i] + NORMAL_LOOK) != asked.end()) wanted.push_back(wanted[i] + NORMAL_LOOK);
+        const std::string clouds = wanted[i] + CLOUD_LOOK;
+        int layers = 0;
+        for (const std::string& name : asked)
+            if (name.compare(0, clouds.size(), clouds) == 0 && layers < 3) wanted.push_back(name), ++layers;
+    }
     if (details_) {  // drop the looks no longer drawn large
         bool stale = false;
         for (const auto& [name, d] : *details_) stale = stale || std::find(wanted.begin(), wanted.end(), name) == wanted.end();
@@ -1602,7 +1844,8 @@ std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now,
             if (bad_.count(name + "#" + hash)) continue;
             const std::string file = dir_.empty() ? "" : body_detail_file(dir_, name, hash);
             auto finish = [&](const std::vector<uint8_t>& png, const char* from) {
-                auto detail = fnv1a_hex(png) == hash ? make_body_detail(png, hash) : std::nullopt;
+                const bool cloud = name.find(CLOUD_LOOK) != std::string::npos;
+                auto detail = fnv1a_hex(png) != hash ? std::nullopt : cloud ? make_cloud_detail(png, hash) : make_body_detail(png, hash);
                 if (!detail) {
                     bad_.insert(name + "#" + hash);
                     log::warning(LOG, "body detail look of " + name + " (" + from + ") is not a valid PNG " + hash);
@@ -1672,6 +1915,114 @@ std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now,
         download_.reset();
     }
     return details_;
+}
+
+bool GameArtPoller::load(const std::string& description, std::map<std::string, std::vector<uint8_t>>* pngs) {
+    // Every atlas of `description` from the downloads or the disk cache; false when one is missing.
+    const auto list = parse_game_art(description);
+    if (!list) return false;
+    bool all = true;
+    for (const auto& [name, info] : list->atlases) {
+        const auto got = downloaded_.find(name);
+        if (got != downloaded_.end() && fnv1a_hex(got->second) == info.hash) {
+            (*pngs)[name] = got->second;
+            continue;
+        }
+        std::ifstream in(dir_.empty() ? "" : game_art_file(dir_, name, info.hash), std::ios::binary);
+        std::vector<uint8_t> bytes;
+        if (in) bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        ++disk_reads;
+        if (!bytes.empty() && fnv1a_hex(bytes) == info.hash) (*pngs)[name] = std::move(bytes);
+        else all = false;
+    }
+    return all;
+}
+
+std::shared_ptr<const GameArt> GameArtPoller::poll(Client& c, double now) {
+    if (!cache_read_) {  // the art of the last session first: no game call needed to draw the game's icons
+        cache_read_ = true;
+        std::ifstream in(dir_.empty() ? "" : dir_ + "/gameart.txt", std::ios::binary);
+        if (in) {
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::map<std::string, std::vector<uint8_t>> pngs;
+            load(text, &pngs);
+            std::string why;
+            if (auto art = make_game_art(text, pngs, &why)) {
+                art_ = art, description_ = text;
+                log::info(LOG, fmt::str("game art: %zu icons in %zu atlases from the disk cache", art->sprites.size(), art->atlases.size()));
+            }
+        }
+    }
+    if (now < next_ || !png_supported()) return art_;
+    try {
+        ++lists;
+        const std::string text = get_string(c, Call{"KSPHMIBodies", "GameArt", {}});
+        const auto list = parse_game_art(text);
+        if (!list) throw pb::DecodeError("KSPHMIBodies.GameArt is not format v1");
+        if (!problem_.empty()) log::info(LOG, "game art: KSPHMIBodies answers again");
+        problem_.clear();
+        if (text == description_ || list->atlases.empty()) {  // nothing new (or nothing captured yet: keep the cache)
+            next_ = now + 30;
+            downloaded_.clear();
+            return art_;
+        }
+        std::map<std::string, std::vector<uint8_t>> pngs;
+        if (!load(text, &pngs)) {  // one part of the first missing atlas per poll
+            for (const auto& [name, info] : list->atlases) {
+                if (pngs.count(name)) continue;
+                auto& bytes = downloaded_[name];
+                if (bytes.size() >= info.bytes) bytes.clear();
+                ++parts;
+                const auto part = parse_game_art_part(get_string(
+                    c, Call{"KSPHMIBodies", "GameArtPart",
+                            {pb::enc_string(name), pb::enc_string(info.hash), pb::enc_sint32(int32_t(bytes.size()))}}));
+                if (!part || part->hash != info.hash || part->offset != bytes.size() || part->total != info.bytes) {
+                    downloaded_.erase(name);  // recaptured meanwhile: ask GameArt again
+                    next_ = now + 1;
+                    return art_;
+                }
+                bytes.insert(bytes.end(), part->bytes.begin(), part->bytes.end());
+                if (bytes.size() == info.bytes && fnv1a_hex(bytes) == info.hash && !dir_.empty()) {
+                    std::error_code ec;
+                    std::filesystem::create_directories(dir_, ec);
+                    const std::string file = game_art_file(dir_, name, info.hash);
+                    {
+                        std::ofstream out(file + ".part", std::ios::binary | std::ios::trunc);
+                        out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+                    }
+                    std::filesystem::rename(file + ".part", file, ec);
+                    if (ec && problem_ != "cache") log::warning(LOG, "game art: cannot write " + file), problem_ = "cache";
+                }
+                next_ = now;  // the next part (or atlas) at the next poll
+                return art_;
+            }
+        }
+        std::string why;
+        auto art = make_game_art(text, pngs, &why);
+        if (!art) throw pb::DecodeError("game art: " + why);
+        art_ = art, description_ = text;
+        downloaded_.clear();
+        if (!dir_.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(dir_, ec);
+            std::ofstream out(dir_ + "/gameart.txt", std::ios::binary | std::ios::trunc);
+            out << text;
+        }
+        size_t coloured = 0;
+        for (const auto& [key, s] : art->sprites) coloured += s.coloured;
+        log::info(LOG, fmt::str("game art: %zu icons (%zu coloured) in %zu atlases from the game", art->sprites.size(), coloured,
+                                art->atlases.size()));
+        next_ = now + 30;
+    } catch (const RpcError& e) {  // no GameArt (KSPSerialIO.Hmi before 0.19.23.0): the drawn icons stay
+        if (short_error(e) != problem_) log::info(LOG, "game art unavailable (drawn icons): " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 60;
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("game art: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 60;
+    }
+    return art_;
 }
 
 std::shared_ptr<const BodyReliefs> BodyReliefPoller::poll(Client& c, double now, const std::vector<std::string>& asked,
@@ -2132,6 +2483,10 @@ void KrpcSource::set_map(bool shown) {
     if (map_.exchange(shown) != shown) wake();
 }
 
+void KrpcSource::set_docking(bool shown) {
+    if (docking_.exchange(shown) != shown) wake();
+}
+
 void KrpcSource::set_contracts(bool shown) {
     if (contracts_.exchange(shown) != shown) wake();
 }
@@ -2394,6 +2749,9 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     }
     std::unique_ptr<CockpitStreams> cockpit;  // only while the cockpit panel scene is shown
     double cockpit_retry = 0;
+    std::unique_ptr<DockingStreams> docking;  // only while the DOCKING scene is shown
+    double docking_retry = 0;
+    std::string docking_problem;
     // Commands in flight go through their own thread on this connection (see command_loop), with the vessel's
     // Control object looked up once.
     const uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
@@ -2511,6 +2869,33 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         } else {
             cockpit.reset();
         }
+        if (docking_.load()) {  // ports chosen on a change, the geometry streamed in the own port's frame; read only
+            const double now = monotonic();
+            if (!docking && now >= docking_retry) {
+                try {
+                    docking = std::make_unique<DockingStreams>(c, vessel);
+                    docking_problem.clear();
+                } catch (const RpcError& e) {
+                    docking_problem = short_error(e);
+                    log::warning(LOG, "docking data unavailable: " + docking_problem);
+                    docking_retry = now + 5;
+                }
+            }
+            if (docking) {
+                try {
+                    s.docking = docking->sample(now);
+                } catch (const krpc::ConnectionError&) {
+                    throw;
+                } catch (const std::exception& e) {  // a port vanished between calls: start over in a moment
+                    docking_problem = short_error(e);
+                    log::warning(LOG, "docking data: " + docking_problem);
+                    docking.reset(), docking_retry = now + 2;
+                }
+            }
+            s.docking_problem = docking_problem;
+        } else {
+            docking.reset();
+        }
         if (mechjeb_.load()) {  // one Revision call every 0.5 s, the report only when it changed
             s.mechjeb = mechjeb_poller_.poll(c, monotonic());
             s.mechjeb_problem = mechjeb_poller_.problem();
@@ -2523,6 +2908,8 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         if (map_.load()) map_poller_.poll(c, monotonic(), s);  // twice a second, the camera every sample; read only
         else map_poller_.reset();
         s.body_reliefs = reliefs_.poll(c, monotonic(), wanted_body_details(monotonic()), s.map);  // MAP VIEW's relief
+        s.body_clouds = clouds_.poll(c, monotonic(), !wanted_body_details(monotonic()).empty());  // MAP VIEW's clouds
+        s.game_art = game_art_.poll(c, monotonic());  // the KSP1 skin's icons: cached on disk, one call every 30 s
         s.contracts = contracts_poller_.poll(c, monotonic(), contracts_.load());
         s.contracts_problem = contracts_poller_.problem();
         s.contract_events = contracts_poller_.events();
@@ -2660,6 +3047,7 @@ Snapshot DemoSource::sample(double ut) const {
     s.map = demo_map_report();  // the shared fixture's game (--flight-scene map), as if just received
     s.map_at = monotonic();
     s.contracts = demo_contracts_report(s.ut);  // the shared fixture, moved to this UT (--flight-scene contracts)
+    s.docking = demo_docking(ut / std::max(1.0, speed_));  // a synthetic approach in real seconds (--flight-scene docking)
     s.orbit_state = OrbitState{position, velocity, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
     s.maneuver_orbit = demo_maneuver(a, e, mu);
     // ORBIT's context: Kerbin's moons on circular orbits (Minmus tilted 6 degrees), the Sun off to one side.

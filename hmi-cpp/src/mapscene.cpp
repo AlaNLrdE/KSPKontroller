@@ -417,6 +417,55 @@ void halo_limb(Frame& f, const std::vector<Pt>& limb, Pt mid, double grow, Color
     }
 }
 
+/// One EVE cloud layer over a body now (KSPHMIBodies.Clouds + its texture): a translucent shell `altitude` above
+/// the surface, its texture placed through `m` (geographic to EVE's texture frame at this frame's game time).
+struct CloudShell {
+    const CloudLayer* layer = nullptr;
+    std::shared_ptr<const BodyDetail> texture;  ///< ARGB, alpha the cover, rows from EVE's v = 0
+    double m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+};
+
+/// EVE's cloud light (SphereCloud.shader: lit colour times the terminator, _MinLight 0): dark on the night side, never
+/// brighter there than by day. `lambert`: the shell's normal against the Sun.
+double cloud_light(double lambert) { return .03 + .97 * std::pow(std::clamp(lambert * 1.2 + .1, 0.0, 1.0), .8); }
+
+/// The cloud shell's colour at geographic direction `p` (body frame): straight ARGB, alpha the cover times the tint's.
+uint32_t cloud_sample(const CloudShell& s, const double p[3], double lambert) {
+    const BodyDetail& t = *s.texture;
+    double u, v;
+    cloud_uv(s.m, p, &u, &v);
+    const double fx = (u - std::floor(u)) * t.width - .5, fy = std::clamp(v * t.height - .5, 0.0, t.height - 1.0);
+    const int x0 = int(std::floor(fx)), y0 = std::min(int(fy), t.height - 1), y1 = std::min(y0 + 1, t.height - 1);
+    const double ax = fx - x0, ay = fy - y0;
+    const int xa = ((x0 % t.width) + t.width) % t.width, xb = (xa + 1) % t.width;
+    const uint32_t* row0 = &t.argb[size_t(y0) * size_t(t.width)];
+    const uint32_t* row1 = &t.argb[size_t(y1) * size_t(t.width)];
+    const double light = cloud_light(lambert);
+    double out[4];
+    for (int k = 0; k < 4; ++k) {  // k = 0 alpha, 1..3 red, green, blue
+        const int shift = 24 - 8 * k;
+        auto ch = [&](uint32_t q) { return double((q >> shift) & 255u); };
+        out[k] = (ch(row0[xa]) * (1 - ax) + ch(row0[xb]) * ax) * (1 - ay) + (ch(row1[xa]) * (1 - ax) + ch(row1[xb]) * ax) * ay;
+    }
+    const double* tint = s.layer->tint;
+    const uint32_t a = uint32_t(std::clamp(out[0] * tint[3], 0.0, 255.0));
+    uint32_t px = a << 24;
+    for (int k = 0; k < 3; ++k) px |= uint32_t(std::clamp(out[k + 1] * tint[k] * light, 0.0, 255.0)) << (16 - 8 * k);
+    return px;
+}
+
+/// Straight-alpha "over": `top` over `under`.
+uint32_t over(uint32_t top, uint32_t under) {
+    const double ta = (top >> 24) / 255.0, ua = (under >> 24) / 255.0, oa = ta + ua * (1 - ta);
+    if (oa <= 0) return 0;
+    uint32_t px = uint32_t(std::lround(oa * 255)) << 24;
+    for (int shift = 16; shift >= 0; shift -= 8) {
+        const double c = (((top >> shift) & 255u) * ta + ((under >> shift) & 255u) * ua * (1 - ta)) / oa;
+        px |= uint32_t(std::clamp(std::lround(c), 0L, 255L)) << shift;
+    }
+    return px;
+}
+
 /// What a ray-cast sphere needs: the body, its frame now, the light and its colour map.
 struct RaySphere {
     const MapBody* body = nullptr;
@@ -430,6 +479,7 @@ struct RaySphere {
     const BodyDetail* normal = nullptr; ///< the game's normal look (east, north, up per texel; preferred over `relief`)
     int tw = 0, th = 0;
     Color base, air;          ///< the body's colour, the atmosphere's
+    std::vector<CloudShell> clouds;  ///< EVE's layers, lowest first
 };
 
 /// Ray-cast sphere `s` into `out` (w x h ARGB samples, sample (i, j) at screen (x0 + (i + .5) step, y0 + (j + .5)
@@ -528,6 +578,18 @@ void ray_cast_sphere(std::vector<uint32_t>& out, int w, int h, double x0, double
                 if (alpha)
                     line[i] = alpha << 24 | uint32_t(s.air.r) << 16 | uint32_t(s.air.g) << 8 | uint32_t(s.air.b);
             }
+            // The cloud shells, lowest first: where the ray meets each (in front of the ground), over what it saw.
+            for (const CloudShell& cl : s.clouds) {
+                const double Rc = R + cl.layer->altitude, cc = mm - Rc * Rc, disc = bb * bb - cc;
+                if (disc < 0 || (cc > 0 && closest2 > Rc * Rc)) continue;
+                const double tc = cc > 0 ? -bb - std::sqrt(disc) : -bb + std::sqrt(disc);  // outside: the near side
+                if (tc <= 0) continue;
+                if (closest2 <= R2 && c > 0 && tc > -bb - std::sqrt(std::max(0.0, bb * bb - c))) continue;  // under the ground
+                const Vec3 n = (s.eye + d * tc) * (1 / Rc);
+                const double p[3] = {dot(n, s.a), dot(n, s.b), dot(n, b.north)};
+                const uint32_t px = cloud_sample(cl, p, dot(n, s.light));
+                if (px >> 24) line[i] = over(px, line[i]);
+            }
         }
     }
 }
@@ -579,6 +641,22 @@ MapRenderer::~MapRenderer() {
         if (t.texture) gpu::destroy(t.texture);
     for (auto& [name, t] : rays_)
         if (t.texture) gpu::destroy(t.texture);
+    for (auto& [name, t] : clouds_) gpu::destroy(t.texture);
+}
+
+SDL_Texture* MapRenderer::cloud_texture(Canvas& c, const std::string& name, const BodyDetail& d) {
+    clouds_used_.push_back(name);
+    CloudTexture& slot = clouds_[name];
+    if (slot.texture && slot.hash == d.hash) return slot.texture;
+    if (slot.texture) c.flush(), gpu::destroy(slot.texture), slot.texture = nullptr;
+    slot.hash = d.hash;
+    if (SDL_Surface* view = SDL_CreateRGBSurfaceWithFormatFrom(const_cast<uint32_t*>(d.argb.data()), d.width, d.height, 32, d.width * 4,
+                                                               SDL_PIXELFORMAT_ARGB8888)) {
+        slot.texture = gpu::from_surface(c.renderer(), view);
+        SDL_FreeSurface(view);
+    }
+    if (slot.texture) SDL_SetTextureBlendMode(slot.texture, SDL_BLENDMODE_BLEND), SDL_SetTextureScaleMode(slot.texture, SDL_ScaleModeLinear);
+    return slot.texture;
 }
 
 SDL_Texture* MapRenderer::body_texture(Canvas& c, const MapBody& b, double u0, double du) {
@@ -592,6 +670,8 @@ SDL_Texture* MapRenderer::body_texture(Canvas& c, const MapBody& b, double u0, d
         for (auto& [n, t] : rays_)
             if (t.texture) gpu::destroy(t.texture);
         rays_.clear();
+        for (auto& [n, t] : clouds_) gpu::destroy(t.texture);
+        clouds_.clear();
         renderer_ = c.renderer();
     }
     // The detail look when the game sent one (MAP VIEW asks for it while the body is drawn large), else the small
@@ -800,6 +880,28 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     const MapProjector P(pose, area.w, area.h, area.x, area.y);
     const double u = c.u;
     Frame f{c, r, P, t, u, area, {}, {}, info};
+    // The ksp1 skin's game icons (plugin 0.19.23.0): KSP's own map sprites, tinted as KSP tints them; every other skin
+    // (and ksp1 with an older plugin) keeps the drawn icons below.
+    const GameIcons* gi = icons;
+    auto game_icon = [&](const std::string& key, Pt q, double size_u, Color tint) {
+        if (!gi || !gi->draw(c, key, q.x, q.y, float(size_u * u), f.k(tint))) return false;
+        ++info.game_icons;
+        return true;
+    };
+    // An icon with KSP's caption beside it (MapNode.AttachLabel: Ap / Pe above, AN right, DN left); its box for the
+    // value lines. `side`: 0 above, 1 right, 2 left.
+    auto game_pin = [&](Pt q, const std::string& key, const std::string& legend, Color tint, int side) -> std::optional<Rect> {
+        if (!game_icon(key, q, 2.4, tint)) return std::nullopt;
+        const double half = 1.2 * u;
+        const Rect box = Rect::f(q.x - half, q.y - half, 2 * half, 2 * half);
+        const double x = side == 1 ? q.x + half + .2 * u : side == 2 ? q.x - half - .2 * u : q.x;
+        const double y = side == 0 ? q.y - half - .7 * u : q.y;
+        const Anchor a = side == 1 ? Anchor::MidLeft : side == 2 ? Anchor::MidRight : Anchor::Center;
+        c.text(legend, 1.4f, f.k(SHADOW), x + 1, y + 1, a);
+        c.text(legend, 1.4f, f.k(tint), x, y, a);
+        f.labels.push_back(box);
+        return box;
+    };
     // The overlay (what this view follows) is drawn last, on a backing, and its box is reserved first so no
     // vessel, body or marker label is placed under it.
     std::string mode = info.following ? "FOLLOW GAME" : "FREE CAMERA";
@@ -880,6 +982,27 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         const double dt = t - r.ut;
         SDL_Texture* shade_map = relief || normal ? surface_shade(c, map, relief.get(), normal.get(), b, dt, light, u0, du) : nullptr;
         const Color base = rgb(b.color);
+        // EVE's cloud layers over it (plugin 0.19.24.0), lowest first, turned to this frame's game time; a layer whose
+        // texture has not arrived yet is left out. Its texture is asked for with the body's detail look.
+        std::vector<CloudShell> shells;
+        std::string cloud_key;
+        if (s.body_clouds)
+            for (const CloudLayer* l : s.body_clouds->of(b.name)) {
+                if (rs >= 40) want_body_detail(l->detail, monotonic());
+                CloudShell shell;
+                shell.layer = l;
+                shell.texture = OrbitArt::detail(l->detail);
+                if (!shell.texture || shell.texture->width < 2 || shell.texture->height < 2 ||
+                    shell.texture->argb.size() != size_t(shell.texture->width) * size_t(shell.texture->height))
+                    continue;
+                cloud_frame(*l, s.body_clouds->ut, t, shell.m);
+                shells.push_back(std::move(shell));
+            }
+        std::stable_sort(shells.begin(), shells.end(), [](const CloudShell& x, const CloudShell& y) { return x.layer->altitude < y.layer->altitude; });
+        for (const CloudShell& sh : shells) {
+            cloud_key += ":c" + sh.texture->hash;
+            for (double x : sh.m) cloud_key += "," + std::to_string(long(std::lround(x * 600)));
+        }
         // Close to it (or its centre behind the eye) a mesh folds behind the eye, its flat faces stand kilometres
         // above the true surface (a vessel near the ground would sink in) and its outline leaves the halo's
         // circle (wider than 30 degrees the projected limb is an ellipse): ray-cast it instead.
@@ -942,6 +1065,56 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     idx.insert(idx.end(), {a, cc, bb, bb, cc, d});
                 }
         }
+        // The cloud shells as meshes laid out in each layer's own texture frame (no seam crosses a face), back faces
+        // culled, lit per vertex like EVE's shader, alpha from the texture times the tint's.
+        struct ShellMesh {
+            SDL_Texture* texture = nullptr;
+            std::vector<SDL_Vertex> verts;
+            std::vector<int> idx;
+        };
+        std::vector<ShellMesh> shell_meshes;
+        if (!ray && !shells.empty()) {
+            Vec3 a0, a90;
+            b.axes(dt, &a0, &a90);
+            const int LAT = rs > 320 ? 40 : rs > 120 ? 24 : 14, LON = 2 * LAT;
+            for (const CloudShell& sh : shells) {
+                ShellMesh m;
+                m.texture = cloud_texture(c, sh.layer->detail, *sh.texture);
+                if (!m.texture) continue;
+                const double Rc = b.radius + sh.layer->altitude;
+                std::vector<Vec3> dirs;
+                for (int i = 0; i <= LAT; ++i) {
+                    const double tv = double(i) / LAT, sv = std::sin(PI * tv), cv = std::cos(PI * tv);
+                    for (int j = 0; j <= LON; ++j) {
+                        const double tu = double(j) / LON, phi = TWO_PI * (tu - .5);
+                        const double cl[3] = {sv * std::sin(phi), cv, sv * std::cos(phi)};  // EVE's texture frame
+                        double p[3];  // geographic: the frame is orthogonal, its inverse its transpose
+                        for (int k = 0; k < 3; ++k) p[k] = sh.m[k] * cl[0] + sh.m[3 + k] * cl[1] + sh.m[6 + k] * cl[2];
+                        const Vec3 dir = a0 * p[0] + a90 * p[1] + b.north * p[2];
+                        auto q = P.project(v.center + dir * Rc);
+                        const double light_k = cloud_light(dot(dir, light));
+                        auto ch = [&](double tint) { return uint8_t(std::clamp(255 * tint * light_k, 0.0, 255.0)); };
+                        m.verts.push_back({{q ? float(q->first) : 0.f, q ? float(q->second) : 0.f},
+                                           {ch(sh.layer->tint[0]), ch(sh.layer->tint[1]), ch(sh.layer->tint[2]),
+                                            uint8_t(std::clamp(255 * sh.layer->tint[3], 0.0, 255.0))},
+                                           {float(tu), float(tv)}});
+                        dirs.push_back(q ? dir : Vec3{0, 0, 0});
+                    }
+                }
+                for (int i = 0; i < LAT; ++i)
+                    for (int j = 0; j < LON; ++j) {
+                        const int a = i * (LON + 1) + j, bb = a + 1, cc = a + LON + 1, d = cc + 1;
+                        const Vec3 mid = dirs[size_t(a)] + dirs[size_t(bb)] + dirs[size_t(cc)] + dirs[size_t(d)];
+                        const auto n = unit(mid);
+                        if (!n || dot(*n, pose.eye - (v.center + *n * Rc)) <= 0) continue;
+                        if (dot(dirs[size_t(a)], dirs[size_t(a)]) == 0 || dot(dirs[size_t(bb)], dirs[size_t(bb)]) == 0 ||
+                            dot(dirs[size_t(cc)], dirs[size_t(cc)]) == 0 || dot(dirs[size_t(d)], dirs[size_t(d)]) == 0)
+                            continue;  // a vertex behind the eye
+                        m.idx.insert(m.idx.end(), {a, cc, bb, bb, cc, d});
+                    }
+                if (!m.idx.empty()) shell_meshes.push_back(std::move(m));
+            }
+        }
         ++info.spheres;
         if (ray) {
             // Per pixel at a reduced resolution (at most about 200,000 rays over the view: 8 ms on the PC), into a
@@ -964,8 +1137,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 s.normal = normal.get();
             s.base = base;
             s.air = b.atmosphere > 0 ? scaled(OrbitArt::atmosphere_color(b.name), 2.6) : base;
+            s.clouds = shells;
+            info.cloud_shells += int(shells.size());
             auto qz = [](double x, double steps) { return std::to_string(long(std::lround(x * steps))); };
-            std::string key = (s.texture ? "t" + textures_[b.name].key : "c") + (relief ? "r" + relief->sig : "") + (s.normal ? "n" + s.normal->hash : "") + std::to_string(w) + "x" + std::to_string(h) + ":" + std::to_string(step);
+            std::string key = (s.texture ? "t" + textures_[b.name].key : "c") + (relief ? "r" + relief->sig : "") + (s.normal ? "n" + s.normal->hash : "") + std::to_string(w) + "x" + std::to_string(h) + ":" + std::to_string(step) + cloud_key;
             const double grain = std::max(1.0, (D - b.radius) / P.f * .7), turn_steps = std::max(300.0, P.f * 1.5);
             const Vec3 e = s.eye * (1 / grain);
             key += ":" + qz(e.x, 1) + "," + qz(e.y, 1) + "," + qz(e.z, 1);
@@ -994,6 +1169,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             continue;
         }
         info.triangles += idx.size() / 3;
+        for (const ShellMesh& sm : shell_meshes) info.triangles += sm.idx.size() / 3, ++info.cloud_shells;
         // The outline on screen: the limb circle (where the eye's tangents touch the sphere) projected, an ellipse
         // when the body is off the view's axis. The mesh fills exactly this; a circle of the angular radius
         // round the projected centre is smaller (the Pi, 2026-12-04, Minmus: a dark rim inside the disc and the
@@ -1054,6 +1230,15 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 for (size_t i = 0; i < shine.size(); ++i) shine[i].position = moved[i].position;
                 c.triangles(map.gloss, shine.data(), int(shine.size()), idx.data(), int(idx.size()));
             }
+            for (const ShellMesh& sm : shell_meshes) {  // EVE's clouds over the surface (blended, lowest first)
+                std::vector<SDL_Vertex> cv = sm.verts;
+                if (k != 1 || origin.x != centre.x || origin.y != centre.y)
+                    for (SDL_Vertex& q : cv) {
+                        const Pt m = move(Pt{q.position.x, q.position.y});
+                        q.position = {m.x, m.y};
+                    }
+                c.triangles(sm.texture, cv.data(), int(cv.size()), sm.idx.data(), int(sm.idx.size()));
+            }
             // A thin rim on the outline keeps the limb crisp on the night side, as KSP's scaled-space shader does.
             // (none over a relief: its outline is the terrain's, not the smooth circle).
             if (relief) {
@@ -1091,7 +1276,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         const Pt inside{float(centre.x - area.x), float(centre.y - area.y)};
         std::string key = (texture ? "t" + map.key : "c") + (shade_map ? "r" + map.shade_key : "") + std::to_string(local.x) + "," + std::to_string(local.y) + ":" +
                           std::to_string(region.w) + "x" + std::to_string(region.h) + ":" + qz(inside.x, 1) + "," +
-                          qz(inside.y, 1) + ":" + qz(rs / outer, 400) + ":" + qz(turn, 300);
+                          qz(inside.y, 1) + ":" + qz(rs / outer, 400) + ":" + qz(turn, 300) + cloud_key;
         for (const Vec3& w : {to_eye, pose.up, pose.forward, light}) key += ":" + qz(w.x, 300) + "," + qz(w.y, 300) + "," + qz(w.z, 300);
         SphereCache& cache = spheres_[b.name];
         cached_now.insert("sphere:" + b.name);
@@ -1137,6 +1322,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     for (auto it = spheres_.begin(); it != spheres_.end();)
         if (!cached_now.count("sphere:" + it->first)) gpu::destroy(it->second.texture), it = spheres_.erase(it);
         else ++it;
+    for (auto it = clouds_.begin(); it != clouds_.end();)
+        if (std::find(clouds_used_.begin(), clouds_used_.end(), it->first) == clouds_used_.end()) gpu::destroy(it->second.texture), it = clouds_.erase(it);
+        else ++it;
+    clouds_used_.clear();
     for (auto it = rays_.begin(); it != rays_.end();)
         if (!cached_now.count("ray:" + it->first)) gpu::destroy(it->second.texture), it = rays_.erase(it);
         else ++it;
@@ -1283,7 +1472,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (!rel) return;
             auto q = f.marker(pl.at(*when) + *rel);
             if (!q) return;
-            const Rect box = pin(f, *q, name, fill);
+            const auto icon = game_pin(*q, std::string(name) == "Ap" ? "map.ap" : "map.pe", name, fill, 0);
+            const Rect box = icon ? *icon : pin(f, *q, name, fill);
             f.mark(name, *q);
             ++info.markers;
             const double alt = std::sqrt(dot(*rel, *rel)) - radius_of(o.body);
@@ -1295,8 +1485,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (impact_ut) {
             if (auto rel = o.at(*pl.span.impact))
                 if (auto q = f.marker(pl.at(*impact_ut) + *rel)) {
-                    c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
-                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(IMPACT));
+                    if (!game_icon("map.impact", *q, 2.4, IMPACT)) {
+                        c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
+                        c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(IMPACT));
+                    }
                     f.label("IMPACT", 1.5f, IMPACT, q->x + 1.2 * u, q->y, Anchor::MidLeft);
                     f.mark("impact", *q);
                     ++info.markers;
@@ -1308,8 +1500,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (rel)
                 if (auto q = f.marker(pl.at(*p.end) + *rel)) {
                     const Color ink = p.to == "impact" ? IMPACT : SOI;
-                    c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
-                    c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(ink));
+                    if (!game_icon("map." + p.to, *q, 2.4, ink)) {
+                        c.circle(q->x, q->y, float(.75 * u), f.k(Color{0, 0, 0, 200}));
+                        c.ring(q->x, q->y, float(.75 * u), float(std::max(1.5, .22 * u)), f.k(ink));
+                    }
                     std::string what = p.to == "impact" ? "IMPACT" : p.to == "escape" ? "ESCAPE" : "ENCOUNTER";
                     if (p.to == "encounter")
                         for (const MapPatch& next : r.patches)
@@ -1342,7 +1536,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     auto q = f.marker(at);
                     if (!q) return std::nullopt;
                     const float k = float(.9 * u);
-                    c.polygon({{q->x, q->y + k}, {q->x - k, q->y - k * .6f}, {q->x + k, q->y - k * .6f}}, f.k(ink));
+                    if (!game_icon(std::string(name) == "approach" ? "map.approach" : "map.approach_target", *q, 2.4, ink))
+                        c.polygon({{q->x, q->y + k}, {q->x - k, q->y - k * .6f}, {q->x + k, q->y - k * .6f}}, f.k(ink));
                     f.mark(name, *q);
                     ++info.markers;
                     return q;
@@ -1376,7 +1571,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     auto q = f.marker(cur.at(*when) + *rel);
                     if (!q) continue;
                     const char* name = k == 0 ? "AN" : "DN";
-                    const Rect box = pin(f, *q, name, NODES);
+                    const auto icon = game_pin(*q, k == 0 ? "map.an" : "map.dn", name, NODES, k == 0 ? 1 : 2);
+                    const Rect box = icon ? *icon : pin(f, *q, name, NODES);
                     f.mark(name, *q);
                     ++info.markers;
                     pin_text(f, box, fmt::str("%s%.1f°", k == 0 ? "" : "-", nl->second * 180 / PI), countdown(*when - t), LABEL_INK);
@@ -1393,9 +1589,11 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             if (!rel) break;
             if (auto q = f.marker(pl.at(n.ut) + *rel)) {
                 const float k = float(1.0 * u);
-                c.circle(q->x, q->y, k * 1.15f, f.k(Color{0, 0, 0, 220}));
-                c.ring(q->x, q->y, k, std::max(1.5f, float(.25 * u)), f.k(NODE_ICON));
-                c.circle(q->x, q->y, k * .35f, f.k(NODE_ICON));
+                if (!game_icon("map.node", *q, 2.6, NODE_ICON)) {
+                    c.circle(q->x, q->y, k * 1.15f, f.k(Color{0, 0, 0, 220}));
+                    c.ring(q->x, q->y, k, std::max(1.5f, float(.25 * u)), f.k(NODE_ICON));
+                    c.circle(q->x, q->y, k * .35f, f.k(NODE_ICON));
+                }
                 f.mark("node", *q);
                 ++info.markers;
                 f.label(fmt::str("%.1f m/s", n.magnitude()) + "  " + countdown(n.ut - t), 1.6f, NODE_ICON, q->x + 1.6 * u, q->y,
@@ -1414,11 +1612,56 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (q.x < area.x - 50 || q.x > area.right() + 50 || q.y < area.y - 50 || q.y > area.bottom() + 50) continue;
         f.dim = f.hidden(p) ? Frame::BEHIND_BODY_OPACITY : 1;  // behind a nearer body: faded, as KSP's icons
         if (v.screen < 3) {
-            c.circle(q.x, q.y, float(.55 * u), f.k(Color{0, 0, 0, 200}));
-            c.circle(q.x, q.y, float(.4 * u), f.k(v.index == sun ? Color{255, 240, 190} : rgb(b.color)));
+            const Color ink = v.index == sun ? Color{255, 240, 190} : rgb(b.color);
+            if (!game_icon("map.body", q, 1.8, ink)) {
+                c.circle(q.x, q.y, float(.55 * u), f.k(Color{0, 0, 0, 200}));
+                c.circle(q.x, q.y, float(.4 * u), f.k(ink));
+            }
         }
         f.mark("body:" + b.name, q);
         f.label(b.name, 1.5f, LABEL_DIM, q.x, q.y + std::max(v.screen, .6 * u) + .4 * u, Anchor::MidTop);
+    }
+    // KSP's markers on the bodies (plugin 0.19.23.0): launch sites, the runway, KSC and contract / custom waypoints,
+    // where KSP shows them (its visible flag and site filter), faded behind a body like every map icon. KSP fades a
+    // waypoint out as the camera moves away (Waypoint.SetFadeRange): here a body under 2.5u across shows none.
+    for (const MapSite& x : r.sites) {
+        if (!x.shown) continue;
+        const int bi = r.body_index(x.body);
+        if (bi < 0) continue;
+        bool big = false;
+        for (const BodyView& v : views) big = big || (v.index == bi && v.screen * 2 > 2.5 * u);
+        if (!big) continue;
+        const auto p = r.site_position(x, t);
+        if (!p) continue;
+        auto q = f.marker(*p);
+        if (!q) continue;
+        ++info.sites;
+        f.mark("site:" + x.name, *q);
+        const Color ink = rgb(x.color);
+        if (x.kind == "waypoint") {
+            const bool marker = gi && gi->has("waypoint.marker");
+            // KSP: the waypoint's icon in its colour over the "marker" background (Waypoint.SetupMapNode).
+            if (marker) game_icon("waypoint.marker", *q, 2.8, Color{0, 0, 0, 200});
+            if (game_icon("waypoint." + x.icon, *q, marker ? 1.6 : 2.2, ink)) continue;
+            // Drawn: a pin in the waypoint's colour.
+            const float k = float(.8 * u);
+            c.polygon({{q->x, q->y}, {q->x - k, q->y - 1.3f * k}, {q->x, q->y - 2.4f * k}, {q->x + k, q->y - 1.3f * k}}, f.k(Color{0, 0, 0, 200}));
+            c.polygon({{q->x, q->y - .3f * k}, {q->x - .7f * k, q->y - 1.3f * k}, {q->x, q->y - 2.2f * k}, {q->x + .7f * k, q->y - 1.3f * k}}, f.k(ink));
+            continue;
+        }
+        if (game_icon("map." + x.kind, *q, 2.2, ink)) continue;
+        // Drawn: a tower (launch site), a strip (runway) or a roofed block (KSC), white on a dark disc.
+        const float k = float(.75 * u);
+        c.circle(q->x, q->y, k * 1.3f, f.k(Color{0, 0, 0, 170}));
+        if (x.kind == "runway") {
+            c.polygon({{q->x - 1.1f * k, q->y - .3f * k}, {q->x + 1.1f * k, q->y - .3f * k}, {q->x + 1.1f * k, q->y + .3f * k},
+                       {q->x - 1.1f * k, q->y + .3f * k}}, f.k(ink));
+        } else if (x.kind == "ksc") {
+            c.polygon({{q->x - .8f * k, q->y}, {q->x, q->y - .8f * k}, {q->x + .8f * k, q->y}}, f.k(ink));
+            c.polygon({{q->x - .6f * k, q->y}, {q->x + .6f * k, q->y}, {q->x + .6f * k, q->y + .7f * k}, {q->x - .6f * k, q->y + .7f * k}}, f.k(ink));
+        } else {
+            c.polygon({{q->x, q->y - k}, {q->x + .55f * k, q->y + .8f * k}, {q->x - .55f * k, q->y + .8f * k}}, f.k(ink));
+        }
     }
     // Vessels by type (KSP's filter), the target and the active vessel last so they stay on top.
     info.vessels_total = int(r.vessels.size());
@@ -1436,8 +1679,10 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         ++info.vessels;
         const double k = v->active ? 1.15 : .85;
         const Color ink = v->active ? Color{255, 255, 255} : v->target ? target_color : Color{200, 208, 220};
-        c.circle(q->x, q->y, float(1.35 * u * k), f.k(Color{0, 0, 0, 170}));
-        vessel_glyph(c, *q, v->type, u * k, f.k(ink));
+        if (!game_icon(game_art_vessel_key(v->type), *q, 2.6 * k, ink)) {
+            c.circle(q->x, q->y, float(1.35 * u * k), f.k(Color{0, 0, 0, 170}));
+            vessel_glyph(c, *q, v->type, u * k, f.k(ink));
+        }
         f.mark(v->active ? "vessel" : v->target ? "target" : "other:" + v->name, *q);
         if (v->active || v->target) f.label(v->name, 1.6f, ink, q->x, q->y + 1.8 * u, Anchor::MidTop, v->active);
     }

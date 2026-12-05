@@ -10,12 +10,14 @@ set(KSPHMI_CORE_SOURCES
   src/bootstate.cpp
   src/cockpitinput.cpp
   src/descent.cpp
+  src/docking.cpp
   src/config.cpp
   src/contracts.cpp
   src/discovery.cpp
   src/endpoint.cpp
   src/events.cpp
   src/fleet.cpp
+  src/gameart.cpp
   src/fmt.cpp
   src/intro.cpp
   src/editorpage.cpp
@@ -56,9 +58,11 @@ set(KSPHMI_UI_SOURCES
   src/contractpopup.cpp
   src/contractscene.cpp
   src/descentview.cpp
+  src/dockingscene.cpp
   src/display.cpp
   src/fbdev.cpp
   src/flightdeck.cpp
+  src/gameicons.cpp
   src/gameskin.cpp
   src/mapscene.cpp
   src/mechjebpage.cpp

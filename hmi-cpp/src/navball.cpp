@@ -456,17 +456,21 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
             double length = std::hypot(p.x, p.y);
             double x = p.x, y = p.y;
             if (length > limit) x = x * limit / length, y = y * limit / length;
-            symbol(c, kind, m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
-                   static_cast<float>(marker_size));
+            if (!icons || !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r),
+                                       static_cast<float>(cy + y * r), static_cast<float>(2.2 * marker_size)))
+                symbol(c, kind, m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
+                       static_cast<float>(marker_size));
         }
     }
     // Fixed stock-style gold aircraft / boresight symbol with a dark outline and a centre dot.
-    std::vector<Pt> wings = {{fx - 5 * fu, fy},         {fx - 2.3f * fu, fy}, {fx - .8f * fu, fy + 1.2f * fu},
-                             {fx + .8f * fu, fy + 1.2f * fu}, {fx + 2.3f * fu, fy}, {fx + 5 * fu, fy}};
-    c.polyline(wings, false, std::max(3.0f, rnd(.75 * u)), {44, 30, 9});
-    c.polyline(wings, false, std::max(2.0f, rnd(.35 * u)), GOLD);
-    c.circle(fx, fy, std::max(2.0f, .55f * fu), {44, 30, 9});
-    c.circle(fx, fy, std::max(1.0f, .3f * fu), GOLD);
+    if (!icons || !icons->draw(c, "navball.level", fx, fy, 9 * fu)) {
+        std::vector<Pt> wings = {{fx - 5 * fu, fy},         {fx - 2.3f * fu, fy}, {fx - .8f * fu, fy + 1.2f * fu},
+                                 {fx + .8f * fu, fy + 1.2f * fu}, {fx + 2.3f * fu, fy}, {fx + 5 * fu, fy}};
+        c.polyline(wings, false, std::max(3.0f, rnd(.75 * u)), {44, 30, 9});
+        c.polyline(wings, false, std::max(2.0f, rnd(.35 * u)), GOLD);
+        c.circle(fx, fy, std::max(2.0f, .55f * fu), {44, 30, 9});
+        c.circle(fx, fy, std::max(1.0f, .3f * fu), GOLD);
+    }
     if (!chrome) return;
 
     // Speed mode and heading displays, plus the stock RCS/SAS status lamps.

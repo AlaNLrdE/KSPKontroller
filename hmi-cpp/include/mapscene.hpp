@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "canvas.hpp"
+#include "gameicons.hpp"
 #include "cockpit.hpp"
 #include "mapview.hpp"
 #include "model.hpp"
@@ -53,9 +54,12 @@ struct MapFrameInfo {
     std::string focus;
     double distance = 0, yaw = 0, pitch = 0, t = 0;
     /// vessels: drawn in the view; vessels_listed: passing KSP's map filter (shown=1) of vessels_total reported.
+    int sites = 0;           ///< launch sites, KSC and waypoints drawn (plugin 0.19.23.0)
+    int game_icons = 0;      ///< icons drawn with the game's own art
     int bodies = 0, spheres = 0, vessels = 0, vessels_listed = 0, vessels_total = 0, patches = 0, plan = 0, nodes = 0,
         markers = 0;
     int ray_spheres = 0;     ///< spheres ray-cast this frame (the eye close to them or a face behind it)
+    int cloud_shells = 0;    ///< EVE cloud layers drawn this frame (meshes and ray-cast)
     size_t triangles = 0, line_points = 0;
     int sphere_renders = 0;  ///< cached sphere textures redrawn this frame (meshes and ray-cast ones)
     bool framing = false;    ///< FOLLOW GAME outside the game's map: the framing KSP's map view opens with
@@ -82,6 +86,8 @@ public:
     /// Draw the map of `s` into `area` with `control`'s camera at monotonic `now`; clipped to `area`, the caller's
     /// clip restored. Returns what it showed.
     MapFrameInfo draw(Canvas& c, const Rect& area, const Snapshot& s, MapControl& control, double now);
+    /// The game's own map icons (ksp1 skin with game art) or null: the drawn icons.
+    const GameIcons* icons = nullptr;
 
 private:
     struct Texture {
@@ -120,6 +126,14 @@ private:
         std::vector<uint32_t> pixels;
     };
     std::map<std::string, RayCache> rays_;
+    /// EVE cloud layers' textures (by detail look name), freed when a frame no longer draws them.
+    struct CloudTexture {
+        SDL_Texture* texture = nullptr;
+        std::string hash;
+    };
+    std::map<std::string, CloudTexture> clouds_;
+    std::vector<std::string> clouds_used_;
+    SDL_Texture* cloud_texture(Canvas& c, const std::string& name, const BodyDetail& d);
     SDL_Renderer* renderer_ = nullptr;
     SDL_Texture* body_texture(Canvas& c, const MapBody& b, double u0, double du);
     SDL_Texture* surface_shade(Canvas& c, Texture& slot, const BodyRelief* relief, const BodyDetail* normal, const MapBody& b,

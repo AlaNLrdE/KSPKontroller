@@ -103,7 +103,7 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
    * - Ctrl+"."
      - VESSEL drawing: REAL; pressed again, back to the mode before (numpad ``.`` on the game PC does the same; the
        HMI never sends it to KSP, plain ``.`` stays warp up)
-   * - Ctrl+7 (outside MAP VIEW)
+   * - Ctrl+7 (outside MAP VIEW and CAMERAS)
      - VESSEL drawing's 3D switch: the :ref:`3D model <hmi-vessel-model>` or the wireframe for FUEL / HEAT / STATE
        (``--vessel-view 3d|wire`` picks the first one; only when the 3D view is available). REAL is always 3D and
        WIRE always the wireframe: there the switch is ignored (logged) and its lamp dark. Numpad Enter on the game
@@ -1118,10 +1118,67 @@ the repository, and point ``KSPHMI_DEMO_VESSEL`` at it: ``--demo`` then shows th
 
 **Scene lettering** (user, 2026-12-03: "the font in COCKPIT PANEL, MECHJEB, ORBIT and CONTRACTS is very small;
 only INSTRUMENTS reads well"). Every scene drawn through a ``CockpitPainter`` (cockpit panel, MechJeb, ORBIT,
-VESSEL, CONTRACTS, the Tracking Station) letters text at ``readable_units(units)``: under 2.8u it is 40 % larger,
+DOCKING, VESSEL, CONTRACTS, the Tracking Station) letters text at ``readable_units(units)``: under 2.8u it is 40 % larger,
 at least 1.95u and at most 2.8u. Each painter's ``text()`` and ``measure()`` apply it (and the Apollo / Steampunk
 lamp legends), so layouts keep their order of sizes and text with a room still shrinks to fit it. The scene
 ribbon is 4.4u tall with 3.6u tabs, as wide as the ribbon allows (at most 17u).
+
+.. _hmi-docking-scene:
+
+DOCKING scene
+-------------
+
+A docking port alignment indicator (user, 2026-12-04), the concept of NavyFish's Docking Port Alignment Indicator
+mod (DPAI; not installed, none of its code or art) drawn in our own skins. The fifth flight scene, between ORBIT and
+VESSEL: one numpad ``*`` from ORBIT, Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene docking``. Read only, KSP 1
+only (kRPC); KSP 2 shows "NO DOCKING DATA IN KSP 2".
+
+**Which ports.** The own port is KSP's "Control From Here" part when that part is a docking port, else the first
+free (``ready``) port facing the target, else the first port; a vessel without ports uses its own centre and axes
+(``Vessel.ReferenceFrame``, the same axes). The target is the targeted docking port, else the target vessel's
+nearest free port, else that vessel's centre of mass (no axis: no alignment, roll or cone). No plugin command
+picks a port, so the scene has no selection buttons: it names the ports it uses in PORTS (``CONTROL`` or ``FACING
+TARGET``, ``NEAREST FREE``, a port state other than ready) with the hint "chosen in KSP: Control From Here, Set as
+Target", and the HMI log says ``docking: own ... , target ...`` whenever the choice changes.
+
+**Data** (``DockingStreams`` in telemetry.cpp, only while the scene shows: ``Source::set_docking``, forwarded by the
+Redux source). Five 2 Hz streams (``TargetDockingPort``, ``TargetVessel``, ``TargetBody``,
+``Parts.Controlling``, ``Parts.DockingPorts``) say when to choose again; the choice takes a few synchronous calls
+(at most 8 ports per vessel; again every 5 s while it is automatic). The geometry is streamed at 15 Hz in the own
+port's ``DockingPort.ReferenceFrame`` (x right, y out of the port, z out of its bottom): the target port's
+``Position``, ``Direction``, its bottom axis (``TransformDirection((0, 0, 1), target frame, own frame)``) and its
+part's ``Velocity``, or the target vessel's ``Position`` / ``Velocity``; port states and the docked part at 2 Hz.
+A failing call (the target left physics range, a port was destroyed) drops the geometry and chooses again; a
+refused call shows "NO DOCKING DATA" with kRPC's message. The web service allows the ``DockingPort_Position /
+Direction / Rotation`` reads.
+
+**Geometry** (``solve_docking`` in docking.cpp, pure and unit tested). On screen right is +x and up is -z, looking
+out of the port. Lateral offset = (x, -z) of the target; closure = the range rate; drift = the lateral velocity.
+Alignment: the target's axis reversed should be our +y; ``yaw = atan2(a.x, a.y)``, ``pitch = atan2(-a.z, a.y)``
+with ``a = -direction`` tell where to steer. Roll brings the two ports' tops (-z) together. The approach cone is
+the angle of our port off the target port's axis. Lamps: **ALIGNED** pitch and yaw under 2 degrees, **ON AXIS**
+inside a 3 degree cone or within 0.15 m of the axis, **ROLL** under 5 degrees, **TOO FAST** closing faster than
+``docking_speed_limit`` (a tenth of the distance per second, 0.2 to 5 m/s), **DOCKED** the own port docked.
+
+**Screen** (``docking_scene_layout`` / ``paint_docking_scene``, one layout for every skin with its
+``CockpitPainter``). The ALIGNMENT frame holds a dark well (light drawing in every skin): crosshair, half and full
+scale rings whose scale follows the target and its drift (0.5, 1, 2, 5, 10 ... m: ``docking_scale``), the target
+port as a square (blue, green on axis; an arrowhead on the rim when off scale), its drift over the next 10 s (amber
+arrow), the alignment marker (magenta ring with wings, 20 degrees at the rim, green when aligned), our boresight and
+the roll index on the rim (green under 5 degrees). Beside it PORTS (own, target, vessel), APPROACH (distance,
+closure, safe speed, ahead, lateral X / Y, drift X / Y), ALIGNMENT ERRORS (pitch, yaw, roll, off axis) and the five
+lamps. Without geometry the well says why: READING DOCKING PORTS..., NO DOCKING DATA, NO TARGET, TARGET IS A BODY,
+DOCKED (to the part held), NO GEOMETRY.
+
+**Without the game**: ``--demo`` runs a synthetic approach (``demo_docking``: 60 m out, closing over 135 s, then
+docked for 15 s, looping; it starts mid approach). ``./ci sim --docking`` (kspsim ``--docking``,
+``tools/kspsim/docking.py``, the same numbers) targets a port on "Demo Station" approaching the controlling port;
+without it kspsim's vessel has no port and no target. ``./ci test_hmi --sim`` runs the HMI against it and checks
+the ``docking:`` log line. Tests: ``docking_solution_from_synthetic_port_frames`` (two ports placed in a world frame
+under several rotations), ``docking_scale_and_speed_limit``, ``docking_demo_approach_closes_then_docks``,
+``docking_scene_fits_every_screen_in_every_state`` (every skin and size, eleven states; ``KSPHMI_SHOTS=DIR`` writes
+``SKIN_docking_approach.png``, ``_close`` and ``_no_target``), kspsim ``test_docking_procedures``. Not yet checked
+against the live game: the signs of pitch, yaw and roll against KSP's own view of a real approach.
 
 .. _hmi-vessel-scene:
 
@@ -1129,7 +1186,7 @@ VESSEL scene
 ------------
 
 A flight scene of its own for the VESSEL panel (user, 2026-12-03: "does VESSEL have a dedicated screen with *
-and /? if not, add it"), between ORBIT and CONTRACTS: three numpad ``/`` from INSTRUMENTS, one ``*`` from ORBIT,
+and /? if not, add it"), between DOCKING and CONTRACTS: three numpad ``/`` from INSTRUMENTS, one ``*`` from DOCKING,
 Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The spinning wireframe (``Display::vessel_contents``;
 the shaded side view with an older plugin) fills a VESSEL VIEW frame, with REAL / WIRE / FUEL / HEAT / STATE buttons
 (a click picks a mode, Ctrl+0 or numpad 0 step through them; the same setting as the panel's). The VESSEL DATA
@@ -1204,7 +1261,7 @@ flight scene, one numpad ``*`` (or Ctrl+"+", or its ribbon tab) from INSTRUMENTS
 CONTRACTS scene
 ---------------
 
-The sixth flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
+The seventh flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
 with * or /"): after VESSEL and before MAP VIEW (the last since 2026-12-04), so from INSTRUMENTS two numpad ``/``
 on the game PC (or Ctrl+"-", or its ribbon tab) reach it, and ``*`` / Ctrl+"+" from VESSEL. ``--flight-scene contracts`` / ``[display]
 flight_scene`` start on it. It is read only.
@@ -1298,7 +1355,7 @@ skin and size; ``SKIN_contract_popup.png``).
 MAP VIEW scene
 --------------
 
-The seventh flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
+The eighth flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
 map view shows"): last in the cycle, after CONTRACTS, so one numpad ``/`` from INSTRUMENTS (or Ctrl+"-", or its
 ribbon tab); ``--flight-scene map``. A perspective 3D view like KSP's map, drawn with the same colours and markers
 in every skin (the skin only frames it and letters the MAP CAMERA column):
@@ -1316,7 +1373,7 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   faces stand kilometres above the true surface and its outline leaves the halo's circle. So Kerbin is drawn
   however low the camera is (user, 2026-12-04, on the pad: "no Kerbin at all").
   A body drawn 40 px or more in radius gets the game's **detail look** (plugin 0.19.20.0, see
-  :ref:`hmi-body-looks`; user, 2026-12-04: "in MAP VIEW Kerbin looks horrible, in the game it looks perfect"):
+  :ref:`body looks <hmi-body-looks>`; user, 2026-12-04: "in MAP VIEW Kerbin looks horrible, in the game it looks perfect"):
   ``want_body_detail`` asks the telemetry thread for it, ``BodyDetailPoller`` serves it from the disk cache or
   downloads it, and the sphere is textured from it (up to 2048 x 1024 instead of the 512 x 256 look). When its
   colour map carries the oceans' mask the water gets KSP's soft sun glint: a Blinn-Phong highlight per vertex
@@ -1359,8 +1416,27 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   the vessel's icon after the body turned 600 s, mesh and ray-cast), ``map_view_without_a_colour_map_draws_the_reliefs_coastlines``,
   ``map_view_lights_the_games_normal_map``. ``map_view_live_dump_shot`` reproduces a Pi frame offline from live
   files kept out of the repository (``KSPHMI_LIVE_MAP``, ``KSPHMI_LIVE_RELIEF``, ``KSPHMI_LIVE_LOOK``,
-  ``KSPHMI_LIVE_NORMAL``, ``KSPHMI_SHOTS``). KSP's map view also draws the EVE ``layer2D`` cloud layers
-  (StockVolumetricClouds); the HMI does not yet.
+  ``KSPHMI_LIVE_NORMAL``, ``KSPHMI_SHOTS``).
+  **Clouds** (plugin 0.19.24.0; user, 2026-12-04: "the planet shows no clouds, while the game renders them"). KSP's
+  map view draws EnvironmentalVisualEnhancements' ``layer2D`` cloud shells (StockVolumetricClouds: Kerbin's base
+  layer at 2.2 km and the cumulonimbus at 10 km, Duna's dust, Eve, Jool, Laythe). ``CloudPoller`` reads
+  ``KSPHMIBodies.Clouds`` (format v1, fixture ``tests/data/body_clouds_v1.txt``: ``v1 clouds UT`` + per layer its
+  name, body, texture detail look, altitude, ``_Color`` tint, the geographic-to-texture frame ``C`` at ``UT`` and its
+  turn ``axis`` / ``rate``) every 10 s while a body is drawn large; MAP VIEW then asks for each layer's texture, the
+  detail look ``BODY#clouds:LAYER`` (RGBA, alpha the cover, rows from EVE's ``v`` = 0; ``make_cloud_detail`` keeps
+  the alpha, cached like the looks, at most three layers per body). The layer's frame now is
+  ``C x Rot(axis, rate x (t - UT))`` (``cloud_frame``: EVE turns its layers over the body by their own speed, so the
+  HMI propagates the game's own rotation instead of polling it), and a geographic direction samples the texture as
+  EVE's shader does (``cloud_uv``: ``u = 0.5 + atan2(c.x, c.z) / 2 pi``, ``v = acos(c.y) / pi``). Each layer is a
+  translucent shell ``altitude`` above the surface, lowest first: a mesh laid out in the layer's own texture frame
+  (no seam crosses a face; back faces culled; drawn with the sphere into its cache, the cloud frame part of the cache
+  key) or, ray-cast, the ray's intersection with the shell composited over the surface. Lit by the Sun per vertex /
+  pixel like EVE's shader (``_MinLight`` 0: dark at night, never brighter there than by day), times the tint
+  (saturating, as EVE's ``_Color`` above 1 does) and its alpha. An older plugin, or a game without EVE, answers
+  nothing or no layer: no clouds. The colour map never has clouds baked in. Test
+  ``map_view_draws_the_games_cloud_layers_lit_by_the_sun`` (a synthetic layer turned and propagated 5000 s: its cloud
+  disc over the sub-camera point, white by day, dark at night, mesh and ray-cast; ``KSPHMI_SHOTS`` writes
+  ``map_clouds_off_*`` / ``map_clouds_on_*`` before/after frames).
 * **Orbits**: every body's orbit in its colour (``color`` = the renderer's ``nodeColor``, plugin 0.19.18.0: Duna
   red, Eve purple...; the line at 75 % of it, KSP's at half) and the orbits KSP draws for other vessels (the
   target's in KSP's target colour), each fading away behind its object as KSP's do. An orbit line shows only while
@@ -1486,6 +1562,57 @@ close up FREE, the kRPC fallback; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_map_follow.
 (render: the map framing on the pad fixtures, Kerbin ray-cast 60 km above the vessel filling the view's bottom,
 the arc's IMPACT and no periapsis, no orbit line on the pad; ``SKIN_map_suborbital_follow.png``,
 ``SKIN_map_suborbital_close.png``, ``SKIN_map_pad_follow.png``).
+
+**Launch sites, KSC and waypoints** (plugin 0.19.23.0; user, 2026-12-04: "the launch site icons are not drawn"): the
+map report's ``site`` lines (``MapSite``: launch sites incl. Making History's and mods', the runway, KSC, contract
+and custom waypoints) are drawn on their body's surface, turning with it, in every skin, where KSP shows them
+(``shown``) and only while their body is at least 2.5u across (KSP fades waypoints with the camera's distance),
+faded behind a body like every map icon. ksp1 uses the game's own icons; the other skins a drawn tower / strip /
+roofed block, or a pin in the waypoint's colour. ``MapFrameInfo::sites`` counts them. Flags and landed vessels are
+vessels of the report. Anomalies are not shown (KSP's map does not show them either).
+
+.. _hmi-game-icons:
+
+The game's own icons (KSP1 Stock skin)
+--------------------------------------
+
+User, 2026-12-04: "with the KSP1 Stock skin the HMI must use the same icons as the original game". With plugin
+0.19.23.0 the ``ksp1`` skin (Ctrl+4) draws, instead of its drawn glyphs:
+
+* **MAP VIEW**: KSP's map icons from its ``OrbitIcons`` sprite sheet (``MapNode.iconSprites``): the vessel types
+  (ship, probe, station, base, lander, rover, plane, relay, EVA, flag, debris, asteroid / comet = space object,
+  unknown, deployed science), Ap, Pe (with KSP's caption above), AN (caption right), DN (left), the maneuver node,
+  SOI encounter and escape, impact, closest approach (own and target), small bodies, launch site, runway and KSC,
+  and FinePrint's waypoint icons over their ``marker``. White icons are tinted as KSP tints them at runtime (the
+  map's marker and orbit colours), faded behind bodies.
+* **ORBIT** (panel and scene): Ap / Pe / AN / DN, the vessel and the closest approach marks.
+* **NavBall**: KSP's ``navBall_vectors`` markers (prograde, retrograde, normal, anti-normal, radial out / in,
+  target / anti-target, maneuver) and the ``NavBallCursor`` level indicator, in their own colours.
+
+How it travels: the plugin copies the textures from the running game (``GameArt``, :doc:`plugin`) and
+``KSPHMIBodies.GameArt`` describes them: ``v1 gameart``, ``atlas NAME W H HASH BYTES CELLW CELLH SOURCE`` and
+``sprite KEY ATLAS X Y W H INDEX TINT SOURCE`` lines (keys ``map.vessel.TYPE``, ``map.ap`` ..., ``map.icon.N`` for
+every KSP index, ``waypoint.ID``, ``navball.KIND``); ``GameArtPart(name, hash, offset)`` sends an atlas PNG 192 KiB
+at a time. ``GameArtPoller`` (telemetry thread, flight) publishes the art cached on disk at once
+(``~/.cache/ksphmi/gameart/gameart.txt`` and ``<atlas>-<hash>.png``, ``$KSPHMI_GAME_ART_CACHE``), asks for the
+description every 30 s and downloads only atlases whose hash it does not hold: once per game install. ``GameArt``
+decodes the atlases and marks an icon *coloured* when a tenth of its visible pixels are not grey (NavBall markers
+keep their colours; grey icons take the HMI's tint); ``GameIcons`` (display thread) keeps one texture per atlas
+(``gpu::``) and draws each icon as a textured quad in the Canvas batch. ``Display::game_icons()`` is non-null only for
+ksp1 with art: every other skin, and ksp1 with an older plugin (no ``GameArt``: logged once, retried every 60 s) or
+an icon missing from the art, keep the drawn icons. Journal: ``game art: N icons (C coloured) in A atlases from the
+game|the disk cache``, ``game art: A atlases ready``.
+
+Where the art goes: **only between the user's own machines.** It is read from the user's own KSP install while it
+runs, kept in the mod's ``PluginData/GameArt`` there, sent over the LAN to the user's own Pi / Mac HMI and cached
+there. Game-derived images are never committed: the repository holds only the synthetic atlas
+``hmi-cpp/tests/data/game_art_v1.txt`` (drawn by ``tools/gameart/synthetic_atlas.py``, ``--png DIR`` to look at
+it), which the plugin's format test, the HMI's parser and its render tests share. Screenshots with it:
+``KSPHMI_GAME_ART=hmi-cpp/tests/data/game_art_v1.txt ksphmi --demo --skin ksp1 --flight-scene map --screenshot F``,
+or ``KSPHMI_SHOTS=DIR ksphmi_render_tests ksp1_draws_the_games_own_icons`` (``game_icons_SKIN_SCENE_before|after.png``).
+Tests: ``game_art_fixture_parses_and_decodes_the_synthetic_atlases``,
+``game_art_poller_downloads_once_then_reads_the_disk_cache``, ``map_report_reads_the_launch_sites_and_waypoints``
+(core), ``ksp1_draws_the_games_own_icons_and_other_skins_keep_theirs`` (render).
 
 .. _hmi-descent:
 
@@ -2228,7 +2355,9 @@ written by the plugin tests). ``render_body_disc`` (``src/bodylooks.cpp``) turns
 lit sphere seen from the equator (light from the upper left, darkened limbs) that ``OrbitArt`` draws in place of
 the illustration, in every skin (Apollo still converts it to green phosphor); the atmosphere haze and the Tracking
 Station scope's planet dots take the look's average colour. Without the service (older DLL, KSP 2) the
-illustrations stay. EVE clouds are not in that map: a cloud-covered theme (EveVenus) shows its surface.
+illustrations stay. EVE clouds are not in that map: a cloud-covered theme (EveVenus) shows its surface. MAP VIEW
+draws EVE's cloud layers separately from 0.19.24.0 (``KSPHMIBodies.Clouds`` and the ``BODY#clouds:LAYER`` detail
+looks, *MAP VIEW scene*).
 
 Assets, source PNGs, opaque runtime BMPs, font license, generation prompts and capture
 commands are recorded in ``hmi-cpp/assets/apollo/README.md``. The approved source renders
@@ -2539,10 +2668,14 @@ to ``~/.local/lib/ksphmi-web``, and restarts ``ksphmi-web.service`` when it is e
 enables the user unit the first time (``hmi-cpp/systemd/ksphmi-web.service``, like ``lgtv-web.service``; port
 8443, the TV app keeps 8080 and the mailbox 50380). Then open ``https://<pi>.local:8443/``.
 
+Real Chrome (2026-12-04): Windows Chrome, headless, driven over the DevTools protocol by the Windows Python (its
+``--remote-debugging-port`` listens on Windows' own 127.0.0.1, which WSL cannot reach) shows the page's console,
+exceptions, ``Module.ksphmiFrames`` and a screenshot; ``--screenshot`` alone with ``--virtual-time-budget`` showed
+only the loading text. Errors (the HMI's ERROR lines, exceptions, an abort) appear in a red box on the page; the
+loading text goes at the first frame.
+
 Not covered yet: the GPU path (WebGL from a pthread needs OffscreenCanvas; frames are software), sound, touch
-pinch zoom, resizing without a reload, and a test in a real browser (none on the build PC: open the page on the
-LAN after the first deploy and check the READ-ONLY badge, the PIN and a refused command in
-``journalctl _SYSTEMD_USER_UNIT=ksphmi-web.service``).
+pinch zoom and resizing without a reload.
 
 Interactive HMI and test app without the Pi
 -------------------------------------------

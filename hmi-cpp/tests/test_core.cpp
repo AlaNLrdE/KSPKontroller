@@ -29,6 +29,7 @@
 #include "check.hpp"
 #include "cockpitinput.hpp"
 #include "descent.hpp"
+#include "docking.hpp"
 #include "config.hpp"
 #include "contracts.hpp"
 #include "endpoint.hpp"
@@ -3223,6 +3224,102 @@ TEST(body_detail_poller_downloads_once_and_reads_the_disk_cache_after) {
     CHECK(!old.poll(c, 1, {"Kerbin"}) && old.lists == 1);  // retried after 30 s, not every poll
 }
 
+TEST(cloud_report_v1_fixture_places_and_turns_the_layers) {
+    // hmi-cpp/tests/data/body_clouds_v1.txt (written by the plugin tests, CloudFormat): two synthetic Kerbin layers.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_clouds_v1.txt");
+    std::stringstream text;
+    text << in.rdbuf();
+    const auto r = parse_cloud_report(text.str());
+    CHECK(r && r->ut == 1000 && r->layers.size() == 2);
+    if (!r || r->layers.size() != 2) return;
+    const CloudLayer& base = r->layers[0];
+    CHECK(base.name == "Kerbin-base-layer" && base.body == "Kerbin" && base.detail == std::string("Kerbin") + CLOUD_LOOK + "Kerbin-base-layer");
+    CHECK(base.altitude == 2200 && base.tint[0] == 2 && base.tint[3] == 1);
+    CHECK(r->layers[1].name == "Kerbin top" && r->layers[1].altitude == 10000 && r->layers[1].rate == 0);
+    CHECK(r->of("Kerbin").size() == 2 && r->of("Duna").empty());
+    // The base layer: EVE's mainRotationQ of 30 degrees about the axis at UT 1000, turning once per 120000 s.
+    CHECK(std::fabs(base.rate - 2 * PI / 120000) < 1e-15 && std::fabs(base.axis[2] - 1) < 1e-12);
+    double m[9];
+    cloud_frame(base, r->ut, r->ut, m);
+    for (int i = 0; i < 9; ++i) CHECK(m[i] == base.c[i]);
+    // Longitude 90 on the equator: EVE's u is 0.5 - 30/360 at UT, and a quarter turn (30000 s) later another
+    // 90 degrees on: the same cloud is then over longitude 0.
+    const double east[3] = {0, 1, 0}, zero[3] = {1, 0, 0}, pole[3] = {0, 0, 1};
+    double u = 0, v = 0;
+    cloud_uv(m, east, &u, &v);
+    CHECK(std::fabs(u - (.5 - 30.0 / 360)) < 1e-9 && std::fabs(v - .5) < 1e-9);
+    cloud_uv(m, pole, &u, &v);
+    CHECK(std::fabs(v) < 1e-9);  // the layer's north is the texture's first row
+    double later[9];
+    cloud_frame(base, r->ut, r->ut + 30000, later);
+    double u2 = 0;
+    cloud_uv(later, zero, &u2, &v);
+    cloud_uv(m, east, &u, &v);
+    CHECK(std::fabs(std::remainder(u2 - u, 1.0)) < 1e-9);
+    // Malformed: no header, a bad line dropped, the rest kept; no layers without EVE.
+    CHECK(!parse_cloud_report("") && !parse_cloud_report("v2 clouds 1") && !parse_cloud_report("v1 clouds nan"));
+    const auto partial = parse_cloud_report("v1 clouds 5\nbad line\n" + text.str().substr(text.str().find('\n') + 1));
+    CHECK(partial && partial->layers.size() == 2 && partial->ut == 5);
+    CHECK(parse_cloud_report("v1 clouds 7") && parse_cloud_report("v1 clouds 7")->layers.empty());
+}
+
+TEST(cloud_poller_reads_the_layers_and_their_textures_keep_the_cover) {
+    // KSPHMIBodies.Clouds every 10 s while MAP VIEW draws a body large; an older plugin means no clouds (retried every
+    // 60 s); the layer's texture comes through the detail poller with its alpha (the cover), not as an ocean mask.
+    std::ifstream fx(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_clouds_v1.txt");
+    std::stringstream clouds;
+    clouds << fx.rdbuf();
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_look_detail_v2.txt");
+    std::string fixture_list, fixture_part;
+    std::getline(in, fixture_list);
+    std::getline(in, fixture_part);
+    const auto part = parse_body_detail_part(fixture_part);
+    CHECK(part.has_value());
+    if (!part) return;
+    const std::vector<uint8_t> png = part->bytes;
+    const std::string hash = part->hash, layer = std::string("Kerbin") + CLOUD_LOOK + "Kerbin-base-layer";
+    std::atomic<bool> old{true};
+    std::atomic<int> cloud_calls{0};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (proc == "Clouds") {
+            ++cloud_calls;
+            if (old) return {"", false, "No such procedure KSPHMIBodies.Clouds"};
+            return {pb::enc_string(clouds.str())};
+        }
+        if (proc == "Details") return {pb::enc_string("v2 Kerbin%23clouds%3AKerbin-base-layer=8x4:" + hash + ":" + std::to_string(png.size()))};
+        if (proc == "DetailPart") {
+            if (pb::dec_string(args.at(0)) != layer) return {pb::enc_string("")};
+            return {pb::enc_string("v2 " + hash + " " + std::to_string(png.size()) + " 0 " + base64(png))};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    CloudPoller poller;
+    CHECK(!poller.poll(c, 0, false) && cloud_calls == 0);  // MAP VIEW draws nothing large: no calls
+    CHECK(!poller.poll(c, 1, true) && cloud_calls == 1);   // an older plugin: no clouds
+    CHECK(!poller.poll(c, 30, true) && cloud_calls == 1);  // not asked again before 60 s
+    old = false;
+    const auto got = poller.poll(c, 62, true);
+    CHECK(got && got->layers.size() == 2 && cloud_calls == 2);
+    CHECK(poller.poll(c, 65, true) == got && cloud_calls == 2);  // every 10 s
+    if (!png_supported()) return;
+    const std::string dir = check::make_temp_dir("ksphmi-clouds");
+    BodyDetailPoller details(dir);
+    // Only the cloud layers of a body asked for itself are fetched.
+    CHECK(!details.poll(c, 0, {layer}) && details.parts == 0);
+    std::shared_ptr<const BodyDetails> held;
+    for (int i = 0; i < 4 && !(held && held->count(layer)); ++i) held = details.poll(c, i + 1, {"Kerbin", layer});
+    CHECK(held && held->count(layer));
+    if (!held || !held->count(layer)) return;
+    const BodyDetail& t = *held->at(layer);
+    // The fixture's left half has alpha 255, the right half 0: kept as the texture's alpha, no gloss mask.
+    CHECK(t.width == 8 && t.gloss.empty() && (t.argb[0] >> 24) == 255 && (t.argb[7] >> 24) == 0);
+}
+
 TEST(body_relief_parses_heights_and_true_scale_normals) {
     // The shared fixture (plugin tests write it): 8 x 4 heights of "The Mun", a ramp from -1000 m by 113 m per cell.
     std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/body_relief_v1.txt");
@@ -3564,7 +3661,11 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Cameras)), "cameras");
     CHECK(step_scene(FlightScene::Cockpit, 1) == FlightScene::MechJeb);
     CHECK(step_scene(FlightScene::MechJeb, 1) == FlightScene::Orbit);
-    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Vessel);
+    CHECK(step_scene(FlightScene::Orbit, 1) == FlightScene::Docking);  // DOCKING between ORBIT and VESSEL
+    CHECK(step_scene(FlightScene::Docking, 1) == FlightScene::Vessel);
+    CHECK(step_scene(FlightScene::Vessel, -1) == FlightScene::Docking);
+    CHECK(parse_flight_scene("docking") == FlightScene::Docking);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Docking)), "docking");
     CHECK(step_scene(FlightScene::Vessel, 1) == FlightScene::Contracts);
     CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Vessel);  // numpad / three times from instruments
     CHECK(parse_flight_scene("vessel") == FlightScene::Vessel);
@@ -5442,3 +5543,225 @@ TEST(tcp_camera_feed_reports_a_refused_channel) {
     net::close_socket(lfd);
 }
 #endif
+
+// ------------------------------------------------------------------------------------------------ game art (0.19.23.0)
+TEST(game_art_fixture_parses_and_decodes_the_synthetic_atlases) {
+    // The shared fixture: KSPHMIBodies.GameArt's description and one GameArtPart per atlas, SYNTHETIC atlases drawn by
+    // tools/gameart/synthetic_atlas.py (never the game's art). The plugin's format test reads the same file.
+#ifdef KSPHMI_HAVE_ZLIB
+    std::string why;
+    const auto art = load_game_art_file(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt", &why);
+    CHECK(art != nullptr);
+    if (!art) return;
+    CHECK(art->atlases.size() == 3 && art->atlases.count("OrbitIcons") && art->atlases.count("navBall_vectors"));
+    CHECK(art->atlases.at("OrbitIcons")->info.cell_w == 32 && art->atlases.at("OrbitIcons")->info.width == 256);
+    const GameSprite* ship = art->find("map.vessel.ship");
+    CHECK(ship && ship->index == 20 && ship->w == 32 && !ship->coloured);  // white: KSP tints it at runtime
+    const GameSprite* pro = art->find("navball.prograde");
+    CHECK(pro && pro->coloured && pro->w == 64);  // the NavBall markers carry their colours
+    CHECK(art->find("map.ap") && art->find("map.ap")->index == 2 && art->find("map.launch_site"));
+    CHECK(art->find("waypoint.marker") && !art->find("no.such.icon"));
+    CHECK(game_art_vessel_key("space_object") == "map.vessel.space_object" && game_art_vessel_key("") == "map.vessel.unknown");
+    // A wrong hash drops the atlas; no atlas at all: no art.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt");
+    std::string description, line;
+    while (std::getline(in, line))
+        if (line.rfind("v1 ", 0) != 0 || line == "v1 gameart") description += line + "\n";
+    CHECK(!make_game_art(description, {}, &why) && !why.empty());
+    CHECK(!parse_game_art("v2 gameart\n") && parse_game_art("v1 gameart\n").has_value());
+    CHECK(!parse_game_art("v1 gameart\nsprite k a 0 0 0 4 1 ffffffff -\n"));  // zero width
+    CHECK(!parse_game_art_part("") && !parse_game_art_part("v1 abc 10 10 AAAA"));
+#endif
+}
+
+TEST(game_art_poller_downloads_once_then_reads_the_disk_cache) {
+#ifdef KSPHMI_HAVE_ZLIB
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt");
+    std::string description, line;
+    std::vector<std::string> parts;
+    while (std::getline(in, line)) {
+        if (line.rfind("v1 ", 0) == 0 && line != "v1 gameart") parts.push_back(line);
+        else description += line + "\n";
+    }
+    const auto list = parse_game_art(description);
+    CHECK(list.has_value());
+    if (!list) return;
+    std::map<std::string, std::vector<uint8_t>> pngs;
+    for (const std::string& p : parts) {
+        const auto part = parse_game_art_part(p);
+        for (const auto& [name, info] : list->atlases)
+            if (part && info.hash == part->hash) pngs[name] = part->bytes;
+    }
+    std::atomic<int> lists{0}, part_calls{0};
+    std::atomic<bool> missing{false};
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (missing) return {"", false, "No such procedure KSPHMIBodies.GameArt"};
+        if (proc == "GameArt") return ++lists, FakeResult{pb::enc_string(description)};
+        if (proc == "GameArtPart") {  // 1000 bytes per part: several polls per atlas
+            ++part_calls;
+            const std::string name = pb::dec_string(args.at(0)), h = pb::dec_string(args.at(1));
+            const size_t offset = size_t(pb::dec_sint32(args.at(2)));
+            const auto it = pngs.find(name);
+            if (it == pngs.end() || offset >= it->second.size()) return {pb::enc_string("")};
+            const auto& png = it->second;
+            const size_t n = std::min<size_t>(1000, png.size() - offset);
+            return {pb::enc_string("v1 " + h + " " + std::to_string(png.size()) + " " + std::to_string(offset) + " " +
+                                   base64(std::vector<uint8_t>(png.begin() + long(offset), png.begin() + long(offset + n))))};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    const std::string dir = check::make_temp_dir("ksphmi-gameart");
+    GameArtPoller poller(dir);
+    std::shared_ptr<const GameArt> art;
+    for (int i = 0; i < 40 && !art; ++i) art = poller.poll(c, 100 + i);
+    CHECK(art && art->atlases.size() == 3 && art->find("navball.level"));
+    CHECK(part_calls >= 3);
+    const int fetched = part_calls;
+    CHECK(poller.poll(c, 200) == art && part_calls == fetched);  // same description: nothing fetched again
+    // A restart: the art comes from the disk cache at once, and the game is only asked for the description.
+    missing = true;
+    GameArtPoller again(dir);
+    const auto cached = again.poll(c, 1);
+    CHECK(cached && cached->id == art->id && part_calls == fetched);
+    CHECK(again.poll(c, 100) == cached);  // an older plugin keeps the cached art
+#endif
+}
+
+TEST(map_report_reads_the_launch_sites_and_waypoints) {
+    // Plugin 0.19.23.0: KSP's map markers on bodies (FinePrint waypoints: launch sites, runway, KSC, contracts).
+    const auto r = demo_map_report();
+    CHECK(r && r->sites.size() == 5);
+    if (!r || r->sites.size() != 5) return;
+    CHECK(r->sites[0].kind == "launch_site" && r->sites[0].icon == "launchsite" && r->sites[0].name == "Launch Pad");
+    CHECK(r->sites[3].name == "Desert Launch Site" && !r->sites[3].shown);
+    CHECK(r->sites[4].kind == "waypoint" && r->sites[4].icon == "dish" && r->sites[4].color == (MapRgb{0xf0, 0x8a, 0x24}));
+    // On Kerbin's surface (radius + altitude from its centre) at the report's time.
+    const auto p = r->site_position(r->sites[0], r->ut);
+    CHECK(p.has_value());
+    if (p) {
+        const Vec3 d = *p - r->body_position("Kerbin", r->ut);
+        CHECK(std::fabs(std::sqrt(dot(d, d)) - 600068.2) < 1);
+    }
+    MapSite nowhere = r->sites[0];
+    nowhere.body = "Eeloo";
+    CHECK(!r->site_position(nowhere, r->ut));
+}
+
+
+// ================================================================================================ DOCKING scene
+namespace {
+
+Quat axis_angle(const Vec3& axis, double degrees) {
+    const double h = degrees * PI / 360;
+    const Vec3 a = *unit(axis);
+    return {a.x * std::sin(h), a.y * std::sin(h), a.z * std::sin(h), std::cos(h)};
+}
+Quat conj(const Quat& q) { return {-q.x, -q.y, -q.z, q.w}; }
+
+/// Two ports placed in a world frame, read the way kRPC reports them: everything in the own port's frame (its axes
+/// rotated to the world by `own`; x right, y out of the port, z out of its bottom).
+Docking synthetic(const Quat& own, const Vec3& own_at, const Quat& target, const Vec3& target_at, const Vec3& velocity) {
+    Docking d;
+    d.target = Docking::Target::Port;
+    d.geometry = true;
+    d.position = rotate(conj(own), target_at - own_at);
+    d.velocity = rotate(conj(own), velocity);
+    d.facing = rotate(conj(own), rotate(target, {0, 1, 0}));
+    d.bottom = rotate(conj(own), rotate(target, {0, 0, 1}));
+    return d;
+}
+
+}  // namespace
+
+TEST(docking_solution_from_synthetic_port_frames) {
+    const Quat head_on = axis_angle({0, 0, 1}, 180);  // facing back at the own port, tops together
+    // Head on, 20 m ahead, 0.5 m right and 0.3 m up (up is -z), closing at 0.8 m/s: aligned and on axis.
+    for (const Quat& world : {Quat{}, axis_angle({1, 2, -3}, 71), axis_angle({-4, .5, 1}, 200)}) {
+        // The same scene turned anywhere in the world: the own port's frame sees the same thing.
+        const Vec3 at = rotate(world, {.5, 20, -.3}), v = rotate(world, {0, -.8, 0});
+        const auto s = solve_docking(synthetic(world, {100, -50, 7}, world * head_on, Vec3{100, -50, 7} + at, v));
+        CHECK(s);
+        CHECK_NEAR(s->distance, std::sqrt(.25 + 400 + .09), 1e-9);
+        CHECK_NEAR(s->axial, 20, 1e-9);
+        CHECK_NEAR(s->x, .5, 1e-9);
+        CHECK_NEAR(s->y, .3, 1e-9);
+        CHECK_NEAR(s->closure, .8 * 20 / s->distance, 1e-9);
+        CHECK_NEAR(s->vx, 0, 1e-9);
+        CHECK_NEAR(*s->yaw, 0, 1e-7);
+        CHECK_NEAR(*s->pitch, 0, 1e-7);
+        CHECK_NEAR(*s->roll, 0, 1e-7);
+        CHECK_NEAR(*s->off_axis, std::hypot(.5, .3), 1e-9);
+        CHECK_NEAR(*s->cone, std::atan2(std::hypot(.5, .3), 20) * 180 / PI, 1e-7);
+        CHECK(s->aligned && s->on_axis && !s->too_fast);
+        CHECK_NEAR(s->speed_limit, docking_speed_limit(s->distance), 1e-12);
+    }
+    // The target port turned 10 degrees: its axis reversed points 10 degrees right, so steer right (+yaw).
+    auto s = solve_docking(synthetic({}, {}, axis_angle({0, 0, 1}, 170), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(*s->yaw - 10) < 1e-7 && std::fabs(*s->pitch) < 1e-7 && !s->aligned);
+    CHECK(s->on_axis == false);  // 30 m out on our axis is 5.2 m off its (tilted) axis: 10 degrees
+    CHECK_NEAR(*s->cone, 10, 1e-7);
+    // Tilted about our right axis: its axis reversed points up, so pitch up.
+    s = solve_docking(synthetic({}, {}, head_on * axis_angle({1, 0, 0}, 4), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(std::fabs(*s->pitch) - 4) < 1e-7 && std::fabs(*s->yaw) < 1e-7);
+    // Rolled about its own axis by 25 degrees: roll +25 brings the tops together; 3 degrees is within the band.
+    s = solve_docking(synthetic({}, {}, head_on * axis_angle({0, 1, 0}, 25), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(*s->roll - 25) < 1e-7 && s->aligned);
+    s = solve_docking(synthetic({}, {}, head_on * axis_angle({0, 1, 0}, -3), {0, 30, 0}, {}));
+    CHECK(s && std::fabs(*s->roll + 3) < 1e-7);
+    // Closing too fast for the distance; opening (negative closure); behind the port.
+    s = solve_docking(synthetic({}, {}, head_on, {0, 10, 0}, {0, -1.5, 0}));
+    CHECK(s && s->too_fast && std::fabs(s->speed_limit - 1) < 1e-12);
+    s = solve_docking(synthetic({}, {}, head_on, {0, 10, 0}, {.2, .3, -.1}));
+    CHECK(s && s->closure < 0 && !s->too_fast && std::fabs(s->vx - .2) < 1e-12 && std::fabs(s->vy - .1) < 1e-12);
+    s = solve_docking(synthetic({}, {}, head_on, {0, -5, 0}, {}));
+    CHECK(s && s->axial < 0 && !s->on_axis);
+    // A vessel's centre of mass: no axis, so no alignment, roll or cone.
+    Docking com = synthetic({}, {}, head_on, {1, 40, 2}, {0, -1, 0});
+    com.target = Docking::Target::Vessel, com.facing.reset(), com.bottom.reset();
+    s = solve_docking(com);
+    CHECK(s && !s->yaw && !s->pitch && !s->roll && !s->cone && !s->aligned && !s->on_axis);
+    // No geometry, or a broken value: nothing to show.
+    Docking none;
+    CHECK(!solve_docking(none));
+    Docking broken = synthetic({}, {}, head_on, {0, 10, 0}, {});
+    broken.position.x = std::numeric_limits<double>::quiet_NaN();
+    CHECK(!solve_docking(broken));
+}
+
+TEST(docking_scale_and_speed_limit) {
+    CHECK_EQ(docking_scale(0), .5);
+    CHECK_EQ(docking_scale(.43), .5);
+    CHECK_EQ(docking_scale(.44), 1.0);
+    CHECK_EQ(docking_scale(.8), 1.0);
+    CHECK_EQ(docking_scale(.95), 2.0);
+    CHECK_EQ(docking_scale(3), 5.0);
+    CHECK_EQ(docking_scale(-40), 50.0);
+    CHECK_EQ(docking_scale(90), 200.0);
+    CHECK_EQ(docking_scale(std::numeric_limits<double>::infinity()), .5);
+    CHECK_EQ(docking_speed_limit(1), .2);
+    CHECK_NEAR(docking_speed_limit(20), 2, 1e-12);
+    CHECK_EQ(docking_speed_limit(1000), 5.0);
+}
+
+TEST(docking_demo_approach_closes_then_docks) {
+    // --demo's approach: geometry while closing, the velocity is the position's rate, then docked.
+    double last = 1e9;
+    for (double t = 0; t < 85; t += 5) {
+        const Docking d = demo_docking(t);
+        const auto s = solve_docking(d);
+        CHECK(s && d.own_state == "ready" && d.target == Docking::Target::Port);
+        CHECK(s->distance < last);
+        last = s->distance;
+        const double before = solve_docking(demo_docking(t - .01))->distance;
+        const double after = solve_docking(demo_docking(t + .01))->distance;
+        CHECK_NEAR(s->closure, (before - after) / .02, 1e-3);
+    }
+    const Docking docked = demo_docking(90);
+    CHECK(!docked.geometry && docked.own_state == "docked" && !docked.docked_to.empty());
+    CHECK(demo_docking(150).geometry);  // the loop starts again
+}

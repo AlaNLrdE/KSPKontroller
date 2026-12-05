@@ -621,8 +621,42 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   ksphmi_render_tests map_view_live_dump_shot` (needs `LD_LIBRARY_PATH` = build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu
   and its pulseaudio dir, `SDL_VIDEODRIVER=dummy`): same framing and icons as the Pi's 1260x840 screenshot.
   Normal looks travel as detail looks named `BODY#normal` (R east, G north, B up); the detail poller takes two bodies
-  plus their normals, the relief poller ignores `#` names. KSP's map view also shows EVE `layer2D` clouds
-  (GameData/StockVolumetricClouds/Clouds/clouds.cfg): not drawn by the HMI yet.
+  plus their normals, the relief poller ignores `#` names.
+- **EVE clouds in MAP VIEW (2026-12-04, plugin 0.19.24.0)**. The install runs EVE Redux 3.2.2 (LGhassen, assembly
+  `Atmosphere`) + StockVolumetricClouds (`GameData/StockVolumetricClouds/Clouds/clouds.cfg`: only OBJECTs with a
+  `layer2D` node show in map view; Kerbin base 2.2 km `_Color` 512 = 2.0, cumulonimbus 10 km; textures 16384 x 8192
+  DXT5). EVE source to read the maths: GitHub LGhassen/EnvironmentalVisualEnhancements branch
+  `raymarched-volumetrics` (`Atmosphere/CloudsPQS.cs` Update, `Clouds2D.cs` SetRotations, `Assets/Shaders/
+  SphereCloud.shader`, `cubeMap.cginc` GetEquirectangularUV: `u = .5 + atan2(x, z) / 2pi`, `v = acos(y) / pi`, so
+  texture v = 0 is the layer's north; map view uses `scaledCelestialTransform.worldToLocalMatrix` as World2Planet).
+  Rotation: `mainPeriod = -speed / (2 pi r)` (r = radius for LinearSurface, radius + altitude for Linear), angle
+  `frac(ut * period) * 360 + offset`, `killBodyRotation` adds the body's angle; public
+  `CloudsPQS.GetMainRotationAtUT(ut, bodyAngle, out QuaternionD, out Matrix4x4)` does it all. Members checked with
+  tools/managed-inspect on a scratch copy of `EnvironmentalVisualEnhancements/Plugins/Atmosphere.dll`. EVE loads a
+  body's layers only near the camera (CelestialBodyCloudsHandler): `c.ksphmi_bodies.clouds()` lists only loaded ones.
+  Check live: `clouds()` (v1 text), `details()` (`Kerbin%23clouds%3A...` entries), KSP.log `clouds: N EVE map-view
+  layers loaded`, `body look of Kerbin#clouds:... captured`; Pi journal `clouds: N EVE layers from the game`, `body
+  detail look of Kerbin#clouds:...`. Frames: `KSPHMI_SHOTS=D ksphmi_render_tests map_view_draws_the_games_cloud`
+  (synthetic layer; `map_clouds_off_*` / `map_clouds_on_*`). Never commit a captured cloud texture.
+
+- **Game icons for ksp1 (2026-12-04, plugin 0.19.23.0, docs/hmi.rst "The game's own icons")**. Plugin `GameArt` finds
+  the textures through live objects (`MapView.UINodePrefab` -> `MapNode.iconSprites` = `OrbitIcons` sheet; index per
+  type from the game's `MapNode.GetIconIndex`, KSP 1.12 table in `GameArtFormat.KspIconIndex`; FinePrint
+  `ContractDefs.sprites._sprites`; `NavBall.*Vector` / `progradeWaypoint` (target) / `NavBallBurnVector.vectorProgr` /
+  `NavBallCursor`), blits + strip read-back, PNG atlases in PluginData/GameArt. Check what the game serves:
+  `c.ksphmi_bodies.game_art()` (description), `.game_art_part(name, hash, 0)`; KSP.log `game art X captured`, `no
+  texture found for navball.X` (then look at that transform's components). Pi: journal `game art: ... from the game|
+  the disk cache`, cache `~/.cache/ksphmi/gameart` (game-derived: never copy it into the repo; scratchpad only). Only
+  `Display::game_icons()` decides (ksp1 + art); every drawing site falls back to its glyph when `draw()` returns
+  false. NavBall markers are coloured sprites (drawn untinted), map icons white (tinted). The synthetic atlas is
+  `tools/gameart/synthetic_atlas.py` -> `tests/data/game_art_v1.txt` (`--check`, `--png DIR`); demo frames with it:
+  `KSPHMI_GAME_ART=hmi-cpp/tests/data/game_art_v1.txt ksphmi --demo --skin ksp1 ...`.
+- **Map sites (0.19.23.0)**: launch sites, runway, KSC and contract waypoints are all `FinePrint.WaypointManager`
+  waypoints in KSP (`SiteNode.SetupWaypoint` ids `launchsite` / `runway` / `ksc`): the report's `site` lines.
+  Drawn only while their body is >= 2.5u across and `shown`. Read the IL of a switch with the rebuilt
+  `tools/managed-inspect/il` (`IL_ALL=1` prints `switch 0:IL_x 1:IL_y` and branch targets): that is how
+  `GetIconIndex`'s enum-to-index table was read. Installing pip packages (UnityPy) is denied here: locate asset names
+  with `grep -a -o` over `KSP_x64_Data/sharedassets*.assets` (`OrbitIcons_*`, `navBall_vectors`, `NavBallVector*`).
 
 ## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
 
@@ -711,14 +745,15 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   copies and GPU read-backs. The finish line names the slowest step of each kind; a single read-back or array copy is
   the floor of the busiest frame.
 
-## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW; 2026-12-03/04)
+## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW, DOCKING; 2026-12-03/04)
 
 A new scene (CONTRACTS, VESSEL, MAP VIEW, CAMERAS) in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
 `Ctl::Tab*` (cockpitinput.hpp/.cpp: name, parse, legend, press), `ribbon_layout` (tabs are computed from
 `FLIGHT_SCENES`), a `paint_X_scene(art, live)` + layout + hit file, `Display::X_scene/X_shown/X_hit`, the Classic
 draw branch, `GameSkin` (art key + paint branch), `ApolloSkin` (`Screen` enum, `key_for`, both build/draw branches
 and every `screen == ORBIT` header test), the click branch in main.cpp, `--flight-scene` usage text and the
-`[display] flight_scene` comment. Existing tests pin the cycle (`step_scene` checks in test_core, the tab list in
+`[display] flight_scene` comment. The enum order is the cycle order; the `Ctl::Tab*` order must match it
+(`ctl_at(Ctl::TabInstruments, i)`). Also a new scene's kRPC reads go into the web service allowlist. Existing tests pin the cycle (`step_scene` checks in test_core, the tab list in
 the cockpit layout render test): update them.
 - Data polled only while the scene shows goes through a `Source::set_X(bool)` virtual: `KrpcSource` (atomic +
   wake) AND `ReduxSource` (store + forward to `krpc_`, also when the fallback is created). `tools/verify.py`
@@ -779,6 +814,24 @@ the cockpit layout render test): update them.
   and `[cameras] port = 50124`. A `timeout`-wrapped kspsim keeps its ports until it exits: pick new ports per run.
 - Measured offline (two real KSP screenshots scaled): RGB565 640x360 = 450 KB, zlib-1 83-157 KB (CPython deflate
   2.5-4.7 ms, inflate 1.1-1.6 ms); 480x270 48-94 KB. The plugin's game-frame cost is not measured yet.
+## DOCKING scene (2026-12-04, docs/hmi.rst "DOCKING scene")
+
+- DPAI's concept (NavyFish's mod, not installed: never copy its code or art) between ORBIT and VESSEL. Core
+  `docking.hpp/.cpp` (`Docking` sample, `solve_docking`, `docking_scale`, `docking_speed_limit`, `demo_docking`),
+  scene `dockingscene.hpp/.cpp`, kRPC reads `DockingStreams` in telemetry.cpp (no plugin change; read only).
+- Frame: everything in the own port's `DockingPort.ReferenceFrame` (x right, y out, z out of the bottom); screen up is
+  -z. Roll needs the target port's z axis: `TransformDirection((0,0,1), target frame, own frame)` (unambiguous, unlike
+  `DockingPort.Rotation`'s convention). Velocity = `Part_Velocity(target part, own frame)`.
+- Port choice = synchronous calls (titles and frames cached); keep it off the per-sample path: it runs when the 2 Hz key
+  streams change, or every 5 s while automatic. Log line `docking: own ..., target ...` on each change (`./ci test_hmi
+  --sim` greps it against `kspsim --docking`).
+- kspsim: `tools/kspsim/docking.py` mirrors `demo_docking` (same numbers; keep both in step). Without `--docking` it
+  answers `Parts.Controlling` (a non-port part), `Parts.DockingPorts` = [] and `Vessel.ReferenceFrame`, so the scene
+  shows NO TARGET instead of a kRPC error. A new kRPC read also goes into `READ_ONLY_METHODS` (web service).
+- Signs of pitch / yaw / roll not yet checked against a live approach (game was closed): compare with KSP's view
+  (or DPAI's) on the first real docking and fix `solve_docking` + its test together.
+- Captures: `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests docking` (contract popups cover --demo screenshots
+  for the first ~15 s; the render tests have none).
 
 ## DESCENT ground map (2026-12-04, docs/hmi.rst "DESCENT view")
 
@@ -819,7 +872,11 @@ the cockpit layout render test): update them.
   its own copy, so the page's settings paths are imported with `setenv` (`web::import_environment`); in Node,
   `require('ksphmi.js')` ignores a global `Module` (the script declares its own `var Module`): evaluate it with
   `vm.runInThisContext` (`web/node_run.js`) and Node reads the HMI's arguments from that Module only then.
-- Node 24's built-in WebSocket (undici) aborted every upgrade in WSL ("The operation was aborted" before the 101)
-  against any server, even a 10-line one; `web/node_run.js` uses its own small `net`-based client instead.
+- The RFC 6455 GUID is `258EAFA5-E914-47DA-95CA-C5AB0DC85B11`: a mistyped one (2026-12-04) passed our own Python
+  tests but Chrome ("Incorrect 'Sec-WebSocket-Accept' header value") and Node ("The operation was aborted") refused
+  every upgrade. `test_websocket_accept_matches_rfc6455` checks the RFC's own example.
+- Real Chrome from WSL: headless `--screenshot` shows nothing useful (no console). Drive Windows Chrome over CDP with
+  the Windows Python (`--remote-debugging-port` listens on Windows' 127.0.0.1 only, not reachable from WSL):
+  console lines, exceptions, `Module.ksphmiFrames` and a `Page.captureScreenshot` (see the hmi.rst section).
 - Frames: software renderer, 6-24 ms per 1280x800-2560x1600 frame in wasm on the PC; no browser on the PC to test
   the page itself (no Chromium/Firefox installed): check the page on the LAN after a deploy.

@@ -53,8 +53,10 @@ class PolicyTest(unittest.TestCase):
         for s, p in [("SpaceCenter", "get_ActiveVessel"), ("SpaceCenter", "Vessel_get_Orbit"),
                      ("SpaceCenter", "Orbit_PositionAt"), ("SpaceCenter", "Vessel_Flight"),
                      ("KRPC", "GetStatus"), ("KRPC", "SetStreamRate"), ("KSPHMIFlight", "MapView"),
-                     ("KSPHMIBodies", "Look"), ("KSPHMI", "ShipReport"), ("SpaceCenter", "TransformDirection"),
-                     ("KSPHMIFlight", "RemoteKeys"), ("KSPHMIFlight", "Throttle")]:
+                     ("KSPHMIBodies", "Look"), ("KSPHMIBodies", "Clouds"), ("KSPHMI", "ShipReport"), ("SpaceCenter", "TransformDirection"),
+                     ("KSPHMIFlight", "RemoteKeys"), ("KSPHMIFlight", "Throttle"),
+                     ("SpaceCenter", "DockingPort_Position"), ("SpaceCenter", "DockingPort_get_State"),
+                     ("SpaceCenter", "Part_Velocity"), ("SpaceCenter", "Parts_get_Controlling")]:
             self.assertTrue(self.ro(s, p), (s, p))
 
     def test_control_is_refused(self):
@@ -64,12 +66,18 @@ class PolicyTest(unittest.TestCase):
                      ("KSPHMI", "Press"), ("KSPHMIFlight", "SetThrottle"), ("KSPHMIFlight", "SetAxes"),
                      ("KSPHMIFlight", "MechJebAction"), ("KSPHMIFlight", "MechJebSet"), ("KRPC", "set_Paused"),
                      ("KRPC", "AddEvent"), ("MechJeb", "ExecuteNode"),
-                     ("SpaceCenter", "Parachute_Cut"), ("SpaceCenter", "LaunchVessel")]:
+                     ("SpaceCenter", "Parachute_Cut"), ("SpaceCenter", "LaunchVessel"),
+                     ("SpaceCenter", "DockingPort_Undock"), ("SpaceCenter", "DockingPort_set_Shielded"),
+                     ("SpaceCenter", "set_TargetDockingPort")]:
             self.assertFalse(self.ro(s, p), (s, p))
 
     def test_a_stream_is_judged_by_its_call(self):
         self.assertTrue(self.ro("KRPC", "AddStream", {0: call("SpaceCenter", "get_UT")}))
         self.assertFalse(self.ro("KRPC", "AddStream", {0: call("SpaceCenter", "Control_ActivateNextStage")}))
+
+    def test_websocket_accept_matches_rfc6455(self):
+        # RFC 6455 section 1.3's example: a wrong GUID (2026-12-04) made every browser refuse the handshake.
+        self.assertEqual(kw.ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
 
     def test_calls_by_id_are_refused(self):
         by_id = kw.varint(4 << 3) + kw.varint(3) + kw.varint(5 << 3) + kw.varint(7)

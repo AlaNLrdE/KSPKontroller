@@ -354,6 +354,20 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   vertex at longitude 0, measured once per capture, give their east / north parts) to an RGB PNG of geographic
   normals, served as the detail look ``BODY#normal`` (no v1 look). The log line says ``normals`` and the measured
   frame (``tangent -1E 0N, binormal 0E 1N`` on a KSP UV sphere).
+  0.19.24.0: EVE cloud layers. ``BodyClouds`` finds EnvironmentalVisualEnhancements by reflection (assembly
+  ``Atmosphere``, ``Atmosphere.CloudsObject`` via ``Resources.FindObjectsOfTypeAll`` at most every 5 s; members
+  ``Name``, ``Body``, ``Layer2D``, ``cloudsPQS``, ``Clouds2D.CloudRenderingMaterial`` / ``Altitude()``,
+  ``CloudsPQS.GetMainRotationAtUT``; another EVE without them logs ``clouds: EVE ... members differ`` once, no EVE
+  means no layers). Each loaded layer with a map-view shell has its ``_MainTex`` (2D only; an ``ALPHAMAP_1`` alpha
+  map becomes white with the masked channel as alpha) captured like the colour maps (blit, strips at most about 3 ms
+  per frame, PNG on a pool thread, ``PluginData/BodyLooks``) into the RGBA detail look ``BODY#clouds:LAYER`` (up to
+  2048 x 1024; rows in EVE's ``v`` order, ``v`` = 0 first, no flip: the cloud shader samples
+  ``v = acos(y) / pi``). ``KSPHMIBodies.Clouds`` (``CloudFormat``, fixture ``hmi-cpp/tests/data/body_clouds_v1.txt``)
+  lists the layers: altitude, ``_Color``, the frame ``C = M x G`` (``M`` the inverse of EVE's main rotation at
+  ``UT``, ``G`` the geographic directions in the scaled body's frame) and the turn over 60 s (``C0^T C1`` as axis and
+  rate), which the HMI propagates. EVE loads a body's layers only while the camera is near it: a body gets its
+  clouds the first time the game shows them; the texture stays in PluginData. KSP.log: ``clouds: N EVE map-view
+  layers loaded (...)`` and ``body look of BODY#clouds:LAYER captured, ... clouds from ...``.
 * ``BodyReliefs`` (0.19.21.0, flight) builds a body's global relief for MAP VIEW when the Pi asks
   (``KSPHMIBodies.Relief(name)``): 512 x 256 heights from ``PQS.GetSurfaceHeight`` (``BodyLookFormat.ReliefCell``:
   KSP latitude / longitude of each cell), sampled at most 3 ms per frame and only while ``TerrainTiles`` has nothing
@@ -361,6 +375,32 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   ``PluginData/BodyReliefs/NAME-SIG.txt`` (``SIG`` = the terrain signature, as for the tiles). ``MapViewReport``'s
   texture mapping also logs, once per body, the texture ``u`` at longitude 0 / 90 and ``v`` at the north pole (the
   HMI takes the map's top row as north).
+* ``GameArt`` (0.19.23.0, flight and Tracking Station) copies the game's own icons for the HMI's KSP1 Stock skin
+  (:doc:`hmi`, *The game's own icons*; user, 2026-12-04: "the HMI must use the same icons as the game"). It finds
+  them through the live objects, never by file: the map icons are ``MapView.UINodePrefab``'s ``MapNode.iconSprites``
+  (protected array, read by reflection; the ``OrbitIcons`` sprite sheet, sprites ``OrbitIcons_Ship``,
+  ``OrbitIcons_Ap`` ...), and which icon each vessel type and marker uses comes from the running game's own
+  ``MapNode.GetIconIndex`` (``GameArtFormat.KspIconIndex`` holds KSP 1.12's table, read from the IL, as a fallback;
+  a difference is logged); the waypoint icons are FinePrint's ``ContractDefs.sprites`` (a private dictionary by icon
+  id, plus their ``marker`` background); the NavBall markers are the textures on the ``NavBall`` component's vector
+  transforms (``progradeVector`` ... ``radialInVector``, ``progradeWaypoint`` / ``retrogradeWaypoint`` = target /
+  anti-target, ``NavBallBurnVector.vectorProgr`` = maneuver; the ``navBall_vectors`` sheet) and the
+  ``NavBallCursor`` level indicator: a UI image's sprite, a sprite renderer's, or a mesh renderer's main texture
+  with the mesh's UV bounds through the material's tiling / offset and colour. These textures are not readable:
+  each one is copied with one ``Graphics.Blit`` into a RenderTexture and the part its icons use is read back with
+  ``ReadPixels`` in 64-row strips over the following frames (at most about 1 ms a frame), then a pool thread writes
+  the RGBA PNG atlas ``PluginData/GameArt/<texture>-<hash>.png`` and the description ``gameart.txt``
+  (``GameArtFormat``: atlas size, hash, KSP's grid cell when all its icons share one size; per icon its key, rect,
+  KSP index and the game's tint). It looks again every 3 s and captures a texture again only when the texture or the
+  rectangles change. ``KSPHMIBodies.GameArt`` / ``GameArtPart`` serve them (format v1, shared fixture
+  ``hmi-cpp/tests/data/game_art_v1.txt`` with SYNTHETIC atlases drawn by ``tools/gameart/synthetic_atlas.py``). Log:
+  ``game art NAME captured, WxH (N icons, cells CxC) in F frames``, ``game art: no texture found for navball.X``.
+  The game's art never enters the repository: it stays in the user's install and goes only to the user's own HMI.
+* ``MapViewReport`` 0.19.23.0 adds ``site`` lines: every ``FinePrint.WaypointManager`` waypoint (KSP turns each
+  launch site, the runway and KSC into a waypoint with id ``launchsite`` / ``runway`` / ``ksc`` in
+  ``SiteNode.SetupWaypoint``; contract and custom waypoints keep their icon id and colour), with body, latitude,
+  longitude, altitude and ``shown`` as KSP decides it (the waypoint's ``visible``, ``SiteNode.showNode`` and the
+  map filter's site bit 8192). Anomalies are not map markers in KSP and are not sent. Log ``map view sites: ...``.
 * ``MapViewReport`` (0.19.14.0) serves the HMI's MAP VIEW scene (:doc:`hmi`, *MAP VIEW scene*; user, 2026-12-04:
   "show exactly what the game's map view shows"): ``KSPHMIFlight.MapView`` builds, on Unity's thread inside the
   call and at most twice a second, every ``FlightGlobals.Bodies`` entry (radius, ``gravParameter``, sphere of

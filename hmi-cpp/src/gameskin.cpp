@@ -351,6 +351,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
     if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
     if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
+    if (d_.docking_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":docking";
     if (d_.vessel_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":vessel" + (s.eva() ? ":eva" : "");
     if (d_.map_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":map";
     if (d_.cameras_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cameras";
@@ -401,6 +402,9 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.map_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_map_scene(c, art, s, painter, &d_.map_control(), [&](const Rect& r) { return d_.map_view(r, s, now); });
+    } else if (d_.docking_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_docking_scene(c, art, s, painter);
     } else if (d_.contracts_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());

@@ -347,6 +347,13 @@ Vec3 MapReport::vessel_position(const MapVessel& v, double ut) const {
     return centre + (rel ? *rel : v.pos);
 }
 
+std::optional<Vec3> MapReport::site_position(const MapSite& x, double t) const {
+    const int bi = body_index(x.body);
+    if (bi < 0) return std::nullopt;
+    const MapBody& b = bodies[size_t(bi)];
+    return body_position(bi, t) + b.surface(x.lat * PI / 180, x.lon * PI / 180, t - ut) * (b.radius + x.alt);
+}
+
 std::optional<MapReport> parse_map_report(const std::string& text, std::string* why) {
     auto fail = [&](const std::string& reason) -> std::optional<MapReport> {
         if (why) *why = reason;
@@ -418,6 +425,20 @@ std::optional<MapReport> parse_map_report(const std::string& text, std::string* 
             v.pos = w.vec("pos", {}, &ok);
             v.orbit = orbit_of(w, 1, &ok);
             r.vessels.push_back(std::move(v));
+        } else if (w.kind == "site") {
+            MapSite x;
+            if (const auto* k = w.get("kind")) x.kind = *k;
+            const std::string icon = w.text("icon", &ok);
+            x.icon = icon == "-" ? "" : icon;
+            x.name = w.text("name", &ok);
+            x.body = w.text("body", &ok);
+            x.lat = w.num_or("lat", 0, &ok);
+            x.lon = w.num_or("lon", 0, &ok);
+            x.alt = w.num_or("alt", 0, &ok);
+            if (const auto* c = w.get("color")) x.color = map_rgb(*c);
+            x.shown = !w.get("shown") || w.flag("shown");
+            x.surface = !w.get("surface") || w.flag("surface");
+            r.sites.push_back(std::move(x));
         } else if (w.kind == "patch") {
             MapPatch p;
             p.plan = w.flag("plan");

@@ -13,6 +13,41 @@
   not installed. Format v1 `CameraFormat` (plain C#), shared fixture `hmi-cpp/tests/data/camera_stream_v1.txt` (plugin
   tests, HMI parser, kspsim's camera server). `KSPSerialIO.dll` only changes version. No serial packet or firmware
   change. Game-side cost still to be read from the perf line in a game session.
+* **0.19.24.0**: 20261204
+  MAP VIEW draws the game's EVE clouds (user, 2026-12-04: "the planet shows no clouds, while the game renders them";
+  docs/hmi.rst "MAP VIEW scene", docs/plugin.rst). New `BodyClouds` (flight and Tracking Station) finds
+  EnvironmentalVisualEnhancements' cloud layers by reflection (`Atmosphere.CloudsObject` with a `layer2D` shell, no
+  reference to EVE: without it there are none) and `BodyLooks` captures each layer's `_MainTex` like the colour maps
+  (GPU blit, strips at most about 3 ms a frame, PNG on a pool thread, PluginData/BodyLooks) as the RGBA detail look
+  `BODY#clouds:LAYER` (alpha the cover, rows in EVE's texture v order; EVE alpha maps become white with the masked
+  channel as alpha). New `KSPHMIBodies.Clouds` (format v1, `CloudFormat`, shared fixture
+  `hmi-cpp/tests/data/body_clouds_v1.txt`, synthetic): per layer its altitude, `_Color`, the geographic-to-texture
+  frame at UT from EVE's own `CloudsPQS.GetMainRotationAtUT` and its turn (axis, rate) over the body, so the HMI
+  propagates EVE's independent cloud rotation. Older HMIs never ask for either. HMI in the same change:
+  `CloudPoller`, cloud textures through `BodyDetailPoller` (alpha kept, disk cache), translucent shells drawn over
+  the surface (mesh in the layer's texture frame inside the sphere cache, or composited per ray), lit by the Sun
+  (dark at night); an older plugin or no EVE: no clouds. Clouds are never baked into the colour map. Test:
+  `map_view_draws_the_games_cloud_layers_lit_by_the_sun` (synthetic layer). `KSPSerialIO.dll` only changes version.
+  No serial packet or firmware change.
+* **0.19.23.0**: 20261204
+  The game's own icons for the HMI's KSP1 Stock skin, and the map's launch sites (user, 2026-12-04: "with the KSP1
+  Stock skin the HMI must use the same icons as the original game"; "in MAP VIEW the launch site icons are not
+  drawn"; docs/hmi.rst "The game's own icons", docs/plugin.rst). New `GameArt` (flight, Tracking Station) finds the
+  icon textures through the live objects: `MapView.UINodePrefab`'s `MapNode.iconSprites` (the `OrbitIcons` sheet;
+  which icon each vessel type / marker uses from the game's own `MapNode.GetIconIndex`, KSP 1.12's table read from
+  the IL as fallback), FinePrint `ContractDefs.sprites` (waypoint icons) and the `NavBall` vector transforms,
+  `NavBallBurnVector.vectorProgr` and `NavBallCursor` (the `navBall_vectors` sheet, the level indicator); copies
+  each texture with one GPU blit and reads back the part its icons use in strips over frames; saves PNG atlases and
+  their description in PluginData/GameArt. `KSPHMIBodies.GameArt` / `GameArtPart` serve them (format v1,
+  `GameArtFormat`; shared fixture `game_art_v1.txt` with synthetic atlases from `tools/gameart/synthetic_atlas.py`).
+  The game's art never enters the repository and only travels to the user's own HMI. `MapViewReport` adds `site`
+  lines: every `FinePrint.WaypointManager` waypoint (launch sites, runway and KSC are waypoints `launchsite` /
+  `runway` / `ksc` in KSP; contract and custom waypoints with icon and colour), shown as KSP decides (visible,
+  `SiteNode.showNode`, site filter bit). HMI in the same change: `GameArtPoller` (disk cache
+  `~/.cache/ksphmi/gameart`, keyed by hash: fetched once per install), `GameIcons`; ksp1 draws the game's icons in
+  MAP VIEW, ORBIT and the NavBall, other skins (and ksp1 with an older plugin) keep the drawn ones; MAP VIEW draws the
+  sites in every skin. `tools/managed-inspect/il` prints branch and switch targets with IL_ALL=1. `KSPSerialIO.dll`
+  only changes version. No serial packet or firmware change.
 * **0.19.22.0**: 20261204
   MAP VIEW Kerbin aligned with the game, and the game's normal map (user, 2026-12-04, plugin 0.19.21.0 + HMI d887948:
   "the planet is still a texture, not a 3D body"; "the ship on the KSC pad is over the sea"; docs/hmi.rst "MAP VIEW

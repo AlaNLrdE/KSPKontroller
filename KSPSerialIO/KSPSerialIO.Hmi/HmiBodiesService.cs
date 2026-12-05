@@ -60,5 +60,32 @@ namespace KSPSerialIO.Hmi
         {
             return BodyLookCache.DetailPart(name, hash, offset);
         }
+
+        /// <summary>Format v1 (CloudFormat): "v1 clouds UT" then a line per EVE map-view cloud layer loaded now: "layer
+        /// body detail altitude r g b a" + the geographic-to-texture frame at UT (9 numbers, row-major) + "ax ay az rate"
+        /// (its turn over the body, radians per second). The texture is the detail look `detail` (RGBA, alpha the cover).
+        /// Just "v1 clouds UT" without EVE. 0.19.24.0.</summary>
+        [KRPCProcedure]
+        public static string Clouds()
+        {
+            return BodyClouds.Report();
+        }
+
+        /// <summary>The game's own icons (GameArt, 0.19.23.0), format v1 (GameArtFormat): "v1 gameart" then "atlas ..." and
+        /// "sprite ..." lines: map icons, waypoint icons and NavBall markers, where each sits in which PNG atlas. Read
+        /// from the user's running game; only "v1 gameart" before the first capture.</summary>
+        [KRPCProcedure]
+        public static string GameArt()
+        {
+            return GameArtCache.Describe();
+        }
+
+        /// <summary>Format v1: "v1 hash total offset base64", an atlas PNG's bytes from `offset` (at most 196608); "" when
+        /// `hash` is no longer the atlas's (ask GameArt again) or `offset` is outside it. 0.19.23.0.</summary>
+        [KRPCProcedure]
+        public static string GameArtPart(string name, string hash, int offset)
+        {
+            return GameArtCache.Part(name, hash, offset);
+        }
     }
 }

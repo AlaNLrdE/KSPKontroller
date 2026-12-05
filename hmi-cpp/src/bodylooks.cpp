@@ -258,6 +258,82 @@ std::optional<BodyDetail> make_body_detail(const std::vector<uint8_t>& png, cons
     return d;
 }
 
+std::optional<BodyDetail> make_cloud_detail(const std::vector<uint8_t>& png, const std::string& hash) {
+    auto img = decode_png(png);
+    if (!img) return std::nullopt;
+    BodyDetail d;
+    d.width = img->width, d.height = img->height, d.hash = hash;
+    const size_t n = size_t(d.width) * size_t(d.height);
+    d.argb.resize(n);
+    const int ch = img->channels;
+    for (size_t i = 0; i < n; ++i) {
+        const uint8_t* p = &img->pixels[i * size_t(ch)];
+        d.argb[i] = uint32_t(ch == 4 ? p[3] : 255) << 24 | uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
+    }
+    return d;
+}
+
+std::vector<const CloudLayer*> CloudReport::of(const std::string& body) const {
+    std::vector<const CloudLayer*> out;
+    for (const CloudLayer& l : layers)
+        if (l.body == body) out.push_back(&l);
+    return out;
+}
+
+std::optional<CloudReport> parse_cloud_report(const std::string& text) {
+    std::istringstream in(text);
+    std::string head;
+    if (!std::getline(in, head)) return std::nullopt;
+    std::istringstream h(head);
+    std::string v, kind;
+    CloudReport r;
+    if (!(h >> v >> kind >> r.ut) || v != "v1" || kind != "clouds" || !std::isfinite(r.ut)) return std::nullopt;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        std::istringstream l(line);
+        CloudLayer c;
+        bool ok = bool(l >> c.name >> c.body >> c.detail >> c.altitude);
+        for (double& x : c.tint) ok = ok && bool(l >> x);
+        for (double& x : c.c) ok = ok && bool(l >> x);
+        for (double& x : c.axis) ok = ok && bool(l >> x);
+        ok = ok && bool(l >> c.rate);
+        if (!ok) continue;
+        bool finite = std::isfinite(c.altitude) && std::isfinite(c.rate);
+        for (double x : c.tint) finite = finite && std::isfinite(x);
+        for (double x : c.c) finite = finite && std::isfinite(x);
+        for (double x : c.axis) finite = finite && std::isfinite(x);
+        if (!finite) continue;
+        c.name = unescape(c.name), c.body = unescape(c.body), c.detail = unescape(c.detail);
+        const double n = std::sqrt(c.axis[0] * c.axis[0] + c.axis[1] * c.axis[1] + c.axis[2] * c.axis[2]);
+        if (n > 1e-9) for (double& x : c.axis) x /= n;
+        else c.axis[0] = c.axis[1] = 0, c.axis[2] = 1, c.rate = 0;
+        r.layers.push_back(std::move(c));
+    }
+    return r;
+}
+
+void cloud_frame(const CloudLayer& l, double ut, double t, double out[9]) {
+    // Rodrigues: Rot = I + sin K + (1 - cos) K^2 (the plugin's CloudFormat.AxisAngle), then C x Rot.
+    const double a = l.rate * (t - ut), s = std::sin(a), k = 1 - std::cos(a);
+    const double x = l.axis[0], y = l.axis[1], z = l.axis[2];
+    const double rot[9] = {1 + k * (-y * y - z * z), -s * z + k * x * y,       s * y + k * x * z,
+                           s * z + k * x * y,       1 + k * (-x * x - z * z), -s * x + k * y * z,
+                           -s * y + k * x * z,      s * x + k * y * z,        1 + k * (-x * x - y * y)};
+    for (int i = 0; i < 3; ++i)
+        for (int j = 0; j < 3; ++j) out[i * 3 + j] = l.c[i * 3] * rot[j] + l.c[i * 3 + 1] * rot[3 + j] + l.c[i * 3 + 2] * rot[6 + j];
+}
+
+void cloud_uv(const double m[9], const double p[3], double* u, double* v) {
+    const double x = m[0] * p[0] + m[1] * p[1] + m[2] * p[2];
+    const double y = m[3] * p[0] + m[4] * p[1] + m[5] * p[2];
+    const double z = m[6] * p[0] + m[7] * p[1] + m[8] * p[2];
+    const double n = std::sqrt(x * x + y * y + z * z);
+    *u = .5 + std::atan2(x, z) / (2 * 3.14159265358979323846);
+    *v = n > 0 ? std::acos(std::clamp(y / n, -1.0, 1.0)) / 3.14159265358979323846 : .5;
+}
+
 std::optional<BodyRelief> parse_body_relief(const std::string& text, double radius) {
     std::istringstream in(text);
     std::string v, kind, name, data;

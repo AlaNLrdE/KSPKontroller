@@ -489,6 +489,13 @@ std::string ReduxSource::game_address() {
     return krpc_ ? krpc_->game_address() : "";
 }
 
+void ReduxSource::set_docking(bool shown) {
+    // Docking ports are read from KSP 1 through the kRPC fallback; KSP 2 has none.
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    docking_ = shown;
+    if (krpc_) krpc_->set_docking(shown);
+}
+
 void ReduxSource::set_contracts(bool shown) {
     // Contracts are KSP 1 only (the kRPC fallback); KSP 2 has none.
     std::lock_guard<std::mutex> lock(input_mutex_);
@@ -578,6 +585,7 @@ void ReduxSource::run() {
         krpc_->set_mechjeb(mechjeb_);
         krpc_->set_contracts(contracts_);
         krpc_->set_map(map_);
+        krpc_->set_docking(docking_);
     }
     log::info(LOG, "KSP 2 Redux UDP source at " + host + ":" + std::to_string(port) + (fallback_ ? ", kRPC fallback" : "") +
                        (resolver.preferring() ? ", preferring the PC's Ethernet MAC" : ""));

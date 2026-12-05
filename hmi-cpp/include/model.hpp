@@ -14,6 +14,8 @@
 
 #include "bodylooks.hpp"
 #include "descent.hpp"
+#include "docking.hpp"
+#include "gameart.hpp"
 #include "contracts.hpp"
 #include "mechjeb.hpp"
 #include "mapview.hpp"
@@ -400,6 +402,10 @@ struct Snapshot {
     std::shared_ptr<const BodyDetails> body_details;
     /// Flight only: reliefs (global height maps) of the bodies MAP VIEW draws large (KSPHMIBodies.Relief).
     std::shared_ptr<const BodyReliefs> body_reliefs;
+    /// Flight only: the EVE cloud layers KSP's map view draws (KSPHMIBodies.Clouds); null without EVE data.
+    std::shared_ptr<const CloudReport> body_clouds;
+    /// Flight: the game's own icons (KSPHMIBodies.GameArt, plugin 0.19.23.0) for the KSP1 Stock skin; null without them.
+    std::shared_ptr<const GameArt> game_art;
     /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
     std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
     /// Flight only: KSPHMIFlight.Descent, asked for while the path may meet the ground (descent.hpp). `descent_known`:
@@ -442,6 +448,10 @@ struct Snapshot {
     double map_at = 0;
     std::optional<MapCamera> map_camera;
     double map_camera_at = 0;
+    /// Flight only, while the DOCKING scene is shown (KSP 1 kRPC, docking.hpp): the own and target ports and the
+    /// target in the own port's frame; empty = no data yet, `docking_problem` says why when kRPC refused it.
+    std::optional<Docking> docking;
+    std::string docking_problem;
     std::optional<MechJebReply> mechjeb_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
 };

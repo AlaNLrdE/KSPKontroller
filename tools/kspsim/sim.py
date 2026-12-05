@@ -44,6 +44,8 @@ class Simulator:
         self.mechjeb = MechJebSim()
         self.warp = warp
         self.ut = 0.0
+        # The HMI DOCKING scene (kspsim --docking): UT when the synthetic approach to "Demo Station" began, None = off.
+        self.docking_since: float | None = None
         self.tick = tick
         self.board_driven = False       # True while ControlPackets arrive (the window's controls step aside)
         self.manual = physics.Controls()

@@ -57,6 +57,7 @@ const char* flight_scene_name(FlightScene s) {
            : s == FlightScene::Cockpit ? "cockpit"
            : s == FlightScene::MechJeb ? "mechjeb"
            : s == FlightScene::Orbit   ? "orbit"
+           : s == FlightScene::Docking ? "docking"
            : s == FlightScene::Vessel  ? "vessel"
            : s == FlightScene::Contracts ? "contracts"
            : s == FlightScene::Map     ? "map"
@@ -69,6 +70,7 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "cockpit" || name == "panel") return FlightScene::Cockpit;
     if (name == "mechjeb") return FlightScene::MechJeb;
     if (name == "orbit") return FlightScene::Orbit;
+    if (name == "docking") return FlightScene::Docking;
     if (name == "vessel") return FlightScene::Vessel;
     if (name == "contracts") return FlightScene::Contracts;
     if (name == "map" || name == "mapview") return FlightScene::Map;
@@ -161,6 +163,7 @@ const char* ctl_legend(Ctl c) {
         case Ctl::TabCockpit: return "COCKPIT PANEL";
         case Ctl::TabMechJeb: return "MECHJEB";
         case Ctl::TabOrbit: return "ORBIT";
+        case Ctl::TabDocking: return "DOCKING";
         case Ctl::TabVessel: return "VESSEL";
         case Ctl::TabContracts: return "CONTRACTS";
         case Ctl::TabMap: return "MAP VIEW";
@@ -236,6 +239,7 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
     if (c == Ctl::TabCockpit) return r.scene = FlightScene::Cockpit, r;
     if (c == Ctl::TabMechJeb) return r.scene = FlightScene::MechJeb, r;
     if (c == Ctl::TabOrbit) return r.scene = FlightScene::Orbit, r;
+    if (c == Ctl::TabDocking) return r.scene = FlightScene::Docking, r;
     if (c == Ctl::TabVessel) return r.scene = FlightScene::Vessel, r;
     if (c == Ctl::TabContracts) return r.scene = FlightScene::Contracts, r;
     if (c == Ctl::TabMap) return r.scene = FlightScene::Map, r;
