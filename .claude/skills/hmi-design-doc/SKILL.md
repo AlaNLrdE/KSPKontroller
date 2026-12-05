@@ -53,6 +53,11 @@ Never commit renders to the repo: they are large, and some states may carry game
   screens, so no hidden-address build), temp files removed as it goes. `timeout` does not exist on macOS.
 * On the Mac, `python3 tools/verify.py` FAILs `sim: tests` with "module 'krpc' has no attribute 'connect'" when the
   system Python lacks the kRPC client: an environment gap, not the branch (all `./ci test_hmi` ctests still pass).
+* Text-size census (2026-12-05, S-001/S-002): text sizes are nominal (cap = 0.47-0.50 x size, Crimson Pro 0.40;
+  `type_ramp` in canvas.hpp). To list every string drawn below a size, patch `Canvas::text` locally (not committed)
+  to `fprintf(stderr, ...)` size units, px, face and string when an env var is set, build into a scratch build dir,
+  revert the source, and run `ksphmi --demo --flight-scene X --seconds 1.5 --screenshot F` per skin/scene. Steampunk
+  and Apollo letter tracked labels one glyph per call, so group by position; VAB/facility states need the render tests.
 
 ## Privacy
 
