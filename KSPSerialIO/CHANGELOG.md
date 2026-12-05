@@ -1,5 +1,15 @@
 # Changelog
 
+* **0.19.33.0**: 20261205
+  CAMERAS: straight seam across the planet (user, 2026-12-05: in daylight over Kerbin, clouds and atmospheric tint
+  on one side, plain olive planet on the other; the seam moved with the flight camera). Scatterer's scaled-mode
+  atmosphere (`ScaledDepthBufferScatteringContainer`, shared `SkyNode.scaledDepthBufferScatteringMaterial`) is a
+  screen-space pass whose `_CameraToWorld`, `currentVP` and `_scaledAtmosphereScreenBounds` scatterer sets from the
+  game's Camera ScaledSpace; our ScaledSpace copy drew it with those. New `CameraSeamFix` (reflection, no mod
+  reference): `follow` recomputes the three values for the copy around its render (scatterer's own
+  `UpdateScreenBounds`) and restores the saved ones; `exclude` switches the pass off for the copy only (fallback, or
+  forced); `off`. Config `CameraCloudSeamFix` in the Hmi PluginData config.xml; KSP.log `cameras: cloud seam fix:
+  follow|exclude|off (reason)` once. Needs a game check in scaled mode (above ~160 km over Kerbin, daylight).
 * **0.19.32.0**: 20261204
   Game freezes and CAMERAS frame rate (user, 2026-12-04: "the game FREEZES a few seconds when I activate action group
   1 and when the first stage separates"; KSP.log `vessel view rev 3..8` at 4.2-6.5 s each, three per change; CAMERAS

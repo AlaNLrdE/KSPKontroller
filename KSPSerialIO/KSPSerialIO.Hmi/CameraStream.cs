@@ -325,6 +325,7 @@ namespace KSPSerialIO.Hmi
         private int encoding;   // Interlocked: pool threads finish them
         private Material skyMaterial;  // the fallback sky's unlit, alpha-blended vertex colours
         private bool diagnosed;        // the one-off per-layer coverage log of this setup
+        private CameraSeamFix seam;    // scatterer's scaled atmosphere pass re-aimed at the ScaledSpace copy (CameraSeamFix.cs)
         // Load control: the game's frame time with / without a camera render (moving averages), the render rate it
         // allows (renders of the extra scene may cost at most RenderBudgetMs a second), and reduced size when a render
         // costs more than ReduceAboveMs (back under RestoreBelowMs) or the link backs up. 0.19.30.0 allowed 80 ms a
@@ -384,6 +385,7 @@ namespace KSPSerialIO.Hmi
         {
             CameraServer.EnsureStarted();
             perfSince = Time.realtimeSinceStartup;
+            seam = new CameraSeamFix(CameraSeamFix.ReadConfig());
         }
 
         public void OnDestroy()
@@ -765,7 +767,15 @@ namespace KSPSerialIO.Hmi
                     if (i == Galaxy) c.transform.position = originals[i] != null ? originals[i].transform.position : Vector3.zero;
                     else if (i < Far) c.transform.position = scaledPos;
                     else c.transform.position = pos;
-                    c.Render();
+                    if (i == Scaled) seam.Before(c, originals[i]);
+                    try
+                    {
+                        c.Render();
+                    }
+                    finally
+                    {
+                        if (i == Scaled) seam.After();
+                    }
                     c.targetTexture = target;
                     RenderTexture.active = small;
                     read.ReadPixels(new UnityEngine.Rect(0, 0, W, H), 0, 0, false);
@@ -946,7 +956,15 @@ namespace KSPSerialIO.Hmi
                     if (i == Galaxy) c.transform.position = originals[i] != null ? originals[i].transform.position : Vector3.zero;
                     else if (i < Far) c.transform.position = scaledPos;  // scaled space and EVE's scaled layers
                     else c.transform.position = pos;
-                    c.Render();
+                    if (i == Scaled) seam.Before(c, originals[i]);  // a few reflection calls, restored right after
+                    try
+                    {
+                        c.Render();
+                    }
+                    finally
+                    {
+                        if (i == Scaled) seam.After();
+                    }
                     if (i == Galaxy) Sky(pos, rot, source.Entry.Fov, (float)w / h);  // over the stars, under planets / scene
                 }
             }
