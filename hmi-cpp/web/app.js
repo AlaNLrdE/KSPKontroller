@@ -1,6 +1,8 @@
 // The KSP HMI page (docs/hmi.rst "HMI in the browser"): asks the Pi's web service (ksphmi_web.py) for the session,
 // starts ksphmi.js (the C++ HMI as WebAssembly) on the canvas, forwards pointer, wheel and keys to it, and shows
 // the READ-ONLY / CONTROL badge. Control needs the PIN; the service enforces it, this page only asks.
+// ?game=sim targets the simulator on the Pi (kspsim-web.service) instead of the game PC: control without the PIN,
+// and the badge links to the simulator's control page.
 'use strict';
 
 (function () {
@@ -9,6 +11,7 @@
   var lock = document.getElementById('lock');
   var pinbox = document.getElementById('pinbox');
   var session = null;
+  var simulator = /(^|[?&])game=sim(&|$)/.test(location.search.slice(1));
 
   function show(text) {
     status.textContent = text;
@@ -30,6 +33,12 @@
   // --- READ-ONLY / CONTROL ---------------------------------------------------------------------------------
   function badge(info) {
     session = info;
+    if (info && info.simulator) {
+      lock.textContent = 'SIMULATOR - control page';
+      lock.className = 'control';
+      lock.title = 'This page shows kspsim on the Pi, not the game. Click to open the simulator\'s control page.';
+      return;
+    }
     var control = info && !info.read_only;
     lock.textContent = control ? 'CONTROL (' + Math.ceil(info.unlocked_seconds / 60) + ' min) - lock' : 'READ-ONLY';
     lock.className = control ? 'control' : '';
@@ -38,7 +47,7 @@
         : 'Read-only. No PIN is configured on the Pi ([web] pin in config.local.toml).');
   }
   function refresh() {
-    return fetch('/api/session', { credentials: 'same-origin', cache: 'no-store' })
+    return fetch('/api/session' + (simulator ? '?game=sim' : ''), { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.json(); }).then(function (info) { badge(info); return info; });
   }
   function post(path, body) {
@@ -48,6 +57,7 @@
     });
   }
   lock.addEventListener('click', function () {
+    if (session && session.simulator) { window.open(session.control_page, '_blank', 'noopener'); return; }
     if (session && !session.read_only) { post('/api/lock').then(refresh); return; }
     if (session && !session.pin_configured) { alert(lock.title); return; }
     document.getElementById('pinerr').textContent = '';
@@ -165,6 +175,9 @@
       'enabled = false',
       ''].join('\n');
     window.Module = {
+      // The simulator's sockets go through /ws/sim/ (ksphmi_web.py bridges them to kspsim, not the game PC).
+      ksphmiSocketBase: info.simulator ? (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/ws/sim/'
+        : undefined,
       ksphmiCanvas: canvas,
       ksphmiLocalConfig: config,
       ksphmiResized: place,

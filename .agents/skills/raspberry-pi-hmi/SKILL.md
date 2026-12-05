@@ -863,6 +863,9 @@ the cockpit layout render test): update them.
 - emsdk lives in `build/emsdk` (in a worktree: symlink it from the main checkout's build/). `./ci build_hmi_web`,
   `./ci test_hmi_web` (service tests + kspsim -> service -> ksphmi.js in Node -> `build/hmi-web-test/web-e2e.png`),
   `./ci deploy_hmi_web [--install]` (interactive only, deploy lock).
+- `?game=sim` (2026-12-04): ksphmi_web.py bridges `/ws/sim/tcp|udp/PORT` to kspsim on the Pi (`--sim-address`,
+  `--sim-ports 50010,50011,50012`, `--no-sim`), control without the PIN there only; `kspsim-web.service` comes from
+  `./ci deploy_sim_web --install` (docs/simulator.rst "On the Pi"). app.js changes need `./ci deploy_hmi_web` too.
 - A new kRPC procedure the HMI calls must be added to the service's read-only allowlist (`READ_ONLY_METHODS` in
   ksphmi_web.py) when it only reads, or the browser HMI shows it missing; `test_web_service.py` lists both kinds.
 - All socket calls go through `net.hpp` (`connect_to`, `send_to`, `recv_from`, `pending_error`, ...): a raw

@@ -21,7 +21,9 @@ const shot = '/tmp/ksphmi-node.png';
 
 async function main() {
   // The same session the page reads: the kRPC ports the service bridges.
-  const info = await (await fetch(base.replace(/^ws/, 'http').replace(/\/ws\/$/, '/api/session'))).json();
+  // A base ending in /ws/sim/ is the simulator page (?game=sim): its session names the simulator's ports.
+  const session = base.replace(/^ws/, 'http').replace(/\/ws\/sim\/$/, '/api/session?game=sim').replace(/\/ws\/$/, '/api/session');
+  const info = await (await fetch(session)).json();
   globalThis.Module = {
     ksphmiSocketBase: base,
     ksphmiLocalConfig: ['source = "krpc"', '[krpc]', `address = "${info.game}"`, `rpc_port = ${info.rpc_port}`,

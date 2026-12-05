@@ -50,6 +50,10 @@
 #   ./ci sim [ARGS]          Simulated KSP for tests without the game: drives the Arduino (KSPSerialIO protocol)
 #                            and serves the Pi HMI (kRPC protocol); --no-board, --no-krpc, --headless, --port COMx
 #   ./ci test_sim            Simulator tests, including the krpc client against the simulated kRPC server
+#   ./ci deploy_sim_web [--install]  Copy tools/kspsim and the shared fixtures to the Pi (~/.local/lib/kspsim) and
+#                            restart kspsim-web.service (control page http://<pi>:8090/, kRPC 50010/50011, context
+#                            UDP 50012; the browser HMI at https://<pi>:8443/?game=sim); --install installs and
+#                            enables the unit. Interactive only
 #   ./ci ios_build           macOS + Xcode: build the iPhone HMI (hmi-ios/) for the arm64 iOS Simulator into
 #                            build/hmi-ios (configures it once, downloading the pinned SDL2) and sign it ad hoc
 #   ./ci ios_sim [--device NAME] [--seconds N] [-- KSPSIM_ARGS]  macOS: ios_build, kspsim on 127.0.0.1 for N s
@@ -1007,8 +1011,7 @@ hmi() {
 hmi_sim() {
   local py out port=50300 sim_pid rc=0
   py="${KSPSIM_PYTHON:-$(ensure_venv "$ROOT/tools/requirements.txt")/python}"
-  "$py" -c "import krpc, google.protobuf" 2>/dev/null ||
-    die "tools/kspsim needs the krpc and protobuf Python packages (pip install -r tools/requirements.txt)"
+  # kspsim is standard library only (its kRPC codec is tools/kspsim/krpcproto.py): any python3 runs it.
   out="$BUILD/hmi-cpp-sim"; mkdir -p "$out"
   log "kspsim on 127.0.0.1:$port/$((port + 1)), HMI against it"
   (cd "$ROOT/tools" && exec "$py" -m kspsim --no-board --headless --seconds 40 --address 127.0.0.1 \
@@ -1688,6 +1691,56 @@ deploy_hmi_web() {
   hmi_deploy_unlock
 }
 
+# kspsim on the Pi (docs/simulator.rst "On the Pi"): tools/kspsim + hmi-cpp/tests/data in the repository's layout under
+# ~/.local/lib/kspsim (kspsim.next while it is checked, kspsim.prev the one before), run by the Pi's own python3 (the
+# kRPC codec is kspsim's own: no pip package). Under the deploy lock; interactive only, never headless (CLAUDE.md).
+deploy_sim_web() {
+  local install=0 state host
+  [ "${1:-}" = "--install" ] && install=1
+  [ -t 0 ] && [ -t 1 ] || die "deploy_sim_web runs only from an interactive terminal (never headless)"
+  hmi_ssh true </dev/null || die "cannot reach '$HMI_HOST' over SSH (docs/hmi.rst)"
+  hmi_ssh 'python3 -c "import sys; sys.exit(sys.version_info < (3, 9))"' </dev/null ||
+    die "the Pi needs python3 >= 3.9 for kspsim"
+  hmi_deploy_lock
+  log "Copying tools/kspsim and hmi-cpp/tests/data to $HMI_HOST:~/.local/lib/kspsim"
+  (cd "$ROOT" && COPYFILE_DISABLE=1 tar -cf - --exclude=__pycache__ --exclude='*.pyc' tools/kspsim hmi-cpp/tests/data \
+      tools/systemd/kspsim-web.service) |
+    hmi_ssh 'set -e; rm -rf ~/.local/lib/kspsim.next; mkdir -p ~/.local/lib/kspsim.next
+      tar -xf - -C ~/.local/lib/kspsim.next
+      cd ~/.local/lib/kspsim.next/tools && PYTHONDONTWRITEBYTECODE=1 python3 -I -c "import sys; sys.path.insert(0, \".\")
+import kspsim.krpcserver, kspsim.webcontrol, kspsim.scenarios
+from kspsim.sim import Simulator
+from kspsim import scenarios
+sim = Simulator()
+for name in scenarios.names(): scenarios.apply(sim, name)
+print(\"kspsim imports and every scenario load with the Pi python3\")"
+      rm -rf ~/.local/lib/kspsim.prev
+      if [ -d ~/.local/lib/kspsim ]; then mv ~/.local/lib/kspsim ~/.local/lib/kspsim.prev; fi
+      mv ~/.local/lib/kspsim.next ~/.local/lib/kspsim' || { hmi_deploy_unlock; die "kspsim does not load on $HMI_HOST (nothing replaced)"; }
+  if [ "$install" = 1 ]; then
+    log "Installing and enabling kspsim-web.service (control page on port 8090)"
+    hmi_ssh 'set -e; mkdir -p ~/.config/systemd/user
+      cp ~/.local/lib/kspsim/tools/systemd/kspsim-web.service ~/.config/systemd/user/
+      systemctl --user daemon-reload; systemctl --user enable kspsim-web.service 2>/dev/null' </dev/null
+  fi
+  if hmi_ssh 'systemctl --user is-enabled kspsim-web.service >/dev/null 2>&1' </dev/null; then
+    hmi_ssh 'cmp -s ~/.local/lib/kspsim/tools/systemd/kspsim-web.service ~/.config/systemd/user/kspsim-web.service ||
+      { cp ~/.local/lib/kspsim/tools/systemd/kspsim-web.service ~/.config/systemd/user/; systemctl --user daemon-reload; }
+      systemctl --user restart kspsim-web.service' </dev/null
+    sleep 4
+    state="$(hmi_ssh 'echo "$(systemctl --user is-active kspsim-web.service)/$(systemctl --user show kspsim-web.service -p NRestarts --value)"' </dev/null || true)"
+    hmi_ssh 'journalctl _SYSTEMD_USER_UNIT=kspsim-web.service -n 8 --no-pager -o short' </dev/null || true
+    [ "$state" = "active/0" ] || { hmi_deploy_unlock; die "kspsim-web.service is not running cleanly on $HMI_HOST (state/restarts: $state)"; }
+    hmi_ssh 'python3 -c "import json, urllib.request; s = json.load(urllib.request.urlopen(\"http://127.0.0.1:8090/api/state\", timeout=5)); print(\"control page answers: scenario\", s[\"scenario\"], \"kRPC listening\", s[\"krpc\"][\"listening\"])"' </dev/null ||
+      { hmi_deploy_unlock; die "the control page does not answer on $HMI_HOST:8090"; }
+    host="$(hmi_ssh hostname </dev/null).local"
+    log "Done: control page http://$host:8090/ ; browser HMI on the simulator https://$host:8443/?game=sim (needs ksphmi-web with ?game=sim: ./ci deploy_hmi_web)"
+  else
+    log "Copied; kspsim-web.service is not installed: ./ci deploy_sim_web --install (once)"
+  fi
+  hmi_deploy_unlock
+}
+
 clean() {
   log "Removing build outputs"
   rm -rf "$BUILD" "$PLUGIN_OUT" "$ROOT/KSPSerialIO/KSPSerialIO/obj"
@@ -1740,6 +1793,7 @@ case "${1:-help}" in
   hmi_audio_previews) hmi_audio_previews ;;
   sim)               shift; sim "$@" ;;
   test_sim)          test_sim ;;
+  deploy_sim_web)    shift; deploy_sim_web "$@" ;;
   ios_build)         ios_build ;;
   ios_sim)           shift; ios_sim "$@" ;;
   clean)             clean ;;

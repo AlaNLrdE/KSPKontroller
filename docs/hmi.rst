@@ -2604,6 +2604,13 @@ Access is **read-only** by default; control of the game needs a PIN set on the P
    scene context          --- wss /ws/udp/50002 --> "KSPHMI/1" datagrams only                          --> UDP 50002
    PIN overlay (app.js)   --- POST /api/unlock  --> [web] pin in ~/dev/run/ksphmi/config.local.toml
 
+**The simulator in the browser** (2026-12-04): ``https://<pi>:8443/?game=sim`` targets ``kspsim`` running on the Pi
+(``kspsim-web.service``, kRPC 50010/50011, context UDP 50012; ``docs/simulator.rst`` "On the Pi") instead of the game
+PC: ``/api/session?game=sim`` reports the simulator's ports and the page's sockets go through ``/ws/sim/tcp/PORT`` and
+``/ws/sim/udp/PORT``. Such a session is not read-only and needs no PIN (its commands only reach the simulator); the
+game PC's rules below are unchanged, and neither path reaches the other's ports. Its badge reads *SIMULATOR* and
+opens the simulator's control page (``http://<pi>:8090/``).
+
 **The page** (``hmi-cpp/web/index.html``, ``app.js``) asks ``/api/session`` for the game's ports and the session
 state, writes the HMI's ``config.local.toml`` into its in-memory file system (``[krpc]`` ports, ``discovery =
 false``, no audio) and starts ``ksphmi.js`` at the page's pixel size (device pixels, at most 2560x1600; reload the

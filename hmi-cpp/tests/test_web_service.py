@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -134,7 +135,7 @@ class FakeGame:
             try:
                 data, addr = self.udp.recvfrom(256)
                 self.udp.sendto(b"KSPHMI/1 flight" if data == b"KSPHMI/1" else b"?", addr)
-            except (OSError, ValueError):
+            except (OSError, ValueError, TypeError):  # TypeError: recvfrom on the shut-down socket (close())
                 return
 
     def close(self):
@@ -201,6 +202,7 @@ class ServiceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.game = FakeGame()
+        cls.sim = FakeGame()  # kspsim on the Pi (kspsim-web.service) behind ?game=sim
         cls.tmp = Path(tempfile.mkdtemp(prefix="ksphmi-web-test-"))
         (cls.tmp / "root").mkdir()
         (cls.tmp / "root" / "index.html").write_text("<!doctype html><title>t</title>")
@@ -212,7 +214,9 @@ class ServiceTest(unittest.TestCase):
         args = kw.argparse.Namespace(host="127.0.0.1", port=cls.port, root=str(cls.tmp / "root"),
                                      state=str(cls.tmp / "state"), app_config=str(cls.tmp / "app.toml"),
                                      local_config=str(cls.tmp / "local.toml"), game="",
-                                     context_port=cls.game.udp_port, unlock_minutes=1, no_tls=True, verbose=False)
+                                     context_port=cls.game.udp_port, unlock_minutes=1, no_tls=True, verbose=False,
+                                     sim_address="127.0.0.1", sim_ports=(cls.sim.port, free_port(), cls.sim.udp_port),
+                                     sim_web_port=8090)
         os.environ.pop("KSPHMI_KRPC_ADDRESS", None)
         cls.loop = asyncio.new_event_loop()
         ready = threading.Event()
@@ -225,13 +229,16 @@ class ServiceTest(unittest.TestCase):
             ready.set()
             cls.loop.run_forever()
 
-        threading.Thread(target=run, daemon=True).start()
+        cls.thread = threading.Thread(target=run, daemon=True)
+        cls.thread.start()
         ready.wait(5)
 
     @classmethod
     def tearDownClass(cls):
         cls.loop.call_soon_threadsafe(cls.loop.stop)
+        cls.thread.join(5)  # a loop thread still running at interpreter exit can abort it
         cls.game.close()
+        cls.sim.close()
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def http(self, method, path, body=None, headers=None):
@@ -324,6 +331,33 @@ class ServiceTest(unittest.TestCase):
         self.assertIn(b"refused", ws.recv())
         ws.close()
 
+    def test_the_simulator_page_controls_the_simulator_only(self):
+        """?game=sim: the session names the simulator's ports, its sockets reach kspsim and control needs no PIN;
+        the game's ports are not reachable through /ws/sim/ and the sim's not through /ws/."""
+        r, data = self.http("GET", "/api/session?game=sim", headers={"Host": "pi.example:8443"})
+        info = json.loads(data)
+        self.assertEqual((info["simulator"], info["read_only"], info["rpc_port"], info["context_port"]),
+                         (True, False, self.sim.port, self.sim.udp_port))
+        self.assertEqual(info["control_page"], "http://pi.example:8090/")
+        self.assertEqual(WsClient(self.port, f"/ws/sim/tcp/{self.game.port}").status, 403)
+        self.assertEqual(WsClient(self.port, f"/ws/tcp/{self.sim.port}").status, 403)
+        ws = WsClient(self.port, f"/ws/sim/tcp/{self.sim.port}")
+        self.assertEqual(ws.status, 101)
+        ws.send(framed(kw.varint(4 << 3) + kw.varint(1)))
+        self.assertTrue(ws.recv().endswith(b"OK:" + kw.varint(4 << 3) + kw.varint(1)))
+        stage = request(call("SpaceCenter", "Control_ActivateNextStage"))
+        game_before = len(self.game.received)
+        ws.send(framed(stage))
+        self.assertEqual(ws.recv(), framed(b"OK:" + stage))
+        ws.close()
+        self.assertIn(stage, self.sim.received)
+        self.assertEqual(len(self.game.received), game_before)
+        udp = WsClient(self.port, "/ws/sim/udp/50002")  # the HMI's fixed context port maps to the sim's
+        self.assertEqual(udp.status, 101)
+        udp.send(b"KSPHMI/1")
+        self.assertEqual(udp.recv(), b"KSPHMI/1 flight")
+        udp.close()
+
     def test_udp_context_round_trip_and_nothing_else(self):
         ws = WsClient(self.port, f"/ws/udp/{self.game.udp_port}")
         self.assertEqual(ws.status, 101)
@@ -377,6 +411,50 @@ class EndToEndTest(unittest.TestCase):
             log.close()
             service_log = (tmp / "service.log").read_text()
             self.assertNotIn("Traceback", service_log)
+        finally:
+            if service:
+                service.terminate()
+            sim.terminate()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_wasm_hmi_on_the_simulator_page(self):
+        """?game=sim as on the Pi: kspsim as kspsim-web.service runs it (python -m kspsim, its own ports, the web
+        control page), the service's --sim-ports, ksphmi.js through /ws/sim/; the control page sees the HMI."""
+        tmp = Path(tempfile.mkdtemp(prefix="ksphmi-web-sim-"))
+        rpc, stream, context, web, port = (free_port() for _ in range(5))
+        sim = subprocess.Popen([sys.executable, "-S", "-m", "kspsim", "--no-board", "--headless", "--seconds", "120",
+                                "--status-period", "60", "--address", "127.0.0.1", "--rpc-port", str(rpc),
+                                "--stream-port", str(stream), "--context-port", str(context), "--web-port", str(web),
+                                "--web-host", "127.0.0.1", "--scenario", "mun_transfer"],
+                               cwd=str(HERE.parent.parent / "tools"), env=dict(os.environ, KSPSIM_LOG=str(tmp / "sim.log")),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        service = None
+        try:
+            log = open(tmp / "service.log", "w")
+            service = subprocess.Popen([sys.executable, str(WEB / "ksphmi_web.py"), "--no-tls", "--host", "127.0.0.1",
+                                        "--port", str(port), "--root", os.environ["KSPHMI_WEB_BUNDLE"],
+                                        "--app-config", str(tmp / "none.toml"), "--local-config", str(tmp / "none.toml"),
+                                        "--game", "192.0.2.1", "--sim-ports", f"{rpc},{stream},{context}",
+                                        "--sim-web-port", str(web), "--state", str(tmp / "state")], stderr=log)
+            time.sleep(1.5)
+            shot = tmp / "shot.png"
+            run = subprocess.run(["node", str(WEB / "node_run.js"), os.environ["KSPHMI_WEB_BUNDLE"],
+                                  f"ws://127.0.0.1:{port}/ws/sim/", str(shot), "--seconds", "10", "--size", "1280x800",
+                                  "--flight-scene", "orbit"],
+                                 capture_output=True, text=True, timeout=180, cwd=os.environ["KSPHMI_WEB_BUNDLE"])
+            out = run.stdout + run.stderr
+            keep = os.environ.get("KSPHMI_WEB_E2E_OUT")
+            if keep:
+                Path(keep).mkdir(parents=True, exist_ok=True)
+                shutil.copy(shot, Path(keep) / "web-sim.png") if shot.exists() else None
+                (Path(keep) / "web-sim.log").write_text(out)
+            self.assertTrue(shot.exists() and shot.stat().st_size > 10000, out[-3000:])
+            self.assertIn("Mun Lander", out, out[-3000:])
+            with urllib.request.urlopen(f"http://127.0.0.1:{web}/api/state", timeout=5) as r:
+                state = json.load(r)
+            served = {row["name"]: row for row in state["served"]}
+            self.assertGreater(served["SpaceCenter.get_ActiveVessel"]["calls"], 0)
+            self.assertNotIn("refused", (tmp / "service.log").read_text())
         finally:
             if service:
                 service.terminate()
