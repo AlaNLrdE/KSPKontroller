@@ -28,6 +28,9 @@ std::string duration(double s, int day_hours = 6);
 /// A countdown as a clock: "1:05", "12:00", "1:02:03" past an hour (rounded to the second, negative reads 0:00);
 /// "--" when not finite. The DESCENT title-row chips and the DESCENT plot's labels use it.
 std::string mmss(double s);
+/// A countdown in a data column ("T-1:05", "T-1:02:03", mmss) or "--" when unknown or already past (negative): the
+/// ORBIT scene's data column and the NEXT EVENTS lists (owner, 2026-12-05: the same clocks as the DESCENT chips).
+std::string countdown(double s);
 /// Universal time as the KSP calendar date "Y1 D001 00:00:00".
 std::string clock(double ut, int day_hours = 6, int year_days = 426);
 std::string degrees(double v);

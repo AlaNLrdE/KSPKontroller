@@ -15,9 +15,8 @@ namespace {
 
 std::string deg(double radians) { return fmt::str("%.2f°", radians * 180 / PI); }
 
-std::string countdown(double seconds) {
-    return std::isfinite(seconds) && seconds >= 0 ? "T-" + fmt::duration(seconds) : "--";
-}
+// The data column's countdowns read as clocks, like the DESCENT chips: "T-1:05", "T-1:02:03" (owner, 2026-12-05).
+std::string countdown(double seconds) { return fmt::countdown(seconds); }
 
 }  // namespace
 
