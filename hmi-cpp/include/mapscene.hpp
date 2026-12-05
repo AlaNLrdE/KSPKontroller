@@ -68,6 +68,7 @@ struct MapFrameInfo {
         std::string label;
         double seconds = 0;
         bool planned = false;
+        std::string detail;  ///< shown after the countdown in the value column (CLOSEST: the distance)
     };
     std::vector<Event> events;  ///< next node, encounters, escapes, closest approach (soonest first)
     std::string target;

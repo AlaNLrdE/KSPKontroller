@@ -224,11 +224,12 @@ CockpitLayout cockpit_layout(const Canvas& c) {
             key_under(id, l.face[at(id)]);
             x += 6.2 * u;
         }
-        x = right - 9 * u;
+        // 11u: "QUICK LOAD" / "QUICK SAVE" fit whole at the readable legend size (9u ended in "QUICK LO...").
+        x = right - 11 * u;
         for (Ctl id : {Ctl::Quickload, Ctl::Quicksave, Ctl::Map}) {
-            l.face[at(id)] = R(x, y, 9 * u, 4.2 * u);
+            l.face[at(id)] = R(x, y, 11 * u, 4.2 * u);
             key_under(id, l.face[at(id)]);
-            x -= 9.8 * u;
+            x -= 11.8 * u;
         }
     }
     return l;

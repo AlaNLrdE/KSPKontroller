@@ -1572,7 +1572,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 auto qa = chevron(a, APPROACH_VESSEL, "approach");  // last: its label takes its opacity
                 if (qa) f.label("CA " + fmt::distance(sep) + "  " + countdown(*p.approach - t), 1.5f, APPROACH_VESSEL,
                                 qa->x + 1.2 * u, qa->y + 1.4 * u, Anchor::MidLeft);
-                events.push_back({"CLOSEST " + fmt::distance(sep), *p.approach - t, p.plan});
+                events.push_back({"CLOSEST", *p.approach - t, p.plan, fmt::distance(sep)});  // the distance in the value column
             }
         }
     }
@@ -1797,7 +1797,9 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
     }
     if (!info.events.empty() && section("NEXT EVENTS"))
         for (size_t i = 0; i < info.events.size() && i < 4; ++i)
-            row(info.events[i].label, countdown(info.events[i].seconds), info.events[i].planned ? plan : value);
+            row(info.events[i].label,
+                countdown(info.events[i].seconds) + (info.events[i].detail.empty() ? "" : "  " + info.events[i].detail),
+                info.events[i].planned ? plan : value);
     if (y + 6.2 * u <= limit) {
         p.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, p.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, l.data.w - 3 * u);
         p.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, p.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, l.data.w - 3 * u);

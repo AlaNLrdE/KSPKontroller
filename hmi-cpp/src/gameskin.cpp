@@ -57,7 +57,10 @@ struct Paint {
           accent(r ? Color{66, 73, 155} : Color{47, 87, 100}) {}
     void text(const std::string& s, float size, Color ink, double x, double y, Anchor anchor, double room) {
         const int width = c.text_width(c.font(size), s);
-        const float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, width)));
+        float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, width)));
+        // Glyph sizes are whole pixels: the proportional size can still overflow by a pixel or two, which used to
+        // end in "..." (KSP2's "COCKPIT PAN..."). Step down a little before shortening anything.
+        for (const float least = fitted * .85f; fitted > least && c.text_width(c.font(fitted), s) > room;) fitted -= .05f;
         Font& font = c.font(fitted);
         std::string value = s;
         if (c.text_width(font, value) > room) {
@@ -134,11 +137,46 @@ struct Paint {
         } else {
             const auto split = value.find_last_of(' ');
             if (redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
-                text(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, Anchor::Center, r.w - 1.2 * u);
+                number(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
                 text(value.substr(split + 1), 2.3f, CYAN, r.centerx(), r.bottom() - 1.2 * u, Anchor::Center, r.w - u);
             } else
-                text(value, 4.5f, ink, r.centerx(), r.y + (r.h + 3.1 * u) / 2, Anchor::Center, r.w - 1.2 * u);
+                number(value, 4.5f, ink, r.centerx(), r.y + (r.h + 3.1 * u) / 2, r.w - 1.2 * u);
         }
+    }
+    /// A live number in a fixed field, never shortened with "...": its size is set by the widest value the field
+    /// can show ("-9999.9" and the value's unit), so it holds still as digits change, floored at 2.8u; a value still
+    /// too wide shrinks to that floor, then loses its decimals, then puts its unit on a second line at 2.3u.
+    void number(const std::string& value, float size, Color ink, double cx, double cy, double room) {
+        std::string unit;
+        if (const auto sp = value.find_last_of(' '); sp != std::string::npos) {
+            const std::string tail = value.substr(sp + 1);
+            if (!tail.empty() && tail.find_first_of("0123456789") == std::string::npos) unit = tail;
+        }
+        const std::string widest = "-8888.8" + (unit.empty() ? std::string() : " " + unit);
+        const float floor_units = 2.8f;
+        auto width = [&](const std::string& t, float units) { return c.text_width(c.font(units), t); };
+        float units = size;
+        while (units > floor_units && width(widest, units) > room) units = std::max(floor_units, units - .05f);
+        std::string shown = value;
+        while (units > floor_units && width(shown, units) > room) units = std::max(floor_units, units - .05f);
+        if (width(shown, units) > room) {  // drop the decimals of every number in it
+            std::string whole;
+            for (size_t i = 0; i < shown.size(); ++i) {
+                if (shown[i] == '.' && i + 1 < shown.size() && std::isdigit(static_cast<unsigned char>(shown[i + 1]))) {
+                    while (i + 1 < shown.size() && std::isdigit(static_cast<unsigned char>(shown[i + 1]))) ++i;
+                    continue;
+                }
+                whole += shown[i];
+            }
+            shown = whole;
+        }
+        if (width(shown, units) > room && !unit.empty()) {
+            const std::string figures = shown.substr(0, shown.size() - unit.size() - 1);
+            c.text(figures, units, ink, cx, cy - 1.0 * u, Anchor::Center);
+            c.text(unit, 2.3f, ink, cx, cy + .45 * units * u + .4 * u, Anchor::Center);
+            return;
+        }
+        c.text(shown, units, ink, cx, cy, Anchor::Center);
     }
     void bar(const Rect& r, double fraction, Color ink) {
         c.rounded_rect(r, float(.25 * u), rail);
@@ -516,7 +554,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                                                                 : p.green},
                            {"VERTICAL", fmt::speed(s.vertical_speed), p.green},
                            {"SURF SPEED", fmt::speed(s.surface_speed), p.green},
-                           {"INCLINATION", number(s.inclination, 2) + " deg", p.green},
+                           {"INCLINATION", number(s.inclination, 2) + "\xC2\xB0", p.green},
                            {"ECCENTRICITY", number(s.eccentricity, 3), p.green},
                            {"PERIOD", s.eccentricity >= 1 ? "--" : fmt::duration(s.period), p.green},
                            {"SEMI-MAJOR", fmt::distance(s.semi_major_axis), p.green}};
@@ -625,10 +663,10 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         if (s.nav) {
             const auto& n = *s.nav;
             if (i == 0) value = n.speed ? number(*n.speed, 1) + " m/s" : "--";
-            if (i == 1) value = number(n.pitch, 1) + " deg";
+            if (i == 1) value = number(n.pitch, 1) + "\xC2\xB0";
             if (i == 2) value = number(n.throttle * 100) + "%";
-            if (i == 3) value = number(n.heading, 1) + " deg";
-            if (i == 4) value = number(n.roll, 1) + " deg";
+            if (i == 3) value = number(n.heading, 1) + "\xC2\xB0";
+            if (i == 4) value = number(n.roll, 1) + "\xC2\xB0";
             if (i == 5) value = number(n.g_force, 2) + " g";
         }
         p.metric(r, labels[i], value, p.green, art);
