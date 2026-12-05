@@ -196,7 +196,8 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         if (!art && on_lamp && i < 3) on_lamp(lamps[i], lit[i] ? &GREEN : nullptr);
     }
     if (!art && on_lamp)
-        for (Caution k : CAUTION_ORDER) on_lamp(caution_legend(k), flags.active(k) ? caution_red(k) ? &RED : &AMBER : nullptr);
+        for (Caution k : CAUTION_ORDER)
+            on_lamp(caution_legend(k), flags.active(k) ? caution_red(k) ? &RED : &AMBER : nullptr);
     const double gap = .8 * u, tw = (left - 1.4 * u - 4 * gap) / 5, th = 12.4 * u;
     struct Metric {
         const char* label;

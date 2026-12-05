@@ -892,8 +892,9 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             bool active;
             Color color = palette.L_AMBER;
         };
-        std::vector<Alert> alerts = {{"NO LINK", s.state == State::Connecting, palette.L_RED}, {"NO DATA", is_stale}};
+        std::vector<Alert> alerts;
         if (screen == VAB) {
+            alerts = {{"NO LINK", s.state == State::Connecting, palette.L_RED}, {"NO DATA", is_stale}};
             const auto limits = d_.config().vab.twr;
             const auto launch =
                 s.ship && s.ship->editor_mode == "construction" ? launch_twr_level(*s.ship, limits) : TwrLevel::None;
@@ -907,9 +908,9 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             // The shared order (cautions.hpp): PE SURF red, the rest amber; periapsis cautions off on the ground.
             const CautionFlags flags =
                 caution_flags(s, now, flight ? resource_fraction(s, "LiquidFuel") : std::nullopt);
-            alerts.clear();
             for (Caution k : CAUTION_ORDER)
-                alerts.push_back({caution_legend(k), flags.active(k), caution_red(k) ? palette.L_RED : palette.L_AMBER});
+                alerts.push_back(
+                    {caution_legend(k), flags.active(k), caution_red(k) ? palette.L_RED : palette.L_AMBER});
         }
         // UPLINK, SAS and RCS light green (R-003, owner 2026-12-05): amber and red belong to the caution jewel.
         const bool on[] = {s.state != State::Connecting && !is_stale, flight && s.nav && s.nav->sas,

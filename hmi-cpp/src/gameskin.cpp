@@ -518,7 +518,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         const Rect r =
             Rect::f(metrics.x + .8 * u + (i % 5) * (width + .7 * u), start + (i / 5) * step, width, step - .7 * u);
         if (!art && d_.on_tile_begin) d_.on_tile_begin(r);
-        p.metric(r, data[i].label, data[i].value, redux_ && !(data[i].ink == RED || data[i].ink == AMBER) ? WHITE : data[i].ink, art);
+        const bool caution = data[i].ink == RED || data[i].ink == AMBER;  // KSP2 keeps white for plain values
+        p.metric(r, data[i].label, data[i].value, redux_ && !caution ? WHITE : data[i].ink, art);
         if (!art && d_.on_tile_end) d_.on_tile_end(r);
     }
     const Rect res = Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);

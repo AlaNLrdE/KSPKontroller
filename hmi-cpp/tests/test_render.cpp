@@ -1264,7 +1264,8 @@ TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
                 s.display->draw(snap, now);
                 const std::string want =
                     name == "classic" ? k.classic : name == "ksp1" || name == "ksp2" ? k.game : k.instrument;
-                const std::string where = name + " " + std::to_string(width) + "x" + std::to_string(height) + " " + want;
+                const std::string where =
+                    name + " " + std::to_string(width) + "x" + std::to_string(height) + " " + want;
                 if (name == "steampunk") {
                     // label() draws one glyph at a time: gather the jewel's glyphs left to right.
                     const Rect jewel = Rect::f(w * .60 + 3 * w * .10, .9 * u, w * .10 - 1.2 * u, 5.2 * u);
@@ -1407,7 +1408,8 @@ TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
                         : s.pixel(int(Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u).x + .1 * u),
                                   Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u).centery());
             const uint32_t expected = classic ? k.classic_color : k.game_color;
-            if (got != expected) std::fprintf(stderr, "  %s '%s': colour %06X, want %06X\n", skin, want.c_str(), got, expected);
+            if (got != expected)
+                std::fprintf(stderr, "  %s '%s': colour %06X, want %06X\n", skin, want.c_str(), got, expected);
             CHECK(got == expected);
         }
     }
