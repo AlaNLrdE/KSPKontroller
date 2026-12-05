@@ -420,8 +420,9 @@ private:
     void inertial_orbit(const Rect& rect, const Snapshot& s);
     int apsis_label_width();
     /// KSP's map pin: a label box with a point at `p`. `dir` 0: box above, point down; 1: box right, point left;
-    /// 2: box left, point right. Returns the box.
-    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir);
+    /// 2: box left, point right. Returns the box. `hollow` (a planned orbit's pins): a 0.25u outline in `fill`
+    /// around the well colour, the legend in `fill`; otherwise solid with a white legend.
+    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bool hollow = false);
     /// The active vessel's map icon for its kRPC type, centred on `p`.
     void vessel_icon(Pt p, const std::string& type);
     /// A value (and an optional second line) beside a pin box: queued, placed by place_orbit_tags() once every

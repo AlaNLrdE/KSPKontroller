@@ -1869,11 +1869,12 @@ bool Display::behind_body(const OrbitState& state, const Vec3& v, double radius)
     return dot(v, toward) < 0 && std::hypot(x, y) < radius;
 }
 
-Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
+Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bool hollow) {
     const double u = c_.u;
     // ksp1 with the game's art: KSP's own Ap / Pe / AN / DN icon with its caption beside it (MapNode.AttachLabel).
     const std::string key = legend == "Ap" ? "map.ap" : legend == "Pe" ? "map.pe" : legend == "AN" ? "map.an" : legend == "DN" ? "map.dn" : "";
-    if (const GameIcons* gi = game_icons(); gi && !orbit_crt && !key.empty()) {
+    // A planned (hollow) pin is always the drawn one: the game's icon has no hollow form.
+    if (const GameIcons* gi = game_icons(); gi && !orbit_crt && !key.empty() && !hollow) {
         const float size = float((orbit_detail ? 2.6 : 2.2) * u);
         if (gi->draw(c_, key, p.x, p.y, size, fill)) {
             const double half = size / 2.0;
@@ -1903,15 +1904,31 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
         box = Rect::f(p.x - tip - w, p.y - h / 2, w, h);
         shape = {P(box.x, box.y), P(box.right(), box.y), P(p.x, p.y), P(box.right(), box.bottom()), P(box.x, box.bottom())};
     }
-    std::vector<Pt> rim;  // a dark rim keeps the pin readable over the orbit lines and the planet
     const double cx = box.x + box.w / 2.0, cy = box.y + box.h / 2.0;
-    for (const Pt& q : shape) {
-        const double dx = q.x - cx, dy = q.y - cy, k = std::hypot(dx, dy);
-        rim.push_back(P(q.x + (k > 0 ? dx / k : 0) * .18 * u, q.y + (k > 0 ? dy / k : 0) * .18 * u));
-    }
-    c_.polygon(rim, orbit_ink(BG));
-    c_.polygon(shape, orbit_ink(fill));
-    orbit_text(legend, units, VALUE, cx, cy, Anchor::Center);
+    // Convex pieces of the outline grown by g pixels (negative: inset). Canvas::polygon fills convex shapes only:
+    // the downward pin is its box and its tip triangle; the side pins are convex pentagons.
+    auto pieces = [&](double g) {
+        std::vector<std::vector<Pt>> out;
+        if (dir == 0) {
+            out.push_back({P(box.x - g, box.y - g), P(box.right() + g, box.y - g), P(box.right() + g, box.bottom() + g),
+                           P(box.x - g, box.bottom() + g)});
+            const double base = g > 0 ? box.bottom() : box.bottom() + g, half = g > 0 ? tip + 1.41 * g : tip + .41 * g;
+            out.push_back({P(p.x - half, base), P(p.x + half, base), P(p.x, p.y + 1.41 * g)});
+        } else {
+            std::vector<Pt> q;
+            for (const Pt& v : shape) {
+                const double dx = v.x - cx, dy = v.y - cy, k = std::hypot(dx, dy);
+                q.push_back(P(v.x + (k > 0 ? dx / k : 0) * g, v.y + (k > 0 ? dy / k : 0) * g));
+            }
+            out.push_back(std::move(q));
+        }
+        return out;
+    };
+    for (const auto& piece : pieces(.18 * u)) c_.polygon(piece, orbit_ink(BG));  // a dark rim over lines and planet
+    for (const auto& piece : pieces(0)) c_.polygon(piece, orbit_ink(fill));
+    if (hollow)  // review R-024: planned pins are outlines (0.25u) around the well colour, solid ones stay current
+        for (const auto& piece : pieces(-std::max(1.0, .25 * u))) c_.polygon(piece, orbit_well);
+    orbit_text(legend, units, hollow ? fill : VALUE, cx, cy, Anchor::Center);
     orbit_labels_.reserve(box);
     return box;
 }
@@ -2736,7 +2753,7 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
         auto where = next.position(anomaly);
         const double body = std::max(s.body_radius, 1.0);
         if (!where || behind_body(state, *where, body) || dot(*where, *where) < body * body) return;
-        const Rect box = orbit_pin(point(*where), label, MANEUVER, 0);
+        const Rect box = orbit_pin(point(*where), label, MANEUVER, 0, true);
         const double height = std::sqrt(dot(*where, *where)) - radius;
         std::string when;  // the small panel shows the height only
         if (node_in && orbit_detail)
