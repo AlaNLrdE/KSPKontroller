@@ -523,8 +523,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         }
     const CautionFlags flags = caution_flags(s, now, ff);
     const Caution top = top_caution(flags);
-    // The shared link vocabulary (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, CONNECTED green.
-    std::string status = "CONNECTED";
+    // The shared link vocabulary (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, LIVE green in flight,
+    // CONNECTED green outside flight.
+    std::string status = flight ? "LIVE" : "CONNECTED";
     Color ink = p.green;
     switch (top) {
         case Caution::NoLink: status = caution_legend(top, flags.link_lost), ink = flags.link_lost ? RED : AMBER; break;
