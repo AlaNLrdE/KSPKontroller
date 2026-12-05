@@ -29,9 +29,11 @@ std::optional<double> steam_dial_fraction(const SteamDial& dial) {
     return (dial.value - dial.minimum) / (dial.maximum - dial.minimum);
 }
 SteamDialGeometry steam_dial_geometry(const Canvas& c, const Rect& tile) {
-    const double radius = std::min(tile.w * .47, (tile.h - 4.5 * c.u) / 2);
-    return {double(tile.centerx()), tile.y + 1.75 * c.u + radius, radius,
-            Rect::f(tile.x + .6 * c.u, tile.bottom() - 2.65 * c.u, tile.w - 1.2 * c.u, 2.4 * c.u)};
+    // Style review S-014: the readout plaque is 3.6u tall for a 3.8u Crimson Pro reading (cap ~1.5u); the dial
+    // gives up the height.
+    const double radius = std::min(tile.w * .47, (tile.h - 5.9 * c.u) / 2);
+    return {double(tile.centerx()), tile.y + 2.05 * c.u + radius, radius,
+            Rect::f(tile.x + .6 * c.u, tile.bottom() - 3.75 * c.u, tile.w - 1.2 * c.u, 3.6 * c.u)};
 }
 void steam_dial_scale(Canvas& c, const SteamDialGeometry& g, const SteamDial& dial) {
     constexpr Color ink{240, 194, 102};
@@ -41,15 +43,15 @@ void steam_dial_scale(Canvas& c, const SteamDialGeometry& g, const SteamDial& di
         const double outer = .73 * r, inner = (i % 5 == 0 ? .61 : .67) * r;
         c.line({float(g.cx + dx * inner), float(g.cy + dy * inner)},
                {float(g.cx + dx * outer), float(g.cy + dy * outer)}, std::max(1.0f, float(.018 * r)), ink);
-        if (i % 5 == 0) {
+        // S-014: numerals only at 0, mid and max (1.8u); the other major values stay as ticks. The unit is not on the
+        // face any more: the readout below carries it.
+        if (i % 10 == 0) {
             const double v = (dial.minimum + (dial.maximum - dial.minimum) * i / 20) / dial.divisor;
             std::string caption = fmt::str(std::fabs(v) < 10 && v != std::floor(v) ? "%.1f" : "%.0f", v);
-            const double size = std::min(2.0 * c.u, .30 * r);
+            const double size = std::min(1.8 * c.u * 1.2, .34 * r);  // Crimson Pro: 1.2x for the same capitals
             c.text(caption, float(size / c.u), ink, g.cx + dx * .47 * r, g.cy + dy * .47 * r, Anchor::Center);
         }
     }
-    c.text(dial.unit, float(std::min(1.4 * c.u, .22 * r) / c.u), Color{188, 158, 100}, g.cx, g.cy + .57 * r,
-           Anchor::Center);
 }
 void steam_dial_needle(Canvas& c, const SteamDialGeometry& g, const SteamDial& dial) {
     constexpr Color gold{255, 196, 66}, dark{45, 25, 9};

@@ -231,12 +231,12 @@ float fit(Canvas& c, const std::vector<std::string>& texts, float units, double 
 }
 
 // An engraved chamfered name plate over a pipe rail; its centre stays clear of adjacent instrument labels.
-void steam_title(Canvas& c, const Rect& r, const std::string& title) {
+void steam_title(Canvas& c, const Rect& r, const std::string& title, float size = 1.7f) {
     if (title.empty()) return;
     const double u = c.u;
-    const float units = fit(c, {title}, 1.7f, r.w - 2.5 * u);
+    const float units = fit(c, {title}, size, r.w - 2.5 * u);
     const double width = spaced_width(c, title, units) + 2.2 * u, x = r.centerx() - width / 2, y = r.y - .25 * u,
-                 h = 2.1 * u;
+                 h = (2.1 + (size - 1.7) * 1.2) * u;
     auto plate = [&](double inset, Color color) {
         const double xx = x + inset, yy = y + inset, ww = width - 2 * inset, hh = h - 2 * inset, cut = .65 * u;
         c.polygon({{float(xx + cut), float(yy)},
@@ -532,14 +532,14 @@ void tile(Canvas& c, bool art, Display& d, const Rect& r, const char* name, cons
             if (art) {
                 if (steam_art) steam_art->dial(g.cx, g.cy, g.r);
                 steam_dial_scale(c, g, *dial);
-                steam_title(c, r, name);
+                steam_title(c, r, name, 2.0f);  // S-014: the dial's cartouche at 2.0u
                 if (steam_art) steam_art->panel(g.reading, .7 * u);
                 return;
             }
             if (d.on_tile_begin) d.on_tile_begin(r);
             steam_dial_needle(c, g, *dial);
             const std::string text = value.text + (value.unit.empty() ? "" : " " + value.unit);
-            const float maximum = 2.7f;
+            const float maximum = 3.8f;  // S-014: VALUE tier in Crimson Pro (cap ~1.5u)
             const float units =
                 maximum *
                 float(std::min(1.0, (g.reading.w - 1.2 * u) / std::max(1, c.text_width(c.font(maximum), text))));
