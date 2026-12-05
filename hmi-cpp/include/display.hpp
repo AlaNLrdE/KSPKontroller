@@ -43,6 +43,10 @@ struct FlightLayout {
 /// On the main screen's portrait canvas (main_portrait()) the portrait INSTRUMENTS' ORBIT, VESSEL and NAVBALL.
 FlightLayout flight_layout(const Canvas& c, bool flight_deck = false);
 
+/// Outside flight the main screen's facility screens (the Space Center, each building, the Tracking Station) have
+/// portrait layouts too (two displays); waiting and the editor keep their landscape ones, letterboxed.
+bool has_main_portrait_screen(const Snapshot& s);
+
 /// INSTRUMENTS on the main screen's portrait canvas (two displays; docs/hmi.rst "Two displays"): below the skin's
 /// header the telemetry tiles across the width, the NavBall across the width (its globe larger than in landscape),
 /// then two columns: RESOURCES, NEXT EVENTS and STAGING on the left (as wide as the landscape left column), ORBIT

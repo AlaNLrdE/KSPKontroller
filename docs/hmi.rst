@@ -2310,8 +2310,12 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   ``display touch: portrait layout`` / ``landscape layout`` / ``touch panel``), carrying the contract popup queue over.
 * **Main screen**: in flight all eight of its flight scenes (INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL, CAMERAS, DOCKING, CONTRACTS) use **portrait layouts** filling the 1680x2520 canvas
   (``set_main_portrait``: the canvas is 107u wide, 1u = 15.7 px = 2.11 mm on the 16in BOE panel, the unit of the
-  text-size census, so the type ramp keeps its physical sizes; ``main_portrait(c)``). Waiting and facility screens
-  still use their landscape layout fitted across the portrait width (letterboxed 1680x1120,
+  text-size census, so the type ramp keeps its physical sizes; ``main_portrait(c)``). Outside flight the facility screens (Space
+  Center, each building, the Tracking Station; ``has_main_portrait_screen``) are portrait too: the title, then the
+  SPACE PROGRAM strip in two rows (``PROGRAM_STRIP_PORTRAIT_U``), the building's data and the checklist's three cards
+  each across the width (``facility_portrait``); the Tracking Station's radar across the width (as large as in
+  landscape) above the fleet list. Render: ``ksphmi --dual --demo-scene space_center|tracking_station|... --screenshot
+  F.png``. Waiting and the editor (a ship report) still use their landscape layout fitted across the portrait width (letterboxed 1680x1120,
   centred); ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
   ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: indicator
   and names, then clock or odometer and status; Steampunk: plates, then its lamps beside the indicator), and the

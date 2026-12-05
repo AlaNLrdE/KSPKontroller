@@ -504,7 +504,7 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
             editor(c, art, s);
     } else if (tracking_shown(s)) {
         GameCockpitPainter painter(c, redux_);
-        paint_tracking_station(c, art, s, painter, now, 7.0 * c.u);
+        paint_tracking_station(c, art, s, painter, now, (main_portrait(c) ? 12.4 : 7.0) * c.u);  // below a two-row header
     } else if (s.state == State::NoVessel && find_view(s.scene))
         facility(c, art, s);
     else
@@ -989,21 +989,25 @@ void GameSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     if (!view) return;
     // S-029: the SPACE PROGRAM strip under the title; below it the building's own data on the left and the checklist
     // cards compacted to the right half.
+    // The main screen's portrait canvas (two displays): strip, data and checklist each across the width.
+    const bool tall = main_portrait(c);
+    const FacilityPortrait P = facility_portrait(c, 18 * u, 3 * u, (2 * 20 + 18) * u);
     const double half = (c.w - 7 * u) / 2;
     GameCockpitPainter painter(c, redux_);
-    paint_program_strip(c, art, s, painter, Rect::f(3 * u, 18 * u, c.w - 6 * u, 10 * u));
-    paint_facility_data(c, art, s, painter, Rect::f(3 * u, 30 * u, half, 58 * u));
+    paint_program_strip(c, art, s, painter, tall ? P.strip : Rect::f(3 * u, 18 * u, c.w - 6 * u, 10 * u));
+    paint_facility_data(c, art, s, painter, tall ? P.data : Rect::f(3 * u, 30 * u, half, 58 * u));
     if (art) {
         p.text(upper(view->title), 4.5f, WHITE, 3 * u, 12 * u, Anchor::TopLeft, c.w - 6 * u);
         for (int i = 0; i < 3; ++i) {
-            const Rect r = Rect::f(4 * u + half, (30 + i * 20) * u, half, 18 * u);
+            const Rect r = tall ? Rect::f(P.checklist.x, P.checklist.y + i * 20 * u, P.checklist.w, 18 * u)
+                                : Rect::f(4 * u + half, (30 + i * 20) * u, half, 18 * u);
             p.group(r, upper(view->cards[i].label));
             p.text(std::to_string(i + 1), 4.0f, p.green, r.x + 3 * u, r.y + 9 * u, Anchor::Center, 5 * u);
             p.text(view->cards[i].heading, 3.4f, WHITE, r.x + 8 * u, r.y + 6.5 * u, Anchor::TopLeft, r.w - 11 * u);
             p.text(view->cards[i].hint, 2.5f, p.muted, r.x + 8 * u, r.y + 12 * u, Anchor::TopLeft, r.w - 11 * u);
         }
-        p.text("SCENE CONTEXT LIVE / PREPARATION CHECKLIST", 2.0f, p.muted, 3 * u, 92 * u, Anchor::TopLeft,
-               c.w - 6 * u);
+        p.text("SCENE CONTEXT LIVE / PREPARATION CHECKLIST", 2.0f, p.muted, 3 * u, tall ? c.h - 4.4 * u : 92 * u,
+               Anchor::TopLeft, c.w - 6 * u);
     }
 }
 void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {

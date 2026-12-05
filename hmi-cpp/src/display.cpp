@@ -172,6 +172,10 @@ double shown_body_radius(double true_px, double periapsis_px, double u) {
     return std::max({2.0, true_px, floor});
 }
 
+bool has_main_portrait_screen(const Snapshot& s) {
+    return s.state == State::NoVessel && !s.ship && find_view(s.scene) != nullptr;
+}
+
 InstrumentsPortrait instruments_portrait(const Canvas& c, bool flight_deck) {
     const double u = c.u, W = c.w, H = c.h, gap = 1.0 * u;
     // Below the header: Classic's rule sits at 11u, Steampunk's plates end at 6.3u with its indicator band below them,
@@ -1693,27 +1697,32 @@ void Display::facility(const Snapshot& snap) {
     c_.text(view->title, 6.5, VALUE, 4 * u, 13 * u);
     // S-029: the SPACE PROGRAM strip under the title; below it the building's own data on the left and the checklist
     // compacted to the right half.
-    const double half = (c_.w - 10 * u) / 2, cards_x = 4 * u + half + 2 * u;
+    // The main screen's portrait canvas (two displays): strip, data and checklist each across the width.
+    const bool tall = main_portrait(c_);
+    const FacilityPortrait P = facility_portrait(c_, 20.5 * u, 4 * u, (4.5 + 2 * 16.3 + 14) * u);
+    const double half = tall ? P.checklist.w : (c_.w - 10 * u) / 2, cards_x = tall ? P.checklist.x : 4 * u + half + 2 * u;
+    const double cards_y = tall ? P.checklist.y : 32.5 * u;
     {
         ClassicCockpitPainter painter;
-        const Rect strip = Rect::f(4 * u, 20.5 * u, c_.w - 8 * u, 10 * u);
-        const Rect data = Rect::f(4 * u, 32.5 * u, half, 51.1 * u);
+        const Rect strip = tall ? P.strip : Rect::f(4 * u, 20.5 * u, c_.w - 8 * u, 10 * u);
+        const Rect data = tall ? P.data : Rect::f(4 * u, 32.5 * u, half, 51.1 * u);
         for (bool art : {true, false}) {
             paint_program_strip(c_, art, snap, painter, strip);
             paint_facility_data(c_, art, snap, painter, data);
         }
     }
-    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, cards_x, 32.5 * u);
+    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, cards_x, cards_y);
     for (int index = 0; index < 3; ++index) {
         const Card& card = view->cards[index];
-        double y = (37 + index * 16.3) * u;
+        double y = cards_y + (4.5 + index * 16.3) * u;
         const double room = half - 4 * u;
         panel(c_, Rect::f(cards_x, y, half, 14 * u));
         c_.text(card.label, 2.6, ACCENT, cards_x + 2 * u, y + 1.5 * u);
         c_.text(card.heading, fit_units(c_, card.heading, 4.2f, room), VALUE, cards_x + 2 * u, y + 4.7 * u);
         c_.text(card.hint, fit_units(c_, card.hint, 2.8f, room), LABEL, cards_x + 2 * u, y + 10 * u);
     }
-    c_.text("Scene context live  |  Flight telemetry resumes when you launch", 2.6, MUTED, 4 * u, 87 * u);
+    c_.text("Scene context live  |  Flight telemetry resumes when you launch", 2.6, MUTED, 4 * u,
+            tall ? c_.h - 4.6 * u : 87 * u);
 }
 
 void Display::flight(const Snapshot& s) {

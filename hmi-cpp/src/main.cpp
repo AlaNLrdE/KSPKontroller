@@ -1832,7 +1832,7 @@ int run(int argc, char** argv) {
                     const bool touch = s.role == Screen::Role::Touch;
                     const bool flight = snap->state == State::Flight;
                     const bool portrait = touch ? (!flight || has_portrait_layout(s.scene))
-                                                : (flight && has_main_portrait_layout(s.scene));
+                                                : flight ? has_main_portrait_layout(s.scene) : has_main_portrait_screen(*snap);
                     const bool strip = touch && flight;
                     if (portrait != s.portrait || (touch && strip != s.strip_on)) {
                         s.portrait = portrait;

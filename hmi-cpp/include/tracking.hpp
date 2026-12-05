@@ -21,6 +21,18 @@ struct TrackingLayout {
 /// `top`: where the skin's header ends.
 TrackingLayout tracking_layout(const Canvas& c, double top);
 
+/// The SPACE PROGRAM strip's height on the main screen's portrait canvas (its cells in two rows), in units; 10u else.
+constexpr double PROGRAM_STRIP_PORTRAIT_U = 16.4;
+/// Where a facility screen's panels go on the main screen's portrait canvas (two displays), below the skin's title:
+/// the SPACE PROGRAM strip, the building's data and the checklist, each across the width.
+struct FacilityPortrait {
+    Rect strip, data, checklist;
+};
+/// `top`: the strip's top (below the title); `margin` either side; `checklist_h`: the skin's stacked checklist cards
+/// (a frame or their title included). The checklist ends 6u above the foot (the skin's footer line), the data takes
+/// the height between the strip and the checklist.
+FacilityPortrait facility_portrait(const Canvas& c, double top, double margin, double checklist_h);
+
 /// The SPACE PROGRAM strip in `r` (style review S-029: the Tracking Station's, reused on every facility screen):
 /// the frame in the art pass; live, a label / value cell per figure the fleet report holds (date, funds, science,
 /// reputation, contracts, vessels, crew in flight), or one dim line when no report came (nothing looks like a value).

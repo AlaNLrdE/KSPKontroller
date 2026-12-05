@@ -2213,19 +2213,22 @@ void ApolloSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     if (!view) return;
     // S-029: the SPACE PROGRAM strip (live values) under the title; below it the building's own data (live) on the
     // left and the checklist compacted to the right half (static, in the cached panel).
+    // The main screen's portrait canvas (two displays): strip, data and checklist each across the width.
+    const bool tall = main_portrait(c);
+    const FacilityPortrait P = facility_portrait(c, 19.5 * u, 3 * u, (3.5 + 2 * 16.6 + 14.6 + 2.7) * u);
     const double half = (c.w - 7 * u) / 2;
-    const Rect checklist = Rect::f(4 * u + half, 31.5 * u, half, 54 * u);
+    const Rect checklist = tall ? P.checklist : Rect::f(4 * u + half, 31.5 * u, half, 54 * u);
     {
         InstrumentCockpitPainter painter;
-        paint_program_strip(c, art, s, painter, Rect::f(3 * u, 19.5 * u, c.w - 6 * u, 10 * u));
-        paint_facility_data(c, art, s, painter, Rect::f(3 * u, 31.5 * u, half, 54 * u));
+        paint_program_strip(c, art, s, painter, tall ? P.strip : Rect::f(3 * u, 19.5 * u, c.w - 6 * u, 10 * u));
+        paint_facility_data(c, art, s, painter, tall ? P.data : Rect::f(3 * u, 31.5 * u, half, 54 * u));
     }
     if (!art) return;
     label(c, upper(view->title), 5.0f, 4 * u, 12.5 * u);
     frame(c, checklist, "PREPARATION CHECKLIST");
     for (int index = 0; index < 3; ++index) {
         const Card& card = view->cards[index];
-        Rect plate = Rect::f(checklist.x + 2 * u, (35 + index * 16.6) * u, checklist.w - 4 * u, 14.6 * u);
+        Rect plate = Rect::f(checklist.x + 2 * u, checklist.y + (3.5 + index * 16.6) * u, checklist.w - 4 * u, 14.6 * u);
         if (steam_art)
             steam_art->panel(plate, 1.8 * u);
         else {
@@ -2252,7 +2255,8 @@ void ApolloSkin::facility(Canvas& c, bool art, const Snapshot& s) {
                                   2.6 * std::min(1.0, room / std::max(1, c.text_width(c.font(2.6f), card.hint))))),
                palette.DIM_INK, tx, plate.y + 10.6 * u);
     }
-    label(c, "SCENE CONTEXT LIVE  \xC2\xB7  FLIGHT TELEMETRY RESUMES WHEN YOU LAUNCH", 1.7f, 4 * u, 87.5 * u);
+    label(c, "SCENE CONTEXT LIVE  \xC2\xB7  FLIGHT TELEMETRY RESUMES WHEN YOU LAUNCH", 1.7f, 4 * u,
+          tall ? c.h - 4.0 * u : 87.5 * u);
 }
 
 void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, bool no_vessel) {

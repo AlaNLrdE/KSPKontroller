@@ -50,6 +50,7 @@
 #include "orbitart.hpp"
 #include "navball.hpp"
 #include "scenes.hpp"
+#include "tracking.hpp"
 #include "facilitytouch.hpp"
 #include "steampunk.hpp"
 #include "segments.hpp"
@@ -6680,5 +6681,60 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotati
             s.canvas->flush();
             save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_contracts_many.png");
         }
+    }
+}
+
+TEST(main_portrait_facility_screens_fill_the_canvas_in_every_skin) {
+    // Outside flight the main screen's facility screens (the Space Center, each building, the Tracking Station) use
+    // the portrait canvas too: the SPACE PROGRAM strip, the building's data and the checklist across the width.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        const double u = s.canvas->u;
+        Screen flat(2520, 1680, skin);
+        const TrackingLayout t = tracking_layout(*s.canvas, 12.0 * u), tw = tracking_layout(*flat.canvas, 12.0 * u);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        for (const Rect& r : {t.status, t.map, t.fleet}) CHECK(screen.contains(r) && r.w >= s.canvas->w - 6 * u);
+        CHECK(!t.status.collides(t.map) && !t.map.collides(t.fleet) && s.canvas->h - t.fleet.bottom() <= 2 * u + 1);
+        CHECK(std::min(t.map.w, t.map.h) / u >= std::min(tw.map.w, tw.map.h) / flat.canvas->u - .5);
+        for (const auto& view : views()) {
+            for (const bool fleet : {true, false}) {
+                Snapshot snap = demo_tracking(0);
+                snap.scene = view.key;
+                if (!fleet) snap.fleet.reset();
+                CHECK(has_main_portrait_screen(snap));
+                const std::string who = sk + " " + view.key + (fleet ? "" : " (no fleet)");
+                bool any = false;
+                s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                    any = true;
+                    if (!screen.contains(r)) check::fail(__FILE__, __LINE__, who + ": text outside the canvas: " + text);
+                };
+                s.display->draw(snap, 100.2);
+                s.canvas->on_text = nullptr;
+                CHECK(any);
+                const auto tall = text_heights(s, FlightScene::Instruments, snap);
+                const auto wide = text_heights(flat, FlightScene::Instruments, snap);
+                for (const auto& [text, h] : tall) {
+                    const auto it = wide.find(text);
+                    if (text.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                        check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + text + " " +
+                                                            std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
+                }
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (fleet) {
+                        s.display->draw(snap, 100.2);
+                        s.canvas->flush();
+                        save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_" + view.key + ".png");
+                    }
+            }
+        }
+        // the editor (a ship report) and the waiting screen keep their landscape layouts
+        Snapshot editor = demo_tracking(0);
+        editor.scene = "vab";
+        editor.ship = std::make_shared<const ShipReport>();
+        CHECK(!has_main_portrait_screen(editor));
+        Snapshot waiting;
+        CHECK(!has_main_portrait_screen(waiting));
     }
 }
