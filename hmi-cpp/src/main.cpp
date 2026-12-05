@@ -1080,6 +1080,8 @@ int run(int argc, char** argv) {
                     s.overlay_dirty = true;
                 }
                 s.canvas->set_target(nullptr);
+                // The touch screen: scene content only, without header and ribbon (its control strip navigates).
+                s.canvas->touch_panel = s.role == Screen::Role::Touch;
             }
             s.display = std::make_unique<Display>(cfg, *s.canvas);
             Display& d = *s.display;

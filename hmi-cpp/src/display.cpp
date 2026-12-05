@@ -1106,7 +1106,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
         return;
     }
     c_.clear(BG);
-    header(snap, now);
+    if (!bare_flight(c_, snap)) header(snap, now);
     if (cockpit_shown_) cockpit(snap, now);
     else if (mechjeb_shown_) mechjeb(snap, now);
     else if (orbit_scene_shown_) orbit_scene_classic(snap);

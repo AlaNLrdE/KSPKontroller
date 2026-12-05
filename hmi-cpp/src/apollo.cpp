@@ -923,10 +923,11 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
     if (SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(surface)) {
         {
             Canvas art(renderer, key.w, key.h, false, steampunk_ ? steam_font(false) : flight_deck_font());
+            art.same_screen_as(d_.canvas());
             std::unique_ptr<SteampunkArt> decoration;
             if (steampunk_ || key.screen != FLIGHT) decoration = std::make_unique<SteampunkArt>(art, !steampunk_);
             ArtScope artwork(decoration.get());
-            if (steampunk_ || key.screen != FLIGHT) header(art, true, s, 0, key.screen);
+            if ((steampunk_ || key.screen != FLIGHT) && !bare_flight(art, s)) header(art, true, s, 0, key.screen);
             if (key.screen == FLIGHT)
                 flight(art, true, s);
             else if (key.screen == COCKPIT)
@@ -1050,7 +1051,7 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
     else
         c.clear(palette.GREY_BOTTOM);
     if (flight_deck_) flight_deck_->on_lamp = on_lamp;
-    if (steampunk_ || key.screen != FLIGHT) header(c, false, s, now, key.screen);
+    if ((steampunk_ || key.screen != FLIGHT) && !bare_flight(c, s)) header(c, false, s, now, key.screen);
     if (key.screen == FLIGHT)
         flight(c, false, s);
     else if (key.screen == COCKPIT)

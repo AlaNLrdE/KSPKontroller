@@ -2832,6 +2832,50 @@ TEST(ribbon_tab_hits_reach_the_empty_band_above_the_ribbon) {
         }
 }
 
+TEST(touch_screen_scenes_draw_no_header_and_no_ribbon) {
+    // Two displays: on the touch screen COCKPIT and MECHJEB are scene content only; the control strip navigates,
+    // so no tab can be pressed (a tab would switch a scene the touch screen does not own).
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen s(1080, 608, skin);
+        s.canvas->touch_panel = true;
+        Display& d = *s.display;
+        CockpitInput cockpit;
+        MechJebInput mechjeb;
+        d.set_cockpit_input(&cockpit);
+        d.set_mechjeb_input(&mechjeb);
+        for (FlightScene shown : {FlightScene::Cockpit, FlightScene::MechJeb}) {
+            d.set_flight_scene(shown);
+            double top = 1e9;
+            if (shown == FlightScene::Cockpit) {
+                const CockpitLayout l = cockpit_layout(*s.canvas);
+                for (const Rect& g : {l.attitude, l.staging, l.systems}) top = std::min(top, double(g.y));
+                for (int i = 0; i < FLIGHT_SCENES; ++i) CHECK(l.face[size_t(ctl_at(Ctl::TabInstruments, i))].w == 0);
+            } else {
+                const MechJebLayout l = mechjeb_layout(*s.canvas, MjPage::Ascent, -1);
+                top = l.bar.y;
+                for (const MjItem& it : l.items) CHECK(it.ctl.kind != MjControl::Tab);
+            }
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            CHECK(d.cockpit_shown() == (shown == FlightScene::Cockpit));
+            for (const auto& [t, r] : texts)
+                if (r.y < top - 1)
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": header or ribbon text on the touch screen: " + t);
+            for (int y = 0; y < s.canvas->h; y += 3)
+                for (int x = 0; x < s.canvas->w; x += 6) {
+                    if (d.ribbon_tab_hit(x, y)) check::fail(__FILE__, __LINE__, std::string(skin) + ": a ribbon tab answers");
+                    const auto mj = d.mechjeb_hit(x, y);
+                    if (mj && mj->kind == MjControl::Tab) check::fail(__FILE__, __LINE__, std::string(skin) + ": a MechJeb tab answers");
+                    const auto ctl = d.cockpit_hit(x, y);
+                    if (ctl && *ctl >= Ctl::TabInstruments && *ctl <= ctl_at(Ctl::TabInstruments, FLIGHT_SCENES - 1))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": a cockpit tab answers");
+                }
+        }
+    }
+}
+
 TEST(cockpit_small_controls_have_large_click_areas) {
     // R-028: each switch's lamp, lever and key cap are one click area; chute state and safety lamps and FULL / CUT
     // are taller.

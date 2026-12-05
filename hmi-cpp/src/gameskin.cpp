@@ -389,6 +389,7 @@ void GameSkin::build(const Snapshot& s, const std::string& key) {
     try {
         {
             Canvas art(renderer, d_.w(), d_.h(), false, game_skin_font(redux_));
+            art.same_screen_as(d_.canvas());
             paint(art, true, s, 0);
             art.flush();
         }
@@ -457,7 +458,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
 }
 void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     if (art) c.clear(Paint(c, redux_).bg);
-    header(c, art, s, now);
+    if (!bare_flight(c, s)) header(c, art, s, now);
     if (d_.cockpit_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_cockpit(c, art, s, CockpitView{d_.cockpit_input(), now}, painter);

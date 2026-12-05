@@ -20,11 +20,15 @@
 
 namespace ksphmi {
 
+/// A flight scene drawn on the touch screen of two displays: no skin header and no ribbon (Canvas::touch_panel).
+inline bool bare_flight(const Canvas& c, const Snapshot& s) { return c.touch_panel && s.state == State::Flight; }
+
 /// The scene ribbon below the header (cockpit panel and MechJeb scenes): a tab per FlightScene.
 struct RibbonLayout {
     Rect ribbon;
     std::array<Rect, FLIGHT_SCENES> tabs{};
 };
+/// No tabs on the touch screen of two displays (Canvas::touch_panel).
 RibbonLayout ribbon_layout(const Canvas& c);
 /// Each tab's click area (R-011, owner 2026-12-05): the tab's columns, stretched up into the skin's empty band
 /// between its header and the ribbon and down to the scene's panels; the art is unchanged. Top / bottom in u:

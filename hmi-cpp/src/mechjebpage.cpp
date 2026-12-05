@@ -447,7 +447,8 @@ MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet) 
         MechJebLayout l;
         l.ribbon = ribbon;
         for (int i = 0; i < FLIGHT_SCENES; ++i)
-            l.items.push_back({MjControl{MjControl::Tab, i}, l.ribbon.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))});
+            if (l.ribbon.tabs[size_t(i)].w > 0)  // only the screen's own scenes (none on the touch screen)
+                l.items.push_back({MjControl{MjControl::Tab, i}, l.ribbon.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))});
         l.bar = Rect::f(m, bar_y, W - 2 * m, 4.6 * u);
         // The menu: every module, the shown one lit, a dot that turns green while its autopilot runs.
         const Rect menu = Rect::f(m, top, menu_w, bottom - top);

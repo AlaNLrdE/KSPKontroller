@@ -87,6 +87,8 @@ RibbonLayout ribbon_layout(const Canvas& c) {
     const double u = c.u, W = c.w, m = 2.5 * u;
     RibbonLayout r;
     r.ribbon = Rect::f(m, 11.4 * u, W - 2 * m, 4.4 * u);
+    // The touch screen of two displays has no ribbon (its control strip navigates): no tabs to draw or press.
+    if (c.touch_panel) return r;
     const double gap = u, th = 3.6 * u, ty = r.ribbon.y + .4 * u;
     // Tabs as wide as the ribbon allows between its "< CTRL -" / "CTRL + >" captions, at most 17u each.
     const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (FLIGHT_SCENES - 1) * gap) / FLIGHT_SCENES);
@@ -104,12 +106,14 @@ std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::stri
     std::array<Rect, FLIGHT_SCENES> hits{};
     for (int i = 0; i < FLIGHT_SCENES; ++i) {
         const Rect& t = r.tabs[size_t(i)];
+        if (t.w <= 0) continue;  // not on this screen
         hits[size_t(i)] = Rect::f(t.x, std::min<double>(top, t.y), t.w, std::max<double>(bottom, t.bottom()) - std::min<double>(top, t.y));
     }
     return hits;
 }
 
 void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
+    if (c.touch_panel) return;  // the touch screen of two displays: its control strip is the navigation
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
     if (art) {
@@ -121,7 +125,8 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     float units = 1e9f;
     p.ribbon = true;
     for (int i = 0; i < FLIGHT_SCENES; ++i)
-        units = std::min(units, p.lamp_units(c, r.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))));
+        if (r.tabs[size_t(i)].w > 0)
+            units = std::min(units, p.lamp_units(c, r.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))));
     struct Scope {
         CockpitPainter& p;
         ~Scope() { p.legend_units = 0, p.ribbon = false; }
@@ -129,6 +134,7 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     p.legend_units = units, p.ribbon = true;
     for (int i = 0; i < FLIGHT_SCENES; ++i) {
         const Ctl tab = ctl_at(Ctl::TabInstruments, i);
+        if (r.tabs[size_t(i)].w <= 0) continue;
         p.lamp(c, r.tabs[size_t(i)], ctl_legend(tab), static_cast<FlightScene>(i) == shown ? Lamp::White : Lamp::Off, art);
     }
 }
