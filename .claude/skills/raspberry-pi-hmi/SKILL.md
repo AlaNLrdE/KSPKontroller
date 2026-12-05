@@ -56,8 +56,15 @@ description: How to reach, deploy, diagnose and change the Raspberry Pi 4 flight
    command), Pi lock, cross build, copy to `~/.local/share/ksphmi.next`, test programs + kiosk/screenshot tests
    **on the Pi** (a failure stops before the install and the restart, and the old binary keeps running), install
    `~/.local/bin/ksphmi` (`ksphmi.prev` kept) and `~/.local/share/ksphmi`, install the unit, restart. The on-Pi CMake build happens only without a cross
-   compiler (WARN). It requires `active` **and**
-   `NRestarts=0` after 8 s: `Restart=always` makes a crash loop look `active` at a glance.
+   compiler (WARN). Then the **smoke test** (`tools/hmi_smoke.py`, also alone: `./ci smoke_hmi`, read-only
+   except one USR1): up to 60 s of journal since the new process start (system journal, `_SYSTEMD_USER_UNIT` +
+   `USER_UNIT` so systemd's `Main process exited, code=killed, status=11/SEGV` lines are in it), NRestarts
+   unchanged (`Restart=always` makes a crash loop look `active`), the `screen WxH (SDL KMSDRM ...` / `display
+   touch|main: WxH rot R` lines against each connected `/sys/class/drm/card*-HDMI-A-*` first mode (turned for rot
+   90/270; a size mismatch is WARN), `first frame presented`, and fresh USR1 shots (`ksphmi-shot.png`,
+   `ksphmi-shot-touch.png` in dual) of the canvas size, copied to `build/hmi-logs/smoke-DATE/`. Prints
+   `==> Smoke: PASS|WARN|FAIL`; FAIL fails the deploy (before the kiosk step) with the last 30 journal lines and
+   the rollback commands (`ksphmi.prev`, `dual = "off"`); it never rolls back itself. Every smoke ssh has a timeout.
 2. `./ci verify` -> `hmi:` lines: views and resources, local ctest build current, service, C++ unit (ExecStart,
    no leftover `ksphmi-cpp.service`), kRPC address (= this PC as the Pi sees it), screen (framebuffer not
    blanked), console cursor rule, kiosk boot, Pi render budget (`ksphmi --bench 5 --offscreen` over SSH);
@@ -424,7 +431,8 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   skipped that way by design (`vessel view: skipped mesh` in KSP.log names each one with its shader).
   Render a dumped shape with a stdlib PNG rasterizer to look at it before asking the user.
 - `deploy_hmi` from WSL hung once (2026-12-04, 15+ min) on its last step, the Windows `ssh.exe ... journalctl -n 15`
-  print, after the install and restart had worked. Check the Pi directly (`systemctl --user status ksphmi`, the
+  print, after the install and restart had worked (since 2026-12-05 the smoke test replaced that print and every
+  one of its ssh calls runs under `timeout`, as does `./ci hmi_logs`). Check the Pi directly (`systemctl --user status ksphmi`, the
   binary's mtime, the perf line in the journal); if the new HMI is running, kill only that ssh process and send
   the INFO by hand (the script exits 143 and skips it). Run long deploys with `run_in_background`.
 - Checking what the user sees (2026-12-04): Pi live screenshot `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat
