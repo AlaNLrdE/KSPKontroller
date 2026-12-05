@@ -5058,16 +5058,13 @@ TEST(countdowns_read_as_clocks_in_every_skin) {
             s.display->draw(snap, monotonic());
             no_worded("INSTRUMENTS");
             const std::string sk = skin;
-            if (sk == "apollo") {  // NEXT EVENTS and TIME TO NODE in seven segments, no "T-" inside the window
+            if (sk == "apollo") {  // NEXT EVENTS in seven segments, no "T-" inside the window (S-011: no TIME TO NODE)
                 const auto n = std::count(segments.begin(), segments.end(), want);
-                if (n < 2) check::fail(__FILE__, __LINE__, who + ": Apollo windows lack " + want);
-            } else {  // NEXT EVENTS "T- 9:39" (KSP1/KSP2/Steampunk) or the Classic NavBall's "T-9:39"
-                if (!has(texts, [&](const std::string& t) { return t.find("T-" + want) != std::string::npos ||
-                                                                   t.find("T-" + want) != std::string::npos; }))
+                if (n < 1) check::fail(__FILE__, __LINE__, who + ": Apollo windows lack " + want);
+            } else {  // NEXT EVENTS "T-9:39" (KSP1/KSP2/Steampunk) or the Classic NavBall's "T-9:39"
+                if (!has(texts, [&](const std::string& t) { return t.find("T-" + want) != std::string::npos; }))
                     check::fail(__FILE__, __LINE__, who + ": no node countdown " + want);
             }
-            if (sk == "ksp1" || sk == "ksp2")  // TIME TO NODE window
-                CHECK(has(texts, [&](const std::string& t) { return t == want; }));
             if (sk == "classic") {
                 CHECK(has(texts, [&](const std::string& t) { return t.rfind("START IN ", 0) == 0 && t.find(':') != std::string::npos; }));
                 CHECK(has(texts, [&](const std::string& t) { return std::regex_match(t, std::regex(R"(T-\d+:\d\d)")); }));  // tiles

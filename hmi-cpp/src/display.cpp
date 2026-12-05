@@ -225,17 +225,18 @@ std::vector<InstrumentButton> instrument_buttons(const Canvas& c, const std::str
     auto add = [&](Ctl ctl, const Rect& face, double hx, double hy) { out.push_back({ctl, face, face.inflate(hx, hy)}); };
     if (skin == "ksp1" || skin == "ksp2") {
         const Rect nav = flight_layout(c, true).navball;
-        // SAS RCS ORBIT SURFACE TARGET: 4u tall (R-010), 1.4u taken from the node windows above (moved up by 1.4u).
-        // A kerbal on EVA has no SAS or RCS: the three speed modes, centred.
+        // SAS RCS ORBIT SURFACE TARGET, then the ten SAS modes: two rows about 5u tall (R-010, style review S-011:
+        // they take the band of the node windows NEXT EVENTS made redundant). A kerbal on EVA has no SAS or RCS: the
+        // three speed modes, centred.
         const Ctl row[5] = {Ctl::Sas, Ctl::Rcs, Ctl::RefOrbit, Ctl::RefSurface, Ctl::RefTarget};
         for (int i = eva ? 2 : 0; i < 5; ++i) {
             const int column = eva ? i - 1 : i;
-            add(row[i], Rect::f(nav.x + u + column * (nav.w - 2 * u) / 5, nav.bottom() - 8.0 * u, (nav.w - 2 * u) / 5 - .6 * u, 4.0 * u),
+            add(row[i], Rect::f(nav.x + u + column * (nav.w - 2 * u) / 5, nav.bottom() - 11.4 * u, (nav.w - 2 * u) / 5 - .6 * u, 5.0 * u),
                 .6 * u, .7 * u);
         }
         for (int i = 0; i < 10 && !eva; ++i)
             add(ctl_at(Ctl::Mode0, i),
-                Rect::f(nav.x + u + i * (nav.w - 2 * u) / 10, nav.bottom() - 3.2 * u, (nav.w - 2 * u) / 10 - .5 * u, 2.6 * u),
+                Rect::f(nav.x + u + i * (nav.w - 2 * u) / 10, nav.bottom() - 5.7 * u, (nav.w - 2 * u) / 10 - .5 * u, 4.8 * u),
                 .5 * u, .7 * u);
     } else if (skin == "apollo") {
         const Rect nav = flight_layout(c, true).navball;

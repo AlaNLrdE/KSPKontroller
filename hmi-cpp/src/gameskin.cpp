@@ -730,22 +730,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         }
         p.metric(r, labels[i], value, p.green, art);
     }
-    const Rect& nav = layout.navball;
-    const std::optional<double> dv =
-        s.nav ? (s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv) : std::nullopt;
-    const std::string node_values[] = {dv ? number(*dv) + " m/s" : "--",
-                                       s.nav && s.nav->node_time ? fmt::mmss(*s.nav->node_time) : "--",
-                                       s.nav && s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--"};
-    const char* node_labels[] = {"NODE DELTA-V", "TIME TO NODE", "BURN TIME"};
-    for (int i = 0; i < 3 && !s.eva(); ++i) {  // a kerbal on EVA cannot plan maneuvers
-        const Rect r = Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - GAME_NODE_WINDOWS_UP * u,
-                               (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
-        if (art) {
-            p.box(r, true);
-            p.text(node_labels[i], 1.25f, p.muted, r.x + .5 * u, r.y + .7 * u, Anchor::MidLeft, r.w - u);
-        } else
-            p.text(node_values[i], VALUE_FLOOR, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
-    }
+    // S-011: no NODE DELTA-V / TIME TO NODE / BURN TIME windows: NEXT EVENTS shows the node (R-017); their band
+    // went to the SAS / reference and SAS mode rows (instrument_buttons, about 5u each).
     if (!art) {
         // Clickable as COCKPIT's controls (R-010): instrument_buttons() places them, lit from the game's state only.
         const auto buttons = instrument_buttons(c, redux_ ? "ksp2" : "ksp1", s.eva());

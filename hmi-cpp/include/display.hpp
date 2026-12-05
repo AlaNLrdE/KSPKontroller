@@ -74,7 +74,7 @@ struct InstrumentButton {
 std::vector<InstrumentButton> instrument_buttons(const Canvas& c, const std::string& skin, bool eva);
 /// The face of `ctl` among `buttons` (empty when the skin has no such button).
 Rect instrument_face(const std::vector<InstrumentButton>& buttons, Ctl ctl);
-/// KSP1 / KSP2 NavBall: the NODE DELTA-V / TIME TO NODE / BURN TIME windows' top, above the 4u SAS RCS row (R-010).
+/// KSP1 / KSP2 NavBall: where the node windows' top was (removed by S-011); kept for reference layouts.
 constexpr double GAME_NODE_WINDOWS_UP = 12.4;
 
 /// Colours of the VESSEL schematic and legend, per skin.

@@ -1484,20 +1484,21 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     // stays above the SAS MODE caption and lamps at the bottom.
     const double last = std::min(36.0 * u, rect.h - 5.9 * u - 1.8 * u - .6 * u - 6.2 * u);
     const double k = (last - 3.3 * u) / (32.7 * u);
-    const double rows[5] = {rect.y + 3.3 * u, rect.y + (3.3 + 10.3 * k) * u, rect.y + (3.3 + 17.9 * k) * u,
-                            rect.y + (3.3 + 25.5 * k) * u, rect.y + last};
-    const Readout speed = readout(c, art, lx, rows[0] + 3.4 * u, lw, "SPEED  m/s", "8888888", 2.4 * u);
-    const Readout pitch = readout(c, art, lx, rows[1], lw, "PITCH  DEG", "88888", 2.6 * u);
+    // S-011: NODE DV, BURN, TIME TO NODE and BURN START IN repeated NEXT EVENTS ("MANEUVER T-9:39 dv 114.4 m/s
+    // burn 8s", R-017): they are gone, and the six readouts left spread over the column at VALUE size (3.4u
+    // capitals in Crimson Pro: 4.0u digits).
+    (void)k;
+    const double span = last - 3.3 * u;
+    const double rows[3] = {rect.y + 3.3 * u, rect.y + 3.3 * u + span * .48, rect.y + 3.3 * u + span * .92};
+    const double digits = 4.0 * u;
+    const Readout speed = readout(c, art, lx, rows[0] + 3.4 * u, lw, "SPEED  m/s", "8888888", digits);
+    const Readout pitch = readout(c, art, lx, rows[1], lw, "PITCH  DEG", "88888", digits);
     // A kerbal on EVA has no throttle, no maneuver node and no SAS: those windows and lamps are left out.
     const bool eva = s.eva(), craft_art = art && !eva;
-    const Readout thr = readout(c, craft_art, lx, rows[2], lw, "THROTTLE  %", "888", 2.6 * u);
-    const Readout node_dv = readout(c, craft_art, lx, rows[3], lw, "NODE DV  m/s", "888888", 2.1 * u);
-    const Readout burn = readout(c, craft_art, lx, rows[4], lw, "BURN  H:M:S", "888:88:88", 2.1 * u);
-    const Readout hdg = readout(c, art, rx, rows[0], rw, "HEADING  DEG", "888", 3.4 * u, true);
-    const Readout roll = readout(c, art, rx, rows[1], rw, "ROLL  DEG", "88888", 2.6 * u, true);
-    const Readout gee = readout(c, art, rx, rows[2], rw, "G-FORCE", "888", 2.6 * u, true);
-    const Readout t_node = readout(c, craft_art, rx, rows[3], rw, "TIME TO NODE  H:M:S", "888:88:88", 2.1 * u, true);
-    const Readout start = readout(c, craft_art, rx, rows[4], rw, "BURN START IN  H:M:S", "888:88:88", 2.1 * u, true);
+    const Readout thr = readout(c, craft_art, lx, rows[2], lw, "THROTTLE  %", "888", digits);
+    const Readout hdg = readout(c, art, rx, rows[0], rw, "HEADING  DEG", "888", digits, true);
+    const Readout roll = readout(c, art, rx, rows[1], rw, "ROLL  DEG", "88888", digits, true);
+    const Readout gee = readout(c, art, rx, rows[2], rw, "G-FORCE", "888", digits, true);
     // speed reference lamps above the speed window
     static const char* const MODES[3][2] = {{"orbit", "ORBIT"}, {"surface", "SURF"}, {"target", "TGT"}};
     const double mw = (lw - 2 * .5 * u) / 3, mh = 2.3 * u;
@@ -1560,18 +1561,6 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
                           seg::GREEN);
     Color g_color = n.g_force < 5 ? seg::GREEN : n.g_force < 10 ? seg::AMBER : seg::RED;
     instrument_digits(c, gee.x, gee.y, gee.l, fmt::str("%.1f", n.g_force), g_color);
-    if (!eva && (n.node_remaining || n.node_dv)) {  // a source without burn progress still knows the node delta-v
-        instrument_digits(c, node_dv.x, node_dv.y, node_dv.l,
-                          fmt::str("%.1f", std::max(0.0, n.node_remaining.value_or(n.node_dv.value_or(0)))), seg::GREEN);
-        if (n.node_time)
-            instrument_digits(c, t_node.x, t_node.y, t_node.l, hms(*n.node_time, day_hours_).text, seg::GREEN);
-        if (n.burn_seconds)
-            instrument_digits(c, burn.x, burn.y, burn.l, hms(*n.burn_seconds, day_hours_).text, seg::GREEN);
-        if (n.burn_seconds && n.node_time) {
-            double in = *n.node_time - *n.burn_seconds / 2;
-            instrument_digits(c, start.x, start.y, start.l, hms(in, day_hours_).text, in < 0 ? seg::AMBER : seg::GREEN);
-        }
-    }
 }
 
 // NEXT EVENTS (R-017, owner 2026-12-05, extending the 2026-12-01 KSP skins' decision): what happens next and when,
