@@ -19,6 +19,27 @@ CamerasSceneLayout cameras_scene_layout(const Canvas& c) {
     CamerasSceneLayout l;
     l.ribbon = ribbon_layout(c);
     const double side_w = std::max(36.0 * u, W * .25);
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas (two displays): KSP's 16:9 picture across the width, VESSEL CAMERAS below
+        // it with PREV / NEXT and the list on the left, the facts on the right. Narrower margins: the picture is as wide
+        // as the canvas allows (the canvas's width, about the landscape picture's).
+        const double pm = 1.2 * u, ptop = l.ribbon.ribbon.bottom() + 1.6 * u, view_w = W - 2 * pm;
+        l.view = Rect::f(pm, ptop, view_w, (view_w - 2.0 * u) * 9 / 16 + 5.4 * u);
+        l.viewport = Rect::f(l.view.x + 1.0 * u, l.view.y + 4.4 * u, l.view.w - 2.0 * u, l.view.h - 5.4 * u);
+        l.side = Rect::f(pm, l.view.bottom() + 1.8 * u, view_w, bottom - l.view.bottom() - 1.8 * u);
+        const double lw = l.side.w / 2, bw = (lw - 3.6 * u) / 2, bh = 4.6 * u, x0 = l.side.x + 1.2 * u;
+        l.prev = Rect::f(x0, l.side.y + 5.6 * u, bw, bh);
+        l.next = Rect::f(x0 + bw + 1.2 * u, l.prev.y, bw, bh);
+        l.prev_key = Rect::f(l.prev.centerx() - 3.4 * u, l.prev.bottom() + .5 * u, 6.8 * u, 2.2 * u);
+        l.next_key = Rect::f(l.next.centerx() - 3.4 * u, l.next.bottom() + .5 * u, 6.8 * u, 2.2 * u);
+        const double list_top = l.prev_key.bottom() + 1.6 * u;
+        const int fit = int(std::floor((l.side.bottom() - 1.0 * u - list_top - 2.6 * u) / (ROW * u)));
+        const int rows = std::clamp(fit, 1, 10);
+        l.list = Rect::f(x0, list_top, lw - 2.4 * u, 2.6 * u + rows * ROW * u);
+        for (int i = 0; i < rows; ++i) l.rows.push_back(Rect::f(l.list.x, l.list.y + 2.6 * u + i * ROW * u, l.list.w, ROW * u - .4 * u));
+        l.info = Rect::f(l.side.x + lw, l.side.y + 4.4 * u, l.side.w - lw, l.side.h - 4.4 * u);
+        return l;
+    }
     l.view = Rect::f(m, top, W - 2 * m - 1.8 * u - side_w, bottom - top);
     l.viewport = Rect::f(l.view.x + 1.0 * u, l.view.y + 4.4 * u, l.view.w - 2.0 * u, l.view.h - 5.4 * u);
     l.side = Rect::f(l.view.right() + 1.8 * u, top, side_w, bottom - top);

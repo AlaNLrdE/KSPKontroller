@@ -1784,7 +1784,7 @@ runs, kept in the mod's ``PluginData/GameArt`` there, sent over the LAN to the u
 there. Game-derived images are never committed: the repository holds only the synthetic atlas
 ``hmi-cpp/tests/data/game_art_v1.txt`` (drawn by ``tools/gameart/synthetic_atlas.py``, ``--png DIR`` to look at
 it), which the plugin's format test, the HMI's parser and its render tests share. Screenshots with it:
-``KSPHMI_GAME_ART=hmi-cpp/tests/data/game_art_v1.txt ksphmi --demo --skin ksp1 --flight-scene map|vessel --screenshot F``,
+``KSPHMI_GAME_ART=hmi-cpp/tests/data/game_art_v1.txt ksphmi --demo --skin ksp1 --flight-scene map|vessel|cameras --screenshot F``,
 or ``KSPHMI_SHOTS=DIR ksphmi_render_tests ksp1_draws_the_games_own_icons`` (``game_icons_SKIN_SCENE_before|after.png``).
 Tests: ``game_art_fixture_parses_and_decodes_the_synthetic_atlases``,
 ``game_art_poller_downloads_once_then_reads_the_disk_cache``, ``map_report_reads_the_launch_sites_and_waypoints``
@@ -2275,7 +2275,7 @@ Two displays
 ------------
 
 User decisions 2026-12-05 (phases 1 to 3 of the plan implemented: COCKPIT and MECHJEB have portrait layouts on the
-touch screen; on the main screen INSTRUMENTS, GLANCE, ORBIT, MAP VIEW and VESSEL have portrait layouts, the other scenes follow).
+touch screen; on the main screen INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL and CAMERAS have portrait layouts, the other scenes follow).
 The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portrait:
 
 * **Touch screen**, board HDMI0 = DRM connector ``HDMI-A-1``: the 15.6in 1920x1080 touch panel (wch.cn
@@ -2304,7 +2304,7 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   90 px both ways. Outside flight (waiting, facility screens) the touch screen draws the same screen as the main
   one, letterboxed 1080x608 above the strip; ``main.cpp`` rebuilds the touch view when it switches between the two
   (log ``display touch: portrait layout`` / ``landscape layout``), carrying the contract popup queue over.
-* **Main screen**: in flight INSTRUMENTS, GLANCE, ORBIT, MAP VIEW and VESSEL use **portrait layouts** filling the 1680x2520 canvas
+* **Main screen**: in flight INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL and CAMERAS use **portrait layouts** filling the 1680x2520 canvas
   (``set_main_portrait``: the canvas is 107u wide, 1u = 15.7 px = 2.11 mm on the 16in BOE panel, the unit of the
   text-size census, so the type ramp keeps its physical sizes; ``main_portrait(c)``). The other scenes (and waiting,
   facility screens) still use their landscape layout fitted across the portrait width (letterboxed 1680x1120,
@@ -2320,10 +2320,10 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   (``glance_scene_layout``): the caution band, NEXT EVENT and ALTITUDE / VERTICAL across the width, then the apsis
   row and the THROTTLE / LOWEST RESOURCE / SAS row; its big values are 1.3x their landscape size. ORBIT
   (``orbit_scene_layout``): the view across the width (taller than the landscape scene's), ORBIT DATA below it in
-  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. Tests:
+  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right. Tests:
   ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
   never smaller than in landscape, SAS buttons, scene indicator and ribbon tabs clicked through rotation 90 and 270).
-  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|vessel|map --screenshot F.png``. Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
+  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|cameras|vessel|map --screenshot F.png``. Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
   ``<`` / ``>`` / picker list only the main screen's own scenes (``Canvas::scene_mask``); one screen keeps all ten.
   A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
 
