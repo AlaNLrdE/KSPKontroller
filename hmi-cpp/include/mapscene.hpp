@@ -75,6 +75,15 @@ struct MapFrameInfo {
     /// Screen positions of drawn markers by name ("vessel", "Ap", "Pe", "AN", "DN", "node", "encounter",
     /// "escape", "approach", "body:<name>"), tests.
     std::vector<std::pair<std::string, Pt>> marks;
+    /// Review R-034: three or more labelled markers within 4u of each other drawn as one pin ("KERBIN ·5"); its
+    /// members (name, value) are listed in the MAP DATA column.
+    struct Cluster {
+        std::string legend;
+        Pt at;
+        std::vector<std::pair<std::string, std::string>> members;
+    };
+    std::vector<Cluster> clusters;
+    int tags = 0;  ///< marker labels placed beside their markers this frame (none hidden)
 };
 
 /// The 3D map drawing with its cached textures (body colour maps, the star field). Display thread only.
