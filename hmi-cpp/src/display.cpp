@@ -1605,11 +1605,18 @@ void Display::facility(const Snapshot& snap) {
     }
     const double u = c_.u;
     const View* view = find_view(snap.scene);
-    c_.text(view->title, 6.5, VALUE, 4 * u, 15 * u);
-    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, 4 * u, 24 * u);
+    c_.text(view->title, 6.5, VALUE, 4 * u, 13 * u);
+    // S-029: the SPACE PROGRAM strip under the title, the checklist below it.
+    {
+        ClassicCockpitPainter painter;
+        const Rect strip = Rect::f(4 * u, 20.5 * u, c_.w - 8 * u, 10 * u);
+        paint_program_strip(c_, true, snap, painter, strip);
+        paint_program_strip(c_, false, snap, painter, strip);
+    }
+    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, 4 * u, 32.5 * u);
     for (int index = 0; index < 3; ++index) {
         const Card& card = view->cards[index];
-        double y = (31 + index * 17) * u;
+        double y = (37 + index * 16.3) * u;
         panel(c_, Rect::f(4 * u, y, c_.w - 8 * u, 14 * u));
         c_.text(card.label, 2.6, ACCENT, 6 * u, y + 1.5 * u);
         c_.text(card.heading, 4.2, VALUE, 6 * u, y + 4.7 * u);

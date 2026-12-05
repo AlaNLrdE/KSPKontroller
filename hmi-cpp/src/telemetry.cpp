@@ -2666,10 +2666,13 @@ void KrpcSource::session(Client& conn) {
             const bool vab = s.scene == "vab";
             if (vab) s.ship = ship_.poll(conn, monotonic());
             else ship_.reset();
-            // The Tracking Station lists the whole fleet (FleetPoller, every 5 s).
+            // The Tracking Station lists the whole fleet (FleetPoller, every 5 s); every other facility screen shows its
+            // SPACE PROGRAM strip from the same report (style review S-029; nothing shown when the call fails).
             if (s.scene == "tracking_station") {
                 s.fleet = fleet_.poll(conn, monotonic());
                 s.body_looks = looks_.poll(conn, monotonic());
+            } else if (!vab && find_view(s.scene)) {
+                s.fleet = fleet_.poll(conn, monotonic());
             } else {
                 fleet_.reset();
             }

@@ -93,11 +93,42 @@ TrackingLayout tracking_layout(const Canvas& c, double top) {
     return l;
 }
 
+void paint_program_strip(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, const Rect& r) {
+    const double u = c.u;
+    if (art) {
+        p.frame(c, r, "SPACE PROGRAM");
+        return;
+    }
+    if (!s.fleet) {  // owner Q3: only what is received, no placeholders
+        p.text(c, "NO SPACE PROGRAM DATA FROM THE GAME HERE", 1.6f, p.dim_ink(), r.x + 1.8 * u, r.y + 6.6 * u,
+               Anchor::MidLeft, r.w - 3.6 * u);
+        return;
+    }
+    const Fleet& f = *s.fleet;
+    const Inks k = inks_for(p);
+    int kerbals = 0;
+    for (const FleetVessel& v : f.vessels) kerbals += v.crew;
+    std::vector<std::pair<std::string, std::string>> cells = {{"DATE", fmt::clock(f.ut)}};
+    if (f.funds) cells.push_back({"FUNDS", program_value(*f.funds)});
+    if (f.science) cells.push_back({"SCIENCE", program_value(*f.science)});
+    if (f.reputation) cells.push_back({"REPUTATION", program_value(*f.reputation)});
+    if (f.contracts) cells.push_back({"CONTRACTS", std::to_string(*f.contracts)});
+    cells.push_back({"VESSELS", std::to_string(f.vessels.size())});
+    cells.push_back({"CREW IN FLIGHT", std::to_string(kerbals)});
+    const double inner = r.w - 2.4 * u, cw = inner / double(cells.size());
+    for (size_t i = 0; i < cells.size(); ++i) {
+        const double x = r.x + 1.2 * u + cw * double(i);
+        p.text(c, cells[i].first, 1.5f, p.dim_ink(), x + .6 * u, r.y + 5.4 * u, Anchor::MidLeft, cw - 1.2 * u);
+        p.text(c, cells[i].second, 2.2f, i == 0 ? k.accent : k.value, x + .6 * u, r.y + 8.0 * u, Anchor::MidLeft,
+               cw - 1.2 * u);
+    }
+}
+
 void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, double now, double top) {
     const TrackingLayout l = tracking_layout(c, top);
     const double u = c.u;
     if (art) {
-        p.frame(c, l.status, "SPACE PROGRAM");
+        paint_program_strip(c, true, s, p, l.status);
         p.frame(c, l.map, "KERBOL SYSTEM");
         p.frame(c, l.fleet, "FLEET");
         return;
@@ -105,26 +136,7 @@ void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPaint
     if (!s.fleet) return;
     const Fleet& f = *s.fleet;
     const Inks k = inks_for(p);
-
-    // ---- the program strip: one label / value cell per known figure ----
-    {
-        int kerbals = 0;
-        for (const FleetVessel& v : f.vessels) kerbals += v.crew;
-        std::vector<std::pair<std::string, std::string>> cells = {{"DATE", fmt::clock(f.ut)}};
-        if (f.funds) cells.push_back({"FUNDS", program_value(*f.funds)});
-        if (f.science) cells.push_back({"SCIENCE", program_value(*f.science)});
-        if (f.reputation) cells.push_back({"REPUTATION", program_value(*f.reputation)});
-        if (f.contracts) cells.push_back({"CONTRACTS", std::to_string(*f.contracts)});
-        cells.push_back({"VESSELS", std::to_string(f.vessels.size())});
-        cells.push_back({"CREW IN FLIGHT", std::to_string(kerbals)});
-        const double inner = l.status.w - 2.4 * u, cw = inner / double(cells.size());
-        for (size_t i = 0; i < cells.size(); ++i) {
-            const double x = l.status.x + 1.2 * u + cw * double(i);
-            p.text(c, cells[i].first, 1.5f, p.dim_ink(), x + .6 * u, l.status.y + 5.4 * u, Anchor::MidLeft, cw - 1.2 * u);
-            p.text(c, cells[i].second, 2.2f, i == 0 ? k.accent : k.value, x + .6 * u, l.status.y + 8.0 * u,
-                   Anchor::MidLeft, cw - 1.2 * u);
-        }
-    }
+    paint_program_strip(c, false, s, p, l.status);
 
     // ---- the system map: a radar scope with Kerbol in the middle ----
     std::map<std::string, int> at_planet;  // vessels at each planet or its moons

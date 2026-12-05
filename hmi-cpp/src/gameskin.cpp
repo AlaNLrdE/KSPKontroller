@@ -978,10 +978,13 @@ void GameSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     const double u = c.u;
     const auto* view = find_view(s.scene);
     if (!view) return;
+    // S-029: the SPACE PROGRAM strip under the title, the checklist cards below it.
+    GameCockpitPainter painter(c, redux_);
+    paint_program_strip(c, art, s, painter, Rect::f(3 * u, 18 * u, c.w - 6 * u, 10 * u));
     if (art) {
         p.text(upper(view->title), 4.5f, WHITE, 3 * u, 12 * u, Anchor::TopLeft, c.w - 6 * u);
         for (int i = 0; i < 3; ++i) {
-            const Rect r = Rect::f(3 * u, (24 + i * 21) * u, c.w - 6 * u, 18 * u);
+            const Rect r = Rect::f(3 * u, (30 + i * 20) * u, c.w - 6 * u, 18 * u);
             p.group(r, upper(view->cards[i].label));
             p.text(std::to_string(i + 1), 4.0f, p.green, r.x + 3 * u, r.y + 9 * u, Anchor::Center, 5 * u);
             p.text(view->cards[i].heading, 3.4f, WHITE, r.x + 8 * u, r.y + 6.5 * u, Anchor::TopLeft, r.w - 11 * u);

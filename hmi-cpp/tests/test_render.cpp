@@ -1146,6 +1146,37 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
         }
 }
 
+TEST(facility_screens_show_the_space_program_strip_in_every_skin) {
+    // S-029: the Tracking Station's SPACE PROGRAM strip on every facility screen, from the same fleet report; without
+    // one, a dim line and no values (owner Q3: only what is received).
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const char* scene : {"mission_control", "astronaut_complex", "space_center"}) {
+            Screen s(1920, 1080, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, 1920, 1080).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            Snapshot snap = demo_tracking(0);
+            snap.scene = scene;
+            for (int i = 0; i < 2; ++i) s.display->draw(snap, monotonic());
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            if (!lettered)
+                for (const char* text : {"FUNDS", "2,087,801", "CREW IN FLIGHT"})
+                    if (!seen.count(text)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + scene + ": missing " + text);
+            snap.fleet.reset();
+            seen.clear();
+            s.display->draw(snap, monotonic());
+            CHECK(!seen.count("2,087,801"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (std::string(scene) == "mission_control") {
+                    snap = demo_tracking(0), snap.scene = scene;
+                    s.display->draw(snap, monotonic());
+                    CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mission_control_program.png"));
+                }
+        }
+}
+
 TEST(tracking_station_shows_the_fleet_in_every_skin) {
     // The Tracking Station "felt empty" (user, 2026-12-02): the program strip, the system scope and the fleet list.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
