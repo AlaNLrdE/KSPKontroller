@@ -5728,7 +5728,7 @@ bool deck_skin(const std::string& skin) { return skin != "classic" && skin != "s
 /// The main screen's scenes with a portrait layout, in the order the render tests draw them.
 const std::vector<FlightScene> MAIN_PORTRAIT_SCENES = {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit,
                                                        FlightScene::Map, FlightScene::Vessel, FlightScene::Cameras,
-                                                       FlightScene::Docking};
+                                                       FlightScene::Docking, FlightScene::Contracts};
 
 /// Each string's smallest drawn height in units (on_text boxes) over a draw of `scene`. MAP VIEW's own labels (pins
 /// placed where the view has room, the same sizes in units on every canvas) are left out: only its panels count.
@@ -5760,7 +5760,7 @@ TEST(main_portrait_layouts_fill_the_main_screen) {
     CHECK(std::fabs(m.screen.canvas->u - 1680.0 / MAIN_PORTRAIT_WIDTH_U) < 1e-9);
     CHECK(has_main_portrait_layout(FlightScene::Instruments) && has_main_portrait_layout(FlightScene::Glance));
     for (const FlightScene f : MAIN_PORTRAIT_SCENES) CHECK(has_main_portrait_layout(f));
-    CHECK(!has_main_portrait_layout(FlightScene::Contracts) && !has_main_portrait_layout(FlightScene::Cockpit));
+    CHECK(!has_main_portrait_layout(FlightScene::Cockpit) && !has_main_portrait_layout(FlightScene::MechJeb));
     // the landscape canvas (one screen, or the main screen's other scenes) keeps its layouts
     Screen flat(2520, 1680);
     CHECK(!main_portrait(*flat.canvas));
@@ -5830,6 +5830,9 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
                 const DockingSceneLayout o = docking_scene_layout(*s.canvas);
                 zones = {o.ribbon.ribbon, o.view, o.ports, o.approach, o.alignment};
                 for (const Rect& r : o.lamps) zones.push_back(r);
+            } else if (scene == FlightScene::Contracts) {
+                const ContractsSceneLayout o = contracts_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.summary, o.list};
             } else if (scene == FlightScene::Map) {
                 const MapSceneLayout o = map_scene_layout(*s.canvas);
                 zones = {o.ribbon.ribbon, o.view, o.data};
@@ -6157,5 +6160,67 @@ TEST(main_portrait_docking_scene_fills_the_canvas_and_its_tabs_hit_through_the_r
                 const auto hit = d.docking_hit(x, y);
                 CHECK(hit && hit->index == int(f));
             }
+    }
+}
+
+TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotation) {
+    ContractsReport many = *demo_contracts_report(0);
+    for (int i = 0; i < 4; ++i)
+        for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const double u = s.canvas->u;
+        const ContractsSceneLayout l = contracts_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        CHECK(screen.contains(l.summary) && screen.contains(l.list) && !l.summary.collides(l.list));
+        CHECK(l.summary.y > l.ribbon.ribbon.bottom() && s.canvas->h - l.list.bottom() <= 2 * u + 1);
+        CHECK(l.summary.contains(l.next) && l.summary.contains(l.page) && l.cells.size() == 5);
+        // the readouts are wider than the landscape strip's, and never under NEXT PAGE
+        Screen flat(2520, 1680, skin);
+        const ContractsSceneLayout w = contracts_scene_layout(*flat.canvas);
+        for (size_t i = 0; i < l.cells.size(); ++i) {
+            CHECK(l.summary.contains(l.cells[i]) && !l.cells[i].collides(l.page) && !l.cells[i].collides(l.next));
+            CHECK(l.cells[i].w / u >= w.cells[i].w / flat.canvas->u);
+            for (size_t j = i + 1; j < l.cells.size(); ++j) CHECK(!l.cells[i].collides(l.cells[j]));
+        }
+        // the cards: one column as wide as the list, each on one page inside it
+        Snapshot snap = demo(0);
+        snap.contracts = std::make_shared<const ContractsReport>(many);
+        const auto pages = contract_pages(l.list, u, contracts_by_deadline(many));
+        size_t cards = 0;
+        for (const auto& page : pages)
+            for (const ContractCard& card : page) {
+                ++cards;
+                CHECK(l.list.contains(card.r) && card.r.w >= l.list.w - 4 * u);
+            }
+        CHECK_EQ(cards, many.contracts.size());
+        // nothing lettered smaller than in landscape with many contracts
+        const auto tall = text_heights(s, FlightScene::Contracts, snap), wide = text_heights(flat, FlightScene::Contracts, snap);
+        for (const auto& [t, h] : tall) {
+            const auto it = wide.find(t);
+            if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                check::fail(__FILE__, __LINE__, sk + ": smaller than in landscape: " + t);
+        }
+        d.set_flight_scene(FlightScene::Contracts);
+        d.draw(snap, 2);
+        CHECK(d.contracts_shown());
+        for (const int rotation : {90, 270}) {
+            for (const Rect& r : {l.next, l.page, l.list}) {
+                const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
+                const auto hit = d.contracts_hit(x, y);
+                if (!hit || hit->kind != ContractsHit::NextPage) check::fail(__FILE__, __LINE__, sk + ": a click missed NEXT PAGE");
+            }
+            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
+            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+            const auto tab = d.ribbon_tab_hit(x, y);
+            CHECK(tab && *tab == FlightScene::Glance);
+        }
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            s.canvas->flush();
+            save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_contracts_many.png");
+        }
     }
 }
