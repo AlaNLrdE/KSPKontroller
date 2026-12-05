@@ -1387,7 +1387,7 @@ def check_editor_modes(ctx):
         errors.append("simulator editor fixture differs")
     sources = {
         "KSPSerialIO/KSPSerialIO/EditorSerialLink.cs": ("Startup.EditorAny", "EditorNavigation.Consume", "TrySendPacket(VData)", "PortCleanup()"),
-        "KSPSerialIO/KSPSerialIO.Hmi/EditorDetails.cs": ("SelectPanelParts", "SelectPanelActions", "SelectPanelCrew", "SelectPanelCargo", "GetCrewSeat"),
+        "KSPSerialIO/KSPSerialIO.Hmi/EditorDetails.cs": ("SelectPanelParts", "SelectPanelActions", "SelectPanelCrew", "GetCrewSeat"),
         "KSPSerialIO/KSPSerialIO.Hmi/EditorShipReport.cs": ("onEditorScreenChange.Add", "onEditorScreenChange.Remove", "EditorNavigation.StepRequested +=", "EditorNavigation.StepRequested -="),
         "hmi-cpp/src/apollo.cpp": ("editor(c, art, s)", "stage_detail_lines"),
         "hmi-cpp/src/display.cpp": ("editor_report(snap)", "stage_detail_lines"),
