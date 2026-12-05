@@ -28,6 +28,7 @@
 #include "mapscene.hpp"
 #include "dockingscene.hpp"
 #include "contractscene.hpp"
+#include "events.hpp"
 #include "camerascene.hpp"
 #include "theme.hpp"
 
@@ -647,8 +648,12 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
 
 void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle& style) {
     // A kerbal on EVA has no parts to draw: who it is instead (name, trait, experience level), with a helmet badge.
-    const double u = c_.u, cx = area.centerx(), room = area.w - 2 * u;
-    const double badge = std::min(area.w * .16, area.h * .17), by = area.y + area.h * .26;
+    // S-022: a card too short for the stacked layout (about 30u: the card moved under a collapsed NEXT EVENTS) puts
+    // the badge on the left and the lines beside it.
+    const double u = c_.u;
+    const bool beside = area.h < 30 * u && area.w > 1.5 * area.h;
+    const double badge = beside ? std::min(area.h * .30, area.w * .12) : std::min(area.w * .16, area.h * .17);
+    const double cx = beside ? area.x + 2 * u + badge * 1.1 : area.centerx(), by = beside ? area.centery() : area.y + area.h * .26;
     const float line = std::max(1.0f, float(.25 * u));
     c_.circle(float(cx), float(by), float(badge), style.empty);
     c_.ring(float(cx), float(by), float(badge), line, style.outline);
@@ -656,26 +661,40 @@ void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle
     c_.rounded_rect(visor, float(badge * .3), style.fuel);
     c_.rounded_rect(visor.inflate(-std::max(2.0, badge * .1), -std::max(2.0, badge * .1)), float(badge * .22),
                     style.background);
-    double y = by + badge + 1.4 * u;
+    // The lines: centred under the badge, or left-aligned beside it and centred on it vertically (measured first).
+    const double tx = beside ? cx + badge + 3 * u : cx, room = beside ? area.right() - u - tx : area.w - 2 * u;
+    const Anchor anchor = beside ? Anchor::TopLeft : Anchor::MidTop;
     const std::string name = upper_text(s.vessel.empty() ? "Kerbal" : s.vessel);
-    // S-022: the name at CRITICAL 4.6u, the trait 2.6u, the level 2.2u (each only shrinks to fit the card).
-    y = c_.text(name, fit_units(c_, name, 4.6f, room), style.text, cx, y, Anchor::MidTop).bottom() + .6 * u;
-    if (s.kerbal && !s.kerbal->trait.empty()) {
-        const std::string trait = upper_text(s.kerbal->trait);
-        y = c_.text(trait, fit_units(c_, trait, 2.6f, room), style.fuel, cx, y, Anchor::MidTop).bottom() + .9 * u;
-    }
-    if (s.kerbal && s.kerbal->level) {  // five diamonds, the level's lit (KSP's stars)
-        const int level = std::clamp(*s.kerbal->level, 0, 5);
-        const double d = std::min(1.0 * u, room / 14), step = 3.2 * d;
-        for (int i = 0; i < 5; ++i) {
-            const float x = float(cx + (i - 2) * step), yy = float(y + d);
-            const std::vector<Pt> diamond = {{x, float(yy - d)}, {float(x + d), yy}, {x, float(yy + d)}, {float(x - d), yy}};
-            c_.polygon(diamond, i < level ? style.fuel : style.empty);
-            c_.polyline(diamond, true, std::max(1.0f, float(.12 * u)), style.outline);
+    const std::string trait = s.kerbal ? upper_text(s.kerbal->trait) : "";
+    const int level = s.kerbal && s.kerbal->level ? std::clamp(*s.kerbal->level, 0, 5) : -1;
+    const double d = std::min(1.0 * u, (beside ? room * 2 : room) / 14), step = 3.2 * d;
+    auto lines = [&](double y, bool draw) {
+        // S-022: the name at CRITICAL 4.6u, the trait 2.6u, the level 2.2u (each only shrinks to fit the card).
+        y = c_.text(name, fit_units(c_, name, 4.6f, room), style.text, tx, y, anchor).bottom() + .6 * u;
+        if (!trait.empty()) y = c_.text(trait, fit_units(c_, trait, 2.6f, room), style.fuel, tx, y, anchor).bottom() + .9 * u;
+        if (level >= 0) {  // five diamonds, the level's lit (KSP's stars)
+            const double x0 = beside ? tx + d : cx - 2 * step;
+            for (int i = 0; i < 5 && draw; ++i) {
+                const float x = float(x0 + i * step), yy = float(y + d);
+                const std::vector<Pt> diamond = {{x, float(yy - d)}, {float(x + d), yy}, {x, float(yy + d)}, {float(x - d), yy}};
+                c_.polygon(diamond, i < level ? style.fuel : style.empty);
+                c_.polyline(diamond, true, std::max(1.0f, float(.12 * u)), style.outline);
+            }
+            y += 2 * d + .5 * u;
+            y = c_.text(fmt::str("LEVEL %d", level), VALUE_FLOOR, style.text, tx, y, anchor).bottom();
         }
-        y += 2 * d + .5 * u;
-        c_.text(fmt::str("LEVEL %d", level), VALUE_FLOOR, style.text, cx, y, Anchor::MidTop);
+        return y;
+    };
+    double top = by + badge + 1.4 * u;
+    if (beside) {
+        double height;
+        {
+            Canvas::Measure measure(c_);
+            height = lines(0, false);
+        }
+        top = by - height / 2;
     }
+    lines(top, true);
 }
 
 void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselStyle& style) {
@@ -1015,7 +1034,11 @@ void Display::stale_tags(const Snapshot& snap, double now) {
         const CamerasSceneLayout l = cameras_scene_layout(c_);
         panels = {l.view, l.side};
     } else {
-        const FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2");
+        FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2");
+        if (skin_ != "classic" && eva_card_left(snap)) {  // S-022: ORBIT spans the row, the card is a left panel
+            l.orbit.w = l.vessel.right() - l.orbit.x;
+            l.vessel = Rect();
+        }
         panels = {l.orbit, l.vessel, l.navball};
         panels.insert(panels.end(), left_panels_.begin(), left_panels_.end());
     }
@@ -1622,21 +1645,27 @@ void Display::facility(const Snapshot& snap) {
     const double u = c_.u;
     const View* view = find_view(snap.scene);
     c_.text(view->title, 6.5, VALUE, 4 * u, 13 * u);
-    // S-029: the SPACE PROGRAM strip under the title, the checklist below it.
+    // S-029: the SPACE PROGRAM strip under the title; below it the building's own data on the left and the checklist
+    // compacted to the right half.
+    const double half = (c_.w - 10 * u) / 2, cards_x = 4 * u + half + 2 * u;
     {
         ClassicCockpitPainter painter;
         const Rect strip = Rect::f(4 * u, 20.5 * u, c_.w - 8 * u, 10 * u);
-        paint_program_strip(c_, true, snap, painter, strip);
-        paint_program_strip(c_, false, snap, painter, strip);
+        const Rect data = Rect::f(4 * u, 32.5 * u, half, 51.1 * u);
+        for (bool art : {true, false}) {
+            paint_program_strip(c_, art, snap, painter, strip);
+            paint_facility_data(c_, art, snap, painter, data);
+        }
     }
-    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, 4 * u, 32.5 * u);
+    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, cards_x, 32.5 * u);
     for (int index = 0; index < 3; ++index) {
         const Card& card = view->cards[index];
         double y = (37 + index * 16.3) * u;
-        panel(c_, Rect::f(4 * u, y, c_.w - 8 * u, 14 * u));
-        c_.text(card.label, 2.6, ACCENT, 6 * u, y + 1.5 * u);
-        c_.text(card.heading, 4.2, VALUE, 6 * u, y + 4.7 * u);
-        c_.text(card.hint, 2.8, LABEL, 6 * u, y + 10 * u);
+        const double room = half - 4 * u;
+        panel(c_, Rect::f(cards_x, y, half, 14 * u));
+        c_.text(card.label, 2.6, ACCENT, cards_x + 2 * u, y + 1.5 * u);
+        c_.text(card.heading, fit_units(c_, card.heading, 4.2f, room), VALUE, cards_x + 2 * u, y + 4.7 * u);
+        c_.text(card.hint, fit_units(c_, card.hint, 2.8f, room), LABEL, cards_x + 2 * u, y + 10 * u);
     }
     c_.text("Scene context live  |  Flight telemetry resumes when you launch", 2.6, MUTED, 4 * u, 87 * u);
 }

@@ -283,6 +283,7 @@ struct Fleet {
     double ut = 0;
     std::optional<double> funds, science, reputation;  ///< career only (science: career and science modes)
     std::optional<int> contracts;                      ///< active contracts (career)
+    std::vector<std::string> contract_titles;          ///< their titles (kRPC Contract.Title), when the game answers
     std::vector<FleetVessel> vessels;                  ///< as KSP lists them
     std::vector<FleetBody> bodies;                     ///< Kerbol's planets nearest first, then their moons
     /// The planet a body belongs to: itself for a planet, its parent for a moon; "" for Kerbol or an unknown name.

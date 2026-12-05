@@ -2156,6 +2156,15 @@ skipped; a failed read keeps the last fleet, logged once. Without a fleet (KSP 2
 static cards stay. ``--demo-tracking`` (``demo_tracking()``) shows a career fleet without the game; the render
 test ``tracking_station_shows_the_fleet_in_every_skin`` draws it in every skin and size.
 
+The other facility screens (not the VAB, which has its ship report) poll the same fleet (style review S-029): the
+SPACE PROGRAM strip on top, the building's own data on the left half (``paint_facility_data``, tracking.cpp) and the
+checklist on the right. Space Center: vessels in flight per body and those coming down; Mission Control: the active
+contracts and their titles (``Contract.Title``, one call per contract); Astronaut Complex: kerbals in flight and the
+crewed vessels; R&D: science; Administration: funds, reputation, science; SPH: aircraft in flight. Not sent outside
+flight, so named in one dim line instead: contract deadlines and rewards (``KSPHMIFlight.Contracts`` is a
+``GameScene.Flight`` service), the kerbal roster, the tech tree and active strategies (neither stock kRPC nor the
+plugin reports them). Render test ``facility_screens_show_the_buildings_own_data_in_every_skin``.
+
 This is the stock-kRPC base of the roadmap's Tracking Station phase 1 below: the ``FleetReport`` of the ``KSPHMI``
 service (next events per vessel, CommNet, power and stranded-crew alerts, the selected vessel with its ORBIT
 diagram) is still to come and would extend this screen.

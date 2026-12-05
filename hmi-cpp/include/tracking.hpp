@@ -26,6 +26,15 @@ TrackingLayout tracking_layout(const Canvas& c, double top);
 /// reputation, contracts, vessels, crew in flight), or one dim line when no report came (nothing looks like a value).
 void paint_program_strip(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, const Rect& r);
 
+/// The building's own data in `r` (style review S-029, the left half of a facility screen under the strip), from the
+/// same fleet report: Space Center the fleet in flight per body (and what is coming down), Mission Control the active
+/// contracts (titles), Astronaut Complex the crewed vessels, R&D the science, Administration funds and reputation,
+/// VAB / SPH the vessels / aircraft in flight. What the game does not send outside flight is named in one dim line
+/// (owner Q3: nothing invented). The frame and its title in the art pass, the rest live.
+void paint_facility_data(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, const Rect& r);
+/// The panel's title for a facility scene ("ACTIVE CONTRACTS", ...).
+std::string facility_data_title(const std::string& scene);
+
 /// Draw the scene below the skin's header: the art pass (frames) or the live pass (everything else; `now` turns the
 /// radar sweep and pages the fleet list).
 void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, double now, double top);

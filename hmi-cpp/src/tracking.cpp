@@ -124,6 +124,117 @@ void paint_program_strip(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     }
 }
 
+std::string facility_data_title(const std::string& scene) {
+    if (scene == "space_center") return "FLEET IN FLIGHT";
+    if (scene == "mission_control") return "ACTIVE CONTRACTS";
+    if (scene == "astronaut_complex") return "CREW IN FLIGHT";
+    if (scene == "research") return "RESEARCH";
+    if (scene == "administration") return "PROGRAM STANDING";
+    if (scene == "vab") return "VESSELS IN FLIGHT";
+    if (scene == "sph") return "AIRCRAFT IN FLIGHT";
+    return "BUILDING DATA";
+}
+
+void paint_facility_data(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, const Rect& r) {
+    const double u = c.u;
+    if (art) {
+        p.frame(c, r, facility_data_title(s.scene));
+        return;
+    }
+    const double x = r.x + 1.8 * u, room = r.w - 3.6 * u, right = r.right() - 1.8 * u;
+    if (!s.fleet) {  // owner Q3: only what is received, no placeholders that look like values
+        p.text(c, "NO BUILDING DATA FROM THE GAME HERE", 2.2f, p.dim_ink(), x, r.y + 6.6 * u, Anchor::MidLeft, room);
+        return;
+    }
+    const Fleet& f = *s.fleet;
+    const Inks k = inks_for(p);
+    struct Row {
+        std::string label, value;
+        Color ink;
+    };
+    std::string hero, hero_caption;  // one figure at HERO size, when the building has one
+    Color hero_ink = k.value;
+    std::vector<Row> rows;
+    std::string gap;  // what the game does not send here (a dim line at the bottom)
+    auto in_flight = [](const FleetVessel& v) {
+        return v.type != "debris" && v.type != "flag" && v.type != "space_object" && v.type != "unknown" &&
+               v.type.compare(0, 9, "deployed_") != 0 && v.type != "dropped_part";
+    };
+    if (s.scene == "space_center") {
+        std::vector<std::pair<std::string, int>> bodies;  // in the report's order
+        int count = 0;
+        for (const FleetVessel& v : f.vessels) {
+            if (!in_flight(v)) continue;
+            ++count;
+            auto it = std::find_if(bodies.begin(), bodies.end(), [&](const auto& b) { return b.first == v.body; });
+            if (it == bodies.end()) bodies.push_back({v.body, 1});
+            else ++it->second;
+        }
+        hero = std::to_string(count), hero_caption = "VESSELS (DEBRIS AND FLAGS LEFT OUT)";
+        for (const FleetVessel& v : f.vessels)
+            if (in_flight(v) && v.decaying()) rows.push_back({"COMING DOWN", v.name + "  \xC2\xB7  " + upper(v.body), k.warn});
+        for (const auto& b : bodies) rows.push_back({upper(b.first), std::to_string(b.second), k.value});
+    } else if (s.scene == "mission_control") {
+        if (f.contracts) hero = std::to_string(*f.contracts), hero_caption = "ACTIVE";
+        for (const std::string& title : f.contract_titles) rows.push_back({title, "", k.value});
+        if (!f.contracts) gap = "No contract system in this game mode";
+        else gap = "Deadlines and rewards: in flight only (CONTRACTS scene)";
+    } else if (s.scene == "astronaut_complex") {
+        int kerbals = 0;
+        for (const FleetVessel& v : f.vessels)
+            if (v.crew > 0) {
+                kerbals += v.crew;
+                rows.push_back({v.name, fmt::str("%d  \xC2\xB7  ", v.crew) + upper(v.body) + " " + short_situation(v.situation),
+                                k.value});
+            }
+        hero = std::to_string(kerbals), hero_caption = "KERBALS IN FLIGHT";
+        gap = "Roster (available kerbals): not sent by the game";
+    } else if (s.scene == "research") {
+        if (f.science) hero = program_value(*f.science), hero_caption = "SCIENCE TO SPEND", hero_ink = k.accent;
+        gap = f.science ? "Tech tree: not sent by the game" : "No science in this game mode";
+    } else if (s.scene == "administration") {
+        if (f.funds) hero = program_value(*f.funds), hero_caption = "FUNDS", hero_ink = k.accent;
+        if (f.reputation) rows.push_back({"REPUTATION", program_value(*f.reputation), k.value});
+        if (f.science) rows.push_back({"SCIENCE", program_value(*f.science), k.value});
+        gap = f.funds ? "Active strategies: not sent by the game" : "No funds in this game mode";
+    } else if (s.scene == "vab" || s.scene == "sph") {
+        const bool planes = s.scene == "sph";
+        int count = 0;
+        for (const FleetVessel& v : f.vessels)
+            if (in_flight(v) && v.type != "eva" && (v.type == "plane") == planes) {
+                ++count;
+                rows.push_back({v.name, upper(v.body) + " " + short_situation(v.situation), k.value});
+            }
+        hero = std::to_string(count), hero_caption = planes ? "AIRCRAFT" : "VESSELS";
+    }
+    double y = r.y + 5.0 * u;
+    if (!hero.empty()) {
+        p.text(c, hero_caption, 2.2f, p.dim_ink(), x, y, Anchor::TopLeft, room);
+        y += 3.4 * u;
+        p.text(c, hero, 6.4f, hero_ink, x, y, Anchor::TopLeft, room);
+        y += 8.6 * u;
+    }
+    const double row = 4.2 * u, bottom = r.bottom() - (gap.empty() ? 1.0 : 4.6) * u;
+    const int fits = std::max(0, int((bottom - y) / row));
+    const int shown = int(rows.size()) <= fits ? int(rows.size()) : std::max(0, fits - 1);
+    for (int i = 0; i < shown; ++i) {
+        const Row& w = rows[size_t(i)];
+        const double cy = y + (i + .5) * row;
+        if (w.value.empty()) {
+            p.text(c, w.label, 2.8f, w.ink, x, cy, Anchor::MidLeft, room);
+            continue;
+        }
+        const double value_room = room * .55;
+        p.text(c, w.value, 2.8f, w.ink, right, cy, Anchor::MidRight, value_room);
+        const double label_room = room - std::min<double>(value_room, p.measure(c, w.value, 2.8f)) - 2 * u;
+        p.text(c, w.label, 2.8f, w.ink == k.warn ? k.warn : p.ink(), x, cy, Anchor::MidLeft, label_room);
+    }
+    if (shown < int(rows.size()))
+        p.text(c, fmt::str("+%d MORE", int(rows.size()) - shown), 2.6f, p.dim_ink(), x, y + (shown + .5) * row,
+               Anchor::MidLeft, room);
+    if (!gap.empty()) p.text(c, gap, 2.2f, p.dim_ink(), x, r.bottom() - 2.4 * u, Anchor::MidLeft, room);
+}
+
 void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, double now, double top) {
     const TrackingLayout l = tracking_layout(c, top);
     const double u = c.u;

@@ -2206,9 +2206,16 @@ std::shared_ptr<const Fleet> FleetPoller::read(Client& c) {
     optional([&] { fleet->reputation = pb::dec_float(c.invoke(sc("get_Reputation")).data); });
     optional([&] {
         uint64_t contracts = object(c, sc("get_ContractManager"));
-        if (contracts)
-            fleet->contracts = static_cast<int>(
-                pb::dec_items(c.invoke(sc("ContractManager_get_ActiveContracts", {obj(contracts)})).data).size());
+        if (!contracts) return;
+        const auto active = pb::dec_items(c.invoke(sc("ContractManager_get_ActiveContracts", {obj(contracts)})).data);
+        fleet->contracts = static_cast<int>(active.size());
+        // Mission Control lists them (style review S-029); a title the game refuses leaves the list out.
+        optional([&] {
+            std::vector<std::string> titles;
+            for (const auto& item : active)
+                titles.push_back(get_string(c, sc("Contract_get_Title", {obj(pb::dec_object(item))})));
+            fleet->contract_titles = std::move(titles);
+        });
     });
     uint64_t star = 0;
     for (const auto& item : pb::dec_items(c.invoke(sc("get_Vessels")).data)) {
@@ -3248,6 +3255,8 @@ Snapshot demo_tracking(double ut) {
     auto f = std::make_shared<Fleet>();
     f->ut = 11308490 + ut;
     f->funds = 2087800.79, f->science = 178.99, f->reputation = 450.15, f->contracts = 3;
+    f->contract_titles = {"Explore the Mun", "Rescue Bill Kerman from orbit of Kerbin",
+                          "Test RT-10 \"Hammer\" Solid Fuel Booster at the Launch Pad"};
     // The stock planets (semi-major axes), spread round Kerbol; they creep along with `ut` like the real ones.
     const std::pair<const char*, double> planets[] = {{"Moho", 5263138304}, {"Eve", 9832684544}, {"Kerbin", 13599840256},
                                                       {"Duna", 20726155264}, {"Dres", 40839348203}, {"Jool", 68773560320},

@@ -310,8 +310,13 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                 text(c, tag, VALUE_FLOOR, color, bar.right() - .8 * u, bar.centery(), Anchor::MidRight, bar.w * .6);
         }
     }
-    // NEXT EVENTS (R-017); a kerbal on EVA has no stages: it takes the staging panel's place.
-    const Rect hist = Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u, s.eva() ? c.h - 58.7 * u : 24 * u);
+    // NEXT EVENTS (R-017); a kerbal on EVA has no stages: it takes the staging panel's place. S-022: with nothing
+    // coming up it collapses to its title and one line, the KERBAL card takes the freed space below it and ORBIT
+    // the whole ORBIT | KERBAL row.
+    const bool kerbal_left = eva_card_left(s);
+    const Rect hist = Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u,
+                              kerbal_left ? 11 * u : s.eva() ? c.h - 58.7 * u : 24 * u);
+    const Rect card = Rect::f(1.4 * u, hist.bottom() + 1.3 * u, left - 1.4 * u, c.h - 1.4 * u - hist.bottom() - 1.3 * u);
     if (art) {
         group(c, *assets, hist, "NEXT EVENTS");
         glass(c, Rect::f(hist.x + 1.5 * u, hist.y + 4 * u, hist.w - 3 * u, hist.h - 5.2 * u));
@@ -343,7 +348,12 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                      stages.w / 4 - 2 * u);
         }
     }
-    const auto layout = flight_layout(c, true);
+    auto layout = flight_layout(c, true);
+    if (kerbal_left) {  // S-022: ORBIT spans the row, the card moved to the left column
+        layout.orbit.w = layout.vessel.right() - layout.orbit.x;
+        layout.vessel = card;
+        if (!art) d_.left_panel(card);
+    }
     if (art) {
         group(c, *assets, layout.orbit, "ORBIT");
         sliced(c, assets->module,
@@ -565,8 +575,10 @@ void FlightDeck::events(Canvas& c, bool art, const Rect& rect, const Snapshot& s
     const seg::Layout l = seg::layout(EVENT_PATTERN, float(3.0 * u));
     const double name_x = well.x + 1.2 * u, name_w = well.w * .30, t_x = name_x + name_w + .8 * u,
                  win_x = t_x + 3.2 * u, detail_x = win_x + l.w + 1.4 * u;
+    // S-022: a collapsed list (a kerbal on EVA, nothing coming up) has one line and no countdown windows.
+    const bool collapsed = eva_card_left(s);
     if (art) {
-        for (int i = 0; i < rows; ++i) {
+        for (int i = 0; i < rows && !collapsed; ++i) {
             const double y = top + (i + .5) * row;
             if (i) c.line({float(well.x + u), float(top + i * row)}, {float(well.right() - u), float(top + i * row)}, 1, GRID);
             text(c, "T-", 2.4f, DIM, t_x, y, Anchor::MidLeft, 3 * u);
@@ -576,7 +588,8 @@ void FlightDeck::events(Canvas& c, bool art, const Rect& rect, const Snapshot& s
     }
     const std::vector<FlightEvent> list = flight_events(s);
     if (list.empty()) {
-        text(c, "NO UPCOMING EVENTS", 2.6f, WHITE, name_x, top + .5 * row, Anchor::MidLeft, name_w + 3 * u);
+        text(c, "NO UPCOMING EVENTS", 2.6f, WHITE, name_x, top + .5 * row, Anchor::MidLeft,
+             collapsed ? well.w - 2.4 * u : name_w + 3 * u);
         return;
     }
     const int day_hours = d_.config().format.day_hours;

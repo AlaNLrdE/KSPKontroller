@@ -26,4 +26,8 @@ std::optional<double> seconds_to_radius(const Snapshot& s, double radius);
 /// The events still ahead, soonest first. Times come from the sample; nothing is remembered between samples.
 std::vector<FlightEvent> flight_events(const Snapshot& s);
 
+/// Style review S-022: a kerbal on EVA with no upcoming event. Every skin with a NEXT EVENTS list collapses it to its
+/// title and one line and moves the KERBAL card into the freed left-column space; ORBIT takes the card's old place.
+bool eva_card_left(const Snapshot& s);
+
 }  // namespace ksphmi
