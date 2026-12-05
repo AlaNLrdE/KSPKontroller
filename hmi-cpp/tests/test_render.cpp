@@ -30,6 +30,8 @@
 #include "camerafeed.hpp"
 #include "camerascene.hpp"
 #include "contractscene.hpp"
+#include "controlstrip.hpp"
+#include "dualscreen.hpp"
 #include "dockingscene.hpp"
 #include "flightdeck.hpp"
 #include "theme.hpp"
@@ -3259,6 +3261,124 @@ TEST(mechjeb_review_screenshots_on_request) {
             CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_" + mj_page_name(MjPage(pi)) + ".png"));
         }
     }
+}
+
+// Two displays (docs/hmi.rst "Two displays"): each screen's portrait canvas is a texture turned onto the landscape
+// panel with SDL_RenderCopyEx(panel_dest(...)), as main.cpp's Screen::compose does (here on the software renderer).
+TEST(dual_screen_portrait_canvas_turned_90_and_270_lands_on_the_panel) {
+    for (int rot : {90, 270}) {
+        SDL_Surface* panel = SDL_CreateRGBSurfaceWithFormat(0, 1920, 1080, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer* r = SDL_CreateSoftwareRenderer(panel);
+        SDL_Texture* canvas = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 1080, 1920);
+        CHECK(canvas != nullptr);
+        SDL_SetRenderTarget(r, canvas);
+        SDL_SetRenderDrawColor(r, 200, 0, 0, 255);  // red canvas
+        SDL_RenderClear(r);
+        SDL_SetRenderDrawColor(r, 0, 0, 255, 255);  // a blue square at the canvas's top-left corner
+        const SDL_Rect corner{0, 0, 100, 100};
+        SDL_RenderFillRect(r, &corner);
+        SDL_SetRenderDrawColor(r, 0, 255, 0, 255);  // a green strip along the canvas's bottom (the control strip)
+        const SDL_Rect strip{0, 1760, 1080, 160};
+        SDL_RenderFillRect(r, &strip);
+        SDL_SetRenderTarget(r, nullptr);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        SDL_RenderClear(r);
+        const RotatedRect d = panel_dest(Box{0, 0, 1080, 1920}, 1920, 1080, rot);
+        const SDL_FRect dst{float(d.x), float(d.y), float(d.w), float(d.h)};
+        CHECK(SDL_RenderCopyExF(r, canvas, nullptr, &dst, rot, nullptr, SDL_FLIP_NONE) == 0);
+        SDL_RenderFlush(r);
+        auto pixel = [&](int x, int y) { return static_cast<const uint32_t*>(panel->pixels)[y * (panel->pitch / 4) + x] & 0xFFFFFF; };
+        // 90: the canvas's top-left shows at the panel's top-right, its bottom (the strip) along the panel's left edge.
+        // 270: the top-left at the panel's bottom-left, the strip along the right edge.
+        const Point2 c = canvas_to_panel(50, 50, 1920, 1080, rot);
+        CHECK_EQ(pixel(int(c.first), int(c.second)), 0x0000FFu);
+        CHECK_EQ(pixel(rot == 90 ? 1870 : 50, rot == 90 ? 50 : 1030), 0x0000FFu);
+        CHECK_EQ(pixel(rot == 90 ? 80 : 1840, 540), 0x00FF00u);
+        CHECK_EQ(pixel(960, 540), 0xC80000u);  // the middle: the canvas, no black gap
+        // Every panel pixel is covered (no letterbox of the turned picture itself).
+        CHECK_EQ(pixel(0, 0) != 0, true);
+        CHECK_EQ(pixel(1919, 1079) != 0, true);
+        // A finger where the blue square shows maps back onto it.
+        const auto [fx, fy] = finger_to_canvas(float(c.first / 1920), float(c.second / 1080), 1920, 1080, rot);
+        CHECK(fx < 100 && fy < 100);
+        SDL_DestroyTexture(canvas);
+        SDL_DestroyRenderer(r);
+        SDL_FreeSurface(panel);
+    }
+}
+
+TEST(dual_screen_control_strip_paints_its_buttons_and_picker) {
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, 1080, 1920, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* r = SDL_CreateSoftwareRenderer(surface);
+    {
+        Canvas c(r, 1080, 1920, false);
+        const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true);
+        ControlStrip strip;
+        strip.layout(l.strip, l.picker, scenes_except({FlightScene::Cockpit, FlightScene::MechJeb}));
+        std::map<std::string, Rect> texts;
+        c.on_text = [&](const std::string& t, const Rect& at) { texts[t] = at; };
+        paint_control_strip(c, strip, StripView{FlightScene::Orbit, FlightScene::MechJeb});
+        c.flush();
+        auto inside = [](const Rect& t, const Box& b) {
+            return t.x >= b.x && t.y >= b.y && t.right() <= b.x + b.w && t.bottom() <= b.y + b.h;
+        };
+        using B = ControlStrip::Button;
+        CHECK(texts.count("ORBIT") && inside(texts["ORBIT"], strip.button(B::Name)));
+        CHECK(texts.count("COCKPIT") && inside(texts["COCKPIT"], strip.button(B::Cockpit)));
+        CHECK(texts.count("MECHJEB") && inside(texts["MECHJEB"], strip.button(B::MechJeb)));
+        auto alpha = [&](int x, int y) { return static_cast<const uint32_t*>(surface->pixels)[y * (surface->pitch / 4) + x] >> 24; };
+        CHECK_EQ(alpha(540, 900), 0u);    // above the strip the overlay is clear: the scene shows through
+        CHECK_EQ(alpha(540, 1765), 255u); // the strip is opaque
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(surface, std::string(dir) + "/dual_touch_strip.png"));
+        texts.clear();
+        strip.set_picker_open(true);
+        paint_control_strip(c, strip, StripView{FlightScene::Orbit, FlightScene::Cockpit});
+        c.flush();
+        for (FlightScene f : strip.scenes()) {
+            const std::string title = strip_scene_title(f);
+            CHECK(texts.count(title));
+        }
+        CHECK(texts.count("MAP VIEW") && texts.count("GLANCE") && texts.count("INSTRUMENTS"));
+        CHECK(alpha(540, 10) > 100);  // the picker dims the scene
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(surface, std::string(dir) + "/dual_touch_picker.png"));
+    }
+    SDL_DestroyRenderer(r);
+    SDL_FreeSurface(surface);
+}
+
+TEST(dual_screen_scene_canvas_draws_into_its_own_screen_texture) {
+    // Canvas::set_screen: set_target(nullptr) (the layer cache, map caches) returns to the scene texture, never to
+    // the window, so a whole Display frame lands in it.
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, 400, 400, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* r = SDL_CreateSoftwareRenderer(surface);
+    SDL_SetRenderDrawColor(r, 1, 2, 3, 255);
+    SDL_RenderClear(r);
+    SDL_Texture* scene = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 320, 200);
+    {
+        Canvas c(r, 320, 200, false);
+        c.set_screen(scene);
+        Config cfg;
+        Display d(cfg, c);
+        d.set_flight_scene(FlightScene::Orbit);
+        d.draw(demo(100), monotonic());
+        SDL_Texture* other = SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, 8, 8);
+        c.set_target(other);
+        c.set_target(nullptr);
+        CHECK(SDL_GetRenderTarget(r) == scene);
+        c.flush();
+        SDL_DestroyTexture(other);
+    }
+    SDL_SetRenderTarget(r, nullptr);
+    SDL_RenderFlush(r);
+    // The window surface was never drawn on.
+    bool untouched = true;
+    for (int y = 0; y < 400; y += 7)
+        for (int x = 0; x < 400; x += 7)
+            untouched = untouched && (static_cast<const uint32_t*>(surface->pixels)[y * (surface->pitch / 4) + x] & 0xFFFFFF) == 0x010203u;
+    CHECK(untouched);
+    SDL_DestroyTexture(scene);
+    SDL_DestroyRenderer(r);
+    SDL_FreeSurface(surface);
 }
 
 int main(int argc, char** argv) {

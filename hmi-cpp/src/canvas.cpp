@@ -221,9 +221,14 @@ void Canvas::set_blend(SDL_BlendMode mode) {
     SDL_SetRenderDrawBlendMode(renderer_, blend_);
 }
 
+void Canvas::set_screen(SDL_Texture* texture) {
+    screen_ = texture;
+    set_target(nullptr);
+}
+
 void Canvas::set_target(SDL_Texture* texture) {
     flush();
-    SDL_SetRenderTarget(renderer_, texture);
+    SDL_SetRenderTarget(renderer_, texture ? texture : screen_);
     Rect keep = clip_;
     clip_ = Rect(-1, -1, -1, -1);  // force set_clip to apply it to this target
     set_clip(keep);

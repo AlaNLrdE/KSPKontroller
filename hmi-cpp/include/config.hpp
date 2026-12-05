@@ -3,6 +3,7 @@
 #pragma once
 
 #include <map>
+#include "dualscreen.hpp"
 #include "shipreport.hpp"
 #include <string>
 #include <vector>
@@ -54,6 +55,8 @@ struct Config {
         std::string monitor = "auto";
         /// instruments | cockpit: the flight scene shown first (Ctrl+"+" / Ctrl+"-" switch while running)
         std::string flight_scene = "instruments";
+        /// Two displays from one process: [display] dual and [display.touch] / [display.main] (dualscreen.hpp)
+        DualSettings dual;
     } display;
     struct {
         int day_hours = 6;

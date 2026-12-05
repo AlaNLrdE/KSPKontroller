@@ -217,6 +217,28 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   numbers. A zero day reaches integer division in both clock and duration; generic to_int truncates floats
   and cannot safely reject non-finite or out-of-range input. Config errors must identify the key and file.
 
+## Two displays (touch + main, 2026-12-05; docs/hmi.rst "Two displays")
+
+- One ksphmi drives both monitors: HDMI-A-1 (board HDMI0) = 15.6in 1920x1080 touch panel, HDMI-A-2 (HDMI1) = BOE
+  2520x1680; both portrait (rotation 90, per screen `[display.touch]` / `[display.main]` `rotation = 90|270`).
+  `[display] dual = auto` switches to two screens only on the console with both connectors `connected` in
+  `/sys/class/drm/card0-HDMI-A-*/status`; one monitor = the old single screen, unchanged.
+- Read-only facts first: `for d in /sys/class/drm/card*-*; do echo $d $(cat $d/status) $(cat $d/connector_id)
+  $(head -1 $d/modes); done` (2026-12-05: HDMI-A-1 id 35 1920x1080, HDMI-A-2 id 44 2520x1680, Writeback-1 61).
+- SDL 2.32 KMSDRM: one SDL display per connected connector in connector-id order, **no display names** (name =
+  index), one GBM/EGL surface + CRTC per window, each window waits only for its own page flip. A journal at 13:14 that
+  day showed "display 1 of 2 ... screen 1920x1080" (order looked reversed or cables were swapped), so `pick_display`
+  checks the position against the display's size and falls back to the size of the connector's preferred mode; read
+  `display touch: connector ... -> SDL display N (why)` in the journal.
+- Each screen renders into a render-target texture (`Canvas::set_screen`; set_target(nullptr) means that texture) and
+  `Screen::compose` copies it turned with `SDL_RenderCopyExF`; fingers go through `finger_to_canvas(nx, ny, pw, ph,
+  rot)`. The evdev touch has no window: never route fingers by `tfinger.windowID` on KMSDRM.
+- Without the Pi: `ksphmi --demo --dual` (two portrait windows), `--dual-rotated` (panel-shaped, turned),
+  `--dual --screenshot F.png` -> `F-touch.png` + `F-main.png`; `SDL_VIDEODRIVER=dummy` + `pkill -USR1` gives the turned
+  live shots `ksphmi-shot-touch.png` / `-main.png` headless.
+- Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
+  (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
+
 ## kRPC (server in KSP, client on the Pi)
 
 - kRPC **0.7.0** for KSP 1.12.5 speaks protocol version 1, as the HMI's own client (`src/krpc.cpp`) and the

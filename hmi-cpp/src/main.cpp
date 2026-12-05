@@ -29,7 +29,9 @@
 #include "camerafeed.hpp"
 #include "canvas.hpp"
 #include "config.hpp"
+#include "controlstrip.hpp"
 #include "display.hpp"
+#include "dualscreen.hpp"
 #include "fbdev.hpp"
 #include "fmt.hpp"
 #include "cockpitinput.hpp"
@@ -75,6 +77,7 @@ struct Args {
     std::string config, address, size, screenshot, skin, layer_cache, splash_state, monitor, flight_scene, mechjeb_page;
     bool demo = false, demo_eva = false, demo_tracking = false, demo_descent = false, windowed = false, desktop = false, offscreen = false, splash = false, bench_anim = false;
     bool no_audio = false;
+    bool dual = false, dual_rotated = false;  ///< --dual / --dual-rotated: two screens as desktop windows or off-screen
     std::string vessel_mode, vessel_3d, vessel_view, vessel_depth;
     std::optional<double> vessel_spin;
     bool orbit_side = false, orbit_system = false;
@@ -90,7 +93,7 @@ void usage(FILE* out) {
                  "usage: ksphmi [--config FILE] [--demo | --demo-eva | --demo-tracking | --demo-descent] [--address HOST] [--windowed | --desktop] [--size WxH]\n"
                  "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2] [--monitor auto|N]\n"
                  "              [--screenshot FILE] [--seconds S] [--fps N] [--bench N [--bench-anim]] [--offscreen]\n"
-                 "              [--layer-cache auto|on|off] [--no-audio]\n"
+                 "              [--layer-cache auto|on|off] [--no-audio] [--dual | --dual-rotated]\n"
                  "       ksphmi --splash [--screenshot FILE --size WxH [--splash-state STAGE]]\n\n"
                  "KSP flight data display (kRPC client), for the Raspberry Pi.\n\n"
                  "  --config FILE      settings file instead of config.toml + config.local.toml\n"
@@ -133,6 +136,11 @@ void usage(FILE* out) {
                  "                     docking, translatron, spaceplane or smartass\n"
                  "  --no-audio         no cockpit sounds (overrides [audio] enabled; Ctrl+M mutes while running)\n"
                  "  --offscreen        draw in memory only (never touches the screen; for --bench)\n"
+                 "  --dual             two screens (docs/hmi.rst \"Two displays\"): the touch screen and the main screen as two\n"
+                 "                     portrait desktop windows, or with --screenshot FILE two portrait PNGs FILE-touch.png and\n"
+                 "                     FILE-main.png (= [display] dual = \"on\"; the Pi picks it by itself with both monitors)\n"
+                 "  --dual-rotated     --dual with windows shaped like the panels, the pictures turned as [display.touch] /\n"
+                 "                     [display.main] rotation say (what the Pi's monitors scan out)\n"
                  "  --splash           animate the boot loading screen on $KSPHMI_FBDEV (default /dev/fb0) until\n"
                  "                     the HMI writes $XDG_RUNTIME_DIR/ksphmi.ready; reads no settings\n"
                  "                     (ksphmi-splash.service, early boot)\n"
@@ -180,6 +188,8 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--demo-cameras") value(v), a.demo_cameras = std::stoi(v);
         else if (k == "--orbit-system") a.orbit_system = true;
         else if (k == "--no-audio") a.no_audio = true;
+        else if (k == "--dual") a.dual = true;
+        else if (k == "--dual-rotated") a.dual = a.dual_rotated = true;
         else if (k == "--bench-anim") a.bench_anim = true;
         else if (k == "--layer-cache") value(a.layer_cache);
         else if (k == "--splash") a.splash = true;
@@ -203,6 +213,15 @@ double thread_cpu() {
 #endif
 }
 
+/// One window of a two-display setup (dualscreen.hpp): which SDL display, and on a desktop a plain window instead
+/// of full screen.
+struct WindowSpec {
+    int display = 0;              ///< SDL display index
+    std::string title = "KSP HMI";
+    bool window = false;          ///< a plain desktop window of w x h at (x, y) instead of full screen
+    int x = 0, y = 0, w = 0, h = 0;
+};
+
 /// Where frames go: an SDL window (GPU renderer when available; kmsdrm on the Pi console), the Linux
 /// framebuffer, or memory only. The last two use SDL's software renderer on an ARGB8888 surface.
 /// Output "auto" (the Pi service) tries the GPU through SDL first and falls back to the framebuffer when SDL
@@ -210,7 +229,7 @@ double thread_cpu() {
 /// draws a frame in 4.5 ms against 37 ms in software (present 6 ms against 9 ms).
 class Output {
 public:
-    Output(const Config& cfg, const Args& args, int want_w, int want_h) {
+    Output(const Config& cfg, const Args& args, int want_w, int want_h, const WindowSpec* spec = nullptr) : spec_(spec) {
         const char* env = std::getenv("KSPHMI_OUTPUT");
         std::string output = env && *env ? env : cfg.display.output;
         bool offscreen = args.offscreen || !args.screenshot.empty();
@@ -340,6 +359,8 @@ public:
     }
 
     SDL_Renderer* renderer() const { return renderer_; }
+    /// The SDL window id (0 without a window): which screen a mouse or window event belongs to.
+    Uint32 window_id() const { return window_ ? SDL_GetWindowID(window_) : 0; }
     bool video() const { return video_; }
     /// A web page's canvas: no SDL video, but page input arrives as SDL events.
     bool web() const { return web_; }
@@ -354,7 +375,7 @@ private:
         if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) return why = std::string("SDL video: ") + SDL_GetError(), false;
         video_ = true;
         const int displays = SDL_GetNumVideoDisplays();
-        const int monitor = monitor_index(cfg.display.monitor, displays);
+        const int monitor = spec_ ? spec_->display : monitor_index(cfg.display.monitor, displays);
         // --desktop shares the PC with the game, on the chosen monitor. A secondary monitor gets the whole of it
         // (full-screen desktop: no mode change, the game keeps its own screen); the primary one a plain window.
         // Under WSLg (./ci hmi sets KSPHMI_WSLG=1) a secondary monitor gets a plain window instead: WSLg
@@ -368,6 +389,10 @@ private:
         const bool anchor = args.desktop && monitor != 0 && wslg && SDL_GetDisplayBounds(monitor, &bounds) == 0;
         const bool desktop_fill = args.desktop && monitor != 0 && !wslg;  // --desktop also sets windowed
         bool fullscreen = !args.desktop && cfg.display.fullscreen && !args.windowed;
+        if (spec_) {  // two displays: each window full screen on its own display, or a plain desktop window
+            fullscreen = !spec_->window;
+            if (spec_->window) want_w = spec_->w, want_h = spec_->h;
+        }
         Uint32 flags = SDL_WINDOW_ALLOW_HIGHDPI;
         if (fullscreen) {
             flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -383,11 +408,13 @@ private:
             if (fullscreen && SDL_GetDesktopDisplayMode(monitor, &mode) == 0) want_w = mode.w, want_h = mode.h;
             else want_w = 1280, want_h = 800;
         }
-        log::info(LOG, fmt::str("display %d of %d (monitor %s)%s", monitor, displays, cfg.display.monitor.c_str(),
+        log::info(LOG, fmt::str("display %d of %d (monitor %s)%s", monitor, displays,
+                                spec_ ? spec_->title.c_str() : cfg.display.monitor.c_str(),
                                 fullscreen ? ", full screen" : desktop_fill ? ", full-screen desktop" : ", window"));
-        const int x = anchor ? bounds.x : SDL_WINDOWPOS_CENTERED_DISPLAY(monitor);
-        const int y = anchor ? bounds.y : SDL_WINDOWPOS_CENTERED_DISPLAY(monitor);
-        window_ = SDL_CreateWindow("KSP HMI", x, y, want_w, want_h, flags);
+        int x = anchor ? bounds.x : SDL_WINDOWPOS_CENTERED_DISPLAY(monitor);
+        int y = anchor ? bounds.y : SDL_WINDOWPOS_CENTERED_DISPLAY(monitor);
+        if (spec_ && spec_->window) x = spec_->x, y = spec_->y;
+        window_ = SDL_CreateWindow(spec_ ? spec_->title.c_str() : "KSP HMI", x, y, want_w, want_h, flags);
         if (!window_) return why = std::string("SDL window: ") + SDL_GetError(), false;
         renderer_ = SDL_CreateRenderer(window_, -1, SDL_RENDERER_ACCELERATED);
         if (!renderer_) {
@@ -472,6 +499,7 @@ private:
         accelerated_ = false;
     }
 
+    const WindowSpec* spec_ = nullptr;  ///< two displays: this window's display (outlives the Output)
     std::unique_ptr<Framebuffer> fb_;
     SDL_Surface* surface_ = nullptr;
     SDL_Window* window_ = nullptr;
@@ -485,6 +513,224 @@ private:
     SafeInsets asked_;     // what the platform last reported, before sanity checks
     std::string kind_;
 };
+
+/// One screen the HMI draws: the only one (as always), or the touch / main screen of two displays (docs/hmi.rst
+/// "Two displays"). A dual screen draws its scene into a texture (the render scale) that is turned onto the panel.
+struct Screen {
+    enum class Role { Single, Touch, Main };
+    Role role = Role::Single;
+    std::string name = "screen";
+    WindowSpec spec;                 ///< the window's display (dual on a real screen or desktop)
+    std::unique_ptr<Output> out;
+    int rotation = 0;                ///< degrees clockwise, 0 / 90 / 270 (dual only)
+    double scale = 1;                ///< the scene's render scale (dual only)
+    int idle_fps = 0;                ///< full frames per second while untouched (0: every tick)
+    std::string shot;                ///< --screenshot: this screen's file
+    ScreenLayout layout;             ///< dual: scene, strip and picker on the (portrait) canvas
+    SDL_Texture* scene_tex = nullptr;    ///< dual: the scene's render target
+    SDL_Texture* overlay_tex = nullptr;  ///< touch: the control strip and picker over the whole canvas
+    std::unique_ptr<Canvas> canvas;      ///< the scene's canvas (the Display's)
+    std::unique_ptr<Canvas> overlay;     ///< touch: the strip's canvas
+    std::unique_ptr<Display> display;
+    ControlStrip strip;
+    bool overlay_dirty = true;
+    std::vector<FlightScene> scenes;  ///< what this screen shows (all of them on a single screen)
+    FlightScene scene = FlightScene::Instruments;
+    std::shared_ptr<const Snapshot> last;  ///< the snapshot of its last full frame
+    double full_at = -1e9, input_at = -1e9;
+    double draw_ms = 0, present_ms = 0, present_cpu_ms = 0, full_ms = 0, anim_ms = 0;
+    int frames = 0, full_frames = 0, anim_frames = 0;
+
+    bool dual() const { return role != Role::Single; }
+    void drop_view() {
+        display.reset();
+        overlay.reset();
+        canvas.reset();
+        if (scene_tex) gpu::destroy(scene_tex), scene_tex = nullptr;
+        if (overlay_tex) gpu::destroy(overlay_tex), overlay_tex = nullptr;
+    }
+    ~Screen() { drop_view(); }
+
+    /// A point on the canvas the scene was laid out on -> the scene's own pixels, or nullopt outside the scene.
+    std::optional<std::pair<int, int>> to_scene(double cx, double cy) const {
+        if (!dual()) return std::pair<int, int>{int(cx), int(cy)};
+        const Box& r = layout.scene;
+        if (!r.contains(int(cx), int(cy))) return std::nullopt;
+        return std::pair<int, int>{int((cx - r.x) * layout.scene_px_w / std::max(1, r.w)),
+                                   int((cy - r.y) * layout.scene_px_h / std::max(1, r.h))};
+    }
+
+    /// Dual: the scene (and the strip) turned and scaled onto the panel, ready for present().
+    void compose() {
+        SDL_Renderer* r = out->renderer();
+        canvas->flush();
+        if (overlay) overlay->flush();
+        SDL_SetRenderTarget(r, nullptr);
+        SDL_RenderSetClipRect(r, nullptr);
+        SDL_SetRenderDrawBlendMode(r, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(r, 0, 0, 0, 255);
+        SDL_RenderClear(r);
+        auto copy = [&](SDL_Texture* t, const Box& where) {
+            const RotatedRect d = panel_dest(where, out->w(), out->h(), rotation);
+            const SDL_FRect dst{float(d.x), float(d.y), float(d.w), float(d.h)};
+            SDL_RenderCopyExF(r, t, nullptr, &dst, rotation, nullptr, SDL_FLIP_NONE);
+        };
+        copy(scene_tex, layout.scene);
+        if (overlay_tex) copy(overlay_tex, Box{0, 0, layout.w, layout.h});
+    }
+};
+
+/// "shot.png" -> "shot-touch.png".
+std::string screen_file(const std::string& path, const std::string& name) {
+    const size_t dot = path.rfind('.');
+    const size_t slash = path.find_last_of("/\\");
+    if (dot == std::string::npos || (slash != std::string::npos && dot < slash)) return path + "-" + name;
+    return path.substr(0, dot) + "-" + name + path.substr(dot);
+}
+
+/// The two screens of a dual setup, filled in from [display.touch] / [display.main] (outputs not opened yet).
+std::vector<std::unique_ptr<Screen>> dual_screens(const Config& cfg) {
+    const DualSettings& d = cfg.display.dual;
+    std::vector<std::unique_ptr<Screen>> out;
+    const std::vector<FlightScene> touch_scenes = parse_scene_list(d.touch.scenes);
+    std::vector<FlightScene> main_scenes = parse_scene_list(d.main.scenes);
+    if (main_scenes.empty()) main_scenes = scenes_except(touch_scenes);
+    const FlightScene want = parse_flight_scene(cfg.display.flight_scene).value_or(FlightScene::Instruments);
+    for (int i = 0; i < 2; ++i) {
+        auto s = std::make_unique<Screen>();
+        const ScreenSettings& set = i == 0 ? d.touch : d.main;
+        s->role = i == 0 ? Screen::Role::Touch : Screen::Role::Main;
+        s->name = i == 0 ? "touch" : "main";
+        s->spec.title = i == 0 ? "KSP HMI touch" : "KSP HMI main";
+        s->rotation = set.rotation, s->scale = set.scale, s->idle_fps = set.idle_fps;
+        s->scenes = i == 0 ? touch_scenes : main_scenes;
+        s->scene = first_scene(s->scenes, i == 0 ? FlightScene::Cockpit : want);
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+/// The screens to draw: two (docs/hmi.rst "Two displays") or the one screen as always. [display] dual = auto takes
+/// two only on the Pi console (SDL KMSDRM) with both connectors connected; --dual / dual = on also on a desktop
+/// (two windows) and off-screen (two portrait frames). Anything failing on the way falls back to one screen.
+std::vector<std::unique_ptr<Screen>> open_screens(const Config& cfg, const Args& args, int want_w, int want_h) {
+    const DualSettings& d = cfg.display.dual;
+    const std::string mode = args.dual ? "on" : d.mode;
+    const bool offscreen = args.offscreen || !args.screenshot.empty();
+    const char* env = std::getenv("KSPHMI_OUTPUT");
+    const std::string output = env && *env ? env : cfg.display.output;
+    auto single = [&] {
+        std::vector<std::unique_ptr<Screen>> one;
+        one.push_back(std::make_unique<Screen>());
+        one.back()->out = std::make_unique<Output>(cfg, args, want_w, want_h);
+        return one;
+    };
+    if (mode == "off" || args.bench || (mode == "auto" && (offscreen || args.windowed || output == "fbdev")))
+        return single();
+#if defined(__EMSCRIPTEN__)
+    return single();
+#endif
+    auto screens = dual_screens(cfg);
+    const auto touch_panel = parse_size(d.touch.size).value_or(std::pair<int, int>{1920, 1080});
+    const auto main_panel = parse_size(d.main.size).value_or(std::pair<int, int>{2520, 1680});
+    if (offscreen) {  // two portrait frames (rotation 0: the PNGs show what the viewer sees)
+        for (auto& s : screens) {
+            const auto panel = s->role == Screen::Role::Touch ? touch_panel : main_panel;
+            const auto [w, h] = rotated_size(panel.first, panel.second, s->rotation);
+            s->rotation = 0;
+            if (!args.screenshot.empty()) s->shot = screen_file(args.screenshot, s->name);
+            s->out = std::make_unique<Output>(cfg, args, w, h);
+        }
+        return screens;
+    }
+    if (args.windowed || mode == "on") {
+        if (SDL_InitSubSystem(SDL_INIT_VIDEO) != 0) {
+            log::warning(LOG, std::string("two screens: no SDL video (") + SDL_GetError() + "), one screen");
+            return single();
+        }
+        const std::string driver = SDL_GetCurrentVideoDriver() ? SDL_GetCurrentVideoDriver() : "";
+        const bool console = driver == "KMSDRM" && !args.windowed;
+        if (!console) {
+            // A desktop: two plain windows side by side on the chosen monitor, scaled to fit it.
+            const int monitor = monitor_index(cfg.display.monitor, SDL_GetNumVideoDisplays());
+            SDL_Rect area{0, 0, 1920, 1080};
+            SDL_GetDisplayUsableBounds(monitor, &area);
+            std::pair<int, int> size[2];
+            for (int i = 0; i < 2; ++i) {
+                Screen& s = *screens[size_t(i)];
+                const auto panel = i == 0 ? touch_panel : main_panel;
+                size[i] = args.dual_rotated ? panel : rotated_size(panel.first, panel.second, s.rotation);
+                if (!args.dual_rotated) s.rotation = 0;
+            }
+            const double zoom = std::min({1.0, area.h * .85 / std::max(size[0].second, size[1].second),
+                                          area.w * .95 / std::max(1, size[0].first + size[1].first + 40)});
+            int x = area.x + 20;
+            for (int i = 0; i < 2; ++i) {
+                Screen& s = *screens[size_t(i)];
+                s.spec.window = true, s.spec.display = monitor;
+                s.spec.w = std::max(64, int(size[i].first * zoom)), s.spec.h = std::max(64, int(size[i].second * zoom));
+                s.spec.x = x, s.spec.y = area.y + 40;
+                x += s.spec.w + 20;
+            }
+        }
+        if (console) {
+            // The Pi: each screen on the SDL display of its connector (KMSDRM numbers connected connectors in id order).
+            const auto connected = connected_in_sdl_order(read_drm_connectors());
+            std::vector<std::pair<int, int>> sizes;
+            for (int i = 0, n = SDL_GetNumVideoDisplays(); i < n; ++i) {
+                SDL_DisplayMode m{};
+                SDL_GetDesktopDisplayMode(i, &m);
+                sizes.push_back({m.w, m.h});
+            }
+            bool ok = sizes.size() >= 2;
+            for (auto& s : screens) {
+                const std::string& want = s->role == Screen::Role::Touch ? d.touch.connector : d.main.connector;
+                std::string why;
+                s->spec.display = pick_display(want, connected, sizes, &why);
+                log::info(LOG, fmt::str("display %s: connector %s -> SDL display %d (%s)", s->name.c_str(), want.c_str(),
+                                        s->spec.display, why.c_str()));
+                ok = ok && s->spec.display >= 0;
+            }
+            ok = ok && screens[0]->spec.display != screens[1]->spec.display;
+            if (!ok) {
+                SDL_QuitSubSystem(SDL_INIT_VIDEO);
+                log::info(LOG, fmt::str("two screens: %zu SDL display(s), connectors not both found; one screen",
+                                        sizes.size()));
+                return single();
+            }
+        }
+        try {
+            for (auto& s : screens) {
+                s->out = std::make_unique<Output>(cfg, args, 0, 0, &s->spec);
+                if (!s->out->video()) throw std::runtime_error("no SDL window");
+            }
+        } catch (const std::exception& e) {
+            log::warning(LOG, std::string("two screens failed (") + e.what() + "), one screen");
+            screens.clear();
+            SDL_QuitSubSystem(SDL_INIT_VIDEO);
+            return single();
+        }
+        SDL_QuitSubSystem(SDL_INIT_VIDEO);  // the outputs hold their own references
+        return screens;
+    }
+    // auto on a Linux console: both connectors connected?
+#if defined(__linux__)
+    const auto connected = connected_in_sdl_order(read_drm_connectors());
+    auto present = [&](const std::string& want) {
+        if (!want.empty() && std::isdigit(static_cast<unsigned char>(want[0]))) return connected.size() >= 2;
+        return std::any_of(connected.begin(), connected.end(), [&](const DrmConnector& c) { return c.name == want; });
+    };
+    const char* x11 = std::getenv("DISPLAY");
+    const char* wayland = std::getenv("WAYLAND_DISPLAY");
+    const bool console = !(x11 && *x11) && !(wayland && *wayland);  // a desktop session keeps one window unless --dual
+    if (console && connected.size() >= 2 && present(d.touch.connector) && present(d.main.connector)) {
+        Args forced = args;
+        forced.dual = true;
+        return open_screens(cfg, forced, want_w, want_h);
+    }
+#endif
+    return single();
+}
 
 /// SDL key event -> Key. Letters and digits by key code (the character on the user's layout, as KSP's own key
 /// bindings read them); , . / also by physical position, since some layouts need Shift for them.
@@ -661,12 +907,16 @@ int run(int argc, char** argv) {
     }
     int code = 0;
     {
-        Output out(cfg, args, want_w, want_h);
+        // One screen as always, or two (docs/hmi.rst "Two displays"): the touch screen (COCKPIT, MECHJEB and the
+        // control strip) and the main screen (every other scene). `primary` is the one the keyboard and the numpad
+        // remote step: the only screen, or the main one.
+        std::vector<std::unique_ptr<Screen>> screens = open_screens(cfg, args, want_w, want_h);
+        const bool dual = screens.size() == 2;
+        Screen& primary = *screens.back();
+        Screen* touch_screen = dual ? screens.front().get() : nullptr;
+        Output& out = *primary.out;  // events, cursor, bench and the boot hand-over go through the primary output
         if (!args.size.empty() && out.video() && !args.windowed)
             log::warning(LOG, "--size ignored: a real screen uses its native resolution");
-        // Canvas and Display are sized for the screen: rebuilt when the window or display changes size.
-        std::unique_ptr<Canvas> canvas;
-        std::unique_ptr<Display> display;
         std::string key_skin;  // Ctrl+1 through Ctrl+5 on the keyboard; survives a rebuild for a new screen size
         // Cockpit audio (docs/hmi.rst "Audio"): never for screenshots, benchmarks or off-screen frames. The director
         // turns each frame into cues; the frame loop only queues them, the SDL audio callback mixes.
@@ -690,9 +940,16 @@ int run(int argc, char** argv) {
         bool orbit_side = args.orbit_side, orbit_system = args.orbit_system;  // Ctrl+8 / Ctrl+9: ORBIT views
         // Ctrl+7 / numpad Enter: FUEL / HEAT / STATE as the 3D model or the wireframe (kept across rebuilds).
         bool vessel_view_3d = (args.vessel_view.empty() ? cfg.display.vessel_view : args.vessel_view) != "wire";
-        // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin.
+        // The flight scene (Ctrl+"+" / Ctrl+"-", or a tab click): kept across screen rebuilds, like the skin. Two
+        // screens: --flight-scene / [display] flight_scene picks the screen that lists it.
         const std::string scene_name = args.flight_scene.empty() ? cfg.display.flight_scene : args.flight_scene;
-        FlightScene scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
+        if (!dual) {
+            primary.scene = parse_flight_scene(scene_name).value_or(FlightScene::Instruments);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) primary.scenes.push_back(static_cast<FlightScene>(i));
+        } else if (const auto want = parse_flight_scene(scene_name)) {
+            for (auto& s : screens)
+                if (has_scene(s->scenes, *want)) s->scene = *want;
+        }
         SceneRemote scene_remote, side_remote, system_remote, vessel_remote, skin_remote;  // the numpad remote's counts
         SceneRemote map_remote, focus_remote;  // numpad 6 / 7: MAP VIEW's FOLLOW GAME / FREE and focus
         SceneRemote real_remote;               // numpad ".": the VESSEL drawing's REAL mode and back
@@ -700,11 +957,12 @@ int run(int argc, char** argv) {
         MapControl map_control;  // the MAP VIEW camera (kept across screen rebuilds, like the skin)
         if (!args.map_camera.empty() && !map_control.configure(args.map_camera))
             log::warning(LOG, "unknown --map-camera '" + args.map_camera + "', following the game");
-        bool map_dragging = false;  // a drag that started on the MAP VIEW turns its camera
+        Screen* map_dragging = nullptr;  // the screen where a drag that started on MAP VIEW turns its camera
         int map_drag_x = 0, map_drag_y = 0, touch_fingers = 0;
         // Touch screens (touchinput.hpp): the primary finger acts as the left button. Each panel is logged once, at
         // start or when it first appears (SDL's evdev backend adds hot-plugged panels through udev by itself).
         TouchPointer touch;
+        Screen* touch_target = nullptr;  // the screen the primary finger went down on
         std::set<SDL_TouchID> touch_known;
         double touch_scanned_at = -1e9;
         auto touch_kind = [](SDL_TouchID id) {
@@ -741,71 +999,124 @@ int run(int argc, char** argv) {
         else if (!args.mechjeb_page.empty())
             log::warning(LOG, "unknown MechJeb page '" + args.mechjeb_page + "', using the menu");
         std::shared_ptr<const Snapshot> shown;  // the snapshot on screen: what a click acts on
-        auto build_view = [&] {
-            display.reset();
-            canvas.reset();
-            canvas = std::make_unique<Canvas>(out.renderer(), out.w(), out.h(), out.accelerated());
-            display = std::make_unique<Display>(cfg, *canvas);
-            display->choose_skin(key_skin);
-            display->set_vessel_mode(vessel_mode);
-            display->hold_vessel_spin(args.vessel_spin);
+        auto build_view = [&](Screen& s) {
+            s.drop_view();
+            Output& o = *s.out;
+            if (!s.dual()) {
+                s.canvas = std::make_unique<Canvas>(o.renderer(), o.w(), o.h(), o.accelerated());
+            } else {
+                s.layout = screen_layout(o.w(), o.h(), s.rotation, s.scale, s.role == Screen::Role::Touch);
+                s.scene_tex = gpu::create(o.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
+                                          s.layout.scene_px_w, s.layout.scene_px_h);
+                if (!s.scene_tex) throw std::runtime_error(std::string("screen texture: ") + SDL_GetError());
+                SDL_SetTextureBlendMode(s.scene_tex, SDL_BLENDMODE_NONE);
+                SDL_SetTextureScaleMode(s.scene_tex, s.scale < 1 ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
+                s.canvas = std::make_unique<Canvas>(o.renderer(), s.layout.scene_px_w, s.layout.scene_px_h, o.accelerated());
+                s.canvas->set_screen(s.scene_tex);
+                if (s.role == Screen::Role::Touch) {
+                    s.overlay_tex = gpu::create(o.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
+                                                s.layout.w, s.layout.h);
+                    if (!s.overlay_tex) throw std::runtime_error(std::string("strip texture: ") + SDL_GetError());
+                    SDL_SetTextureBlendMode(s.overlay_tex, SDL_BLENDMODE_BLEND);
+                    s.overlay = std::make_unique<Canvas>(o.renderer(), s.layout.w, s.layout.h, o.accelerated());
+                    s.overlay->set_screen(s.overlay_tex);
+                    s.strip.layout(s.layout.strip, s.layout.picker, primary.scenes);
+                    s.overlay_dirty = true;
+                }
+                s.canvas->set_target(nullptr);
+            }
+            s.display = std::make_unique<Display>(cfg, *s.canvas);
+            Display& d = *s.display;
+            d.choose_skin(key_skin);
+            d.set_vessel_mode(vessel_mode);
+            d.hold_vessel_spin(args.vessel_spin);
             {
                 const std::string mode3d = args.vessel_3d.empty() ? cfg.display.vessel_3d : args.vessel_3d;
-                const bool allowed = mode3d == "on" || (mode3d != "off" && out.accelerated());
-                display->set_vessel_3d_allowed(allowed);
-                display->set_vessel_view_3d(vessel_view_3d);
+                const bool allowed = mode3d == "on" || (mode3d != "off" && o.accelerated());
+                d.set_vessel_3d_allowed(allowed);
+                d.set_vessel_view_3d(vessel_view_3d);
                 const std::string depth = args.vessel_depth.empty() ? cfg.display.vessel_depth : args.vessel_depth;
-                display->set_vessel_depth_buffer(depth != "painter");
+                d.set_vessel_depth_buffer(depth != "painter");
                 log::info(LOG, fmt::str("VESSEL 3D view: %s (%s, %s), shown first: %s", allowed ? "available" : "off",
                                         mode3d.c_str(), depth != "painter" ? "z-buffer" : "painter's sort",
                                         vessel_view_3d ? "3D" : "wireframe"));
             }
-            display->orbit_side = orbit_side, display->orbit_system = orbit_system;
-            display->set_flight_scene(scene);
-            display->set_cockpit_input(&cockpit_input);
-            display->set_mechjeb_input(&mechjeb_input);
-            display->set_map_control(&map_control);
-            log::info(LOG, fmt::str("screen %dx%d (%s)", out.w(), out.h(), out.kind().c_str()));
+            d.orbit_side = orbit_side, d.orbit_system = orbit_system;
+            d.set_flight_scene(s.scene);
+            d.set_cockpit_input(&cockpit_input);
+            d.set_mechjeb_input(&mechjeb_input);
+            d.set_map_control(&map_control);
+            log::info(LOG, fmt::str("screen %dx%d (%s)", o.w(), o.h(), o.kind().c_str()));
+            if (s.dual()) {
+                log::info(LOG, fmt::str("display %s: %dx%d rot %d scale %.2f", s.name.c_str(), s.layout.w, s.layout.h,
+                                        s.rotation, s.scale));
+                log::info(LOG, fmt::str("display %s: scene %dx%d at %d,%d drawn at %dx%d%s, scenes %d, idle %d fps",
+                                        s.name.c_str(), s.layout.scene.w, s.layout.scene.h, s.layout.scene.x,
+                                        s.layout.scene.y, s.layout.scene_px_w, s.layout.scene_px_h,
+                                        s.overlay ? ", control strip" : "", int(s.scenes.size()), s.idle_fps));
+            }
             const std::string mode = args.layer_cache.empty() ? cfg.display.layer_cache : args.layer_cache;
-            const bool want = mode == "on" || (mode != "off" && out.accelerated());
-            const bool on = display->set_layer_cache(want);
+            const bool want = mode == "on" || (mode != "off" && o.accelerated());
+            const bool on = d.set_layer_cache(want);
             log::info(LOG, fmt::str("layer cache: %s (%s%s)", on ? "on" : "off", mode.c_str(),
                                     want && !on ? ", no render targets" : ""));
+            s.last = nullptr;
         };
-        build_view();
+        for (auto& s : screens) build_view(*s);
+        auto for_displays = [&](auto&& f) {
+            for (auto& s : screens) f(*s->display);
+        };
         if (out.video()) scan_touch();
         const int fps = std::max(1, args.fps ? args.fps : cfg.display.fps);
         const double frame = 1.0 / fps;
         const double deadline = monotonic() + args.seconds;
-        std::shared_ptr<const Snapshot> last;
-        double draw_ms = 0, present_ms = 0, present_cpu_ms = 0, perf_since = monotonic();
+        std::shared_ptr<const Snapshot> last;  // the primary screen's: bench and the numpad remote
+        double perf_since = monotonic();
         double ready_at = -1;  // when the ready file was written; one full repaint follows a second later
         bool repainted = false;
-        double full_ms = 0, anim_ms = 0;  // draw time split: full (cached layer) frames, NavBall-only frames
-        int frames = 0, full_frames = 0, anim_frames = 0;
         DemoSource bench_source;
         const auto bench_snap = std::make_shared<const Snapshot>(bench_source.sample(0));
         // --bench-anim turns the attitude 1.5 degrees per frame around a tilted axis; the sample never changes.
         auto bench_attitude = [](int i) { return attitude(10 + 20 * std::sin(i * .05), i * 1.5, 15 * std::cos(i * .03)); };
+        Display* display = primary.display.get();  // re-read after every rebuild (bench only uses it)
         if (args.bench) {  // warm-up frame: fonts, label atlas and lighting are built once, outside the timing
             if (args.bench_anim) display->navball().hold = bench_attitude(0);
             display->draw(*bench_snap, monotonic());
-            if (args.bench_anim) last = bench_snap;
+            if (args.bench_anim) last = primary.last = bench_snap;
             out.present();
         }
         auto send = [&](const std::vector<Command>& commands) {
             if (source)
                 for (const Command& c : commands) source->command(c);
         };
-        // A new flight scene: whatever the panel held, armed or opened is released first.
-        auto set_scene = [&](FlightScene next) {
-            if (next == scene) return;
-            send(cockpit_input.reset());
-            mechjeb_input.reset();
-            scene = next;
-            display->set_flight_scene(scene);
-            log::info(LOG, std::string("flight scene: ") + flight_scene_name(scene));
-            last = nullptr;  // redraw now
+        auto redraw_all = [&] {
+            for (auto& s : screens) s->last = nullptr;
+            last = nullptr;
+        };
+        // A new flight scene on one screen: whatever the panel held, armed or opened is released first (on two
+        // screens only when the touch screen changes: the main screen's scene never takes the cockpit's controls).
+        auto set_scene = [&](Screen& s, FlightScene next) {
+            if (next == s.scene) return;
+            if (!s.dual() || s.role == Screen::Role::Touch) {
+                send(cockpit_input.reset());
+                mechjeb_input.reset();
+            }
+            s.scene = next;
+            s.display->set_flight_scene(next);
+            log::info(LOG, std::string("flight scene: ") + flight_scene_name(next) + (s.dual() ? " (" + s.name + ")" : ""));
+            s.last = nullptr;  // redraw now
+            if (touch_screen) touch_screen->overlay_dirty = true;  // the strip names the main screen's scene
+            if (&s == &primary) last = nullptr;
+        };
+        // A scene asked for by a tab, a MechJeb or cockpit button: the screen that lists it shows it.
+        auto show_scene = [&](FlightScene next) {
+            for (auto& s : screens)
+                if (has_scene(s->scenes, next)) return set_scene(*s, next);
+            log::info(LOG, std::string("flight scene ") + flight_scene_name(next) + ": on no screen");
+        };
+        // Ctrl+"+" / Ctrl+"-", numpad * and /, the strip's arrows: the primary screen's scene steps through its list.
+        auto step_primary = [&](int steps) {
+            set_scene(primary, dual ? step_in(primary.scenes, primary.scene, steps) : step_scene(primary.scene, steps));
         };
         // Apply what a key asked for: game commands to the source (its own thread sends them), skin, quit.
         auto apply_keys = [&](const KeyResult& r) {
@@ -814,12 +1125,13 @@ int run(int argc, char** argv) {
 #endif
             send(r.commands);
             if (r.toggle_mute) log::info(LOG, audio.toggle_mute() ? "audio: muted (Ctrl+M)" : "audio: unmuted (Ctrl+M)");
-            if (r.flight_scene) set_scene(step_scene(scene, r.flight_scene));
+            if (r.flight_scene) step_primary(r.flight_scene);
+            const FlightScene scene = primary.scene;
             auto toggle_orbit = [&](bool& flag, bool side) {
                 flag = !flag;
-                (side ? display->orbit_side : display->orbit_system) = flag;
+                for_displays([&](Display& d) { (side ? d.orbit_side : d.orbit_system) = flag; });
                 log::info(LOG, std::string("ORBIT ") + (side ? "side view" : "system zoom") + (flag ? " on" : " off"));
-                last = nullptr;  // redraw now
+                redraw_all();
             };
             if (r.orbit_side) toggle_orbit(orbit_side, true);
             if (r.orbit_system) toggle_orbit(orbit_system, false);
@@ -832,14 +1144,14 @@ int run(int argc, char** argv) {
                 const int n = r.map_focus - (r.map_follow ? 1 : 0) - r.camera_back;
                 if (cameras && n) cameras->step(n);
                 log::info(LOG, fmt::str("CAMERAS: camera %+d", n));
-                last = nullptr;  // redraw now
+                redraw_all();
             } else if (r.map_follow || map_focus) {
                 if (r.map_follow) map_control.toggle_mode();
                 for (int i = 0; i < map_focus; ++i) map_control.next_focus();
                 log::info(LOG, std::string("MAP VIEW camera: ") +
                                    (map_control.mode() == MapControl::Mode::Follow ? "follow game" : "free"));
                 map_input_at = monotonic();
-                last = nullptr;  // redraw now
+                redraw_all();
             }
             if (r.vessel_mode || r.vessel_pick || r.vessel_real) {
                 vessel_mode = r.vessel_pick ? static_cast<VesselMode>(std::clamp(*r.vessel_pick, 0, VESSEL_MODES - 1))
@@ -848,9 +1160,9 @@ int run(int argc, char** argv) {
                     if (vessel_mode != VesselMode::Real) vessel_before_real = vessel_mode, vessel_mode = VesselMode::Real;
                     else vessel_mode = vessel_before_real;
                 }
-                display->set_vessel_mode(vessel_mode);
+                for_displays([&](Display& d) { d.set_vessel_mode(vessel_mode); });
                 log::info(LOG, std::string("VESSEL mode: ") + vessel_mode_name(vessel_mode));
-                last = nullptr;  // redraw now
+                redraw_all();
             }
             if (vessel_view && vessel_mode_plain(vessel_mode)) {
                 // REAL is always the 3D model and WIRE always lines: the switch (its lamp dark) waits for a data mode.
@@ -858,31 +1170,34 @@ int run(int argc, char** argv) {
                                    " (it applies to FUEL / HEAT / STATE)");
             } else if (vessel_view) {
                 vessel_view_3d = !vessel_view_3d;
-                display->set_vessel_view_3d(vessel_view_3d);
+                for_displays([&](Display& d) { d.set_vessel_view_3d(vessel_view_3d); });
                 log::info(LOG, std::string("VESSEL view: ") + (vessel_view_3d ? "3D" : "wireframe"));
-                last = nullptr;  // redraw now
+                redraw_all();
             }
             if (!r.skin.empty()) {
                 key_skin = r.skin;
-                display->choose_skin(key_skin);
-                last = nullptr;  // redraw now in the chosen skin
+                for_displays([&](Display& d) { d.choose_skin(key_skin); });
+                redraw_all();  // redraw now in the chosen skin
             }
         };
-        // A press at canvas (x, y): the left mouse button, a touch screen's primary finger, or a right click (which
-        // only steps a MechJeb - / + by ten; user, 2026-11-17: Shift would also ramp the throttle). A click on the
-        // cockpit panel acts like the control's KSP key: same Command, same queue.
-        auto pointer_down = [&](int x, int y, bool right, double tick) {
-            // A contract popup takes a click on itself only, to dismiss it (contractpopup.hpp).
+        // A press at scene pixel (x, y) of screen `s`: the left mouse button, a touch screen's primary finger, or a
+        // right click (which only steps a MechJeb - / + by ten; user, 2026-11-17: Shift would also ramp the
+        // throttle). A click on the cockpit panel acts like the control's KSP key: same Command, same queue.
+        auto pointer_down = [&](Screen& s, int x, int y, bool right, double tick) {
+            Display* display = s.display.get();
+            auto& last = s.last;
+            s.input_at = tick;
+            // A contract popup takes a click on itself only, to dismiss it (contractpopup.hpp): on every screen.
             if (display->popup_hit(x, y)) {
                 log::info(LOG, "click: contract popup dismissed");
-                display->dismiss_popup(tick);
-                last = nullptr;
+                for_displays([&](Display& d) { d.dismiss_popup(tick); });
+                redraw_all();
                 return;
             }
             // A ribbon tab, with its taller click area (R-011): the same scene change as the tab itself.
             if (const auto tab = right ? std::nullopt : display->ribbon_tab_hit(x, y)) {
                 log::info(LOG, std::string("click: tab ") + flight_scene_name(*tab));
-                set_scene(*tab);
+                show_scene(*tab);
                 last = nullptr;
                 return;
             }
@@ -892,13 +1207,13 @@ int run(int argc, char** argv) {
                 const MechJebPress press = mechjeb_input.press(*mj, *shown, tick, right);
                 log::info(LOG, "click: mechjeb " + mj->id());
                 send(press.commands);
-                if (press.scene) set_scene(*press.scene);
+                if (press.scene) show_scene(*press.scene);
                 last = nullptr;
             }
             if (const auto step = right ? std::nullopt : display->scene_step_hit(x, y)) {
-                const FlightScene next = step_scene(scene, *step);
+                const FlightScene next = s.dual() ? step_in(s.scenes, s.scene, *step) : step_scene(s.scene, *step);
                 log::info(LOG, std::string("click: scene indicator ") + flight_scene_name(next));
-                set_scene(next);
+                set_scene(s, next);
                 last = nullptr;
                 return;
             }
@@ -915,7 +1230,7 @@ int run(int argc, char** argv) {
             if (const auto oh = right ? std::nullopt : display->orbit_hit(x, y)) {
                 if (oh->kind == OrbitHit::Tab) {
                     log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh->index)));
-                    set_scene(static_cast<FlightScene>(oh->index));
+                    show_scene(static_cast<FlightScene>(oh->index));
                 } else {
                     KeyResult r;
                     (oh->kind == OrbitHit::Side ? r.orbit_side : r.orbit_system) = true;
@@ -926,7 +1241,7 @@ int run(int argc, char** argv) {
             if (const auto vh = right ? std::nullopt : display->vessel_hit(x, y)) {
                 if (vh->kind == VesselHit::Tab) {
                     log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh->index)));
-                    set_scene(static_cast<FlightScene>(vh->index));
+                    show_scene(static_cast<FlightScene>(vh->index));
                 } else if (vh->kind == VesselHit::View) {
                     KeyResult r;
                     r.vessel_view = true;  // the 3D switch (Ctrl+7)
@@ -942,9 +1257,9 @@ int run(int argc, char** argv) {
                 switch (mh->kind) {
                     case MapHit::Tab:
                         log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(mh->index)));
-                        set_scene(static_cast<FlightScene>(mh->index));
+                        show_scene(static_cast<FlightScene>(mh->index));
                         break;
-                    case MapHit::View: map_dragging = true, map_drag_x = x, map_drag_y = y; break;
+                    case MapHit::View: map_dragging = &s, map_drag_x = x, map_drag_y = y; break;
                     case MapHit::Follow: map_control.set_mode(MapControl::Mode::Follow); break;
                     case MapHit::Free: map_control.set_mode(MapControl::Mode::Free); break;
                     case MapHit::Focus: map_control.next_focus(); break;
@@ -960,7 +1275,7 @@ int run(int argc, char** argv) {
             if (const auto cm = right ? std::nullopt : display->cameras_hit(x, y)) {
                 if (cm->kind == CamerasHit::Tab) {
                     log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(cm->index)));
-                    set_scene(static_cast<FlightScene>(cm->index));
+                    show_scene(static_cast<FlightScene>(cm->index));
                 } else if (cameras) {
                     if (cm->kind == CamerasHit::Pick) cameras->pick(cm->index);
                     else cameras->step(cm->kind == CamerasHit::Prev ? -1 : 1);
@@ -971,13 +1286,13 @@ int run(int argc, char** argv) {
             }
             if (const auto dh = right ? std::nullopt : display->docking_hit(x, y)) {
                 log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(dh->index)));
-                set_scene(static_cast<FlightScene>(dh->index));
+                show_scene(static_cast<FlightScene>(dh->index));
                 last = nullptr;
             }
             if (const auto ch = right ? std::nullopt : display->contracts_hit(x, y)) {
                 if (ch->kind == ContractsHit::Tab) {
                     log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch->index)));
-                    set_scene(static_cast<FlightScene>(ch->index));
+                    show_scene(static_cast<FlightScene>(ch->index));
                 } else {
                     display->next_contracts_page();
                 }
@@ -988,23 +1303,72 @@ int run(int argc, char** argv) {
                 const CockpitPress press = cockpit_input.press(*hit, *shown, tick);
                 log::info(LOG, std::string("click: ") + ctl_legend(*hit));
                 send(press.commands);
-                if (press.scene) set_scene(*press.scene);
+                if (press.scene) show_scene(*press.scene);
                 last = nullptr;  // show the pressed state now
             }
         };
-        // The left button or the primary finger moved to canvas (x, y): a drag that started on MAP VIEW turns its
-        // camera (not while a second finger pinches).
-        auto pointer_drag = [&](int x, int y, double tick) {
-            if (map_dragging && display->map_shown() && touch_fingers < 2) {
-                map_control.drag(x - map_drag_x, y - map_drag_y, map_scene_layout(display->canvas()).viewport.h);
-                map_drag_x = x, map_drag_y = y;
-                map_input_at = tick;
+        // The touch screen's control strip (dualscreen.hpp): the main screen's scene and the touch screen's own.
+        auto strip_action = [&](Screen& s, const ControlStrip::Action& a, double tick) {
+            s.input_at = tick;
+            using A = ControlStrip::Action;
+            switch (a.kind) {
+                case A::None: return;
+                case A::Prev: case A::Next:
+                    log::info(LOG, std::string("click: strip ") + (a.kind == A::Prev ? "previous" : "next") + " scene");
+                    step_primary(a.kind == A::Prev ? -1 : 1);
+                    break;
+                case A::OpenPicker: case A::ClosePicker:
+                    s.strip.set_picker_open(a.kind == A::OpenPicker);
+                    log::info(LOG, std::string("click: strip picker ") + (a.kind == A::OpenPicker ? "open" : "closed"));
+                    break;
+                case A::Pick:
+                    s.strip.set_picker_open(false);
+                    log::info(LOG, std::string("click: strip pick ") + flight_scene_name(a.scene));
+                    set_scene(primary, a.scene);
+                    break;
+                case A::Touch:
+                    log::info(LOG, std::string("click: strip tab ") + flight_scene_name(a.scene));
+                    if (has_scene(s.scenes, a.scene)) set_scene(s, a.scene);
+                    else show_scene(a.scene);
+                    break;
             }
+            s.overlay_dirty = true;
+            s.last = nullptr;
+        };
+        // A press at canvas point (cx, cy) of screen `s` (after the rotation): the strip, else the scene.
+        auto press_at = [&](Screen& s, double cx, double cy, bool right, double tick) {
+            if (s.overlay && !right) {
+                if (const auto a = s.strip.hit(int(cx), int(cy))) return strip_action(s, *a, tick);
+            }
+            if (const auto p = s.to_scene(cx, cy)) pointer_down(s, p->first, p->second, right, tick);
+        };
+        // The left button or the primary finger moved to scene (x, y): a drag that started on MAP VIEW turns its
+        // camera (not while a second finger pinches).
+        auto pointer_drag = [&](Screen& s, double cx, double cy, double tick) {
+            if (map_dragging != &s || !s.display->map_shown() || touch_fingers >= 2) return;
+            const auto p = s.dual() ? s.to_scene(std::clamp(cx, double(s.layout.scene.x), double(s.layout.scene.x + s.layout.scene.w - 1)),
+                                                 std::clamp(cy, double(s.layout.scene.y), double(s.layout.scene.y + s.layout.scene.h - 1)))
+                                    : s.to_scene(cx, cy);
+            if (!p) return;
+            map_control.drag(p->first - map_drag_x, p->second - map_drag_y, map_scene_layout(s.display->canvas()).viewport.h);
+            map_drag_x = p->first, map_drag_y = p->second;
+            map_input_at = tick;
         };
         auto pointer_up = [&](double tick) {
-            map_dragging = false;
+            map_dragging = nullptr;
             const auto released = cockpit_input.release(tick);
-            if (!released.empty()) send(released), last = nullptr;
+            if (!released.empty()) send(released), redraw_all();
+        };
+        // Which screen a window event belongs to (the primary one when unknown).
+        auto screen_of = [&](Uint32 window) -> Screen& {
+            for (auto& s : screens)
+                if (window && s->out->window_id() == window) return *s;
+            return primary;
+        };
+        // Window pixels of a mouse event on screen `s` -> its canvas (after the rotation).
+        auto mouse_canvas = [&](Screen& s, int wx, int wy) {
+            const auto [px, py] = s.out->to_canvas(wx, wy);
+            return s.dual() ? panel_to_canvas(px, py, s.out->w(), s.out->h(), s.rotation) : Point2{double(px), double(py)};
         };
         // iOS ends an app that renders in the background: between SDL_APP_WILLENTERBACKGROUND and
         // SDL_APP_DIDENTERFOREGROUND nothing is drawn or presented. The event pump keeps running and the
@@ -1015,7 +1379,8 @@ int run(int argc, char** argv) {
             if (out.video() || out.web()) {
                 if (out.web()) web::pump_input();
                 SDL_Event ev;
-                bool resized = false, reset = false;
+                std::set<Screen*> resized;
+                bool reset = false;
                 while (SDL_PollEvent(&ev)) {
                     // Keys (keyboard.hpp): KSP's default flight keys go to the game, Ctrl+1 through Ctrl+5 pick the
                     // skin, Esc quits. Auto-repeat is not a new press.
@@ -1025,10 +1390,11 @@ int run(int argc, char** argv) {
                         // The MechJeb keypad, while open, takes digits, '.', '-', Backspace, Enter and Escape
                         // (which then only closes it); every other key stays a KSP key.
                         MechJebPress typed;
-                        if (display->mechjeb_shown() && shown &&
-                            mechjeb_input.key(key_event(ev.key), *shown, tick, typed)) {
+                        bool mechjeb_shown = false;
+                        for (auto& s : screens) mechjeb_shown = mechjeb_shown || s->display->mechjeb_shown();
+                        if (mechjeb_shown && shown && mechjeb_input.key(key_event(ev.key), *shown, tick, typed)) {
                             send(typed.commands);
-                            last = nullptr;
+                            redraw_all();
                         } else {
                             apply_keys(keyboard.down(key_event(ev.key), tick));
                         }
@@ -1038,34 +1404,41 @@ int run(int argc, char** argv) {
                     else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
                         apply_keys(keyboard.release_all());  // no key-up events follow: never leave keys held
                         send(cockpit_input.release(tick));
-                        touch.reset(), map_dragging = false;
+                        touch.reset(), map_dragging = nullptr;
                     } else if (ev.type == SDL_MOUSEMOTION) {
                         if (touch.ignore_mouse(ev.motion.which == SDL_TOUCH_MOUSEID)) continue;
-                        out.cursor_moved(tick);
-                        const auto [x, y] = out.to_canvas(ev.motion.x, ev.motion.y);
-                        pointer_drag(x, y, tick);
+                        Screen& s = screen_of(ev.motion.windowID);
+                        s.out->cursor_moved(tick);
+                        const Point2 c = mouse_canvas(s, ev.motion.x, ev.motion.y);
+                        pointer_drag(s, c.first, c.second, tick);
                     } else if (ev.type == SDL_MOUSEWHEEL) {
-                        if (display->map_shown() && ev.wheel.y) {
+                        Screen& s = screen_of(ev.wheel.windowID);
+                        if (s.display->map_shown() && ev.wheel.y) {
                             map_control.zoom(std::pow(1.15, ev.wheel.y));
                             map_input_at = tick;
                         }
                     } else if (ev.type == SDL_MULTIGESTURE) {
-                        if (display->map_shown() && ev.mgesture.numFingers >= 2 && ev.mgesture.dDist != 0) {
+                        bool map_shown = false;
+                        for (auto& s : screens) map_shown = map_shown || s->display->map_shown();
+                        if (map_shown && ev.mgesture.numFingers >= 2 && ev.mgesture.dDist != 0) {
                             map_control.zoom(std::exp(ev.mgesture.dDist * 4.0));  // pinch: spread to zoom in
                             map_input_at = tick;
                         }
                     } else if (ev.type == SDL_MOUSEBUTTONDOWN &&
                                (ev.button.button == SDL_BUTTON_LEFT || ev.button.button == SDL_BUTTON_RIGHT)) {
                         if (touch.ignore_mouse(ev.button.which == SDL_TOUCH_MOUSEID)) continue;  // the finger did it
-                        out.cursor_moved(tick);
-                        const auto [x, y] = out.to_canvas(ev.button.x, ev.button.y);
-                        pointer_down(x, y, ev.button.button == SDL_BUTTON_RIGHT, tick);
+                        Screen& s = screen_of(ev.button.windowID);
+                        s.out->cursor_moved(tick);
+                        const Point2 c = mouse_canvas(s, ev.button.x, ev.button.y);
+                        press_at(s, c.first, c.second, ev.button.button == SDL_BUTTON_RIGHT, tick);
                     } else if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
                         if (touch.ignore_mouse(ev.button.which == SDL_TOUCH_MOUSEID)) continue;
                         pointer_up(tick);
                     } else if (ev.type == SDL_FINGERDOWN || ev.type == SDL_FINGERMOTION || ev.type == SDL_FINGERUP) {
                         // A touch screen (touchinput.hpp): the primary finger is the left button. Under KMSDRM SDL
                         // synthesizes no mouse events from touch, so the fingers are read here on every platform.
+                        // Two screens: the panel's fingers belong to the touch screen, in its unrotated (landscape)
+                        // coordinates, turned here like its picture.
                         touch_fingers = SDL_GetNumTouchFingers(ev.tfinger.touchId);
                         if (!touch_known.count(ev.tfinger.touchId)) scan_touch();  // a panel plugged after start
                         const auto phase = ev.type == SDL_FINGERDOWN ? TouchPointer::Phase::Down
@@ -1074,13 +1447,34 @@ int run(int argc, char** argv) {
                         const PointerAct act = touch.finger(phase, ev.tfinger.touchId, ev.tfinger.fingerId,
                                                             touch_kind(ev.tfinger.touchId));
                         if (act == PointerAct::None) continue;
-                        const auto [x, y] = out.finger_to_canvas(ev.tfinger.x, ev.tfinger.y);
-                        if (act == PointerAct::Down) pointer_down(x, y, false, tick);
-                        else if (act == PointerAct::Move) pointer_drag(x, y, tick);
-                        else pointer_drag(x, y, tick), pointer_up(tick);
+                        // The Pi's evdev fingers carry no window: they are the touch screen's. Desktop windows (--dual)
+                        // name theirs.
+                        Screen* fs = act == PointerAct::Down || !touch_target ? nullptr : touch_target;
+                        if (!fs) {
+                            fs = touch_screen ? touch_screen : &primary;
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+                            if (dual && touch_screen->spec.window && ev.tfinger.windowID) fs = &screen_of(ev.tfinger.windowID);
+#endif
+                        }
+                        touch_target = fs;
+                        Point2 c;
+                        if (fs->dual() && !fs->spec.window) {  // the whole panel, turned like its picture
+                            const auto [x, y] = ksphmi::finger_to_canvas(ev.tfinger.x, ev.tfinger.y, fs->out->w(),
+                                                                         fs->out->h(), fs->rotation);
+                            c = {double(x), double(y)};
+                        } else if (fs->dual()) {
+                            const auto [x, y] = fs->out->finger_to_canvas(ev.tfinger.x, ev.tfinger.y);
+                            c = panel_to_canvas(x, y, fs->out->w(), fs->out->h(), fs->rotation);
+                        } else {
+                            const auto [x, y] = fs->out->finger_to_canvas(ev.tfinger.x, ev.tfinger.y);
+                            c = {double(x), double(y)};
+                        }
+                        if (act == PointerAct::Down) press_at(*fs, c.first, c.second, false, tick);
+                        else if (act == PointerAct::Move) pointer_drag(*fs, c.first, c.second, tick);
+                        else pointer_drag(*fs, c.first, c.second, tick), pointer_up(tick), touch_target = nullptr;
                     }
                     else if (ev.type == SDL_WINDOWEVENT && ev.window.event == SDL_WINDOWEVENT_SIZE_CHANGED)
-                        resized = true;
+                        resized.insert(&screen_of(ev.window.windowID));
                     else if (ev.type == SDL_RENDER_TARGETS_RESET || ev.type == SDL_RENDER_DEVICE_RESET)
                         reset = true;  // cached textures are gone: rebuild them even at the same size
                     else if (ev.type == SDL_APP_WILLENTERBACKGROUND || ev.type == SDL_APP_DIDENTERBACKGROUND) {
@@ -1088,14 +1482,14 @@ int run(int argc, char** argv) {
                             log::info(LOG, "app entering background: drawing paused");
                             apply_keys(keyboard.release_all());  // no key-up or touch-up events follow
                             send(cockpit_input.release(tick));
-                            touch.reset(), map_dragging = false;
+                            touch.reset(), map_dragging = nullptr;
                         }
                         background = true;
                     } else if (ev.type == SDL_APP_DIDENTERFOREGROUND && background) {
                         log::info(LOG, "app back in foreground: drawing resumed");
                         background = false;
-                        resized = true;  // a rotation while away left no size event behind
-                        last = nullptr;  // full redraw: the screen was not ours while away
+                        resized.insert(&primary);  // a rotation while away left no size event behind
+                        redraw_all();  // full redraw: the screen was not ours while away
                     }
                 }
                 apply_keys(keyboard.tick(tick));
@@ -1105,26 +1499,31 @@ int run(int argc, char** argv) {
                     std::this_thread::sleep_for(std::chrono::milliseconds(100));
                     continue;
                 }
-                out.cursor_tick(tick);
-                const bool changed = (resized || reset || out.safe_area_moved()) && out.refresh_size();
-                if (changed || reset) {
-                    build_view();
-                    last = nullptr;  // full redraw at the new size
+                for (auto& s : screens) {
+                    s->out->cursor_tick(tick);
+                    const bool asked = resized.count(s.get()) || reset || s->out->safe_area_moved();
+                    const bool changed = asked && s->out->refresh_size();
+                    if (changed || reset) {
+                        build_view(*s);  // full redraw at the new size
+                        if (s.get() == &primary) last = nullptr;
+                    }
                 }
+                display = primary.display.get();
             }
             std::shared_ptr<const Snapshot> snap;
             if (!args.bench) snap = source->latest();
             else if (args.bench_anim) snap = bench_snap, display->navball().hold = bench_attitude(i + 1);
             else snap = std::make_shared<const Snapshot>(bench_source.sample(i + 1));
-            // KSP's numpad * and / step the flight scene (SceneRemote), as Ctrl+"+" / Ctrl+"-" do here.
             // KSP's numpad remote (NumpadRemoteKeys): * and / step the flight scene as Ctrl+"+" / Ctrl+"-" do here,
             // numpad 8 / 9 toggle like Ctrl+8 / Ctrl+9 (an even number of presses cancels out), numpad 0 steps the
-            // VESSEL mode once per press like Ctrl+0, numpad Enter flips the VESSEL 3D switch like Ctrl+7.
+            // VESSEL mode once per press like Ctrl+0, numpad Enter flips the VESSEL 3D switch like Ctrl+7. With two
+            // screens they act on the main screen.
             if (snap->remote_keys) {
                 const RemoteKeys& k = *snap->remote_keys;
+                const FlightScene scene = primary.scene;
                 if (const int steps = scene_remote.step(k.steps, tick)) {
                     log::info(LOG, fmt::str("numpad remote: scene %+d (KSP count %d)", steps, k.steps));
-                    set_scene(step_scene(scene, steps));
+                    step_primary(steps);
                 }
                 KeyResult toggles;
                 auto toggle = [&](SceneRemote& r, std::optional<int> count, bool& flag, const char* what) {
@@ -1173,30 +1572,37 @@ int run(int argc, char** argv) {
             }
             // The cockpit panel's own kRPC streams exist only while it is on screen. Clicks are compared with the
             // newest sample (confirmed or rejected); leaving the panel releases what it held.
-            const bool panel = display->cockpit_scene(*snap);
-            if (source) source->set_cockpit(scene == FlightScene::Cockpit);
+            auto on_any = [&](FlightScene f) {
+                for (auto& s : screens)
+                    if (s->scene == f) return true;
+                return false;
+            };
+            bool panel = false, mechjeb = false, map = false, camera_scene = false;
+            for (auto& s : screens) {
+                panel = panel || s->display->cockpit_scene(*snap);
+                mechjeb = mechjeb || s->display->mechjeb_scene(*snap);
+                map = map || s->display->map_scene(*snap);
+                camera_scene = camera_scene || s->display->cameras_scene(*snap);
+            }
+            if (source) source->set_cockpit(on_any(FlightScene::Cockpit));
             if (panel) cockpit_input.update(*snap, tick);
             else if (cockpit_input.busy(tick)) send(cockpit_input.reset());
             // MechJeb is polled only while its scene is on screen; leaving it disarms and closes the keypad.
-            const bool mechjeb = display->mechjeb_scene(*snap);
-            if (source) source->set_mechjeb(scene == FlightScene::MechJeb);
-            if (source) source->set_contracts(scene == FlightScene::Contracts);
-            if (source) source->set_map(scene == FlightScene::Map);
-            if (source) source->set_docking(scene == FlightScene::Docking);
+            if (source) source->set_mechjeb(on_any(FlightScene::MechJeb));
+            if (source) source->set_contracts(on_any(FlightScene::Contracts));
+            if (source) source->set_map(on_any(FlightScene::Map));
+            if (source) source->set_docking(on_any(FlightScene::Docking));
             // MAP VIEW moves between samples (the HMI propagates every orbit): a full frame every tick, like VESSEL
             // 3D. Its large spheres are cached textures, so a frame costs a few ms; drawing only when 50 ms had passed
             // skipped every other 33 ms tick and held it at 20 fps (2026-12-04, Pi: 1200 frames a minute).
-            const bool map = display->map_scene(*snap);
-            if (!map) map_dragging = false;
-            const bool map_due = map;
+            if (!map) map_dragging = nullptr;
             // CAMERAS: the feed streams only while the scene shows; a full frame for each new picture and four times a
             // second for the frame age (the picture is one streaming texture, updated only when it changes).
-            const bool camera_scene = display->cameras_scene(*snap);
             bool camera_due = false;
             if (cameras) {
                 cameras->set_active(camera_scene);
                 const auto feed = cameras->latest();
-                display->set_cameras(feed);
+                for_displays([&](Display& d) { d.set_cameras(feed); });
                 if (camera_scene) {
                     camera_due = feed != camera_state_drawn || tick - camera_drawn_at >= .25;
                     if (camera_due) camera_state_drawn = feed, camera_drawn_at = tick;
@@ -1206,37 +1612,54 @@ int run(int argc, char** argv) {
             else if (mechjeb_input.busy(tick) || mechjeb_input.keypad().is_open()) mechjeb_input.reset();
             // Redraw on new data; animated or ageing screens (waiting, stale counter) and the spinning VESSEL drawing
             // (its 3D model and wireframe are cached textures redrawn at 15 Hz) every tick. Between samples only the
-            // NavBall turns: a NavBall-only frame over the cached layer when there is one.
+            // NavBall turns: a NavBall-only frame over the cached layer when there is one. A screen with an idle
+            // rate ([display.touch] idle_fps) draws at most that often while nothing on it is pressed or busy.
             const bool shot = shot_signal != 0;
-            bool full = shot || snap != last || snap->state != State::Flight || stale(*snap, tick) ||
-                        (panel && cockpit_input.busy(tick)) || (mechjeb && mechjeb_input.busy(tick)) ||
-                        display->popup_busy() || map_due || camera_due || display->vessel_spinning();
-            bool anim = !full && snap->state == State::Flight && display->navball().animating();
+            shot_signal = 0;
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
-            if (full || anim) {
+            for (auto& sp : screens) {
+                Screen& s = *sp;
+                Display& d = *s.display;
+                const bool busy = (d.cockpit_scene(*snap) && cockpit_input.busy(tick)) ||
+                                  (d.mechjeb_scene(*snap) && mechjeb_input.busy(tick)) || d.popup_busy() ||
+                                  d.map_scene(*snap) || (camera_due && d.cameras_scene(*snap)) || d.vessel_spinning();
+                bool full = shot || s.overlay_dirty || snap != s.last || snap->state != State::Flight || stale(*snap, tick) || busy;
+                bool anim = !full && snap->state == State::Flight && d.navball().animating();
+                if (s.idle_fps > 0 && !shot && !s.overlay_dirty && !busy && tick - s.input_at > 1.0 &&
+                    tick - s.full_at < 1.0 / s.idle_fps)
+                    full = anim = false;
+                if (!(full || anim)) continue;
                 double t0 = monotonic();
                 drawn_at = t0;
-                if (!(anim && display->animate())) display->draw(*snap, t0), anim = false;
+                if (s.dual()) s.canvas->set_target(nullptr);
+                if (!(anim && d.animate())) d.draw(*snap, t0), anim = false;
+                if (s.overlay && s.overlay_dirty) {
+                    s.overlay->set_target(nullptr);
+                    paint_control_strip(*s.overlay, s.strip, StripView{primary.scene, s.scene});
+                    s.overlay_dirty = false;
+                }
+                if (s.dual()) s.compose();
                 double t1 = monotonic(), c1 = thread_cpu();
                 if (shot) {  // before present: the back buffer is undefined after a page flip
-                    shot_signal = 0;
-                    if (out.screenshot(live_shot_path())) log::info(LOG, "live screenshot: " + live_shot_path());
+                    const std::string path = dual ? screen_file(live_shot_path(), s.name) : live_shot_path();
+                    if (s.out->screenshot(path)) log::info(LOG, "live screenshot: " + path);
                     else log::warning(LOG, "live screenshot failed: " + std::string(SDL_GetError()));
                 }
-                out.present();
+                s.out->present();
                 double t2 = monotonic(), c2 = thread_cpu();
-                draw_ms += (t1 - t0) * 1000, present_ms += (t2 - t1) * 1000, present_cpu_ms += (c2 - c1) * 1000, ++frames;
-                if (anim) anim_ms += (t1 - t0) * 1000, ++anim_frames;
-                else full_ms += (t1 - t0) * 1000, ++full_frames;
-                last = snap;
+                s.draw_ms += (t1 - t0) * 1000, s.present_ms += (t2 - t1) * 1000, s.present_cpu_ms += (c2 - c1) * 1000, ++s.frames;
+                if (anim) s.anim_ms += (t1 - t0) * 1000, ++s.anim_frames;
+                else s.full_ms += (t1 - t0) * 1000, ++s.full_frames, s.full_at = t0;
+                s.last = snap;
                 shown = snap;
+                if (&s == &primary) last = snap;
                 if (announce && ready_at < 0) {
                     ready_at = t2;
                     if (write_ready_file()) log::info(LOG, "first frame presented: " + ready_file_path());
                     else log::warning(LOG, "cannot write " + ready_file_path() + ": the boot splash may linger");
                 } else if (announce && !repainted && t2 - ready_at > 1.0) {
                     // On the framebuffer the splash may have written one last frame after ours: rewrite every row.
-                    out.repaint_all();
+                    s.out->repaint_all();
                     repainted = true;
                 }
             }
@@ -1252,39 +1675,49 @@ int run(int argc, char** argv) {
                 audio_dump_signal = 0;
                 log::warning(LOG, "audio dump: no audio device open, nothing to dump");
             }
-            if (args.bench && frames >= args.bench) {
+            if (args.bench && primary.frames >= args.bench) {
+                const Screen& s = primary;
                 const auto model = display->take_vessel_model_stats();
                 std::printf("HMI_RENDER_MS=%.1f HMI_PRESENT_MS=%.1f HMI_PRESENT_CPU_MS=%.1f frames=%d full=%d "
                             "navball_only=%d layer_cache=%s size=%dx%d output=%s model_renders=%d model_project_ms=%.2f "
                             "model_render_ms=%.2f textures=%d texture_mb=%.1f texture_peak_mb=%.1f\n",
-                            draw_ms / frames, present_ms / frames, present_cpu_ms / frames, frames, full_frames,
-                            anim_frames, display->layer_cache() ? "on" : "off", out.w(), out.h(), out.kind().c_str(),
+                            s.draw_ms / s.frames, s.present_ms / s.frames, s.present_cpu_ms / s.frames, s.frames, s.full_frames,
+                            s.anim_frames, display->layer_cache() ? "on" : "off", out.w(), out.h(), out.kind().c_str(),
                             model.renders, model.renders ? model.project_ms / model.renders : 0.0,
                             model.renders ? model.render_ms / model.renders : 0.0, gpu::stats().textures,
                             gpu::stats().bytes / 1048576.0, gpu::stats().peak_bytes / 1048576.0);
                 break;
             }
             if (!args.screenshot.empty() && tick >= deadline) {
-                code = out.screenshot(args.screenshot) ? 0 : 1;
-                if (!code) log::info(LOG, "saved " + args.screenshot);
+                for (auto& s : screens) {
+                    const std::string path = s->shot.empty() ? args.screenshot : s->shot;
+                    if (!s->out->screenshot(path)) code = 1;
+                    else log::info(LOG, "saved " + path);
+                }
                 break;
             }
-            if (!args.bench && tick - perf_since >= 60 && frames) {
-                const auto model = display->take_vessel_model_stats();
-                const gpu::Stats texture = gpu::stats();
-                log::info(LOG, fmt::str("perf: %d frames in %.0f s, draw %.1f ms, present %.1f ms (cpu %.1f ms) per "
-                                        "frame; full %d at %.1f ms, navball-only %d at %.1f ms%s; textures %d, "
-                                        "MB %.1f (peak %.1f, target sizes %d, failed %ld)",
-                                        frames, tick - perf_since, draw_ms / frames, present_ms / frames,
-                                        present_cpu_ms / frames, full_frames, full_frames ? full_ms / full_frames : 0.0,
-                                        anim_frames, anim_frames ? anim_ms / anim_frames : 0.0,
-                                        model.renders ? fmt::str("; vessel 3D %d renders, project %.1f ms, submit %.1f ms",
-                                                                 model.renders, model.project_ms / model.renders,
-                                                                 model.render_ms / model.renders).c_str() : "",
-                                        texture.textures, texture.bytes / 1048576.0, texture.peak_bytes / 1048576.0,
-                                        texture.target_sizes, texture.failed));
-                draw_ms = present_ms = present_cpu_ms = full_ms = anim_ms = 0;
-                frames = full_frames = anim_frames = 0, perf_since = tick;
+            if (!args.bench && tick - perf_since >= 60) {
+                for (auto& sp : screens) {
+                    Screen& s = *sp;
+                    if (!s.frames) continue;
+                    const auto model = s.display->take_vessel_model_stats();
+                    const gpu::Stats texture = gpu::stats();
+                    log::info(LOG, fmt::str("perf%s: %d frames in %.0f s, draw %.1f ms, present %.1f ms (cpu %.1f ms) per "
+                                            "frame; full %d at %.1f ms, navball-only %d at %.1f ms%s; textures %d, "
+                                            "MB %.1f (peak %.1f, target sizes %d, failed %ld)",
+                                            s.dual() ? (" (" + s.name + ")").c_str() : "",
+                                            s.frames, tick - perf_since, s.draw_ms / s.frames, s.present_ms / s.frames,
+                                            s.present_cpu_ms / s.frames, s.full_frames, s.full_frames ? s.full_ms / s.full_frames : 0.0,
+                                            s.anim_frames, s.anim_frames ? s.anim_ms / s.anim_frames : 0.0,
+                                            model.renders ? fmt::str("; vessel 3D %d renders, project %.1f ms, submit %.1f ms",
+                                                                     model.renders, model.project_ms / model.renders,
+                                                                     model.render_ms / model.renders).c_str() : "",
+                                            texture.textures, texture.bytes / 1048576.0, texture.peak_bytes / 1048576.0,
+                                            texture.target_sizes, texture.failed));
+                    s.draw_ms = s.present_ms = s.present_cpu_ms = s.full_ms = s.anim_ms = 0;
+                    s.frames = s.full_frames = s.anim_frames = 0;
+                }
+                perf_since = tick;
             }
             if (!args.bench) {
                 double left = tick + frame - monotonic();
