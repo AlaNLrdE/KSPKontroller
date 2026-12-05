@@ -645,6 +645,15 @@ public:
     }
 };
 
+/// Apollo's ORBIT DATA column: lettering on the charcoal module (#0D1010) the art pass lays inside its frame.
+class CrtDataPainter : public InstrumentCockpitPainter {
+public:
+    Color ink() const override { return Color{235, 236, 224}; }      // #EBECE0, 16:1 on the module
+    Color dim_ink() const override { return Color{150, 162, 148}; }  // section captions
+    Color value_ink() const override { return Color{155, 242, 139}; }  // #9BF28B phosphor green
+    Color plan_ink() const override { return Color{246, 190, 62}; }    // #F6BE3E amber
+};
+
 }  // namespace
 
 // ============================================================================================ skin
@@ -764,10 +773,24 @@ void ApolloSkin::mechjeb(Canvas& c, bool art, const Snapshot& s, double now) {
 }
 
 void ApolloSkin::orbit_scene(Canvas& c, bool art, const Snapshot& s) {
-    InstrumentCockpitPainter painter;
+    const double u = c.u;
+    InstrumentCockpitPainter plate;
+    CrtDataPainter crt;
+    // Apollo: the data column's lettering is drawn live on a charcoal module laid by the art pass.
+    CockpitPainter& painter = flight_deck_ && !art ? static_cast<CockpitPainter&>(crt) : plate;
     paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) {
-        orbit_view(c, Rect::f(r.x + c.u, r.y + 4.0 * c.u, r.w - 2 * c.u, r.h - 5.0 * c.u), s);
+        const Rect inner = flight_deck_ ? Rect::f(r.x + 1.5 * u, r.y + 4.0 * u, r.w - 3 * u, r.h - 5.5 * u)
+                                        : Rect::f(r.x + u, r.y + 4.0 * u, r.w - 2 * u, r.h - 5.0 * u);
+        // Apollo's ORBIT is green phosphor CRT everywhere (the INSTRUMENTS panel and this scene); Steampunk paints
+        // its planet materials.
+        if (flight_deck_) flight_deck_->orbit_scene_view(c, inner, s);
+        else orbit_view(c, inner, s);
     });
+    if (art && flight_deck_) {
+        const OrbitSceneLayout l = orbit_scene_layout(c);
+        c.rounded_rect(Rect::f(l.data.x + .8 * u, l.data.y + 4.0 * u, l.data.w - 1.6 * u, l.side.y - 1.0 * u - (l.data.y + 4.0 * u)),
+                       float(.6 * u), Color{13, 16, 16});
+    }
 }
 
 void ApolloSkin::contracts(Canvas& c, bool art, const Snapshot& s, double now) {

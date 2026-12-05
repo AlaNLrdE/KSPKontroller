@@ -14,6 +14,7 @@
 #include <vector>
 
 #include "canvas.hpp"
+#include "theme.hpp"
 #include "cockpitinput.hpp"
 #include "model.hpp"
 
@@ -77,6 +78,9 @@ public:
     virtual Color well() const { return Color{8, 10, 12}; }
     virtual Color key_fill() const { return Color{26, 30, 34}; }
     virtual Color key_ink() const { return dim_ink(); }
+    /// Live values in data columns (ORBIT DATA): plain, and planned (maneuver) values.
+    virtual Color value_ink() const { return theme::VALUE; }
+    virtual Color plan_ink() const { return theme::MANEUVER; }
 
     /// A group frame with its title (art).
     virtual void frame(Canvas& c, const Rect& r, const std::string& title) = 0;
