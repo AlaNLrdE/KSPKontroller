@@ -17,8 +17,18 @@ come directly from the applications and show simulated telemetry. Click an image
   12x8 matrix showing fuel, staging, attitude and flight data on an Arduino UNO R4 WiFi.
 - **A dedicated flight display.** Track apoapsis, periapsis, altitude, speeds and orbital elements;
   follow the NavBall, live vessel position and planned maneuver orbit; monitor resources and staging.
-- **Your preferred instrument style.** Choose the Apollo panel with segment readouts and illuminated
-  indicators, or the Classic dark interface with analog resource gauges. Both use the same telemetry.
+- **Your preferred instrument style.** Five skins share one telemetry model: Apollo (segment readouts,
+  illuminated indicators), Classic (dark, analog gauges), Steampunk, KSP1 Stock (with the game's own map and
+  NavBall icons, read from your install at runtime) and KSP2 Redux.
+- **Nine flight scenes.** INSTRUMENTS, CAMERAS (the vessel's cameras), COCKPIT PANEL, MECHJEB, ORBIT (with a
+  descent map of the real terrain), DOCKING (port alignment), VESSEL (the real 3D vessel, a Vessel Viewer-style
+  wireframe, fuel/heat/state colours), CONTRACTS (with completion pop-ups) and MAP VIEW (KSP's map view: planets
+  with their real colours, relief and clouds, patched conics, maneuver nodes, launch sites; it can follow the
+  game's camera).
+- **The display in any browser.** The same C++ HMI compiled to WebAssembly, served by the Pi over HTTPS
+  (read-only unless unlocked with a PIN).
+- **A simulator that stands in for the game.** kspsim speaks the real kRPC protocol and covers every HMI
+  feature with synthetic data; it runs on the Pi with a web control page (scenarios, warp, events).
 - **An interactive test bench.** Load a pad, orbit, suborbital or escape scenario. Change values,
   attitude, resources, scene and skin from the test app while the actual HMI responds.
 - **A project you can extend.** Source code, documented communication contracts, PlantUML diagrams,

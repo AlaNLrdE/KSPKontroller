@@ -159,6 +159,12 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
 - After each merge run, from the main checkout: plugin build, plugin tests, kspsim tests (venv), `./ci test_hmi`,
   `verify.py --docs-only`; then `deploy_hmi` (Pi-only, no OK needed). `merge_agent.py`'s full verify FAILs on
   `ship report: installed` until the new plugin is installed with KSP closed: expected, not a merge problem.
+- Mailbox waits from a tool shell: run `agent_mailbox.py ... watch --once` as a background task and re-arm it; never
+  `pkill -f "agent_mailbox.py ... watch"` in the same command line (the pattern matches the shell itself: exit 144).
+  A headless peer answers "needs user" for anything visual; ask the user to open that agent's interactive session.
+- Merging an agent branch that conflicts in many files (two new scenes in the same lists): abort and ask the agent
+  to `git merge main` in its worktree and resolve; it knows both sides. Tests appended at the same spot of
+  test_core/test_render: take ours and append the branch's added block (git diff merge-base..branch).
 - Never edit `ci` while a `./ci` run (deploy_hmi, test_hmi) is still going: bash reads the script as it runs, so the
   running copy hit `syntax error near unexpected token` after its work was done (2026-12-04) and skipped its INFO.
 - An HMI feature that needs a newer plugin must say so on screen when the procedure is missing (2026-12-04: STAGE /

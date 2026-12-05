@@ -363,6 +363,17 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   print, after the install and restart had worked. Check the Pi directly (`systemctl --user status ksphmi`, the
   binary's mtime, the perf line in the journal); if the new HMI is running, kill only that ssh process and send
   the INFO by hand (the script exits 143 and skips it). Run long deploys with `run_in_background`.
+- Checking what the user sees (2026-12-04): Pi live screenshot `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat
+  $XDG_RUNTIME_DIR/ksphmi-shot.png' > F` (2520x1680; downscale with `convert -resize 1260x840`, crop details); the Pi
+  journal's perf line now carries `textures N, MB M (peak, target sizes, failed)`, and GPU memory per process is in
+  `/proc/$(pgrep -x ksphmi)/fdinfo/*` (`drm-total-memory`; v3d BOs count as "shared" RAM in `free`). Live game data:
+  the venv krpc client at the WSL default gateway (`ip route | awk '/default/{print $3}'`), read-only; dump
+  `conn.ksphmi_flight.map_view()` etc. into the scratchpad for offline replays (`ksphmi --map-report FILE`).
+- The browser HMI in a REAL browser from WSL: Windows Chrome headless, `"/mnt/c/Program Files/Google/Chrome/
+  Application/chrome.exe" --headless=new --ignore-certificate-errors --enable-logging=stderr --v=0
+  --user-data-dir='C:\Temp\X' --screenshot='C:\Temp\x.png' --window-size=1280,800 https://<pi>:8443/`; console
+  lines appear as INFO:CONSOLE in stderr. Node-only tests missed both web bugs of 2026-12-04 (IDBFS lookup,
+  WebSocket GUID).
 - Desktop HMI logs (2026-12-04): `./ci hmi` tees to build/hmi-logs/ksphmi-DATE.log and latest.log (Mac, Windows,
   WSL); ask the Mac agent for that file instead of the Terminal scrollback. The Pi: journalctl _SYSTEMD_USER_UNIT=ksphmi.service.
 - Which build runs where (2026-12-04): the waiting / LINK SEARCH screen of every skin shows "KSP KONTROLLER HMI build
