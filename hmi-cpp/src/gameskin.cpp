@@ -328,6 +328,7 @@ public:
     Color key_fill() const override { return p_.redux ? Color{30, 36, 62} : Color{59, 64, 70}; }
     Color key_ink() const override { return Color{214, 220, 228}; }
     Color unlit_ink() const override { return p_.muted; }
+    Color plan_ink() const override { return CYAN; }  // as the NEXT EVENTS "(PLAN)" rows (S-005)
     void readout(Canvas& c, const Rect& r, const std::string& pattern, const std::string& text, bool art) override {
         if (art) p_.box(r, true);
         else CockpitPainter::readout(c, r, pattern, text, art);
@@ -758,6 +759,7 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     // yellow, olive apsis pins (teal for the target's), green AN/DN, orange / magenta closest approach hourglasses.
     Display::OrbitStyle style;
     style.target = Color{214, 70, 190}, style.encounter = Color{255, 200, 72};
+    style.planned = theme::MANEUVER;  // KSP's own orange post-burn patch (S-005 changes Classic / Steampunk only)
     d_.orbit_style = style;
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_.body(c, s.body, x, y, radius, false); };
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {

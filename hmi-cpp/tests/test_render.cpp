@@ -652,7 +652,7 @@ TEST(orbit_scene_views_and_relative_nodes) {
         CHECK(screen.display->orbit_scene_shown());
         CHECK(screen.display->last_vessel_marker.has_value() && screen.display->last_sun_marker.has_value());
         const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";  // letter by letter
-        CHECK(lettered || (has("APOAPSIS") && has("MANEUVER NODE")));
+        CHECK(lettered || (has("APOAPSIS") && has("MANEUVER NODE (PLAN)")));
         // The buttons and tabs answer clicks only while the scene is shown.
         const OrbitSceneLayout l = orbit_scene_layout(*screen.canvas);
         auto hit = screen.display->orbit_hit(l.side.centerx(), l.side.centery());
@@ -725,7 +725,7 @@ int maneuver_pixels(const Screen& s, const Rect& r) {
     int n = 0;
     for (int y = r.y; y < r.bottom(); ++y)
         for (int x = r.x; x < r.right(); ++x)
-            if (s.pixel(x, y) == (uint32_t(theme::MANEUVER.r) << 16 | theme::MANEUVER.g << 8 | theme::MANEUVER.b)) ++n;
+            if (s.pixel(x, y) == (uint32_t(theme::PLANNED.r) << 16 | theme::PLANNED.g << 8 | theme::PLANNED.b)) ++n;
     return n;
 }
 }  // namespace
@@ -802,7 +802,7 @@ TEST(orbit_fills_the_panel_and_navball_stays_dominant) {
             for (int x = panel.x; x < panel.right(); ++x) {
                 uint32_t p = s.pixel(x, y);
                 bool curve = p == (uint32_t(theme::ACCENT.r) << 16 | theme::ACCENT.g << 8 | theme::ACCENT.b) ||
-                             p == (uint32_t(theme::MANEUVER.r) << 16 | theme::MANEUVER.g << 8 | theme::MANEUVER.b);
+                             p == (uint32_t(theme::PLANNED.r) << 16 | theme::PLANNED.g << 8 | theme::PLANNED.b);
                 if (curve) top = std::min(top, y), bottom = std::max(bottom, y);
             }
         // The conics span most of the drawable height (panel minus title and label margins).

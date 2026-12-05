@@ -93,7 +93,7 @@ public:
     virtual Color plate_ink() const { return key_ink(); }
     /// Live values in data columns (ORBIT DATA): plain, and planned (maneuver) values.
     virtual Color value_ink() const { return theme::VALUE; }
-    virtual Color plan_ink() const { return theme::MANEUVER; }
+    virtual Color plan_ink() const { return theme::PLANNED; }  // S-005: violet, never caution amber
     /// The painter for a data column inside `r` (style review S-019). Skins with a data module (Apollo: the charcoal
     /// module of ORBIT DATA, P1-A) lay it in the art pass and return the module's painter; the default draws nothing
     /// and returns this painter. Call it in both passes (live with any `r`) and letter the column with the result.

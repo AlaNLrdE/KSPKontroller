@@ -138,7 +138,7 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
         row("ECCENTRICITY", fmt::str("%.4f", s.eccentricity), value);
         row("ORBIT SPEED", fmt::speed(s.orbital_speed), value);
     }
-    if (s.nav && s.nav->node_time && section("MANEUVER NODE")) {
+    if (s.nav && s.nav->node_time && section("MANEUVER NODE (PLAN)")) {
         const std::optional<double> dv = s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv;
         row("DELTA-V", dv ? fmt::speed(std::max(0.0, *dv)) : "--", plan);
         row("NODE IN", countdown(*s.nav->node_time), plan);

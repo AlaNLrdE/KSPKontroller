@@ -174,9 +174,9 @@ void Display::descent_profile(const Rect& area, const Snapshot& s, const Descent
         if (auto p = at_time(path, *d.burn->in)) {
             const Pt q{X(p->range), Y(p->altitude)};
             const float k = float(.8 * u);
-            c_.polygon({{q.x, q.y - k}, {q.x + k, q.y}, {q.x, q.y + k}, {q.x - k, q.y}}, orbit_ink(MANEUVER), false);
+            c_.polygon({{q.x, q.y - k}, {q.x + k, q.y}, {q.x, q.y + k}, {q.x - k, q.y}}, orbit_ink(orbit_style.planned), false);
             last_burn_marker = q;
-            orbit_text("BURN " + countdown(*d.burn->in), small, MANEUVER, q.x, q.y - 2.3 * u, Anchor::Center);
+            orbit_text("BURN " + countdown(*d.burn->in), small, orbit_style.planned, q.x, q.y - 2.3 * u, Anchor::Center);
         }
     // MechJeb's landing with drag, on the ground line.
     if (d.drag_lat && d.drag_lon && d.located && !path.empty()) {
@@ -208,7 +208,7 @@ void Display::descent_profile(const Rect& area, const Snapshot& s, const Descent
     if (d.impact_speed) orbit_text("IMPACT AT " + fmt::speed(*d.impact_speed), small, BAD, area.x + .8 * u, y1, Anchor::MidLeft);
     orbit_text("RANGE " + fmt::distance(path.back().range), small, MUTED, area.right() - .8 * u, y1, Anchor::MidRight);
     std::string burn;
-    Color ink = MANEUVER;
+    Color ink = orbit_style.planned;
     if (!d.burn) burn = "";
     else if (!d.burn->possible) burn = fmt::str("TWR %.2f: CANNOT STOP", d.burn->twr), ink = BAD;
     else if (d.burn->in && *d.burn->in < 0) burn = "BURN NOW", ink = BAD;

@@ -2164,7 +2164,7 @@ void Display::descent_title_chips(const Rect& row, const Rect& keepout, const De
     if (d.burn) {
         if (!d.burn->possible) parts.push_back({"CANNOT STOP", BAD});
         else if (d.burn->in && *d.burn->in < 0) parts.push_back({"BURN NOW", BAD});
-        else if (d.burn->in) parts.push_back({"BURN " + clock(*d.burn->in), MANEUVER});
+        else if (d.burn->in) parts.push_back({"BURN " + clock(*d.burn->in), orbit_style.planned});
     }
     if (std::isfinite(d.impact_in) && d.impact_in >= 0) parts.push_back({"IMPACT " + clock(d.impact_in), BAD});
     if (parts.empty()) return;
@@ -2485,7 +2485,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
         if (a0 && a1) {
             double from = *a0, to = *a1;
             if (to < from) to += 2 * PI;
-            if (to - from < 2 * PI) solid(*conic, from, to, MANEUVER, orbit_width * 2.4f, Vec3{}, std::nullopt);
+            if (to - from < 2 * PI) solid(*conic, from, to, orbit_style.planned, orbit_width * 2.4f, Vec3{}, std::nullopt);
         }
     }
     // Time marks ahead on the current orbit: one period (open: until it leaves the view), about eight of them.
@@ -2873,7 +2873,7 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
         for (const auto& d : k.dashes) {
             line.clear();
             for (const Point2& p : d) line.push_back(screen(p));
-            orbit_line(line, false, width, MANEUVER);
+            orbit_line(line, false, width, orbit_style.planned);
         }
         return;
     }
@@ -2886,7 +2886,7 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
     const double size = (next.apoapsis() && span.closed ? *next.apoapsis() : 2.5 * next.periapsis()) * scale;
     if (orbit_system && size < 9 * u) {  // a few pixels across (system zoom): the node mark alone
         Pt node = point(m.position);
-        c_.circle(node.x, node.y, static_cast<float>(.35 * u), orbit_ink(MANEUVER));
+        c_.circle(node.x, node.y, static_cast<float>(.35 * u), orbit_ink(orbit_style.planned));
         last_node_marker = node;
         return;
     }
@@ -2894,12 +2894,12 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
         auto where = next.position(anomaly);
         const double body = std::max(s.body_radius, 1.0);
         if (!where || behind_body(state, *where, body) || dot(*where, *where) < body * body) return;
-        const Rect box = orbit_pin(point(*where), label, MANEUVER, 0, true);
+        const Rect box = orbit_pin(point(*where), label, orbit_style.planned, 0, true);
         const double height = std::sqrt(dot(*where, *where)) - radius;
         std::string when;  // the small panel shows the height only
         if (node_in && orbit_detail)
             if (auto t = seconds_between(next, state.mu, at_node, anomaly)) when = "T-" + fmt::mmss(*node_in + *t);
-        pin_value(box, cx, fmt::distance(height), when, height < 0 ? BAD : MANEUVER);
+        pin_value(box, cx, fmt::distance(height), when, height < 0 ? BAD : orbit_style.planned);
     };
     if (next.eccentricity > 1e-5) {
         if (span_contains(span, PI)) apsis("Ap", PI);
@@ -2908,14 +2908,14 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
     // KSP's node: a ring with a dot, its delta-v and countdown beside it.
     Pt node = point(m.position);
     c_.circle(node.x, node.y, static_cast<float>(1.05 * u), orbit_ink(BG));
-    c_.ring(node.x, node.y, static_cast<float>(.85 * u), static_cast<float>(std::max(1.5, .3 * u)), orbit_ink(MANEUVER));
-    c_.circle(node.x, node.y, static_cast<float>(.3 * u), orbit_ink(MANEUVER));
+    c_.ring(node.x, node.y, static_cast<float>(.85 * u), static_cast<float>(std::max(1.5, .3 * u)), orbit_ink(orbit_style.planned));
+    c_.circle(node.x, node.y, static_cast<float>(.3 * u), orbit_ink(orbit_style.planned));
     orbit_labels_.reserve(Rect::f(node.x - 1.1 * u, node.y - 1.1 * u, 2.2 * u, 2.2 * u));
     if (s.nav) {
         const std::optional<double> dv = s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv;
         if (dv && std::isfinite(*dv)) {
             const Rect box = Rect::f(node.x - 1.1 * u, node.y - 1.1 * u, 2.2 * u, 2.2 * u);
-            pin_value(box, cx, "DV " + fmt::speed(std::max(0.0, *dv)), node_in ? "T-" + fmt::mmss(*node_in) : "", MANEUVER);
+            pin_value(box, cx, "DV " + fmt::speed(std::max(0.0, *dv)), node_in ? "T-" + fmt::mmss(*node_in) : "", orbit_style.planned);
         }
     }
     last_node_marker = node;

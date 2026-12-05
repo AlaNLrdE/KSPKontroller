@@ -359,6 +359,8 @@ public:
     /// the map view's), every skin draws the same KSP-like vector icons.
     struct OrbitStyle {
         Color target{240, 83, 213}, encounter{255, 214, 90};
+        /// Planned (post-maneuver) orbit, node, pins and values: violet (S-005); the KSP skins keep KSP's orange.
+        Color planned = theme::PLANNED;
         // KSP map view icons (pins with the label inside): the vessel's Ap/Pe, the target's, AN/DN, the two
         // closest approach hourglasses, moons and planets.
         Color apsis{130, 160, 32}, target_apsis{31, 128, 136}, nodes{104, 176, 30};

@@ -9,7 +9,10 @@ namespace ksphmi::theme {
 constexpr Color BG{10, 14, 20}, PANEL{19, 26, 36}, GRID{34, 45, 60}, MUTED{116, 132, 156}, LABEL{122, 140, 164},
     VALUE{232, 238, 245}, ACCENT{70, 200, 255}, GOOD{96, 222, 140}, WARN{255, 186, 72}, BAD{255, 92, 92},
     BODY{46, 96, 150}, ATMOSPHERE{24, 48, 78},
-    MANEUVER{224, 160, 48};  // planned (post-burn) orbit, as KSP's orange dashed patch
+    MANEUVER{224, 160, 48};  // KSP's orange dashed post-burn patch: the KSP skins' ORBIT keeps it
+/// Planned (maneuver) values, dashes and pins in Classic and Steampunk (style review S-005): violet #B48CFF, 6.8:1
+/// on PANEL, deltaE 120 to WARN (117 under deuteranopia). The orange MANEUVER read as a caution there.
+constexpr Color PLANNED{180, 140, 255};
 
 // navball.py
 constexpr Color SKY{37, 133, 173}, GROUND{157, 91, 35}, INK{215, 226, 221}, GOLD{255, 194, 39}, WHITE{235, 242, 245},
