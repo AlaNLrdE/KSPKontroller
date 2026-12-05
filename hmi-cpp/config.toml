@@ -36,6 +36,26 @@ skin = "auto"           # auto (default) = ksp1 (Stock) with KSP 1, ksp2 (Redux)
                          # steampunk | ksp1 | ksp2 always
 flight_scene = "instruments"  # first flight scene: instruments | cameras | cockpit | mechjeb | orbit | docking | vessel | contracts | map; Ctrl+"+"/"-" switch
 
+dual = "auto"            # two monitors from one HMI (docs/hmi.rst "Two displays"): auto = on the Pi console when both
+                         # connectors below are connected; on = always (a desktop opens two windows, --dual); off = one
+                         # screen as before, whatever is connected. With one monitor nothing changes.
+
+[display.touch]          # the touch screen: COCKPIT and MECHJEB plus the control strip that runs the main screen
+connector = "HDMI-A-1"   # DRM connector (board HDMI0), or an SDL display index such as "0"
+rotation = 90            # 90 | 270: how the picture turns clockwise on the portrait-mounted panel (0 = landscape)
+scale = 1.0              # render scale 0.25-1: the scene is drawn smaller and the GPU stretches it
+idle_fps = 10            # full redraws per second while nobody touches it (0 = [display] fps)
+scenes = "cockpit,mechjeb"
+size = "1920x1080"       # the panel (landscape): off-screen frames (--dual --screenshot) and desktop windows only
+
+[display.main]           # the big screen: every other flight scene, the facility and editor screens
+connector = "HDMI-A-2"   # board HDMI1
+rotation = 90
+scale = 1.0              # e.g. 0.75 if the Pi's GPU runs short
+idle_fps = 0
+scenes = ""              # "" = every flight scene the touch screen does not show
+size = "2520x1680"
+
 [cameras]                # the CAMERAS scene's picture (docs/hmi.rst "CAMERAS scene"): every frame is an extra render of
 fps = 8                  # the game scene on the PC, only while the scene shows; the plugin clamps to 1-15 fps
 width = 960              # and 64x36 .. 960x540; under load the plugin sends 640 x 360 by itself (0.19.30.0)

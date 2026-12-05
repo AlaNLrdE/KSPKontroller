@@ -153,6 +153,11 @@ public:
     /// Draw into `texture` (a SDL_TEXTUREACCESS_TARGET texture), or the screen with nullptr. Flushes the batch
     /// and re-applies the current clip on the new target (SDL keeps one clip per target).
     void set_target(SDL_Texture* texture);
+    /// The canvas's own "screen": a render target texture standing for the window (two displays draw each screen's
+    /// scene into a texture that is turned and scaled onto the panel), nullptr for the window itself. set_target
+    /// (nullptr) then means this texture. Selects it as the target now.
+    void set_screen(SDL_Texture* texture);
+    SDL_Texture* screen() const { return screen_; }
     /// Exact, unclipped copy of `src` in `texture` to `dst` (pixels; use a texture with SDL_BLENDMODE_NONE).
     void blit(SDL_Texture* texture, const Rect& src, const Rect& dst);
 
@@ -231,6 +236,7 @@ private:
     bool outside(float x0, float y0, float x1, float y1) const;
     void copy(SDL_Texture* texture, const SDL_Rect& src, const SDL_FRect& dst, Color mod);
 
+    SDL_Texture* screen_ = nullptr;  ///< set_screen: what set_target(nullptr) selects
     SDL_Renderer* renderer_;
     bool aa_;
     std::string font_path_;
