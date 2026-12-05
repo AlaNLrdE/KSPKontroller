@@ -3879,12 +3879,16 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(parse_flight_scene("docking") == FlightScene::Docking);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Docking)), "docking");
     CHECK(step_scene(FlightScene::Vessel, 1) == FlightScene::Contracts);
-    CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Vessel);  // numpad / three times from instruments
+    CHECK(step_scene(FlightScene::Instruments, -4) == FlightScene::Vessel);  // numpad / four times from instruments
     CHECK(parse_flight_scene("vessel") == FlightScene::Vessel);
     CHECK(step_scene(FlightScene::Contracts, 1) == FlightScene::Map);
-    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Instruments);
-    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Map);  // numpad / once from instruments
-    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Contracts);
+    // S-031: GLANCE is the 10th and last scene, so "/" once from INSTRUMENTS wraps to it, then MAP VIEW.
+    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Glance);
+    CHECK(step_scene(FlightScene::Glance, 1) == FlightScene::Instruments);
+    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Glance);  // numpad / once from instruments
+    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Map);
+    CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Contracts);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Glance)), "glance");
     CHECK(parse_flight_scene("contracts") == FlightScene::Contracts);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Contracts)), "contracts");
     CHECK(parse_flight_scene("mechjeb") == FlightScene::MechJeb);
