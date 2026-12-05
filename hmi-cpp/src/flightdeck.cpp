@@ -234,6 +234,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     const Rect res = Rect::f(1.4 * u, 34 * u, left - 1.4 * u, 22 * u);
     if (art) group(c, *assets, res, "RESOURCES");
+    else d_.left_panel(res);
     const char* names[] = {"LiquidFuel", "Oxidizer", "ElectricCharge", "MonoPropellant", "SolidFuel", "XenonGas"};
     const char* labels[] = {"LIQUID FUEL", "OXIDIZER", "ELECTRIC CHARGE", "MONOPROPELLANT", "SOLID FUEL", "XENON GAS"};
     // The four KSP 1 slots, then solid fuel and xenon when fitted; or the game's own names when the source sends
@@ -293,6 +294,10 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     history(c, art, hist, s);
     const Rect stages = Rect::f(1.4 * u, 82.6 * u, left - 1.4 * u, c.h - 84 * u);
+    if (!art) {
+        d_.left_panel(hist);
+        if (!s.eva()) d_.left_panel(stages);
+    }
     if (s.eva()) {
     } else if (art) {
         group(c, *assets, stages, "STAGING");

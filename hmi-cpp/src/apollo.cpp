@@ -1089,12 +1089,18 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
                  : periapsis_level(s) == Level::Warn ? theme::WARN  // in the atmosphere
                                                      : theme::VALUE,
                  nullptr, nullptr, &dials[i]);
-        resources(c, art, Rect::f(x0, 46 * u, left_w - x0, 18 * u), s);
+        const Rect res = Rect::f(x0, 46 * u, left_w - x0, 18 * u);
+        resources(c, art, res, s);
+        if (!art) d_.left_panel(res);
         if (s.eva()) {  // a kerbal has no stages: the history takes the staging panel's place
-            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u), s);
+            const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u);
+            history(c, art, hist, s);
+            if (!art) d_.left_panel(hist);
         } else {
-            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), s);
-            staging(c, art, Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u), s);
+            const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), stages = Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u);
+            history(c, art, hist, s);
+            staging(c, art, stages, s);
+            if (!art) d_.left_panel(hist), d_.left_panel(stages);
         }
     } else {
         const bool hyperbolic = s.eccentricity >= 1;

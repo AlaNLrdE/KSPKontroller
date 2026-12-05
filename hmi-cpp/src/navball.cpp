@@ -460,9 +460,11 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
             double length = std::hypot(p.x, p.y);
             double x = p.x, y = p.y;
             if (length > limit) x = x * limit / length, y = y * limit / length;
-            if (!icons || !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r),
-                                       static_cast<float>(cy + y * r), static_cast<float>(2.2 * marker_size)))
-                symbol(c, kind, m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
+            // Stale telemetry: drawn glyphs in the dim colour, never the game's coloured icons.
+            if (stale || !icons ||
+                !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
+                             static_cast<float>(2.2 * marker_size)))
+                symbol(c, kind, stale ? *stale : m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
                        static_cast<float>(marker_size));
         }
     }

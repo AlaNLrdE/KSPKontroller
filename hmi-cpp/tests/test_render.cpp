@@ -2310,17 +2310,68 @@ TEST(stale_data_tags_each_panel_and_dims_values_in_every_skin) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         Screen s(2520, 1680, skin);
         Display& d = *s.display;
+        // the NavBall's maneuver marker (#418CFF) inside the NavBall panel, counted in pixels
+        auto maneuver_pixels = [&] {
+            const Rect nb = flight_layout(*s.canvas, std::string(skin) != "classic" && std::string(skin) != "steampunk").navball;
+            int n = 0;
+            for (int y = nb.y; y < nb.bottom(); ++y)
+                for (int x = nb.x; x < nb.right(); ++x) n += s.pixel(x, y) == 0x418CFF;
+            return n;
+        };
         for (FlightScene scene : {FlightScene::Instruments, FlightScene::Orbit, FlightScene::Cockpit}) {
             d.set_flight_scene(scene);
             Snapshot snap = demo(30);
-            int tags = 0;
-            s.canvas->on_text = [&](const std::string& t, const Rect&) { tags += t.rfind("STALE ", 0) == 0; };
+            std::vector<Rect> tags;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (t.rfind("STALE ", 0) == 0) tags.push_back(r);
+            };
             d.draw(snap, snap.received + 1);  // fresh: no tag
-            CHECK(tags == 0);
+            CHECK(tags.empty());
+            const int fresh_markers = scene == FlightScene::Instruments ? maneuver_pixels() : 0;
             d.draw(snap, snap.received + 10);
             s.canvas->on_text = nullptr;
-            CHECK(tags >= 2);
+            CHECK(tags.size() >= 2);
             CHECK(!s.canvas->stale_ink);  // never left set for the next caller
+            // 3.2u tags (owner, 2026-12-05)
+            const int tall = s.canvas->font(STALE_TAG_UNITS, true).height();
+            for (const Rect& r : tags)
+                if (r.h < tall - 1) check::fail(__FILE__, __LINE__, std::string(skin) + ": STALE tag smaller than 3.2u");
+            if (scene != FlightScene::Instruments) continue;
+            // INSTRUMENTS: every titled left-column panel gets its tag too (RESOURCES, STAGING, ...)
+            CHECK(d.left_panels().size() >= 2);
+            CHECK(tags.size() == 3 + d.left_panels().size());
+            for (const Rect& p : d.left_panels()) {
+                bool tagged = false;
+                for (const Rect& r : tags) tagged = tagged || p.contains(r);
+                if (!tagged) check::fail(__FILE__, __LINE__, std::string(skin) + ": left panel without a STALE tag");
+            }
+            // the NavBall markers dim with the values
+            CHECK(fresh_markers > 0);
+            CHECK_EQ(maneuver_pixels(), 0);
+        }
+        // Coming down: DESCENT's BURN / IMPACT chip keeps its place in the ORBIT title row, the tag steps left of it.
+        d.set_flight_scene(FlightScene::Instruments);
+        Snapshot down = demo_descent(3);
+        std::vector<Rect> tags, countdowns;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (t.rfind("STALE ", 0) == 0) tags.push_back(r);
+            if ((t.rfind("BURN ", 0) == 0 || t.rfind("IMPACT ", 0) == 0) && t.find(':') != std::string::npos) countdowns.push_back(r);
+        };
+        d.draw(down, down.received + 10);
+        s.canvas->on_text = nullptr;
+        CHECK(!tags.empty() && !countdowns.empty());
+        for (const Rect& t : tags)
+            for (const Rect& r : countdowns)
+                if (t.collides(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": STALE tag over the DESCENT countdown");
+        // KSPHMI_SHOTS: every flight scene with stale data, for review (SKIN_stale_SCENE.png, 2520x1680)
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_stale_descent.png"));
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                d.set_flight_scene(static_cast<FlightScene>(i));
+                Snapshot snap = demo(30);
+                d.draw(snap, snap.received + 10);
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_stale_" + flight_scene_name(static_cast<FlightScene>(i)) + ".png"));
+            }
         }
     }
 }

@@ -538,6 +538,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     const double u = c.u, left = c.w * .48;
     const Rect metrics = Rect::f(1.1 * u, 7 * u, left - 1.1 * u, 22 * u);
     if (art && !redux_) p.group(metrics, "FLIGHT TELEMETRY");
+    if (!art && !redux_) d_.left_panel(metrics);  // KSP2's metric tiles have no title row
     const double start = redux_ ? 7 * u : 11.2 * u, step = redux_ ? 10.7 * u : 8.5 * u;
     const double width = (metrics.w - 1.6 * u - 4 * .7 * u) / 5;
     struct Metric {
@@ -568,6 +569,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     const Rect res = Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
     if (art) p.group(res, "VESSEL RESOURCES");
+    else d_.left_panel(res);
     const auto available = visible_resources(s);
     const int count = std::max(1, int(available.size()));
     const double rh = (res.h - 4.7 * u) / count;
@@ -597,11 +599,15 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place
     // instead of an empty table.
-    if (s.game == "ksp2" || s.eva())
-        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u), s);
-    else {
-        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
-        staging(c, art, Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u), s);
+    if (s.game == "ksp2" || s.eva()) {
+        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u);
+        events(c, art, ev, s);
+        if (!art) d_.left_panel(ev);
+    } else {
+        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), stages = Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u);
+        events(c, art, ev, s);
+        staging(c, art, stages, s);
+        if (!art) d_.left_panel(ev), d_.left_panel(stages);
     }
     const auto layout = flight_layout(c, true);
     if (art) {

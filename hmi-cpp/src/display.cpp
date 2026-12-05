@@ -928,7 +928,15 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     // The NavBall keeps its state between frames: Display::animate() redraws it outside draw_scene().
     navball_.stale = old ? std::optional<Color>(stale_ink_of(skin_)) : std::nullopt;
     if (old) c_.stale_ink = stale_ink_of(skin_);
-    draw_skin(snap, now);
+    live_text_.clear();
+    if (old) c_.text_log = &live_text_;
+    try {
+        draw_skin(snap, now);
+    } catch (...) {
+        c_.text_log = nullptr;
+        throw;
+    }
+    c_.text_log = nullptr;
     if (!old) return;
     c_.stale_ink.reset();
     stale_tags(snap, now);
@@ -965,19 +973,40 @@ void Display::stale_tags(const Snapshot& snap, double now) {
     } else {
         const FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2");
         panels = {l.orbit, l.vessel, l.navball};
+        panels.insert(panels.end(), left_panels_.begin(), left_panels_.end());
     }
     const std::string tag = fmt::str("STALE %ds", static_cast<int>(now - snap.received));
+    Font& f = c_.font(STALE_TAG_UNITS, true);
+    const int w = c_.text_width(f, tag);
+    const double h = f.height() + .5 * u;
     for (const Rect& r : panels) {
         if (r.w <= 0) continue;
-        const int w = c_.text_width(c_.font(2.2f, true), tag);
-        const Rect box = Rect::f(r.right() - 1.0 * u - w - 1.4 * u, r.y + .55 * u, w + 1.4 * u, 3.2 * u);
+        Rect box = Rect::f(r.right() - 1.0 * u - w - 1.4 * u, r.y + .4 * u, w + 1.4 * u, h);
+        if (skin_ == "steampunk") {
+            // Steampunk centres a title plaque on each frame's top edge (up to about 7u either side, 1.3u down): in a
+            // frame too narrow for the tag beside it (VESSEL, MAP CAMERA), the tag goes to the bottom right corner, or
+            // just below the plaque at the top right when live text is there (buttons there are art: tried last).
+            const Rect plaque = Rect::f(r.centerx() - 7 * u, r.y - 2 * u, 14 * u, 3.3 * u);
+            auto clear = [&](const Rect& b) {
+                if (b.collides(plaque)) return false;
+                for (const Rect& t : live_text_)
+                    if (b.collides(t)) return false;
+                return true;
+            };
+            const Rect below = box.move(0, int(1.4 * u)), corner = Rect::f(box.x, r.bottom() - .8 * u - h, box.w, box.h);
+            if (!clear(box)) box = clear(corner) ? corner : below;
+        }
+        if (descent_chip_.w > 0 && box.collides(descent_chip_))  // DESCENT's BURN / IMPACT chip keeps its place
+            box = Rect::f(descent_chip_.x - .8 * u - box.w, box.y, box.w, box.h);
         c_.rounded_rect(box, float(.4 * u), Color{38, 26, 4});
-        c_.text(tag, 2.2f, WARN, box.centerx(), box.centery(), Anchor::Center);
+        c_.text(tag, STALE_TAG_UNITS, WARN, box.centerx(), box.centery(), Anchor::Center);
     }
 }
 
 void Display::draw_skin(const Snapshot& snap, double now) {
     popup_rect_ = Rect();
+    left_panels_.clear();
+    descent_chip_ = Rect();
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
@@ -1562,10 +1591,14 @@ void Display::flight(const Snapshot& s) {
         c_.text("PERIAPSIS: " + upper, 1.8, pe_color, x0 + u, y - .3 * u);
     }
     if (s.eva()) {  // a kerbal has no stages: its resources take the staging panel's place
-        resources(Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u), s);
+        const Rect res = Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u);
+        resources(res, s);
+        left_panel(res);
     } else {
-        resources(Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
-        staging(Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+        const Rect res = Rect::f(x0, 54 * u, left_w - x0, 25 * u), stages = Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u);
+        resources(res, s);
+        staging(stages, s);
+        left_panel(res), left_panel(stages);
     }
 
     const FlightLayout layout = flight_layout(c_);
@@ -1996,6 +2029,7 @@ void Display::descent_title_chips(const Rect& row, const Descent& d) {
     for (size_t i = 0; i < parts.size(); ++i) w += c_.text_width(f, parts[i].first) + (i ? gap : 0);
     const double h = f.height() + .3 * u;
     const Rect chip = Rect::f(row.right() - w, row.centery() - h / 2, w, h);
+    descent_chip_ = chip;
     c_.rounded_rect(chip, float(.5 * u), Color{14, 16, 18});
     double x = chip.right() - pad;
     for (size_t i = parts.size(); i-- > 0;) {

@@ -159,6 +159,8 @@ public:
     Rect text(const std::string& s, float size_units, Color c, double x, double y, Anchor a = Anchor::TopLeft);
     /// Called with every text rectangle (layout tests).
     std::function<void(const std::string&, const Rect&)> on_text;
+    /// When set, every text rectangle drawn is appended (Display: where stale tags may go without covering text).
+    std::vector<Rect>* text_log = nullptr;
     /// Stale telemetry (Display, live pass only): text and lit segment digits are drawn in this dim value colour
     /// instead of their own, except warm warning colours (amber and red keep their meaning).
     std::optional<Color> stale_ink;

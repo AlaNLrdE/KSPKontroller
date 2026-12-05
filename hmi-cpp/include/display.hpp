@@ -44,6 +44,8 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck = false);
 /// the header's left label), and each arrow is a square touch target as tall as the indicator (at least 4.3u, about
 /// 9 mm on the Pi's 15" screen).
 constexpr float SCENE_INDICATOR_UNITS = 3.2f;
+/// The amber "STALE 10s" tag on each panel while telemetry is stale (owner, 2026-12-05: 3.2u, about 16.5 arcmin at 1 m).
+constexpr float STALE_TAG_UNITS = 3.2f;
 struct SceneIndicator {
     Rect box, prev, next;
 };
@@ -194,6 +196,10 @@ public:
     bool orbit_scene_shown() const { return orbit_scene_shown_; }
     /// The ORBIT scene's tab or button under canvas pixel (x, y) of the last frame, if the scene was shown.
     std::optional<OrbitHit> orbit_hit(int x, int y) const;
+    /// INSTRUMENTS' left-column panels that have a title row (RESOURCES, STAGING, ...): each skin reports them from its
+    /// live pass every frame, and stale data puts a STALE tag on each, as on ORBIT / VESSEL / NAVBALL.
+    void left_panel(const Rect& r) { left_panels_.push_back(r); }
+    const std::vector<Rect>& left_panels() const { return left_panels_; }
     /// INSTRUMENTS' scene indicator: -1 / +1 for a click on its previous / next arrow (scene_indicator()).
     std::optional<int> scene_step_hit(int x, int y) const;
     /// Classic skin's ORBIT scene.
@@ -522,6 +528,11 @@ private:
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
     bool instruments_shown_ = false;
+    std::vector<Rect> left_panels_;
+    /// Text drawn by the live pass of a stale frame (Canvas::text_log), so a tag can avoid it (Steampunk).
+    std::vector<Rect> live_text_;
+    /// The DESCENT countdown chip of the last frame (descent_title_chips): a STALE tag steps left of it.
+    Rect descent_chip_;
     bool contracts_shown_ = false;
     bool docking_shown_ = false;
     bool vessel_scene_shown_ = false;
