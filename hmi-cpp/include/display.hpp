@@ -295,6 +295,7 @@ public:
     bool orbit_crt = false;
     Color orbit_ink(Color original) const;
     ApolloSkin* apollo() { return apollo_.get(); }
+    ApolloSkin* steampunk() { return steampunk_.get(); }
     GameSkin* game_skin() { return skin_=="ksp1"?ksp1_.get():skin_=="ksp2"?ksp2_.get():nullptr; }
     int maneuver_builds = 0;
     /// Colours of the target orbit and marker and of the encounter patch in ORBIT; skins set their own (ksp1/ksp2:

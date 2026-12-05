@@ -250,7 +250,17 @@ The simulator serves the same context protocol and offers all buildings in its s
 
 The header shows ``LIVE``, ``CONNECTED`` (outside flight), ``OFFLINE`` (no kRPC) or ``NO DATA``
 (connected, but no new sample for 3 s: the game froze or the link stalled). A periapsis inside the atmosphere is
-orange and one below the surface red.
+orange and one below the surface red (plain on the ground).
+
+Every skin has one caution window (owner, 2026-12-05): Apollo's fourth header lamp (unlit it reads ``CAUTION``),
+Steampunk's CAUTION jewel, the KSP1/KSP2 status button and, in Classic, the header word, which shows the top
+caution in place of ``LIVE``. All follow one order (``include/cautions.hpp``): NO LINK > NO DATA > PE SURF >
+PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK and PE SURF are red, the rest amber; the periapsis cautions are off
+on the ground. The legend carries the count of the other active cautions (``NO DATA +3``), shrunk to fit its
+window. Each skin keeps its own words (KSP1/KSP2: SEARCHING, PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
+the lowest native propellant, the others LiquidFuel). PERIAPSIS readouts are amber inside the atmosphere and red
+below the surface in every skin; Apollo and Steampunk resource readouts take their threshold colour; Steampunk's
+lit UPLINK/SAS/RCS jewels are green, amber and red belong to the caution jewel.
 
 kRPC updates streams from ``FixedUpdate``, which stops while the game is paused (Esc menu), so a paused game
 leaves the stream channel silent. After 3 s of silence the client asks ``KRPC.Paused`` over the RPC socket: a

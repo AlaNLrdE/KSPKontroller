@@ -1,3 +1,4 @@
+#include "cautions.hpp"
 #include "buildinfo.hpp"
 #include "display.hpp"
 #include "gputextures.hpp"
@@ -1078,9 +1079,18 @@ void Display::header(const Snapshot& snap, double now) {
     std::string status;
     Color color;
     if (stale(snap, now)) {
-        status = fmt::str("NO DATA %ds", static_cast<int>(now - snap.received)), color = WARN;
+        const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
+        status = caution_text(fmt::str("NO DATA %ds", static_cast<int>(now - snap.received)), other_cautions(flags)),
+        color = WARN;
     } else if (snap.state == State::Flight) {
-        status = "LIVE", color = GOOD;
+        // The top caution of the shared order replaces LIVE (owner, 2026-12-05), PE SURF red, with the count of the
+        // other active ones; the tiles keep their own colours and notes.
+        const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
+        const Caution top = top_caution(flags);
+        if (top == Caution::None)
+            status = "LIVE", color = GOOD;
+        else
+            status = caution_text(caution_legend(top), other_cautions(flags)), color = caution_red(top) ? BAD : WARN;
     } else if (snap.state == State::NoVessel) {
         status = "CONNECTED", color = GOOD;  // the link is up; the centre of the screen says not in flight
     } else {
@@ -1373,7 +1383,8 @@ void Display::flight(const Snapshot& s) {
 
     // Compact Ap / Pe row keeps the countdowns in the label line.
     const double big_h = 7 * u;
-    Color pe_color = s.periapsis < 0 ? BAD : s.periapsis < s.atmosphere_depth ? WARN : ACCENT;
+    const Level pe_level = periapsis_level(s);  // like the cautions: no periapsis colour on the ground
+    Color pe_color = pe_level == Level::Bad ? BAD : pe_level == Level::Warn ? WARN : ACCENT;
     bool hyperbolic = s.eccentricity >= 1;
     tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), GOOD,
          hyperbolic ? "" : "T " + fmt::duration(s.time_to_apoapsis, day_hours_));

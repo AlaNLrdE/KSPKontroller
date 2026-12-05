@@ -832,6 +832,14 @@ the cockpit layout render test): update them.
   `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu{,/pulseaudio}` in WSL.
 - Render tests with `on_text` only see live-pass text: GameSkin/Apollo bake frame titles into cached art, so
   assert on rows drawn every frame. EVA is `Snapshot::vessel_type == "eva"` (`eva()`), not `nav->eva`.
+- Flight cautions (2026-12-05): one order for every skin's single caution window lives in `include/cautions.hpp`
+  (`caution_flags`, `top_caution`, `other_cautions`, `caution_text`, `periapsis_level`, `resource_level`); never
+  re-derive a priority in a skin. Fit tests: Steampunk/Apollo `label()` draws one glyph per `c.text`, so `on_text`
+  sees single characters (gather them by x, spaces are skipped); FlightDeck/GameSkin/Classic report the whole
+  string, and GameSkin ellipsizes ("PE SURFAC...") when the fitted text is still too wide, so assert the exact
+  string, not only the rect. To test cached lamp art, call `FlightDeck(display).draw(canvas, true, snap, 0)` on the
+  test canvas with `on_text` set. Mutation-check fit tests (widen the room): 1.8u legends fit without shrinking at
+  most sizes, so a passing test may be measuring nothing.
 - A drawing placed on a light painted panel (Apollo) needs its own dark well (`p.well()` in the art pass), and
   the style's text colour must be light on it.
 - Scene text size is not set per call: `readable_units()` in cockpit.hpp scales every CockpitPainter text()/

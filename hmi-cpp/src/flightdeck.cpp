@@ -4,6 +4,7 @@
 #include "config.hpp"
 #include "display.hpp"
 #include "fmt.hpp"
+#include "cautions.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "resource_ui.hpp"
@@ -178,42 +179,25 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         text(c, fmt::clock(s.ut, d_.config().format.day_hours), 2.4f, GREEN, w * .70, 3 * u, Anchor::Center,
              w * .16 - 2 * u);
     }
-    const char* lamps[] = {"UPLINK", "SAS", "RCS", "LOW FUEL"};
-    auto fuel = resource(s, "LiquidFuel");
-    const auto f = fuel ? fuel->fraction() : std::nullopt;
-    const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, f && *f <= gauges::WARN_BELOW};
-    const bool low_power = resource(s, "ElectricCharge") && resource(s, "ElectricCharge")->fraction() &&
-                           *resource(s, "ElectricCharge")->fraction() <= gauges::WARN_BELOW;
-    const bool ground = s.on_ground();  // a ballistic arc on the ground is no periapsis caution
-    const bool pe_atmo = !ground && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth;
-    const bool pe_surf = !ground && s.periapsis < 0, escape = s.eccentricity >= 1;
-    const char* caution = stale(s, now) ? "NO DATA"
-                          : pe_surf     ? "PE SURF"
-                          : pe_atmo     ? "PE ATMO"
-                          : low_power   ? "LOW PWR"
-                          : escape      ? "ESCAPE"
-                                        : "LOW FUEL";
+    // The fourth lamp shows the top caution of the shared order (cautions.hpp), red for PE SURF, with the count of
+    // the other active ones ("NO DATA +3"); unlit it reads CAUTION. The deck is drawn only in flight, so NO LINK
+    // (State::Connecting) never reaches it: the waiting screen covers that state.
+    const char* lamps[] = {"UPLINK", "SAS", "RCS", "CAUTION"};
+    const CautionFlags flags = caution_flags(s, now, resource_fraction(s, "LiquidFuel"));
+    const Caution top = top_caution(flags);
+    const std::string caution =
+        top == Caution::None ? std::string("CAUTION") : caution_text(caution_legend(top), other_cautions(flags));
+    const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, top != Caution::None};
     for (int i = 0; i < 4; ++i) {
         if ((i == 1 || i == 2) && s.eva()) continue;  // a kerbal on EVA has no SAS or RCS
         const Rect r = Rect::f(w * .79 + i * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
-        annunciator(
-            c, r, i == 3 && !art ? caution : lamps[i], art,
-            art ? false : (i == 3 ? (lit[i] || pe_atmo || pe_surf || low_power || escape || stale(s, now)) : lit[i]),
-            i == 3 ? AMBER : GREEN);
-        if (!art && on_lamp) {
-            const Color color = i == 3 ? AMBER : GREEN;
-            on_lamp(lamps[i], lit[i] ? &color : nullptr);
-        }
+        annunciator(c, r, i == 3 && !art ? caution.c_str() : lamps[i], art, art ? false : lit[i],
+                    i < 3 ? GREEN : caution_red(top) ? RED : AMBER);
+        if (!art && on_lamp && i < 3) on_lamp(lamps[i], lit[i] ? &GREEN : nullptr);
     }
-    if (!art && on_lamp) {
-        for (const auto& entry : {std::pair<const char*, bool>{"PE ATMO", pe_atmo},
-                                  {"PE SURF", pe_surf},
-                                  {"ESCAPE", escape},
-                                  {"LOW PWR", low_power},
-                                  {"NO DATA", stale(s, now)},
-                                  {"NO LINK", false}})
-            on_lamp(entry.first, entry.second ? &AMBER : nullptr);
-    }
+    if (!art && on_lamp)
+        for (Caution k : CAUTION_ORDER)
+            on_lamp(caution_legend(k), flags.active(k) ? caution_red(k) ? &RED : &AMBER : nullptr);
     const double gap = .8 * u, tw = (left - 1.4 * u - 4 * gap) / 5, th = 12.4 * u;
     struct Metric {
         const char* label;
@@ -239,7 +223,9 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
             glass(c, read);
         } else {
             if (d_.on_tile_begin) d_.on_tile_begin(r);
-            value(c, read, metrics[i].digits, metrics[i].unit, i == 3 && s.periapsis < 0 ? RED : GREEN);
+            const Level pe = i == 3 ? periapsis_level(s) : Level::Normal;  // R-001c: in the air amber, below red
+            value(c, read, metrics[i].digits, metrics[i].unit,
+                  pe == Level::Bad ? seg::RED : pe == Level::Warn ? seg::AMBER : GREEN);
             if (d_.on_tile_end) d_.on_tile_end(r);
         }
     }
@@ -278,10 +264,11 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         } else {
             if (d_.on_gauge) d_.on_gauge(label, bar);
             const auto fraction = r ? r->fraction() : std::nullopt;
+            const Color color = !fraction                          ? AMBER
+                                : *fraction < gauges::BAD_BELOW    ? RED
+                                : *fraction < gauges::WARN_BELOW ? AMBER
+                                                                 : GREEN;
             if (fraction) {
-                const Color color = *fraction < gauges::BAD_BELOW    ? RED
-                                    : *fraction < gauges::WARN_BELOW ? AMBER
-                                                                     : GREEN;
                 c.fill_rect(float(bar.x + .4 * u), float(bar.y + .4 * u), float((bar.w - .8 * u) * *fraction),
                             float(bar.h - .8 * u), color);
                 c.fill_rect(float(bar.x + .4 * u), float(bar.y + .4 * u), float((bar.w - .8 * u) * *fraction),
@@ -291,8 +278,8 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                                            ? fmt::str("%.0f / %.0f (%.0f%%)", *r->amount, *r->capacity, 100 * *fraction)
                                        : r && r->capacity && *r->capacity == 0 ? "ABSENT"
                                                                                : "UNKNOWN";
-            text(c, amount, 2.35f, fraction ? GREEN : AMBER, res.right() - 1.5 * u, bar.centery(), Anchor::MidRight,
-                 res.w * .27);
+            // R-020: the readout takes its bar's colour (amber when the amount is unknown or absent).
+            text(c, amount, 2.35f, color, res.right() - 1.5 * u, bar.centery(), Anchor::MidRight, res.w * .27);
         }
     }
     // A kerbal on EVA has no stages: the flight history takes the staging panel's place.
