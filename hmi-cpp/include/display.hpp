@@ -61,6 +61,21 @@ std::string scene_indicator_label();
 /// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& style, const std::string& name);
 
+/// INSTRUMENTS' rows drawn as buttons act like COCKPIT's controls (R-010, owner 2026-12-05): KSP1 / KSP2's SAS RCS
+/// ORBIT SURFACE TARGET row and HOLD ... NODE row, the Classic and Apollo SAS mode rows, Steampunk's SAS and SPEED
+/// REF jewels. A click sends the same Command as the COCKPIT control `ctl` (CockpitInput::press, the same queue to
+/// the telemetry thread); the faces stay lit from the game's reported state only. Each skin draws its buttons at
+/// `face`, all derived from flight_layout(); `hit` is the face with its share of the gaps around it.
+struct InstrumentButton {
+    Ctl ctl;
+    Rect face, hit;
+};
+std::vector<InstrumentButton> instrument_buttons(const Canvas& c, const std::string& skin, bool eva);
+/// The face of `ctl` among `buttons` (empty when the skin has no such button).
+Rect instrument_face(const std::vector<InstrumentButton>& buttons, Ctl ctl);
+/// KSP1 / KSP2 NavBall: the NODE DELTA-V / TIME TO NODE / BURN TIME windows' top, above the 4u SAS RCS row (R-010).
+constexpr double GAME_NODE_WINDOWS_UP = 12.4;
+
 /// Colours of the VESSEL schematic and legend, per skin.
 struct VesselStyle {
     Color background, outline, empty, fuel, heat_outline, text;
@@ -204,6 +219,12 @@ public:
     const std::vector<Rect>& left_panels() const { return left_panels_; }
     /// INSTRUMENTS' scene indicator: -1 / +1 for a click on its previous / next arrow (scene_indicator()).
     std::optional<int> scene_step_hit(int x, int y) const;
+    /// The flight scene whose ribbon tab's click area (ribbon_tab_hits()) holds (x, y), if the last frame showed a
+    /// scene with the ribbon (every flight scene but INSTRUMENTS).
+    std::optional<FlightScene> ribbon_tab_hit(int x, int y) const;
+    /// INSTRUMENTS' button rows (instrument_buttons()): the COCKPIT control a click there presses, if the last frame
+    /// showed INSTRUMENTS.
+    std::optional<Ctl> instruments_hit(int x, int y) const;
     /// Classic skin's ORBIT scene.
     void orbit_scene_classic(const Snapshot& s);
 
@@ -531,7 +552,7 @@ private:
     const MechJebInput* mechjeb_input_ = nullptr;
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
-    bool instruments_shown_ = false;
+    bool instruments_shown_ = false, instruments_eva_ = false;
     std::vector<Rect> left_panels_;
     /// Text drawn by the live pass of a stale frame (Canvas::text_log), so a tag can avoid it (Steampunk).
     std::vector<Rect> live_text_;

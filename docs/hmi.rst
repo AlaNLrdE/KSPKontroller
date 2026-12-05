@@ -526,8 +526,22 @@ blinks the control amber for 1.2 s (for example a SAS mode KSP refused); the log
 applied``). Controls whose result the game does not report (throttle, warp, map, saves) only flash "sent".
 
 **Dangerous controls.** STAGE needs ARM first (a 5 s window, one stage per arming; STAGE without ARM blinks the
-ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts. The keys
+ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts. A closed guard
+shows ARM's pattern (R-027): a solid plate in the skin's key cap colour 0.8u inside the stripes, the legend on it
+(QUICK LOAD reads LOAD over its F9 cap) and the cover's glint only across the plate's top-left corner. The keys
 (``Space``, ``Backspace``, ``F9``) act exactly as in KSP.
+
+**INSTRUMENTS buttons (R-010, owner 2026-12-05).** The INSTRUMENTS rows drawn as buttons act like the panel's
+controls: KSP1 / KSP2's SAS RCS ORBIT SURFACE TARGET row (4u tall, the node windows above moved up 1.4u) and HOLD ...
+NODE row, the Classic and Apollo SAS mode rows, Steampunk's SAS MODE and SPEED REF jewels. ``instrument_buttons()``
+(``src/display.cpp``) places them for every skin from ``flight_layout()``; the skins draw them there and
+``Display::instruments_hit`` gives the clicked control to the same ``CockpitInput::press`` and command queue. They
+stay lit from the game's reported state only.
+
+**Ribbon tabs (R-011).** Each tab's click area (``ribbon_tab_hits()``) keeps the tab's columns and reaches up into
+the skin's empty band above the ribbon and down to the panels (KSP1 / KSP2 6.0u to 15.8u, Apollo 10.9u, Classic
+11.0u and Steampunk 7.0u to 16.4u); the art is unchanged. ``KSPHMI_SHOTS`` makes ``ksphmi_render_tests ribbon_tab``
+save ``SKIN_ribbon_hits.png`` with the old (red) and new (green) rects outlined, for review only.
 
 **Data only while shown, never blocking.** ``Source::set_cockpit`` tells the telemetry thread whether the panel is
 on screen; ``CockpitStreams`` (``src/telemetry.cpp``) exist only then. Everything read per sample is a stream:
