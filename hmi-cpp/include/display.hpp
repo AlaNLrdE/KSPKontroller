@@ -94,8 +94,10 @@ public:
     /// The highlighted destination: from KSP's delta-v app body (choose_target), else the configured [vab] target.
     TargetChoice vab_target(const ShipReport* report) const;
     void flight(const Snapshot& s);
+    /// `caption` colours the label: R-008 gives APOAPSIS / PERIAPSIS their green / cyan identity there, so the
+    /// value's colour is left to caution and warning.
     void tile(const Rect& rect, const std::string& label, const std::string& value, Color color,
-              const std::string& note = "");
+              const std::string& note = "", std::optional<Color> caption = std::nullopt);
     void resources(const Rect& rect, const Snapshot& s);
     /// One resource dial centred on (cx, cy); `room` is the caption width available in its cell.
     void gauge(const Resource& resource, const std::string& label, double cx, double cy, double radius, double room,

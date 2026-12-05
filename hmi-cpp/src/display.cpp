@@ -1552,15 +1552,20 @@ void Display::flight(const Snapshot& s) {
     // Compact Ap / Pe row keeps the countdowns in the label line.
     const double big_h = 7 * u;
     const Level pe_level = periapsis_level(s);  // like the cautions: no periapsis colour on the ground
-    Color pe_color = pe_level == Level::Bad ? BAD : pe_level == Level::Warn ? WARN : ACCENT;
+    // R-008: the values are white; green Ap and cyan Pe identify them in the captions, so a coloured value means
+    // only caution (amber) or warning (red), with the shared periapsis_level().
+    Color pe_color = pe_level == Level::Bad ? BAD : pe_level == Level::Warn ? WARN : VALUE;
     bool hyperbolic = s.eccentricity >= 1;
-    tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), GOOD,
-         hyperbolic ? "" : "T " + fmt::duration(s.time_to_apoapsis, day_hours_));
+    tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), VALUE,
+         hyperbolic ? "" : "T " + fmt::duration(s.time_to_apoapsis, day_hours_), GOOD);
     std::string pe_note = s.on_ground()              ? ""
                           : s.periapsis < 0                ? "below the surface"
                           : s.periapsis < s.atmosphere_depth ? "inside the atmosphere" : "";
     tile(Rect::f(x0 + col_w + metric_gap, top, col_w, big_h), "PERIAPSIS", fmt::distance(s.periapsis), pe_color,
-         "T " + fmt::duration(s.time_to_periapsis, day_hours_));
+         "T " + fmt::duration(s.time_to_periapsis, day_hours_), ACCENT);
+    // R-008: vertical speed is amber only while falling toward the ground, the condition that opens DESCENT
+    // (descent() with the same hysteresis the ORBIT panel uses); a normal half-orbit's negative rate stays white.
+    const bool falling = descent(s, descent_active_).has_value();
 
     struct Row {
         const char* la;
@@ -1572,7 +1577,7 @@ void Display::flight(const Snapshot& s) {
     };
     const Row rows[] = {
         {"ALTITUDE", fmt::distance(s.altitude), VALUE, "VERTICAL SPEED", fmt::speed(s.vertical_speed),
-         s.vertical_speed >= 0 ? GOOD : WARN},
+         falling ? WARN : VALUE},
         {"ORBITAL SPEED", fmt::speed(s.orbital_speed), VALUE, "SURFACE SPEED", fmt::speed(s.surface_speed), VALUE},
         {"INCLINATION", fmt::degrees(s.inclination), VALUE, "ECCENTRICITY", fmt::str("%.4f", s.eccentricity), VALUE},
         {"PERIOD", hyperbolic ? "--" : fmt::duration(s.period, day_hours_), VALUE, "SEMI-MAJOR AXIS",
@@ -1608,11 +1613,11 @@ void Display::flight(const Snapshot& s) {
 }
 
 void Display::tile(const Rect& rect, const std::string& label, const std::string& value, Color color,
-                   const std::string& note) {
+                   const std::string& note, std::optional<Color> caption) {
     if (on_tile_begin) on_tile_begin(rect);
     const double u = c_.u, pad = 1 * u;
     panel(c_, rect);
-    c_.text(label, 1.9, LABEL, rect.x + pad, rect.y + .7 * u);
+    c_.text(label, 1.9, caption.value_or(LABEL), rect.x + pad, rect.y + .7 * u);
     c_.text(value, 4.0, color, rect.x + pad, rect.y + 2.9 * u);
     if (!note.empty()) c_.text(note, 1.6, LABEL, rect.right() - pad, rect.y + .7 * u, Anchor::TopRight);
     if (on_tile_end) on_tile_end(rect);
