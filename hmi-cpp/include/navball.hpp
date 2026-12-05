@@ -56,6 +56,9 @@ public:
     /// The game's own NavBall markers and level indicator (KSP1 Stock skin with plugin 0.19.23.0's game art): drawn
     /// in place of symbol() and the drawn boresight when set and the icon exists. Display sets it before each draw.
     const GameIcons* icons = nullptr;
+    /// Stale telemetry: the drawn attitude stays where it is (no smoothing towards an old sample) and the
+    /// boresight is drawn in this dim colour instead of gold.
+    std::optional<Color> stale;
 
     /// Marker glyphs (prograde, retrograde, normal, anti_normal, radial, anti_radial, target, anti_target, maneuver).
     static void symbol(Canvas& c, const std::string& kind, Color color, float x, float y, float size);

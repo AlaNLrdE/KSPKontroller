@@ -433,6 +433,9 @@ private:
     void orbit_line(const std::vector<Pt>& points, bool closed, float width, Color color);
     void draw_screen(const Snapshot& snap, double now);
     void draw_scene(const Snapshot& snap, double now);
+    void draw_skin(const Snapshot& snap, double now);
+    /// Stale flight data: an amber "STALE 10s" tag at the top right of each panel title of the shown scene.
+    void stale_tags(const Snapshot& snap, double now);
     /// Snapshot::source_label ("SIMULATOR") as a badge at the top centre, over every skin and scene, so the Pi
     /// screen never passes the simulator off as the game (sourceswitch.hpp).
     void source_badge(const std::string& label);

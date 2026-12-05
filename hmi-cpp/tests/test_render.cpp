@@ -2281,6 +2281,25 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
         }
 }
 
+TEST(stale_data_tags_each_panel_and_dims_values_in_every_skin) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen s(2520, 1680, skin);
+        Display& d = *s.display;
+        for (FlightScene scene : {FlightScene::Instruments, FlightScene::Orbit, FlightScene::Cockpit}) {
+            d.set_flight_scene(scene);
+            Snapshot snap = demo(30);
+            int tags = 0;
+            s.canvas->on_text = [&](const std::string& t, const Rect&) { tags += t.rfind("STALE ", 0) == 0; };
+            d.draw(snap, snap.received + 1);  // fresh: no tag
+            CHECK(tags == 0);
+            d.draw(snap, snap.received + 10);
+            s.canvas->on_text = nullptr;
+            CHECK(tags >= 2);
+            CHECK(!s.canvas->stale_ink);  // never left set for the next caller
+        }
+    }
+}
+
 TEST(cockpit_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;

@@ -158,6 +158,7 @@ void window(Canvas& c, float x, float y, const Layout& l, Color ghost) {
 
 void draw(Canvas& c, float x, float y, const Layout& l, const std::string& text, Color on) {
     const float h = l.digit_h;
+    on = c.ink(on);
     const auto lit = assign(l.pattern, text);
     const Color glow = over_glass(on, .24f);
     for (int pass = 0; pass < 2; ++pass) {

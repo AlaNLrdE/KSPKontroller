@@ -23,6 +23,12 @@
 #include "gauges.hpp"
 #include "log.hpp"
 #include "scenes.hpp"
+#include "vesselscene.hpp"
+#include "orbitscene.hpp"
+#include "mapscene.hpp"
+#include "dockingscene.hpp"
+#include "contractscene.hpp"
+#include "camerascene.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
@@ -887,7 +893,20 @@ void Display::source_badge(const std::string& label) {
     c_.text(label, 2.6f, Color{20, 14, 0, 255}, c_.w / 2.0, box.centery(), Anchor::Center);
 }
 
+namespace {
+/// Each skin's dim value colour for stale telemetry (review R-004).
+Color stale_ink_of(const std::string& skin) {
+    if (skin == "apollo") return Color{119, 143, 117};     // #778F75
+    if (skin == "steampunk") return Color{194, 172, 126};  // #C2AC7E
+    if (skin == "ksp1") return Color{182, 190, 193};       // #B6BEC1
+    if (skin == "ksp2") return Color{162, 172, 199};       // #A2ACC7
+    return Color{122, 140, 164};                           // classic #7A8CA4
+}
+}  // namespace
+
 void Display::draw_scene(const Snapshot& snap, double now) {
+    // Stale flight data (no sample for more than 3 s): every live value in the skin's dim value colour, the NavBall
+    // frozen with a dim boresight, and a STALE tag on each panel. Cached art is drawn on its own canvases: untouched.
     // A keyboard choice wins; then the simulator's context reply; otherwise the [display] setting, where "auto"
     // follows the game that answers (ksp1 for KSP 1 over kRPC, ksp2 for KSP2 Redux; user 2026-11-16). Each skin keeps
     // its own caches (built lazily, released with the Display), so switching back and forth costs nothing after
@@ -896,6 +915,63 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
     else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
     else set_skin(config_skin_, "config");
+    const bool old = snap.state == State::Flight && stale(snap, now);
+    struct Restore {
+        Canvas& c;
+        ~Restore() { c.stale_ink.reset(); }
+    } restore{c_};
+    // The NavBall keeps its state between frames: Display::animate() redraws it outside draw_scene().
+    navball_.stale = old ? std::optional<Color>(stale_ink_of(skin_)) : std::nullopt;
+    if (old) c_.stale_ink = stale_ink_of(skin_);
+    draw_skin(snap, now);
+    if (!old) return;
+    c_.stale_ink.reset();
+    stale_tags(snap, now);
+    c_.flush();
+}
+
+void Display::stale_tags(const Snapshot& snap, double now) {
+    const double u = c_.u;
+    std::vector<Rect> panels;
+    if (cockpit_shown_) {
+        const CockpitLayout l = cockpit_layout(c_);
+        panels = {l.attitude, l.staging, l.recovery, l.systems, l.groups, l.strip};
+    } else if (mechjeb_shown_) {
+        const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Ascent;
+        for (const auto& g : mechjeb_layout(c_, page, mechjeb_path_, mechjeb_input_ ? mechjeb_input_->sheet() : 0).groups)
+            panels.push_back(g.rect);
+    } else if (orbit_scene_shown_) {
+        const OrbitSceneLayout l = orbit_scene_layout(c_);
+        panels = {l.view, l.data};
+    } else if (map_shown_) {
+        const MapSceneLayout l = map_scene_layout(c_);
+        panels = {l.view, l.data};
+    } else if (vessel_scene_shown_) {
+        const VesselSceneLayout l = vessel_scene_layout(c_);
+        panels = {l.view, l.data};
+    } else if (docking_shown_) {
+        panels = {docking_scene_layout(c_).view};
+    } else if (contracts_shown_) {
+        const ContractsSceneLayout l = contracts_scene_layout(c_);
+        panels = {l.summary, l.list};
+    } else if (cameras_shown_) {
+        const CamerasSceneLayout l = cameras_scene_layout(c_);
+        panels = {l.view, l.side};
+    } else {
+        const FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2");
+        panels = {l.orbit, l.vessel, l.navball};
+    }
+    const std::string tag = fmt::str("STALE %ds", static_cast<int>(now - snap.received));
+    for (const Rect& r : panels) {
+        if (r.w <= 0) continue;
+        const int w = c_.text_width(c_.font(2.2f, true), tag);
+        const Rect box = Rect::f(r.right() - 1.0 * u - w - 1.4 * u, r.y + .55 * u, w + 1.4 * u, 3.2 * u);
+        c_.rounded_rect(box, float(.4 * u), Color{38, 26, 4});
+        c_.text(tag, 2.2f, WARN, box.centerx(), box.centery(), Anchor::Center);
+    }
+}
+
+void Display::draw_skin(const Snapshot& snap, double now) {
     popup_rect_ = Rect();
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
