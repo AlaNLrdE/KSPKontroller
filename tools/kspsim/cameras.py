@@ -49,6 +49,14 @@ def frame_header(cam_id: str, seq: int, w: int, h: int, compressed: bool, render
         escape(cam_id), seq, w, h, "rgb565z" if compressed else "rgb565", number(render_ms, 2), age_ms, size)
 
 
+COLOUR_BAR = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 255, 255), (128, 128, 128), (0, 0, 0), (0, 255, 255)]
+
+
+def colour_bar_hex() -> str:
+    """The fixture's 4 x 2 colour bar as RGB565 little-endian hex (the plugin's Rgb565, top row first)."""
+    return "".join(rgb565(*c).hex() for c in COLOUR_BAR)
+
+
 def status(state: str, reason: str = "") -> str:
     return "v1 status " + state + (" reason=" + escape(reason) if reason else "")
 
@@ -124,7 +132,7 @@ class Picture:
 
 
 class CameraServer:
-    """One HMI client at a time on `port`; frames only while it asks for one."""
+    """Every HMI client on `port` (a thread each); frames only while a client asks for one."""
 
     def __init__(self, address: str = "0.0.0.0", port: int = CAMERA_PORT, vessel: str = "Kerbal X", cameras=None):
         self.address, self.port, self.vessel = address, port, vessel
@@ -139,7 +147,7 @@ class CameraServer:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         s.bind((self.address, self.port))
-        s.listen(1)
+        s.listen(4)
         s.settimeout(0.5)
         self.port = s.getsockname()[1]
         self._sock = s
@@ -161,12 +169,16 @@ class CameraServer:
             except (socket.timeout, OSError):
                 continue
             log.info("camera client %s", peer)
-            try:
-                self._serve(conn)
-            except OSError as e:
-                log.info("camera client gone: %s", e)
-            finally:
-                conn.close()
+            # Several HMIs at once, each with its own camera (the plugin serves up to 4 since 0.19.28.0).
+            threading.Thread(target=self._client, args=(conn,), name="CameraClient", daemon=True).start()
+
+    def _client(self, conn: socket.socket) -> None:
+        try:
+            self._serve(conn)
+        except OSError as e:
+            log.info("camera client gone: %s", e)
+        finally:
+            conn.close()
 
     def _serve(self, conn: socket.socket) -> None:
         conn.settimeout(0.02)

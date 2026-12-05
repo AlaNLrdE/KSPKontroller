@@ -351,7 +351,7 @@ bool TcpCameraFeed::wait(double seconds) {
 }
 
 void TcpCameraFeed::run() {
-    std::string last_problem;
+    int fails = 0;
     while (true) {
         bool active;
         {
@@ -369,18 +369,25 @@ void TcpCameraFeed::run() {
             if (wait(1.0)) return;
             continue;
         }
-        session(host);
+        const bool healthy = session(host);
+        fails = healthy ? 0 : std::min(fails + 1, 16);
         bool still;
         {
             std::lock_guard<std::mutex> lock(mutex_);
             if (stop_) return;
             still = active_;
         }
-        if (still && wait(options_.retry_seconds)) return;
+        // Back off after failures (refused, closed at once, too many clients): 3, 6, 12, 24, 30 s ...
+        const double retry = std::min(options_.max_retry_seconds, options_.retry_seconds * std::pow(2.0, std::max(0, fails - 1)));
+        if (still && fails > 1) log::info(LOG, fmt::str("cameras: retrying in %.0f s", retry));
+        if (still && wait(retry)) return;
     }
 }
 
-void TcpCameraFeed::session(const std::string& host) {
+bool TcpCameraFeed::session(const std::string& host) {
+    const double started = monotonic();
+    bool framed = false;
+    std::string refused;  // the plugin's reason when it turns the connection away
     auto failed = [&](const std::string& why) {
         publish([&](CameraFeedState& s) {
             s.link = CameraFeedState::Link::Unreachable, s.problem = why, s.listed = false, s.frame = nullptr, s.fps = 0;
@@ -389,16 +396,16 @@ void TcpCameraFeed::session(const std::string& host) {
     };
     publish([](CameraFeedState& s) { s.link = CameraFeedState::Link::Connecting, s.problem.clear(); });
     const auto addr = net::resolve_ipv4(host, options_.port);
-    if (!addr) return failed(host + " does not resolve");
+    if (!addr) return failed(host + " does not resolve"), false;
     net::Fd fd(net::open_socket(SOCK_STREAM));
-    if (!fd) return failed("no socket");
+    if (!fd) return failed("no socket"), false;
     net::set_nonblocking(fd.get(), true);
     if (net::connect_to(fd.get(), *addr) != 0) {
         const int e = net::last_error();
-        if (!net::connect_pending(e)) return failed(net::error_text(e));
+        if (!net::connect_pending(e)) return failed(net::error_text(e)), false;
         if (net::wait(fd.get(), true, int(options_.connect_timeout * 1000)) <= 0)
-            return failed(fmt::str("TCP %d timed out", options_.port));
-        if (const int pe = net::pending_error(fd.get())) return failed(fmt::str("TCP %d: ", options_.port) + net::error_text(pe));
+            return failed(fmt::str("TCP %d timed out", options_.port)), false;
+        if (const int pe = net::pending_error(fd.get())) return failed(fmt::str("TCP %d: ", options_.port) + net::error_text(pe)), false;
     }
     net::set_no_delay(fd.get());
     log::info(LOG, fmt::str("cameras: linked to %s:%d", host.c_str(), options_.port));
@@ -437,12 +444,12 @@ void TcpCameraFeed::session(const std::string& host) {
             active = active_, stop = stop_;
             want = selection_.id();
         }
-        if (stop) return;
+        if (stop) return true;
         if (!active) {
             if (!sent_stop) send_line("v1 stop\n");
             publish([](CameraFeedState& s) { s.link = CameraFeedState::Link::Off, s.listed = false, s.fps = 0; });
             log::info(LOG, "cameras: link closed (scene left)");
-            return;
+            return true;
         }
         if (!want.empty() && want != sent_id) {
             if (!send_line(camera_request(want, options_.fps, options_.width, options_.height, zlib))) {
@@ -492,7 +499,10 @@ void TcpCameraFeed::session(const std::string& host) {
                     sent_id.clear();  // ask again: the plugin may have lost the camera with the old list
                 }
             } else if (type == 'S') {
-                if (auto st = parse_camera_status(payload)) publish([&](CameraFeedState& s) { s.status = *st; });
+                if (auto st = parse_camera_status(payload)) {
+                    if (st->reason.rfind("too many", 0) == 0) refused = st->reason;
+                    publish([&](CameraFeedState& s) { s.status = *st; });
+                }
             } else if (type == 'F') {
                 const size_t eol = payload.find('\n');
                 const auto head = eol == std::string::npos ? std::nullopt : parse_camera_frame_header(payload.substr(0, eol));
@@ -512,6 +522,7 @@ void TcpCameraFeed::session(const std::string& host) {
                     s.link = CameraFeedState::Link::Linked, s.fps = fps;
                     s.kb_per_frame = s.kb_per_frame ? s.kb_per_frame * .8 + frame->bytes / 1024.0 * .2 : frame->bytes / 1024.0;
                     s.frame = frame;
+                    framed = true;
                 });
             }
         }
@@ -521,7 +532,8 @@ void TcpCameraFeed::session(const std::string& host) {
         }
     }
     log::warning(LOG, "cameras: link lost: " + why);
-    failed(why);
+    failed(refused.empty() ? why : refused);
+    return framed || monotonic() - started > 10;
 }
 
 // ------------------------------------------------------------------------------------------------ DemoCameraFeed

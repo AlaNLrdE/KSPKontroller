@@ -3,4 +3,5 @@ cam id=4100200300%3Adock%3A0 kind=dock fov=60.0 name=Docking%20port part=Clamp-O
 cam id=4100200301%3Aclaw%3A0 kind=claw fov=60.0 name=Claw part=Advanced%20Grabbing%20Unit
 cam id=4100200302%3Arpm%3A0 kind=rpm fov=60.0 name=ExtCam1 part=JSI%20External%20Radial-mount%20Camera
 v1 frame id=4100200300%3Adock%3A0 seq=7 w=4 h=2 fmt=rgb565 render=1.25 age=12 bytes=16
+hex 00f8e0071f00e0ffffff10840000ff07
 v1 status paused reason=not%20in%20flight

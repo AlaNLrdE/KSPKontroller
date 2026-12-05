@@ -1228,7 +1228,11 @@ flight scene, one numpad ``*`` (or Ctrl+"+", or its ribbon tab) from INSTRUMENTS
   kRPC: a frame never waits behind telemetry, telemetry never behind frames, and the plugin's rate limit gives
   backpressure (a frame waits in one slot until the last one is written; no queue, so a slow link lowers the frame
   rate instead of adding latency). The HMI connects only while the scene shows and sends ``v1 stop`` when it is
-  left. Format v1 in ``camerafeed.hpp`` / ``CameraFormat.cs``; shared fixture ``tests/data/camera_stream_v1.txt``.
+  left. Up to four HMIs at once (the Pi and the Mac), each with its own camera (plugin 0.19.28.0; 0.19.26.0 kept one
+  and they kicked each other out every 3 s). A connection the plugin ends at once (``too many camera clients``,
+  refused, closed) backs off 3, 6, 12, 24, 30 s; a healthy one (frames, or over 10 s) resets it. Format v1 in
+  ``camerafeed.hpp`` / ``CameraFormat.cs``; shared fixture ``tests/data/camera_stream_v1.txt`` (list, a frame
+  header, its pixels in hex: a colour bar the HMI test decodes colour by colour, and a status line).
 * **Cost.** ``[cameras]`` fps 8, 640 x 360 by default (the plugin clamps to 1-15 fps, 64 x 36 - 960 x 540). Measured
   offline on two real KSP screenshots scaled to 640 x 360: RGB565 is 450 KB raw, 83-157 KB with zlib level 1
   (deflate 2.5-4.7 ms in CPython's zlib, inflate 1.1-1.6 ms), so about 0.7-1.3 MB/s at 8 fps; 480 x 270 is 48-94 KB.

@@ -1,5 +1,21 @@
 # Changelog
 
+* **0.19.28.0**: 20261204
+  CAMERAS fixes from the first live session (user, 2026-12-04; docs/plugin.rst "Camera channel"). "CAMERAS
+  disconnects every few seconds": the Pi and the Mac HMI both connected and 0.19.26.0 kept one client, so they
+  replaced each other every 3 s; `CameraServer` now serves up to 4 clients, each with its own request and frame
+  slot (same camera and size share frames), and refuses a fifth with a status line (the HMI backs off). "The
+  background is the in-flight camera's": the copies now reset the view / projection matrices `CopyFrom` copied
+  (scatterer / Deferred custom matrices kept them looking where the flight camera looks), the target is cleared to
+  black first, the galaxy copy sits where the real galaxy camera is and the scaled-space / EVE copies at
+  `ScaledSpace.LocalToScaledSpace` of the part camera; the flight cameras are found disabled ones too ("Camera 00
+  missing" in IVA). Cost (+9 to +17 ms per rendered game frame, render 2.6 ms CPU): shadow maps off for the camera
+  renders (`QualitySettings.shadowDistance` 0, restored), MSAA off, the asked cameras take turns within 15 renders a
+  second. "Blue / black picture": read-back now in the target's own layout with an explicit BGRA / RGBA swap, the
+  setup line logs the target's graphics format, colour space and Camera 00's path / HDR, the perf line the last
+  frame's mean colour; the fixture carries a colour bar that the plugin encodes and the HMI decodes colour by colour.
+  The copies never touch Camera.main, the MainCamera tag, FlightCamera, InternalCamera or input, stay disabled and
+  are destroyed with the scene (the lost part menus come from ProbeControlRoom's DelayedIVACameraSwitch exception).
 * **0.19.26.0**: 20261204
   CAMERAS: the vessel's cameras on the Pi (user, 2026-12-04: a CAMERAS flight scene after INSTRUMENTS; docs/hmi.rst
   "CAMERAS scene", docs/plugin.rst "Camera channel"). New `CameraStreamer` (flight) + `CameraServer` (TCP 50004, its
