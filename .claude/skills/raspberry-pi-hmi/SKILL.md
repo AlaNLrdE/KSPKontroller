@@ -251,7 +251,10 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   SDL_GetRendererOutputSize answers the selected render target's size: a SIZE_CHANGED re-layout measured the scene
   texture (1080x608) and logged `screen 1080x608` / `608x1080`; always measure with `window_output_size`.
 - Touch screen (2026-12-05, phase 3): flight scenes there draw no header / ribbon (`Canvas::touch_panel`); COCKPIT and
-  MECHJEB in flight get portrait layouts filling 1080x1700 (below the status bar) (`cockpit_layout_portrait`, `mechjeb_layout_portrait`)
+  MECHJEB in flight get portrait layouts filling 1080x1700 (below the status bar) (`cockpit_layout_portrait`, `mechjeb_layout_portrait`;
+  MECHJEB's module list is `mechjeb_layout(..., home=true)`, `MechJebInput::home()`, part of the art cache key;
+  review shots of the list, no-core state and RENDEZVOUS sheets: `KSPHMI_SHOTS=DIR ./ksphmi_render_tests
+  touch_portrait_mechjeb_review_screenshots_on_request` (the test binary takes one test name as its filter))
   with u = width / 92 (`set_touch_portrait`); main.cpp rebuilds the touch view on flight/non-flight changes (logs
   `display touch: portrait layout`). Main screen: ribbon + "INSTRUMENTS 1/8" from `Canvas::scene_mask`. Skin art
   canvases must copy u and the role (`Canvas::same_screen_as`) or the cached art is laid out with h/100.

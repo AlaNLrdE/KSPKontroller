@@ -27,7 +27,9 @@ namespace KSPSerialIO.Hmi
             public bool ReadOnly;
             /// <summary>Present only while its condition holds (ascent.t_minus: while a timed launch is armed; the
             /// next node's numbers: while there is one; target.*: while there is a target; landing.target_*: while a
-            /// position target is set). The fixture shows a vessel with a node and a target and no timed launch.</summary>
+            /// position target is set; rendezvous.same_soi: while there is a target; the rendezvous planner's numbers:
+            /// while the target is in the vessel's sphere of influence). The fixture shows a vessel with a node and a
+            /// target in its SOI and no timed launch.</summary>
             public bool Conditional;
         }
 
@@ -39,6 +41,12 @@ namespace KSPSerialIO.Hmi
         private static KeyInfo RO(string key, Kind kind)
         {
             return new KeyInfo { Key = key, Kind = kind, ReadOnly = true };
+        }
+
+        /// <summary>Read only and conditional.</summary>
+        private static KeyInfo C(string key, Kind kind)
+        {
+            return new KeyInfo { Key = key, Kind = kind, ReadOnly = true, Conditional = true };
         }
 
         private static readonly ReadOnlyCollection<KeyInfo> keys = new ReadOnlyCollection<KeyInfo>(new List<KeyInfo> {
@@ -140,6 +148,17 @@ namespace KSPSerialIO.Hmi
             K("rendezvous.desired_distance", Kind.Number),
             K("rendezvous.max_phasing_orbits", Kind.Number),
             K("rendezvous.max_closing_speed", Kind.Number),
+            K("rendezvous.autowarp", Kind.Flag),
+            K("rendezvous.phasing_altitude", Kind.Number),
+            RO("rendezvous.planner_error", Kind.Text),
+            C("rendezvous.same_soi", Kind.Flag),
+            C("rendezvous.target_pe", Kind.Number),
+            C("rendezvous.target_ap", Kind.Number),
+            C("rendezvous.orbit_pe", Kind.Number),
+            C("rendezvous.orbit_ap", Kind.Number),
+            C("rendezvous.relative_inclination", Kind.Number),
+            C("rendezvous.closest_approach_in", Kind.Number),
+            C("rendezvous.closest_approach_separation", Kind.Number),
             RO("docking.enabled", Kind.Flag),
             RO("docking.status", Kind.Text),
             K("docking.speed_limit", Kind.Number),
@@ -195,10 +214,17 @@ namespace KSPSerialIO.Hmi
             "node.execute_one", "node.execute_all", "node.abort",
             "maneuver.create", "maneuver.replace", "maneuver.remove_all",
             "landing.land_target", "landing.land_somewhere", "landing.stop", "landing.target_ksc",
-            "rendezvous.engage", "rendezvous.disengage", "docking.engage", "docking.disengage",
+            "rendezvous.engage", "rendezvous.disengage",
+            "rendezvous.align_planes", "rendezvous.establish_orbit", "rendezvous.hohmann", "rendezvous.match_velocities",
+            "rendezvous.get_closer", "rendezvous.remove_nodes", "docking.engage", "docking.disengage",
             "translatron.off", "translatron.keep_orbital", "translatron.keep_surface", "translatron.keep_vertical",
             "translatron.direct", "translatron.exec", "translatron.panic",
             "spaceplane.autoland", "spaceplane.off", "airplane.engage", "airplane.disengage" };
+
+        /// <summary>The Rendezvous Planner's messages (MechJeb 2.15.3 en-us #MechJeb_RZplan_label1 / label2), which the
+        /// planner actions leave in rendezvous.planner_error when there is no target or it is in another SOI.</summary>
+        public const string RendezvousNoTarget = "Select a target to rendezvous with.";
+        public const string RendezvousOtherSoi = "Rendezvous target must be in the same sphere of influence.";
 
         /// <summary>The key's description, or null when the contract does not have it.</summary>
         public static KeyInfo Find(string key)

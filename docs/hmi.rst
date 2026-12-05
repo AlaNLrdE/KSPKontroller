@@ -760,6 +760,22 @@ found with ``GetComputerModule`` (``MechJebModuleRendezvousAutopilot``, ``...Doc
        ``max_closing_speed`` (m/s)
      - ``MechJebModuleRendezvousAutopilot``: ``Enabled``, ``status``, ``desiredDistance``, ``maxPhasingOrbits``,
        ``maxClosingSpeed``
+   * - ``rendezvous.autowarp`` (plugin 0.19.35.0)
+     - ``Node.Autowarp``: both rendezvous windows' Auto-warp toggle writes the node executor's flag, so it is
+       ``node.autowarp`` under a second name (a write to either changes both)
+   * - ``rendezvous.phasing_altitude`` (m, the planner's "Establish new orbit at N km")
+     - ``MechJebModuleRendezvousGuidance.phasingOrbitAltitude`` (private ``EditableDoubleMult``, km on screen,
+       metres in ``.Val``)
+   * - ``rendezvous.planner_error`` (RO text), ``rendezvous.same_soi`` (RO, only with a target),
+       ``rendezvous.target_pe`` / ``target_ap``, ``orbit_pe`` / ``orbit_ap`` (m), ``relative_inclination``
+       (degrees), ``closest_approach_in`` (s), ``closest_approach_separation`` (m) (RO, only with a target in the
+       vessel's SOI)
+     - ``Rdv`` (``MechJebRendezvous``), computed as ``MechJebModuleRendezvousGuidance.WindowGUI`` does: the window
+       shows them only while ``Target.NormalTargetExists`` and ``TargetOrbit.referenceBody`` is the vessel's;
+       ``TargetOrbit.PeA`` / ``ApA``, the vessel's ``orbit.PeA`` / ``ApA``,
+       ``OrbitExtensions.RelativeInclination(orbit, target)``, ``NextClosestApproachTime(orbit, target, now) - now``,
+       ``Separation(orbit, target, that time)``; now is ``core.VesselState.time``. ``planner_error`` keeps the last
+       planner action's refusal until the next success
    * - ``docking.enabled``, ``docking.status`` (RO), ``speed_limit``, ``force_roll`` / ``roll``,
        ``override_safe_distance`` / ``safe_distance``, ``override_target_size`` / ``target_size``
      - ``MechJebModuleDockingAutopilot``: ``Enabled``, ``status``, ``speedLimit``, ``forceRol`` / ``rol``,
@@ -790,7 +806,20 @@ found with ``GetComputerModule`` (``MechJebModuleRendezvousAutopilot``, ``...Doc
 its Create), ``maneuver.replace`` (in place of the last one, as its Change), ``maneuver.remove_all``
 (``VesselExtensions.RemoveAllManeuverNodes``); ``landing.land_target`` (``LandAtPositionTarget``; needs a target),
 ``landing.land_somewhere``, ``landing.stop``, ``landing.target_ksc`` (``SetTargetKSC``); ``rendezvous.engage`` /
-``docking.engage`` (their window module added as a user; need a target), ``*.disengage``; ``translatron.off``,
+``docking.engage`` (their window module added as a user; need a target), ``*.disengage``; the Rendezvous
+Planner's buttons, each with ``MechJebModuleRendezvousGuidance``'s own calls and arguments (``OrbitalManeuverCalculator``,
+then ``VesselExtensions.RemoveAllManeuverNodes`` and ``PlaceManeuverNode``): ``rendezvous.align_planes``
+(``DeltaVAndTimeToMatchPlanesAscending`` when ``AscendingNodeExists``, else ``...Descending``),
+``rendezvous.establish_orbit`` (radius = ``phasing_altitude`` + body radius: below the apoapsis radius
+``DeltaVToChangeApoapsis`` at now + 30 s and ``DeltaVToCircularize`` at the next patch's apoapsis; above the
+periapsis radius the same with the periapsis; otherwise ``DeltaVToCircularize`` at ``NextTimeOfRadius``),
+``rendezvous.hohmann`` (``DeltaVAndTimeForHohmannTransfer(orbit, target, now, NaN, false, false, true, true)``, its
+first burn), ``rendezvous.match_velocities`` (``DeltaVToMatchVelocities`` at the next closest approach),
+``rendezvous.get_closer`` (``DeltaVToInterceptAtTime(orbit, now, target, 100, 10, true)``, placed now),
+``rendezvous.remove_nodes``. Without a target or with the target in another SOI they answer ``unavailable`` and
+``rendezvous.planner_error`` holds MechJeb's own message ("Select a target to rendezvous with." / "Rendezvous target
+must be in the same sphere of influence."); an exception from MechJeb's calculator leaves its message there;
+``translatron.off``,
 ``keep_orbital``, ``keep_surface``, ``keep_vertical``, ``direct`` (``SetMode``), ``translatron.exec`` (the target
 speed becomes the active one), ``translatron.panic`` (``PanicSwitch``: kills the burn and stages away);
 ``spaceplane.autoland`` (the chosen runway, ``Autoland``), ``spaceplane.off``; ``airplane.engage`` /
@@ -862,8 +891,9 @@ empty). A tile click opens its page.
 * **Landing Guidance**: TARGET (latitude and longitude: typing one sets the target; TARGET KSC), OPTIONS (touchdown
   speed, gear and chutes with their stage limits, RCS adjustment), AUTOPILOT (ARM, LAND AT TARGET, STOP, LAND
   SOMEWHERE, status, FLIGHT). The DESCENT view still shows MechJeb's predicted site while its predictions run.
-* **Rendezvous** and **Docking**: TARGET (name, distance, relative speed), SETTINGS, AUTOPILOT (ARM, ENGAGE,
-  DISENGAGE, status).
+* **Rendezvous** (2026-12-05: MechJeb's Rendezvous Autopilot and Rendezvous Planner windows, line for line):
+  AUTOPILOT and PLANNER, see "Two displays" for their contents. **Docking**: TARGET (name, distance, relative
+  speed), SETTINGS, AUTOPILOT (ARM, ENGAGE, DISENGAGE, status).
 * **Translatron**: SPEED (target speed, EXEC, active speed, kill horizontal speed), MODE (ARM; OFF, KEEP ORBITAL,
   KEEP SURFACE, KEEP VERTICAL, DIRECT and PANIC need ARM except OFF), STATE (mode and active speed, FLIGHT).
 * **Spaceplane**: AUTOLAND (runway index and name, glideslope, approach and touchdown speeds, maximum bank, brake on
@@ -2302,10 +2332,25 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   their own unit (since D-002 the canvas is 1080x1700, between the 60 px status bar and the strip): the canvas is 92u wide (1u = 11.7 px, about 2.1 mm on the 15.6in panel, as on the main screen),
   so the type ramp and the census floor read the same. COCKPIT: ATTITUDE CONTROL across the width, STAGING &
   ABORT beside RECOVERY, SYSTEMS beside ACTION GROUPS, then THROTTLE · TIME WARP · VIEW in two rows; vertical
-  sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB: the page bar
-  (module name, MechJeb state or the autopilot chip), the nine modules in a 3x3 grid, the module page in one
-  column with 1.7 times taller rows (7.8u) and a full-width PAGE n/m key at the bottom. Every button is at least
-  90 px both ways. Outside flight the touch screen has no strip and draws its own portrait **touch panel** over the
+  sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB (redesign approved
+  by the user, 2026-12-05): a 7.8u page bar, then either the **module list** or one module's page at full height.
+  The list (``MechJebInput::home``, ``--mechjeb-page menu``) is nine full-width rows, title and one-line description,
+  in flight-phase order (``MJ_HOME_ORDER``: ASCENT, MANEUVER PLANNER, NODE EXECUTOR, RENDEZVOUS, DOCKING, LANDING,
+  TRANSLATRON, SPACEPLANE, SMART A.S.S.); a green bar, dot and FLYING / RUNNING while that module's autopilot runs;
+  dimmed with the reason when it cannot act now (``mj_module_unavailable``: RENDEZVOUS / DOCKING without a target,
+  LANDING on the ground, NODE EXECUTOR without a node). A row opens its page; every page has **< MODULES** at the
+  bar's left (``MjControl::Back``). The bar's right end holds a red **DISENGAGE** (``all.disengage``) drawn and
+  answering only while an autopilot runs (``mj_any_engaged``), else MechJeb's state. Leaving the scene and coming
+  back reopens the last module (``MechJebInput::reset``). Without MechJeb data one sentence covers the page
+  ("MECHJEB NOT ON THIS VESSEL", "MECHJEB IS NOT INSTALLED", "NO MECHJEB DATA"). The module page is one column with
+  1.7 times taller rows (7.8u; readouts keep 1u) and, when it needs several sheets, a full-width PAGE n/m key naming
+  the next sheet's first group. RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
+  DISENGAGE, final distance, max phasing orbits, max closing speed, auto-warp, status) and PLANNER (target and
+  current orbit Pe x Ap, relative inclination, time to and separation at closest approach, MechJeb's message, ALIGN
+  PLANES, ESTABLISH NEW ORBIT AT [km], INTERCEPT WITH HOHMANN TRANSFER, MATCH VELOCITIES AT CLOSEST APPROACH, GET
+  CLOSER, REMOVE ALL NODES, auto-warp), one sheet each on the touch screen and side by side on one landscape screen.
+  Planner buttons need no ARM (they only place nodes, like CREATE NODE). Every button is at least 90 px both ways.
+  Outside flight the touch screen has no strip and draws its own portrait **touch panel** over the
   whole 1080x1920 canvas (`Facility commands`_); ``main.cpp`` rebuilds the touch view on each change (log
   ``display touch: portrait layout`` / ``landscape layout`` / ``touch panel``), carrying the contract popup queue over.
 * **Main screen**: in flight all eight of its flight scenes (INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL, CAMERAS, DOCKING, CONTRACTS) use **portrait layouts** filling the 1680x2520 canvas

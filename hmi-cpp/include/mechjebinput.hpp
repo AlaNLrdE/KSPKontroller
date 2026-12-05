@@ -112,6 +112,15 @@ const char* mj_choice_legend(const std::vector<MjChoice>& choices, int value);
 /// Ascent Guidance builds its own (with the timed launch countdown).
 std::string mechjeb_status(MjPage page, const MechJebReport& r);
 
+/// The Rendezvous Planner's message: MechJeb's own line without a target or with the target in another SOI, else
+/// its last refusal (rendezvous.planner_error); "" when there is none.
+std::string mj_rendezvous_message(const MechJebReport& r);
+/// Whether any autopilot the HMI can engage runs (MANEUVER PLANNER's planned nodes do not count).
+bool mj_any_engaged(const MechJebReport& r);
+/// Why module `i` (MJ_MODULES index) cannot do anything now (the touch list dims it): RENDEZVOUS and DOCKING
+/// without a target, LANDING on the ground, NODE EXECUTOR without a node; nothing while its autopilot runs.
+std::optional<std::string> mj_module_unavailable(int i, const MechJebReport& r, const Snapshot& s);
+
 /// The on-screen keypad's keys: digits 0-9, then these.
 enum MjPadKey { PAD_POINT = 10, PAD_MINUS, PAD_DELETE, PAD_CANCEL, PAD_SET, PAD_KEYS };
 const char* mj_pad_legend(int key);
@@ -167,8 +176,14 @@ public:
     using Feedback = CockpitInput::Feedback;
 
     MjPage page() const { return page_; }
-    /// Show module page `p` from its first sheet (Menu: Ascent Guidance).
-    void set_page(MjPage p) { page_ = p == MjPage::Menu ? MjPage::Ascent : p, sheet_ = 0; }
+    /// Show module page `p` from its first sheet (Menu: Ascent Guidance; on the touch screen the module list).
+    void set_page(MjPage p) {
+        home_ = p == MjPage::Menu, opened_ = !home_;
+        page_ = p == MjPage::Menu ? MjPage::Ascent : p, sheet_ = 0;
+    }
+    /// The touch screen's module list is shown (its "MODULES" key); the landscape scene always shows the menu beside
+    /// the module and ignores it. Back in the scene (reset), the last module opened is shown again.
+    bool home() const { return home_; }
     /// Sheets turned on the module page (PAGE n/m on the page bar); the layout wraps it to its sheet count.
     int sheet() const { return sheet_; }
 
@@ -205,6 +220,7 @@ private:
 
     MjPage page_ = MjPage::Ascent;
     int sheet_ = 0;
+    bool home_ = true, opened_ = false;
     Keypad keypad_;
     double armed_until_ = -1;
     std::map<std::string, Pending> pending_;

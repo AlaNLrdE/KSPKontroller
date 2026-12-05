@@ -1,5 +1,16 @@
 # Changelog
 
+* **0.19.35.0**: 20261205
+  MechJeb RENDEZVOUS shows what MechJeb's Rendezvous Autopilot and Rendezvous Planner windows show (user,
+  2026-12-05, with an in-game screenshot of both). Report v1 keys (read by the bridge, no MechJeb reference):
+  `rendezvous.autowarp` (both windows' Auto-warp is `core.Node.Autowarp`), `rendezvous.phasing_altitude`
+  (`MechJebModuleRendezvousGuidance.phasingOrbitAltitude`, metres), `rendezvous.planner_error`, `rendezvous.same_soi`
+  and, while the target is in the vessel's SOI, the planner's readouts `rendezvous.target_pe/_ap`, `orbit_pe/_ap`,
+  `relative_inclination`, `closest_approach_in`, `closest_approach_separation` (`MechJebRendezvous`: Orbit.PeA/ApA,
+  `OrbitExtensions.RelativeInclination`, `NextClosestApproachTime`, `Separation`, as its WindowGUI). Actions
+  `rendezvous.align_planes`, `establish_orbit`, `hohmann`, `match_velocities`, `get_closer`, `remove_nodes` call the
+  same `OrbitalManeuverCalculator` methods with the same arguments as the window's buttons (read from its IL) and
+  refuse with MechJeb's own messages. Fixture, plugin tests, kspsim and docs updated. Needs a game check.
 * **0.19.34.0**: 20261205
   Facility commands from the HMI's touch screen (user, 2026-12-05: at the Space Center the touch screen opens the KSC
   buildings like the game's own KSC view; VAB / SPH / Tracking Station / facility dialogs have a SPACE CENTER key).

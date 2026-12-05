@@ -35,9 +35,15 @@ struct MjText {
 
 /// A value the page shows but does not edit (the next node, the target, the runway name, the active speed).
 struct MjReadout {
+    /// Number: in its field's units (a segment window); Text: report text; Orbit: "PE x AP" of key (periapsis) and
+    /// key2 (apoapsis), as MechJeb's Rendezvous Planner writes it; Duration: seconds as "12m 03s"; Message: the
+    /// Rendezvous Planner's message line (mj_rendezvous_message), amber; Angle: "0.42°"; Distance: "8.42 km".
+    enum Kind { Number, Text, Orbit, Duration, Message, Angle, Distance };
     Rect face;
     std::string key;
-    bool text = false;  ///< report text (drawn as text), else a number in its field's units (a segment window)
+    Kind kind = Number;
+    std::string key2{};
+    std::string none{};  ///< Text: drawn dim when the report lacks the key ("" = nothing)
 };
 
 /// Where everything of a MechJeb page goes, in pixels, from the screen size, the page and the ascent path alone.
@@ -56,12 +62,23 @@ struct MechJebLayout {
     Rect arm_text, status, notice;
     std::array<Rect, 4> flight{};  ///< APOAPSIS, PERIAPSIS, ALTITUDE (km), VERTICAL SPEED (m/s)
     int sheet = 0, sheets = 1;  ///< the module page's sheet shown and how many it has (PAGE n/m)
+    /// Touch screen (portrait): the module list is shown instead of a module page.
+    bool home = false;
+    /// Touch screen (portrait): the area below the page bar, where "MechJeb not on this vessel" covers the page.
+    Rect message{};
 };
 /// The MODULES menu on the left (a third of the width), the module page beside it in columns of groups, the ones
 /// that do not fit on further sheets (user, 2026-12-03). `path`: ascent.path of the report shown (0-2), -1 when
-/// unknown (no per-path settings); only Ascent Guidance uses it. `sheet` wraps to the page's sheet count. On the
-/// touch screen's portrait canvas: page bar, a 3 x 3 module grid, one column of 7.8u rows, PAGE n/m at the bottom.
-MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet = 0);
+/// unknown (no per-path settings); only Ascent Guidance uses it. `sheet` wraps to the page's sheet count.
+/// On the touch screen's portrait canvas (user-approved redesign, 2026-12-05): with `home` the module list (nine
+/// full-width rows, title and one-line description, in flight-phase order); otherwise the module's page at full
+/// height under a page bar with "MODULES" (back to the list) at its left. Both bars hold a red DISENGAGE at the
+/// right, drawn and active only while an autopilot runs; PAGE n/m at the bottom when a page has several sheets.
+MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet = 0, bool home = false);
+
+/// The touch list's module order (MJ_MODULES indices): ASCENT, MANEUVER PLANNER, NODE EXECUTOR, RENDEZVOUS, DOCKING,
+/// LANDING, TRANSLATRON, SPACEPLANE, SMART A.S.S.
+extern const int MJ_HOME_ORDER[MJ_MODULE_COUNT];
 
 struct KeypadLayout {
     Rect rect, entry;

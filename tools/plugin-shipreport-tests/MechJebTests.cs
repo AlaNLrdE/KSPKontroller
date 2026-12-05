@@ -124,6 +124,13 @@ namespace FakeMuMech
             maxClosingSpeed = new EditableDouble(100);
     }
 
+    /// <summary>The Rendezvous Planner window: its phasing orbit altitude is a private readonly wrapper.</summary>
+    public class MechJebModuleRendezvousGuidance
+    {
+        private readonly EditableDoubleMult phasingOrbitAltitude = new EditableDoubleMult(200000);
+        public double Phasing { get { return phasingOrbitAltitude.Val; } }
+    }
+
     public class MechJebModuleDockingAutopilot : ComputerModule
     {
         public string status = "";
@@ -171,6 +178,15 @@ namespace FakeMuMech
         public int? Operation = 0, TimeReference = 2;
         public string TimeReferences = "2,3,4,1", Error = "";
         public double? LeadTime = 0, TimeAltitude = 0, NewApoapsis = 100000, NewPeriapsis = 100000, NewInclination = 0;
+    }
+
+    /// <summary>Stand-in for MechJebRendezvous (the planner window's readouts, game types).</summary>
+    public class Rdv
+    {
+        public bool HasTarget = true, SameSoi = true, Ready = true;
+        public string Error = "";
+        public double? TargetPe = 99800, TargetAp = 101200, OrbitPe = 79500, OrbitAp = 82300, RelativeInclination = 0.42,
+            ClosestApproachIn = 1520.5, ClosestApproachSeparation = 8420.3;
     }
 
     public class Hmi
@@ -223,7 +239,9 @@ internal static partial class Program
             { MechJebMap.Airplane, new FakeMuMech.MechJebModuleAirplaneAutopilot() },
             { MechJebMap.SmartAss, new FakeMuMech.MechJebModuleSmartASS() },
             { MechJebMap.Info, new FakeMuMech.Info() }, { MechJebMap.Planner, new FakeMuMech.Planner() },
-            { MechJebMap.Hmi, new FakeMuMech.Hmi() } };
+            { MechJebMap.Hmi, new FakeMuMech.Hmi() },
+            { MechJebMap.RendezvousGuidance, new FakeMuMech.MechJebModuleRendezvousGuidance() },
+            { MechJebMap.Rdv, new FakeMuMech.Rdv() } };
         var missing = new List<string>();
         Func<string, object> lookup = m => { object o; return modules.TryGetValue(m, out o) ? o : null; };
         string report = MechJebFormat.Report(42, "ok", "2.15.3.0", MechJebValues.Collect(lookup, missing.Add));
@@ -261,6 +279,33 @@ internal static partial class Program
         report = MechJebFormat.Report(46, "ok", null, MechJebValues.Collect(lookup, missing.Add));
         Check(!report.Contains("ascent.t_minus") && missing.Count == 1 && missing[0].Contains("TimedLaunch"),
               "mechjeb: no TimedLaunch member: " + string.Join("; ", missing));
+
+        // The rendezvous planner: its numbers only while the target is in the vessel's SOI, same_soi only with a
+        // target; the phasing altitude is written through the private wrapper's .Val (metres, not the km text).
+        modules[MechJebMap.Ascent] = ap;
+        var rdv = (FakeMuMech.Rdv)modules[MechJebMap.Rdv];
+        rdv.SameSoi = rdv.Ready = false;
+        missing.Clear();
+        report = MechJebFormat.Report(47, "ok", null, MechJebValues.Collect(lookup, missing.Add));
+        Check(report.Contains("\nrendezvous.same_soi=0\n") && !report.Contains("rendezvous.target_pe") &&
+              !report.Contains("rendezvous.closest_approach_in") && missing.Count == 0, "mechjeb: planner other SOI:\n" + report);
+        rdv.HasTarget = false;
+        report = MechJebFormat.Report(48, "ok", null, MechJebValues.Collect(lookup, missing.Add));
+        Check(!report.Contains("rendezvous.same_soi") && report.Contains("\nrendezvous.phasing_altitude=200000\n"),
+              "mechjeb: planner without target:\n" + report);
+        var guidance = (FakeMuMech.MechJebModuleRendezvousGuidance)modules[MechJebMap.RendezvousGuidance];
+        MechJebMember phasing = MechJebMember.Find(guidance.GetType(), MechJebMap.Find("rendezvous.phasing_altitude").Members);
+        Check(phasing != null && phasing.CanWrite && phasing.ValueType == typeof(double), "mechjeb: phasing altitude member");
+        phasing.Write(guidance, 350000);
+        Check(guidance.Phasing == 350000, "mechjeb: phasing altitude write goes to .Val");
+        Check(MechJebMap.Find("rendezvous.autowarp").Module == MechJebMap.Node &&
+              MechJebMap.Find("rendezvous.autowarp").Members[0] == "Autowarp", "mechjeb: rendezvous auto-warp is the node executor's");
+        foreach (string a in new[] { "rendezvous.align_planes", "rendezvous.establish_orbit", "rendezvous.hohmann",
+                                     "rendezvous.match_velocities", "rendezvous.get_closer", "rendezvous.remove_nodes" })
+            Check(Array.IndexOf(MechJebFormat.Actions, a) >= 0, "mechjeb: planner action " + a);
+        Check(MechJebFormat.RendezvousNoTarget == "Select a target to rendezvous with." &&
+              MechJebFormat.RendezvousOtherSoi == "Rendezvous target must be in the same sphere of influence.",
+              "mechjeb: planner messages are MechJeb's");
 
         // Missing members and modules are omitted, never zero.
         modules[MechJebMap.Ascent] = new FakeMuMech.OldAutopilot { Enabled = true };
