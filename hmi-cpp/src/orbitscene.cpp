@@ -67,6 +67,7 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
             ~Detail() { d.orbit_detail = false; }
         } detail{d};
         d.orbit_detail = true;
+        const DescentTitleScope title(d, Rect::f(l.view.x, l.view.y + 1.1 * u, l.view.w - 1.5 * u, 3.6 * u), 4.5f);
         draw_orbit(l.view);
     }
 

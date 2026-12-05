@@ -721,6 +721,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
 void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     Paint p(c, redux_);
     OrbitScope scope(d_);
+    const DescentTitleScope title(d_, Rect::f(r.x, r.y + .7 * c.u, r.w - 1.2 * c.u, 3.4 * c.u));
     d_.panel_titles = false;
     d_.orbit_crt = false;
     // The map view's colours (KSP 1 captures, 2026-12-01): magenta target orbit and mark, encounter patches in warm

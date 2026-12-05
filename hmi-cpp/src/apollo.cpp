@@ -1151,6 +1151,8 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
               .08f);
         return;
     }
+    // 2.6u here: at 3.4u the chip would cover the centred ORBIT plaque of this narrower panel.
+    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - 2.2 * u, 2.0 * u), 2.6f);
     orbit_view(c, orbit_well, s);
 }
 

@@ -455,7 +455,10 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
         c.text(label, 1.8f, Color{9, 63, 25}, x + 1, y + 1, anchor);
         return c.text(label, 1.8f, color, x, y, anchor);
     };
-    d_.orbit(Rect::f(rect.x + 1.2 * u, rect.y, rect.w - 2.4 * u, rect.h - 2 * u), s);
+    {
+        const DescentTitleScope title(d_, Rect::f(rect.x, rect.y + .1 * u, rect.w - 2.2 * u, 3.4 * u));
+        d_.orbit(Rect::f(rect.x + 1.2 * u, rect.y, rect.w - 2.4 * u, rect.h - 2 * u), s);
+    }
     text(c, s.body, 2.2f, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.y + 6.5 * u, Anchor::MidRight,
          rect.w * .5);
     const std::string pe = "Pe " + fmt::distance(s.periapsis);

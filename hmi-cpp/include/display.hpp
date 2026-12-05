@@ -337,6 +337,11 @@ public:
     bool orbit_side = false, orbit_system = false;
     /// The full-screen ORBIT scene: larger labels, times on the tick marks and the full rendezvous block.
     bool orbit_detail = false;
+    /// Where the panel's title row is (its right end and vertical centre), set by a skin around orbit() when the
+    /// title is its own art: while coming down, "BURN 1:05" and "IMPACT 2:25" go there, right-aligned, on a dark
+    /// chip, at `descent_title_units` (3.4u in the panel, 4.5u in the ORBIT scene). Classic computes its own.
+    Rect descent_title;
+    float descent_title_units = 3.4f;
     /// The DESCENT view (descent.hpp) of the last ORBIT drawing: set while the vessel comes down, which replaces the
     /// orbit drawing (not the SYSTEM zoom) in the panel and the ORBIT scene; the scene's data column lists it.
     std::optional<Descent> last_descent;
@@ -383,6 +388,7 @@ private:
     void orbit_contents(const Rect& rect, const Snapshot& s);
     bool descent_active_ = false;
     void descent_view(const Rect& rect, const Snapshot& s, const Descent& d);
+    void descent_title_chips(const Rect& row, const Descent& d);
     void descent_profile(const Rect& area, const Snapshot& s, const Descent& d, bool readouts);
     void descent_map(const Rect& area, const Snapshot& s, const Descent& d);
     /// The ground map around the path, rebuilt only when its window, size, body look or colour mode change.
@@ -534,6 +540,20 @@ private:
     std::unique_ptr<ApolloSkin> apollo_;
     std::unique_ptr<ApolloSkin> steampunk_;
     std::unique_ptr<GameSkin> ksp1_, ksp2_;
+};
+
+/// Sets Display::descent_title (and its text size) for one ORBIT drawing and puts the previous values back.
+struct DescentTitleScope {
+    Display& d;
+    Rect previous;
+    float units;
+    DescentTitleScope(Display& display, const Rect& row, float size = 3.4f)
+        : d(display), previous(display.descent_title), units(display.descent_title_units) {
+        d.descent_title = row, d.descent_title_units = size;
+    }
+    ~DescentTitleScope() { d.descent_title = previous, d.descent_title_units = units; }
+    DescentTitleScope(const DescentTitleScope&) = delete;
+    DescentTitleScope& operator=(const DescentTitleScope&) = delete;
 };
 
 }  // namespace ksphmi

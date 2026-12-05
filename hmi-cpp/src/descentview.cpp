@@ -201,20 +201,20 @@ void Display::descent_profile(const Rect& area, const Snapshot& s, const Descent
         orbit_text("RANGE " + fmt::distance(path.back().range), small, MUTED, box.right(), floor + 1.1 * u, Anchor::MidRight);
 
     if (!readouts) return;
-    // The small panel's two lines: the impact, then the burn.
+    // The small panel's two lines (the countdowns are in the title row: descent_title_chips): the impact speed, then
+    // the burn height and the prediction model.
     const double y1 = area.bottom() - 3.7 * u, y2 = area.bottom() - 1.4 * u;
-    std::string impact = "IMPACT " + countdown(d.impact_in);
-    if (d.impact_speed) impact += "  " + fmt::speed(*d.impact_speed);
-    orbit_text(impact, small, BAD, area.x + .8 * u, y1, Anchor::MidLeft);
+    if (d.impact_speed) orbit_text("IMPACT AT " + fmt::speed(*d.impact_speed), small, BAD, area.x + .8 * u, y1, Anchor::MidLeft);
     orbit_text("RANGE " + fmt::distance(path.back().range), small, MUTED, area.right() - .8 * u, y1, Anchor::MidRight);
     std::string burn;
     Color ink = MANEUVER;
     if (!d.burn) burn = "";
     else if (!d.burn->possible) burn = fmt::str("TWR %.2f: CANNOT STOP", d.burn->twr), ink = BAD;
     else if (d.burn->in && *d.burn->in < 0) burn = "BURN NOW", ink = BAD;
-    else if (d.burn->in) burn = "BURN " + countdown(*d.burn->in) + " AT " + fmt::distance(d.burn->height);
+    else if (d.burn->in) burn = "BURN AT " + fmt::distance(d.burn->height);
     if (!burn.empty()) orbit_text(burn, small, ink, area.x + .8 * u, y2, Anchor::MidLeft);
     if (d.drag_in) orbit_text("MJ " + countdown(*d.drag_in), small, GOOD, area.right() - .8 * u, y2, Anchor::MidRight);
+    else orbit_text(d.terrain ? "TERRAIN, NO DRAG" : "SEA LEVEL, NO DRAG", 1.6f, MUTED, area.right() - .8 * u, y2, Anchor::MidRight);
 }
 
 void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d) {

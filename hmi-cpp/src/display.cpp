@@ -1944,9 +1944,8 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
     last_descent_map = false;
     const bool descending = last_descent && !orbit_system;
     if (panel_titles) c_.text(descending ? "DESCENT" : "ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
-    if (s.orbit_state && panel_titles)
-        c_.text(descending ? (last_descent->terrain ? "TERRAIN, NO DRAG" : "SEA LEVEL, NO DRAG") : "INERTIAL", 1.8, MUTED,
-                rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
+    if (s.orbit_state && panel_titles && !descending)  // coming down: BURN / IMPACT there, the model on the bottom line
+        c_.text("INERTIAL", 1.8, MUTED, rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
     // Escape trajectories are unbounded: contain every primitive, including off-screen vessel markers, without
     // covering the panel title, and always give the caller its clip back.
     const Rect previous_clip = c_.clip();
@@ -1967,6 +1966,39 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
         throw;
     }
     c_.set_clip(previous_clip);
+    if (descending) {
+        const Rect row = panel_titles ? Rect::f(rect.x, rect.y + 1.2 * u, rect.w - 1.8 * u, 3.4 * u) : descent_title;
+        if (row.w > 0) descent_title_chips(row, *last_descent);
+    }
+}
+
+void Display::descent_title_chips(const Rect& row, const Descent& d) {
+    const double u = c_.u;
+    auto clock = [](double t) {
+        const long long s = std::llround(std::max(0.0, t));
+        return s >= 3600 ? fmt::str("%lld:%02lld:%02lld", s / 3600, s / 60 % 60, s % 60) : fmt::str("%lld:%02lld", s / 60, s % 60);
+    };
+    std::vector<std::pair<std::string, Color>> parts;
+    if (d.burn) {
+        if (!d.burn->possible) parts.push_back({"CANNOT STOP", BAD});
+        else if (d.burn->in && *d.burn->in < 0) parts.push_back({"BURN NOW", BAD});
+        else if (d.burn->in) parts.push_back({"BURN " + clock(*d.burn->in), MANEUVER});
+    }
+    if (std::isfinite(d.impact_in) && d.impact_in >= 0) parts.push_back({"IMPACT " + clock(d.impact_in), BAD});
+    if (parts.empty()) return;
+    const float units = descent_title_units;
+    Font& f = c_.font(units, true);
+    const double gap = 2.0 * u, pad = .8 * u;
+    double w = 2 * pad;
+    for (size_t i = 0; i < parts.size(); ++i) w += c_.text_width(f, parts[i].first) + (i ? gap : 0);
+    const double h = f.height() + .3 * u;
+    const Rect chip = Rect::f(row.right() - w, row.centery() - h / 2, w, h);
+    c_.rounded_rect(chip, float(.5 * u), Color{14, 16, 18});
+    double x = chip.right() - pad;
+    for (size_t i = parts.size(); i-- > 0;) {
+        const Rect r = c_.text(parts[i].first, units, parts[i].second, x, chip.centery(), Anchor::MidRight);
+        x = r.x - gap;
+    }
 }
 
 void Display::orbit_contents(const Rect& rect, const Snapshot& s) {

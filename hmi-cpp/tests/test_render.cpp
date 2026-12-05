@@ -2573,7 +2573,14 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
             if (s.display->last_impact_marker && s.display->last_vessel_marker)
                 CHECK(s.display->last_impact_marker->x > s.display->last_vessel_marker->x);
             CHECK(!s.display->last_descent_map);  // the panel has no room for the map
-            CHECK(lettered || (has("LANDING") && has("Midland Craters") && has("IMPACT T-")));
+            // the countdowns sit in the panel's title row as m:ss (review R-026), the model on the bottom line
+            auto clock_tag = [&](const std::string& head) {
+                for (const std::string& t : seen)
+                    if (t.rfind(head, 0) == 0 && t.find(':') != std::string::npos) return true;
+                return false;
+            };
+            CHECK(clock_tag("IMPACT ") && clock_tag("BURN "));
+            CHECK(lettered || (has("LANDING") && has("Midland Craters") && has("TERRAIN, NO DRAG")));
             s.display->set_flight_scene(FlightScene::Orbit);
             seen.clear();
             s.display->draw(snap, monotonic());
