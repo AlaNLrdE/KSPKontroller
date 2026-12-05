@@ -855,15 +855,16 @@ void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
     const double u = c.u, half = r.w * .5;
     const Rect cur = Rect::f(r.x + u, r.y + 4.4 * u, half - 1.6 * u, r.h - 5.2 * u);
     const Rect oth = Rect::f(r.x + half + .6 * u, cur.y, half - 1.6 * u, cur.h);
-    const double cell_w = cur.w * .5, cell_top = cur.y + 3.2 * u, cell_h = (cur.bottom() - cell_top) / 3;
-    const char* cell_labels[] = {"DELTA-V", "BURN TIME", "TWR", "ISP", "THRUST", "MASS (FULL > EMPTY)"};
+    // S-032: the left half keeps the stage, its delta-v and burn time at VALUE 3.4u; TWR, ISP, thrust and mass moved
+    // to VESSEL > VESSEL DATA > STAGE n.
+    const double cell_w = cur.w * .5, cell_top = cur.y + 3.6 * u, cell_h = cur.bottom() - cell_top;
+    const char* cell_labels[] = {"DELTA-V", "BURN TIME"};
     const double columns[] = {.10, .33, .60, .88};
     if (art) {
         p.group(r, "STAGING / READ ONLY");
         c.line({float(r.x + half), float(cur.y)}, {float(r.x + half), float(cur.bottom())}, 1, p.rail);
-        for (int i = 0; i < 6; ++i)
-            p.text(cell_labels[i], 1.5f, p.muted, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + .9 * u,
-                   Anchor::MidLeft, cell_w - u);
+        for (int i = 0; i < 2; ++i)
+            p.text(cell_labels[i], 2.2f, p.muted, cur.x + i * cell_w, cell_top + 1.2 * u, Anchor::MidLeft, cell_w - u);
         const char* labels[] = {"STG", "PARTS", "DELTA-V", "STATUS"};
         for (int i = 0; i < 4; ++i)
             p.text(labels[i], 1.6f, p.muted, oth.x + oth.w * columns[i], oth.y + 1.2 * u, Anchor::Center, oth.w * .24);
@@ -891,22 +892,11 @@ void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const bool active = current && t.number == *current;
         p.text(fmt::str("STAGE %d  %s", t.number, active ? "ACTIVE" : "NEXT BURN"), 2.4f, active ? p.green : WHITE, cur.x,
                cur.y + 1.2 * u, Anchor::MidLeft, cur.w);
-        std::string mass = "--";
-        if (t.start_mass && t.end_mass && std::isfinite(*t.start_mass) && std::isfinite(*t.end_mass))
-            mass = number(*t.start_mass / 1000, 1) + " > " + number(*t.end_mass / 1000, 1) + " t";
-        const std::string values[] = {
-            opt(t.delta_v, [](double v) { return number(v) + " m/s"; }),
-            opt(t.burn_time, [](double v) { return fmt::duration(v); }),
-            opt(t.twr, [](double v) { return number(v, 2); }),
-            opt(t.isp, [](double v) { return number(v) + " s"; }),
-            opt(t.thrust, [](double v) { return number(v / 1000) + " kN"; }),
-            mass};
-        for (int i = 0; i < 6; ++i) {
-            Color ink = values[i] == "--" ? p.muted : p.green;
-            if (i == 2 && active && t.twr && *t.twr < 1 && *t.twr > 0) ink = AMBER;  // cannot lift off / climb here
-            p.text(values[i], 2.6f, ink, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + 2.9 * u,
-                   Anchor::MidLeft, cell_w - u);
-        }
+        const std::string values[] = {opt(t.delta_v, [](double v) { return number(v) + " m/s"; }),
+                                      opt(t.burn_time, [](double v) { return fmt::duration(v); })};
+        for (int i = 0; i < 2; ++i)
+            p.text(values[i], 3.4f, values[i] == "--" ? p.muted : p.green, cur.x + i * cell_w,
+                   cell_top + std::min(cell_h * .55, 5.2 * u), Anchor::MidLeft, cell_w - u);
     }
     if (stages.size() < 2) {
         p.text(stages.empty() ? "--" : "NO LATER STAGES", 2.0f, p.muted, oth.centerx(), oth.centery() + u,
@@ -921,8 +911,8 @@ void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const std::string values[] = {std::to_string(t.number), t.parts ? std::to_string(*t.parts) : "--",
                                       opt(t.delta_v, [](double v) { return number(v); }), status(t)};
         const bool active = current && t.number == *current;
-        for (int j = 0; j < 4; ++j)
-            p.text(values[j], 2.3f, active ? p.green : p.muted, oth.x + oth.w * columns[j], y, Anchor::Center, oth.w * .24);
+        for (int j = 0; j < 4; ++j)  // the stage table at LABEL 2.6u (S-032)
+            p.text(values[j], 2.6f, active ? p.green : p.muted, oth.x + oth.w * columns[j], y, Anchor::Center, oth.w * .24);
     }
 }
 void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {

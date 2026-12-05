@@ -180,6 +180,11 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             if (now->delta_v) row("DELTA-V", fmt::str("%.0f m/s", *now->delta_v), k.good);
             if (now->twr) row("TWR", fmt::str("%.2f", *now->twr), *now->twr < 1 ? k.warn : k.value);
             if (now->burn_time) row("BURN TIME", fmt::duration(*now->burn_time), k.value);
+            // S-032: the stage's detail, moved here from INSTRUMENTS' STAGING (KSP1 / KSP2).
+            if (now->isp && std::isfinite(*now->isp)) row("ISP", fmt::str("%.0f s", *now->isp), k.value);
+            if (now->thrust && std::isfinite(*now->thrust)) row("THRUST", fmt::str("%.0f kN", *now->thrust / 1000), k.value);
+            if (now->start_mass && now->end_mass && std::isfinite(*now->start_mass) && std::isfinite(*now->end_mass))
+                row("MASS FULL > EMPTY", fmt::str("%.1f > %.1f t", *now->start_mass / 1000, *now->end_mass / 1000), k.value);
             if (any) row("TOTAL DELTA-V", fmt::str("%.0f m/s", total), k.good);
         }
     }
