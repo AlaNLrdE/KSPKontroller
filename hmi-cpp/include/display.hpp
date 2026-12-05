@@ -29,6 +29,8 @@
 
 namespace ksphmi {
 
+class FacilityInput;  // facilitytouch.hpp
+
 class ApolloSkin;
 class GameSkin;
 class OrbitArt;
@@ -208,6 +210,9 @@ public:
     /// The click state the panel shows (armed, open guards, feedback); owned by the caller, may be null.
     void set_cockpit_input(const CockpitInput* input) { cockpit_input_ = input; }
     const CockpitInput* cockpit_input() const { return cockpit_input_; }
+    /// The touch screen's panel outside flight (facilitytouch.hpp): its presses, owned by the caller, may be null.
+    void set_facility_input(const FacilityInput* input) { facility_input_ = input; }
+    const FacilityInput* facility_input() const { return facility_input_; }
     /// Whether the last draw() showed the cockpit panel: only then do clicks hit its controls.
     bool cockpit_shown() const { return cockpit_shown_; }
     /// The panel control under canvas pixel (x, y) of the last frame, if the panel was shown.
@@ -600,6 +605,7 @@ private:
     ModelStats model_stats_;
     FlightScene flight_scene_ = FlightScene::Instruments;
     const CockpitInput* cockpit_input_ = nullptr;
+    const FacilityInput* facility_input_ = nullptr;
     bool cockpit_shown_ = false;
     const MechJebInput* mechjeb_input_ = nullptr;
     bool mechjeb_shown_ = false;

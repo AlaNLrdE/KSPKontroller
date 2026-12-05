@@ -2279,12 +2279,14 @@ touch screen; on the main screen INSTRUMENTS, GLANCE and ORBIT have portrait lay
 The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portrait:
 
 * **Touch screen**, board HDMI0 = DRM connector ``HDMI-A-1``: the 15.6in 1920x1080 touch panel (wch.cn
-  27c0:0859, hid-multitouch), turned 90 degrees to a 1080x1920 canvas. It shows COCKPIT and MECHJEB plus a
+  27c0:0859, hid-multitouch), turned 90 degrees to a 1080x1920 canvas. In flight it shows COCKPIT and MECHJEB plus a
   **control strip** along the bottom: ``<`` / ``>`` step the main screen's scene, its name opens a picker of
   every main-screen scene (one row each, just above the strip), and COCKPIT / MECHJEB pick the touch screen's own
   scene. Buttons are at least 90 px (about 12 mm); while the picker is open any press outside a row closes it.
-  While playing this panel is the only way to operate the Pi. In flight the scene name opens the **MAIN SCREEN
-  sheet** (D-001) and a **status bar** runs along the top (D-002); see *Touch sheet and status bar* below.
+  While playing this panel is the only way to operate the Pi. The strip and its picker exist **only in flight**
+  (user, 2026-12-05): outside flight the touch screen shows that scene's own controls (see `Facility commands`_). In
+  flight the scene name opens the **MAIN SCREEN sheet** (D-001) and a **status bar** runs along the top (D-002); see
+  *Touch sheet and status bar* below.
 * **Main screen**, board HDMI1 = ``HDMI-A-2``: the BOE 2520x1680 (3:2, no touch), turned 90 degrees to a
   1680x2520 canvas. Every other flight scene (INSTRUMENTS, CAMERAS, ORBIT, DOCKING, VESSEL, CONTRACTS, MAP VIEW,
   GLANCE, DESCENT, EVA) and the facility / editor screens. The keyboard (Ctrl+"+" / Ctrl+"-") and the numpad
@@ -2302,9 +2304,9 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB: the page bar
   (module name, MechJeb state or the autopilot chip), the nine modules in a 3x3 grid, the module page in one
   column with 1.7 times taller rows (7.8u) and a full-width PAGE n/m key at the bottom. Every button is at least
-  90 px both ways. Outside flight (waiting, facility screens) the touch screen draws the same screen as the main
-  one, letterboxed 1080x608 above the strip; ``main.cpp`` rebuilds the touch view when it switches between the two
-  (log ``display touch: portrait layout`` / ``landscape layout``), carrying the contract popup queue over.
+  90 px both ways. Outside flight the touch screen has no strip and draws its own portrait **touch panel** over the
+  whole 1080x1920 canvas (`Facility commands`_); ``main.cpp`` rebuilds the touch view on each change (log
+  ``display touch: portrait layout`` / ``landscape layout`` / ``touch panel``), carrying the contract popup queue over.
 * **Main screen**: in flight INSTRUMENTS, GLANCE and ORBIT use **portrait layouts** filling the 1680x2520 canvas
   (``set_main_portrait``: the canvas is 107u wide, 1u = 15.7 px = 2.11 mm on the 16in BOE panel, the unit of the
   text-size census, so the type ramp keeps its physical sizes; ``main_portrait(c)``). The other scenes (and waiting,
@@ -2443,6 +2445,72 @@ nobody touches it (an interaction, a held cockpit control, a popup or MechJeb ac
 skin's static art exists once per screen (GPU memory roughly doubles for it). Not verified on the Pi at the time of
 writing: KMSDRM with two windows on the V3D (first modeset of the second CRTC, flip pacing), the real touch
 orientation on the mounted panel (``rotation = 270`` if it is reversed), and GPU time with both screens.
+
+Facility commands
+-----------------
+
+User decisions 2026-12-05. Outside flight the touch screen of two displays shows a portrait **touch panel** in the
+skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin through ``paint_touch_panel`` with its
+``CockpitPainter``), without header, ribbon, control strip or contract popup:
+
+* **Space Center**, its four facility dialogs (Mission Control, Astronaut Complex, R&D, Administration) and the
+  **Tracking Station**: KERBAL SPACE CENTER with VAB, SPH (BUILD), LAUNCH PAD, RUNWAY (LAUNCH), TRACKING STATION,
+  MISSION CONTROL (OPERATIONS), ASTRONAUT COMPLEX, R&D, ADMINISTRATION (PROGRAM) and a full-width SPACE CENTER key.
+  The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled.
+* **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report), EDITOR PAGES BUILD / ACTIONS /
+  CREW & CARGO (the current page lit; a press sends the board's SAS / RCS editor step through ``KSPHMI.Press``,
+  one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the board) and SPACE CENTER.
+* Anywhere else (LINK SEARCH, LINK LOST, NOT IN FLIGHT): a readable status with a LINK lamp, the server and the
+  reason, never a letterboxed copy of the main screen.
+
+Every key is at least 90 px both ways. The bottom line answers each press with a lamp and a text: amber ASKING KSP
+until the reply, then OPENING VAB / BACK TO THE SPACE CENTER (green), KSP IS BUSY or UNSAVED CRAFT (amber), FACILITY
+KEYS ARE OFF, CLOSE THE FACILITY FIRST, NO ANSWER FROM KSPSerialIO (red). The main screen keeps its facility screens.
+
+**Protocol** (KSPSerialIO 0.19.34.0, scene context port UDP 50002): request ``KSPHMI/1 GO <nonce> <target>[
+confirm]``, one reply ``KSPHMI/1 GO <nonce> <status>[ <reason>]`` echoing the nonce. Targets: ``space_center vab
+sph launchpad runway tracking_station mission_control astronaut_complex research administration``. Statuses: ``ok``
+(reason ``here`` when already there), ``disabled``, ``invalid``, ``refused`` (``scene``, ``facility_open``,
+``launch_dialog``, ``leave_the_editor_first``, ``leave_the_tracking_station_first``, ``scenario``), ``busy``
+(``locked``, ``dialog``, ``search_text``), ``unsaved``, ``failed``. The HMI sends each press once from the telemetry
+thread (``KrpcSource::go_one`` / ``send_go``: 0.6 s for the reply to its own nonce, a random first nonce per run) and
+publishes the answer in ``Snapshot::facility_reply`` (``no_reply`` when none came). The plugin answers a repeated nonce
+with its last reply without acting again. Text, parsing and the decision table: ``HmiSceneCommand`` (KSPSerialIO.dll,
+no game types), tested with the shared fixture ``hmi-cpp/tests/data/facility_command_v1.txt`` by
+tools/plugin-shipreport-tests and tools/kspsim; ``tools/verify.py`` ``check_facility_command`` checks that plugin, HMI
+and kspsim agree.
+
+**Safety.** Read-only by default: only with ``<int name="HmiSceneCommands">1</int>`` in
+``GameData/KSPSerialIO/PluginData/KSPSerialIO/config.xml`` (:doc:`plugin`) does the plugin act; otherwise every
+request answers ``disabled``. The web HMI's proxy forwards no datagram but the plain context request unless the page
+was unlocked with the PIN (``?game=sim`` excepted), so a read-only browser gets no answer. Commands act only in the
+SPACECENTER, EDITOR and TRACKSTATION scenes, never in flight, and only where the stock UI would take the same click:
+
+==================== ==========================================================================================
+From                 What the plugin does (``HmiFacilityCommands``, KSPSerialIO.Hmi.dll, read from Assembly-CSharp)
+==================== ==========================================================================================
+Space Center         a building key: ``SpaceCenterBuilding.OnLeftClick()`` on the building of that type (VAB / SPH /
+                     Tracking Station save ``persistent`` and load their scene, LAUNCH PAD / RUNWAY open the vessel
+                     selection dialog, the dialogs open; a damaged or locked building gets the stock repair menu or
+                     popup); ``busy`` while ``KSC_FACILITIES`` is locked or a popup is open, as the mouse click is
+facility dialog      SPACE CENTER: the despawn event the Space Center's Escape key fires; other keys ``refused``
+launch dialog        SPACE CENTER: ``onGUILaunchScreenDespawn`` (Escape's path; ``busy`` while its search has text)
+VAB / SPH            SPACE CENTER: the editor's own exit button (``EditorLogic.exitBtn``: save, then the Space Center);
+                     with unsaved changes (EditorLogic's undo level since the last save, read by reflection;
+                     unreadable counts as unsaved) the first press answers ``unsaved`` and the HMI arms SPACE CENTER
+                     for 8 s; the confirming press clicks the button, and KSP's own exit dialog (save / exit / cancel)
+                     then asks on the PC, so a craft is never dropped silently
+Tracking Station     SPACE CENTER: its own leave button (save, then the Space Center)
+==================== ==========================================================================================
+
+KSP.log: ``KSPSerialIO[HMI] facility command <target> from <peer> in <scene>: <status>[ <reason>]``; the Pi's journal:
+``facility: go vab -> ok (queued N ms, UDP N ms)`` and ``click: touch VAB``. Without the game: ``ksphmi --demo --dual
+--demo-scene space_center|vab|sph|tracking_station|mission_control|...`` (``--demo-editor actions|crew``) answers the
+keys as the plugin would (the demo VAB craft counts as unsaved), and ``./ci sim`` answers ``KSPHMI/1 GO`` on its
+context port and moves the simulated scene (``tools/kspsim/facility.py``). Renders: ``--dual --screenshot F.png`` with
+an empty ``XDG_CACHE_HOME``; tests ``touch_panel_*`` (ksphmi_render_tests, ``KSPHMI_SHOTS`` saves
+``touch_<skin>_<scene>.png``) and ``facility_command_*`` (ksphmi_tests). To check in the game: each building's click
+(facility names, damaged buildings, the launch dialog), the editor's unsaved-craft dialog and the exits' saves.
 
 Settings
 --------

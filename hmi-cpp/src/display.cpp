@@ -5,6 +5,7 @@
 
 #include "audio.hpp"
 #include "cockpit.hpp"
+#include "facilitytouch.hpp"
 #include "mechjebpage.hpp"
 #include "gameskin.hpp"
 #include "orbitart.hpp"
@@ -1141,6 +1142,13 @@ void Display::draw_skin(const Snapshot& snap, double now) {
         return;
     }
     c_.clear(BG);
+    if (touch_panel_shown(c_, snap)) {  // the touch screen outside flight: its own panel, no popup over it
+        ClassicCockpitPainter painter;
+        paint_touch_panel(c_, true, snap, TouchPanelView{facility_input_, now}, painter);
+        paint_touch_panel(c_, false, snap, TouchPanelView{facility_input_, now}, painter);
+        c_.flush();
+        return;
+    }
     if (!bare_flight(c_, snap)) header(snap, now);
     if (cockpit_shown_) cockpit(snap, now);
     else if (mechjeb_shown_) mechjeb(snap, now);

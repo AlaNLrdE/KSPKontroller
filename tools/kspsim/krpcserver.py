@@ -468,6 +468,10 @@ class KrpcServer:
                 data, peer = sock.recvfrom(256)
                 if data == b"KSPHMI/1":
                     sock.sendto(self.context_reply().encode("ascii"), peer)
+                elif data.startswith(b"KSPHMI/1 GO "):  # the HMI's facility command (facility.py)
+                    answer = self.sim.facility_command(data.decode("ascii", "replace"), peer)
+                    if answer is not None:
+                        sock.sendto(answer.encode("ascii"), peer)
             except socket.timeout:
                 continue
             except OSError:

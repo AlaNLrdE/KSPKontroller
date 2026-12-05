@@ -85,7 +85,8 @@ std::string key_name(const Command& c, int& value) {
         case Command::DeployChutes:
         case Command::CutChutes:
         case Command::MechJebSet:  // MechJeb is a KSP 1 mod: the Redux source never sends it
-        case Command::MechJebAction: return "";
+        case Command::MechJebAction:
+        case Command::GoFacility: return "";  // KSP 1 Space Center only
     }
     return "";
 }

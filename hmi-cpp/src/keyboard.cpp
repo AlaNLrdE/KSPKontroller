@@ -47,6 +47,7 @@ std::string command_name(const Command& c) {
         case Command::CutChutes: return "cut parachutes";
         case Command::MechJebSet: return "MechJeb " + c.key + "=" + c.text;
         case Command::MechJebAction: return "MechJeb " + c.key;
+        case Command::GoFacility: return "go " + c.key + (c.value ? " (confirm)" : "");
     }
     return "?";
 }

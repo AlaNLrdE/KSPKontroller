@@ -42,6 +42,7 @@ struct Command {
         ThrottleFull, ThrottleCut, WarpUp, WarpDown, WarpStop, Quicksave, Quickload, ToggleMap,
         ToggleControl, SpeedMode, DeployChutes, CutChutes,  // cockpit panel controls (cockpitinput.hpp)
         MechJebSet, MechJebAction,  // MechJeb scene (mechjebinput.hpp): KSPHMIFlight.MechJebSet(key, text) / Action(key)
+        GoFacility,  // touch screen out of flight (facilitytouch.hpp): KSPHMI/1 GO <nonce> <key>, value 1 = confirm
     };
     Kind kind;
     /// SetBrakes: 1 on / 0 off; ActionGroup: kRPC group 0-9 (0 = group 10); SasMode: kRPC SASMode; ToggleControl:
@@ -52,7 +53,8 @@ struct Command {
     /// lamp shows).
     int set = -1;
     double queued = 0;  ///< monotonic time it was queued (latency log); not part of the command's identity
-    /// MechJebSet: the report key and the SI value text; MechJebAction: the action name in `key`.
+    /// MechJebSet: the report key and the SI value text; MechJebAction: the action name in `key`; GoFacility: the
+    /// target (space_center, vab, ...).
     std::string key{}, text{};
     bool operator==(const Command& o) const {
         return kind == o.kind && value == o.value && set == o.set && key == o.key && text == o.text;

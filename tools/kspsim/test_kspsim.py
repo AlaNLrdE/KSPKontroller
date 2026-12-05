@@ -534,6 +534,62 @@ class KrpcTest(unittest.TestCase):
             sock.sendto(request, ("127.0.0.1", port))
             return sock.recv(256).decode("ascii")
 
+    def test_facility_command_shares_the_plugins_fixture(self):
+        from kspsim import facility
+        cases = 0
+        with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "facility_command_v1.txt"), encoding="utf-8") as f:
+            for line in f.read().splitlines():
+                if not line or line.startswith("#"):
+                    continue
+                kind, given, want = line.split("|")
+                cases += 1
+                if kind == "parse":
+                    r = facility.parse(given)
+                    got = "-" if r is None else "%d %s %d %d" % (r.nonce, r.target, r.confirm, r.known)
+                elif kind == "reply":
+                    a = given.split(" ")
+                    got = facility.reply(int(a[0]), a[1], a[2] if len(a) > 2 else "")
+                else:
+                    place, dialog, target = given.split(" ")
+                    action, reason = facility.plan(place, dialog == "1", target)
+                    got = action + (" " + reason if reason else "")
+                self.assertEqual(got, want, line)
+        self.assertGreaterEqual(cases, 30)
+
+    def test_facility_command_moves_the_simulated_scene(self):
+        from kspsim.krpcserver import KrpcServer
+
+        sim = Simulator("orbit")
+        server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        server.start()
+        try:
+            go = lambda n, target, confirm=False: self.context(  # noqa: E731
+                server.context_port, ("KSPHMI/1 GO %d %s%s" % (n, target, " confirm" if confirm else "")).encode())
+            self.assertEqual(go(1, "vab"), "KSPHMI/1 GO 1 refused scene")  # never from flight
+            sim.set_scene("space_center")
+            self.assertEqual(go(2, "vab"), "KSPHMI/1 GO 2 ok")
+            self.assertEqual(self.context(server.context_port), "KSPHMI/1 vab")
+            self.assertEqual(go(2, "vab"), "KSPHMI/1 GO 2 ok")  # a repeated nonce: the same reply, no second action
+            sim.editor_unsaved = True
+            self.assertEqual(go(3, "space_center"), "KSPHMI/1 GO 3 unsaved")
+            self.assertEqual(sim.scene, "vab")
+            self.assertEqual(go(4, "space_center", True), "KSPHMI/1 GO 4 ok")
+            self.assertEqual(sim.scene, "space_center")
+            self.assertEqual(go(5, "launchpad"), "KSPHMI/1 GO 5 ok")
+            self.assertTrue(sim.launch_dialog)
+            self.assertEqual(go(6, "sph"), "KSPHMI/1 GO 6 refused launch_dialog")
+            self.assertEqual(go(7, "space_center"), "KSPHMI/1 GO 7 ok")
+            self.assertFalse(sim.launch_dialog)
+            self.assertEqual(go(8, "mission_control"), "KSPHMI/1 GO 8 ok")
+            self.assertEqual(go(9, "space_center"), "KSPHMI/1 GO 9 ok")
+            self.assertEqual(sim.scene, "space_center")
+            self.assertEqual(go(10, "moon"), "KSPHMI/1 GO 10 invalid")
+            sim.facility_commands = False
+            self.assertEqual(go(11, "vab"), "KSPHMI/1 GO 11 disabled")
+            self.assertEqual(sim.scene, "space_center")
+        finally:
+            server.stop()
+
     def test_context_reply_carries_the_simulator_skin(self):
         from kspsim.krpcserver import KrpcServer
         from kspsim.sim import SKINS

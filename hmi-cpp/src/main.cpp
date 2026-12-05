@@ -31,6 +31,7 @@
 #include "config.hpp"
 #include "cockpit.hpp"
 #include "controlstrip.hpp"
+#include "facilitytouch.hpp"
 #include "display.hpp"
 #include "dualscreen.hpp"
 #include "fbdev.hpp"
@@ -87,6 +88,7 @@ struct Args {
     bool orbit_side = false, orbit_system = false;
     std::string map_camera;  ///< --map-camera
     std::string map_report;  ///< --map-report
+    std::string demo_scene, demo_editor;  ///< --demo-scene: a facility of the game (demo_facility), its editor page
     int demo_cameras = 3;    ///< --demo-cameras: synthetic cameras of the demo vessel (0: none)
     double seconds = 1.5;
     int fps = 0, bench = 0;
@@ -105,6 +107,9 @@ void usage(FILE* out) {
                  "  --demo-eva         simulated kerbal on EVA (walking on Duna), no game needed\n"
                  "  --demo-tracking    simulated Tracking Station (a career fleet), no game needed\n"
                  "  --demo-descent     simulated Mun landing (the DESCENT view), no game needed\n"
+                 "  --demo-scene S     a simulated facility: space_center, vab, sph, tracking_station, mission_control,\n"
+                 "                     astronaut_complex, research or administration (the touch screen's keys move it)\n"
+                 "  --demo-editor M    with --demo-scene vab|sph: the editor page, construction, actions or crew\n"
                  "  --demo-cameras N   with a demo: N synthetic cameras on the CAMERAS scene (default 3, 0 = none)\n"
                  "  --address HOST     kRPC server address (overrides the settings, disables discovery)\n"
                  "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1 or ksp2\n"
@@ -178,6 +183,8 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--demo-eva") a.demo = a.demo_eva = true;
         else if (k == "--demo-tracking") a.demo = a.demo_tracking = true;
         else if (k == "--demo-descent") a.demo = a.demo_descent = true;
+        else if (k == "--demo-scene") a.demo = true, value(a.demo_scene);
+        else if (k == "--demo-editor") value(a.demo_editor);
         else if (k == "--windowed") a.windowed = true;
         else if (k == "--desktop") a.desktop = a.windowed = true;  // never the kiosk outputs or the boot hand-over
         else if (k == "--monitor") value(a.monitor);
@@ -574,7 +581,8 @@ struct Screen {
     bool overlay_dirty = true;
     std::vector<FlightScene> scenes;  ///< what this screen shows (all of them on a single screen)
     FlightScene scene = FlightScene::Instruments;
-    bool portrait = false;            ///< dual: the scene fills the canvas (above the strip) with a portrait layout
+    bool portrait = false;            ///< touch: the scene fills the canvas above the strip (a portrait layout)
+    bool strip_on = true;             ///< touch: the control strip (in flight only; outside flight the touch panel)
     std::shared_ptr<const Snapshot> last;  ///< the snapshot of its last full frame
     double full_at = -1e9, input_at = -1e9;
     double draw_ms = 0, present_ms = 0, present_cpu_ms = 0, full_ms = 0, anim_ms = 0;
@@ -841,6 +849,12 @@ std::unique_ptr<Source> make_source(const Config& cfg, const Args& args) {
         demo->eva = args.demo_eva;
         demo->tracking = args.demo_tracking;
         demo->descent = args.demo_descent;
+        demo->facility = args.demo_scene;
+        if (!args.demo_editor.empty()) {
+            Command step{Command::ToggleSas};  // construction -> actions -> crew, as the VAB's pages step
+            for (int i = 0; i < (args.demo_editor == "actions" ? 1 : args.demo_editor == "crew" ? 2 : 0); ++i)
+                demo->command(step);
+        }
         return demo;
     }
     KrpcSource::Options o;
@@ -1059,6 +1073,7 @@ int run(int argc, char** argv) {
         double camera_drawn_at = -1e9;
         if (!parse_flight_scene(scene_name)) log::warning(LOG, "unknown flight scene '" + scene_name + "', using instruments");
         CockpitInput cockpit_input;  // clicks on the cockpit panel: armed STAGE, open guards, sent/rejected lamps
+        FacilityInput facility_input;  // the touch screen outside flight: KSC / editor keys (facilitytouch.hpp)
         MechJebInput mechjeb_input;  // the MechJeb scene: page (kept while the HMI runs), ARM, keypad, sent/rejected
         if (const auto page = mj_page_named(args.mechjeb_page)) mechjeb_input.set_page(*page);
         else if (!args.mechjeb_page.empty())
@@ -1072,7 +1087,8 @@ int run(int argc, char** argv) {
             if (!s.dual()) {
                 s.canvas = std::make_unique<Canvas>(o.renderer(), o.w(), o.h(), o.accelerated());
             } else {
-                s.layout = screen_layout(o.w(), o.h(), s.rotation, s.scale, s.role == Screen::Role::Touch, s.portrait);
+                s.layout = screen_layout(o.w(), o.h(), s.rotation, s.scale, s.role == Screen::Role::Touch && s.strip_on,
+                                         s.portrait);
                 s.scene_tex = gpu::create(o.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
                                           s.layout.scene_px_w, s.layout.scene_px_h);
                 if (!s.scene_tex) throw std::runtime_error(std::string("screen texture: ") + SDL_GetError());
@@ -1080,7 +1096,7 @@ int run(int argc, char** argv) {
                 SDL_SetTextureScaleMode(s.scene_tex, s.scale < 1 ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
                 s.canvas = std::make_unique<Canvas>(o.renderer(), s.layout.scene_px_w, s.layout.scene_px_h, o.accelerated());
                 s.canvas->set_screen(s.scene_tex);
-                if (s.role == Screen::Role::Touch) {
+                if (s.role == Screen::Role::Touch && s.strip_on) {
                     s.overlay_tex = gpu::create(o.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET,
                                                 s.layout.w, s.layout.h);
                     if (!s.overlay_tex) throw std::runtime_error(std::string("strip texture: ") + SDL_GetError());
@@ -1119,6 +1135,7 @@ int run(int argc, char** argv) {
             d.set_flight_scene(s.scene);
             d.set_cockpit_input(&cockpit_input);
             d.set_mechjeb_input(&mechjeb_input);
+            d.set_facility_input(&facility_input);
             d.set_map_control(&map_control);
             log::info(LOG, fmt::str("screen %dx%d (%s)", o.w(), o.h(), o.kind().c_str()));
             if (s.dual()) {
@@ -1326,6 +1343,17 @@ int run(int argc, char** argv) {
             Display* display = s.display.get();
             auto& last = s.last;
             s.input_at = tick;
+            // The touch screen outside flight: its own keys only (no popup or other overlay is drawn over them).
+            if (s.last && touch_panel_shown(*s.canvas, *s.last)) {
+                if (right) return;
+                const TouchPanelLayout l = touch_panel_layout(*s.canvas, touch_panel_kind(*s.last));
+                if (const auto k = touch_panel_hit(l, *s.last, x, y)) {
+                    log::info(LOG, std::string("click: touch ") + touch_key_legend(*k));
+                    send(facility_input.press(*k, *s.last, tick));
+                }
+                last = nullptr;
+                return;
+            }
             // A contract popup takes a click on itself only, to dismiss it (contractpopup.hpp): on every screen.
             if (display->popup_hit(x, y)) {
                 log::info(LOG, "click: contract popup dismissed");
@@ -1786,6 +1814,7 @@ int run(int argc, char** argv) {
             }
             if (mechjeb) mechjeb_input.update(*snap, tick);
             else if (mechjeb_input.busy(tick) || mechjeb_input.keypad().is_open()) mechjeb_input.reset();
+            facility_input.update(*snap, tick);
             // Redraw on new data; animated or ageing screens (waiting, stale counter) and the spinning VESSEL drawing
             // (its 3D model and wireframe are cached textures redrawn at 15 Hz) every tick. Between samples only the
             // NavBall turns: a NavBall-only frame over the cached layer when there is one. A screen with an idle
@@ -1795,16 +1824,24 @@ int run(int argc, char** argv) {
             double drawn_at = tick;  // the time the painters used, so the radar ping matches the scan dot
             for (auto& sp : screens) {
                 Screen& s = *sp;
-                // The touch screen's COCKPIT / MECHJEB and the main screen's INSTRUMENTS / GLANCE in flight fill their
-                // canvas in portrait; anything else (waiting, facility screens, a landscape-only scene) keeps the
-                // letterboxed landscape layout: rebuilt on each change.
+                // The touch screen's COCKPIT / MECHJEB and the main screen's portrait scenes fill their canvas in
+                // flight; outside flight the touch screen shows its own portrait panel (facilitytouch.hpp) and no
+                // control strip (the strip's scene picker exists only in flight); anything else keeps the letterboxed
+                // landscape layout: rebuilt on each change.
                 if (s.dual()) {
                     const bool touch = s.role == Screen::Role::Touch;
-                    const bool portrait = snap->state == State::Flight &&
-                                          (touch ? has_portrait_layout(s.scene) : has_main_portrait_layout(s.scene));
-                    if (portrait != s.portrait) {
+                    const bool flight = snap->state == State::Flight;
+                    const bool portrait = touch ? (!flight || has_portrait_layout(s.scene))
+                                                : (flight && has_main_portrait_layout(s.scene));
+                    const bool strip = touch && flight;
+                    if (portrait != s.portrait || (touch && strip != s.strip_on)) {
                         s.portrait = portrait;
-                        log::info(LOG, std::string("display ") + s.name + ": " + (portrait ? "portrait" : "landscape") + " layout");
+                        if (touch) {
+                            s.strip_on = strip;
+                            if (!flight) s.strip.set_picker_open(false);
+                        }
+                        log::info(LOG, std::string("display ") + s.name + ": " +
+                                           (touch && !flight ? "touch panel" : portrait ? "portrait layout" : "landscape layout"));
                         build_view(s);
                         s.overlay_dirty = true;
                     }
@@ -1823,7 +1860,8 @@ int run(int argc, char** argv) {
                     if (key != touch_overlay_drawn) touch_overlay_drawn = key, s.overlay_dirty = true;
                 }
                 Display& d = *s.display;
-                const bool busy = (d.cockpit_scene(*snap) && cockpit_input.busy(tick)) ||
+                const bool busy = (touch_panel_shown(*s.canvas, *snap) && facility_input.busy(tick)) ||
+                                  (d.cockpit_scene(*snap) && cockpit_input.busy(tick)) ||
                                   (d.mechjeb_scene(*snap) && mechjeb_input.busy(tick)) || d.popup_busy() ||
                                   d.map_scene(*snap) || (camera_due && d.cameras_scene(*snap)) || d.vessel_spinning();
                 bool full = shot || s.overlay_dirty || snap != s.last || snap->state != State::Flight || stale(*snap, tick) || busy;
