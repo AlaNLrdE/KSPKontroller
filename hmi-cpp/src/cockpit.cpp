@@ -360,7 +360,13 @@ void CockpitPainter::text(Canvas& c, const std::string& s, float units, Color co
     if (s.empty()) return;
     float size = units;
     std::string shown = s;
+    std::optional<Canvas::NoTracking> untracked;
     if (room > 0) {
+        if (measure(c, s, units) > room) {  // at the smallest readable size, would it still need "..."?
+            float least = units;
+            while (least > .8f && measure(c, s, least) > room) least = std::max(.8f, least - .05f);
+            if (measure(c, s, least) > room || readable_units(least) <= 1.95f) untracked.emplace(c);
+        }
         const int w = measure(c, s, units);
         if (w > room) size = std::max(.8f, float(units * room / std::max(1, w)));
         while (size > .8f && measure(c, s, size) > room) size = std::max(.8f, size - .05f);

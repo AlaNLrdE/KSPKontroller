@@ -107,6 +107,7 @@ public:
     };
     const Glyph& glyph(uint32_t codepoint);
     int height() const { return height_; }
+    int px() const { return px_; }  ///< the nominal size in pixels (size units * u)
     int kerning(uint32_t previous, uint32_t current) const;
     SDL_Texture* texture() const { return atlas_; }
     TTF_Font* ttf() const { return font_; }
@@ -115,7 +116,7 @@ private:
     SDL_Renderer* renderer_;
     TTF_Font* font_ = nullptr;
     SDL_Texture* atlas_ = nullptr;
-    int atlas_w_, atlas_h_, pen_x_ = 1, pen_y_ = 1, shelf_h_ = 0, height_ = 0;
+    int atlas_w_, atlas_h_, pen_x_ = 1, pen_y_ = 1, shelf_h_ = 0, height_ = 0, px_ = 0;
     std::map<uint32_t, Glyph> glyphs_;
 };
 
@@ -184,6 +185,19 @@ public:
     Font& font(float size_units, bool bold = false);
     Font& font_px(int px, bool bold = false);
     int text_width(Font& f, const std::string& s);
+    /// Extra pixels between the glyphs of `s` (style review S-008): upper-case text (no lower-case letter) gets
+    /// +0.08 em up to 2.6u and +0.04 em up to 3.4u, so small bold capitals do not touch; anything else none.
+    int tracking(Font& f, const std::vector<uint32_t>& codepoints) const;
+    /// Off while a fitter draws a label that would otherwise be shortened: tracking gives way before letters do.
+    bool track_caps = true;
+    struct NoTracking {
+        Canvas& c;
+        bool was;
+        explicit NoTracking(Canvas& canvas) : c(canvas), was(canvas.track_caps) { c.track_caps = false; }
+        ~NoTracking() { c.track_caps = was; }
+        NoTracking(const NoTracking&) = delete;
+        NoTracking& operator=(const NoTracking&) = delete;
+    };
     Rect text(const std::string& s, float size_units, Color c, double x, double y, Anchor a = Anchor::TopLeft);
     /// While alive, text() returns where it would draw and draws nothing (sizes text drawn through a skin hook).
     struct Measure {

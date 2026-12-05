@@ -2159,7 +2159,7 @@ TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics)
         CHECK(has("LOW FUEL"));
         snap.ut=std::numeric_limits<double>::quiet_NaN();text.clear();screen.display->draw(snap,0);
         // NEXT EVENTS: apsides need no UT; with nothing ahead the panel says so.
-        CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T- ",0)==0;}));
+        CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T-",0)==0;}));
         CHECK(!has("WARP 50x"));snap.warp_rate=50;text.clear();screen.display->draw(snap,0);CHECK(has("WARP 50x"));
         snap.time_to_apoapsis=snap.time_to_periapsis=-1;snap.nav.reset();snap.encounters.clear();snap.approach.reset();
         snap.periapsis=std::max(snap.periapsis,snap.atmosphere_depth+1);
@@ -2268,7 +2268,7 @@ TEST(apollo_and_steampunk_list_next_events_instead_of_the_flight_history) {
             if (std::string(skin) == "apollo")
                 CHECK(seen.count(list[0].planned ? list[0].label + " (PLAN)" : list[0].label));
             else  // Cinzel names are lettered one character at a time; the Crimson Pro time is one text
-                CHECK(seen.count("T- " + fmt::mmss(list[0].seconds)));  // the owner's m:ss rule (2026-12-05)
+                CHECK(seen.count("T-" + fmt::mmss(list[0].seconds)));  // the owner's m:ss rule (2026-12-05)
         }
 }
 
@@ -5062,7 +5062,7 @@ TEST(countdowns_read_as_clocks_in_every_skin) {
                 const auto n = std::count(segments.begin(), segments.end(), want);
                 if (n < 2) check::fail(__FILE__, __LINE__, who + ": Apollo windows lack " + want);
             } else {  // NEXT EVENTS "T- 9:39" (KSP1/KSP2/Steampunk) or the Classic NavBall's "T-9:39"
-                if (!has(texts, [&](const std::string& t) { return t.find("T- " + want) != std::string::npos ||
+                if (!has(texts, [&](const std::string& t) { return t.find("T-" + want) != std::string::npos ||
                                                                    t.find("T-" + want) != std::string::npos; }))
                     check::fail(__FILE__, __LINE__, who + ": no node countdown " + want);
             }

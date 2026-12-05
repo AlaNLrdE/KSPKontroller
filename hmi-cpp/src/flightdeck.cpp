@@ -77,6 +77,8 @@ struct Art {
 void text(Canvas& c, const std::string& s, float units, Color ink, double x, double y, Anchor anchor, double room) {
     const int width = c.text_width(c.font(units), s);
     units *= float(std::min(1.0, room / std::max(1, width)));
+    // Capitals' tracking (S-008) and pixel sizes are not linear in the size: step down until it really fits.
+    while (units > .8f && c.text_width(c.font(units), s) > room) units -= .05f;
     c.text(s, units, ink, x, y, anchor);
 }
 void group(Canvas& c, Art& a, const Rect& r, const char* title, bool dark = false) {

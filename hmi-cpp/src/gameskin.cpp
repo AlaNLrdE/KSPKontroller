@@ -57,6 +57,9 @@ struct Paint {
           green(r ? Color{76, 248, 53} : GREEN),
           accent(r ? Color{66, 73, 155} : Color{47, 87, 100}) {}
     void text(const std::string& s, float size, Color ink, double x, double y, Anchor anchor, double room) {
+        // Capitals' tracking (S-008) gives way before any letter does.
+        std::optional<Canvas::NoTracking> untracked;
+        if (c.text_width(c.font(size * .85f), s) > room) untracked.emplace(c);
         const int width = c.text_width(c.font(size), s);
         float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, width)));
         // Glyph sizes are whole pixels: the proportional size can still overflow by a pixel or two, which used to
@@ -801,7 +804,7 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const double y = top + (i + .5) * row;
         const Color ink = ev.warning ? (ev.label == "SURFACE" ? RED : AMBER) : ev.planned ? CYAN : WHITE;
         p.text(ev.planned ? ev.label + " (PLAN)" : ev.label, 2.4f, ink, r.x + 1.2 * u, y, Anchor::MidLeft, label_w);
-        p.text("T- " + fmt::mmss(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
+        p.text("T-" + fmt::mmss(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
                time_x - (r.x + 1.6 * u + label_w));
         p.text(ev.detail, 2.2f, p.muted, detail_x, y, Anchor::MidLeft, r.right() - u - detail_x);
     }
