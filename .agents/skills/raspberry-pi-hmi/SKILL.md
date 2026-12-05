@@ -839,6 +839,11 @@ the cockpit layout render test): update them.
   A new RenderTexture is not cleared: clear it, or uncovered pixels show GPU leftovers. Colour mix-ups: the perf line's
   mean colour and the setup line's target format; the fixture's colour bar pins the RGB565 path end to end.
   Live Pi screenshot (read only): `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat $XDG_RUNTIME_DIR/ksphmi-shot.png'`.
+- Scatterer / EVE / TUFX hook only the game's own cameras (scatterer IL: `SkySphereLocalRenderer.OnWillRenderObject`
+  compares `Camera.current` with its near camera; strings `Camera 00`, `Camera ScaledSpace`, `TRReflectionCamera`):
+  copies get no sky. 0.19.30.0 draws a fallback sky (GL quads) and logs `cameras: layers alone` (coverage per layer,
+  components / command buffers on the game's cameras); read it before trying to hook scatterer. Inspect a mod DLL
+  with `build/managed-inspect` (copy it to the scratchpad first) and `strings -e l` for its camera names.
 - Measured offline (two real KSP screenshots scaled): RGB565 640x360 = 450 KB, zlib-1 83-157 KB (CPython deflate
   2.5-4.7 ms, inflate 1.1-1.6 ms); 480x270 48-94 KB. The plugin's game-frame cost is not measured yet.
 ## DOCKING scene (2026-12-04, docs/hmi.rst "DOCKING scene")

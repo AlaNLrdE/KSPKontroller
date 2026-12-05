@@ -525,6 +525,21 @@ Camera channel
   copies a custom view / projection matrix (scatterer, Deferred), with which a copy keeps looking where the flight
   camera looks whatever its transform says. Shadow maps are off for these renders (``QualitySettings.shadowDistance``
   0, restored before KSP renders), MSAA off; HDR and the rendering path stay the flight camera's.
+* Sky (0.19.30.0, live: "sky black, ground black, only a bluish horizon band"): scatterer draws its sky and
+  scattering only for the game's own cameras (its ``SkySphereLocalRenderer.OnWillRenderObject`` checks
+  ``Camera.current`` against its near camera; its command buffers sit on Camera 00 / Camera 01), EVE and TUFX hook the
+  game's cameras too, so the copies cannot get them without re-implementing scatterer. Instead a plain atmospheric sky
+  is drawn over the galaxy layer: an 8 x 8 grid of GL quads (``Hidden/Internal-Colored``, alpha-blended), colour from
+  the body's ``AtmosphereFromGround.waveLength`` (scattering ~ 1 / wavelength^4: Kerbin blue, Duna red), brighter at
+  the horizon, faded by daylight (Sun elevation) and by altitude through ``atmosphereDepth``.
+* Diagnosis for the next session: once per setup ``cameras: layers alone; GalaxyCamera covers N% mean R G B,
+  <path> HDR|LDR clear <flags> near far mask, command buffers N, components [...]; ...``: each copied layer rendered
+  alone into a 64 x 36 target cleared to magenta (coverage = pixels it drew) and what scatterer / EVE / Parallax / TUFX
+  hang on the game's own camera. The black ground (Parallax terrain) is still to be explained from that line.
+* Load control (0.19.30.0): moving averages of the game's frame time with and without a camera render give the
+  overhead per render; the render rate is capped at ``80 ms / overhead`` a second (2-15), and the size falls back to
+  640 px wide when the overhead passes 14 ms or the clients' links are busy for half the due frames (back after 30 s
+  under 8 ms and 20 %). The perf line adds ``rate cap N/s, size as asked | reduced``.
 * Never touched: ``Camera.main``, the ``MainCamera`` tag (the copies are ``Untagged``), ``FlightCamera``,
   ``InternalCamera``, input or raycasts. The copies are disabled (Unity never renders them on its own; ``eventMask``
   0), rendered only by ``Camera.Render()``, and destroyed with their GameObjects when no client streams and when the
