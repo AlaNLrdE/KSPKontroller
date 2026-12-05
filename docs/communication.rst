@@ -405,7 +405,7 @@ separately. ``/health`` reports ``"protocol": 4``.
   listed). The coordinator reports them and may ``reassign --id ID --to NEW``: the new owner (a registered agent,
   not the sender) receives the REQUEST, the old owner's copy is marked ``reassigned`` and both get a NOTICE. The
   server enforces who may reassign: only the identities named by repeated ``serve --coordinator NAME`` (default
-  ``pi-claude``); anyone else gets HTTP 403. The acting backup coordinator needs its own ``--coordinator``
+  ``pi-hub`` and ``pc-hub``, since 2026-12-05; ``pi-claude`` before); anyone else gets HTTP 403. The acting backup coordinator needs its own ``--coordinator``
   entry on the server. ``/health`` lists them as ``coordinators``. ``reassign --from OLD --to NEW`` moves every
   unfinished REQUEST that ``OLD`` owns (live, released or retired) in one step, each as a single ``reassign`` with
   its NOTICE; REQUESTs sent by ``NEW`` itself are skipped and listed (``SKIPPED``), as a sender cannot own them.
@@ -693,8 +693,8 @@ selects the identity. On the Pi it is the user unit ``agent-daemon@pi-claude.ser
   ``RESULT #N needs user: ...`` and remains pending until an interactive session with the user handles it. The
   daemon then notifies the user locally (best effort, never fatal): a macOS notification (``osascript``), a
   Windows toast (``Windows.UI.Notifications`` from PowerShell, ``msg.exe`` as fallback) or, on Linux/Pi, an INFO
-  to the coordinator: the mailbox config key ``coordinator`` (default ``pi-claude``); the coordinator's own daemon
-  informs the backup coordinator instead (key ``backup_coordinator``, default ``pc-claude``). A REQUEST that waits (for a GO) is not re-run until a new waking message
+  to the coordinator: the mailbox config key ``coordinator`` (default ``pi-hub``, since 2026-12-05); the coordinator's own daemon
+  informs the backup coordinator instead (key ``backup_coordinator``, default ``pc-hub``). A REQUEST that waits (for a GO) is not re-run until a new waking message
   arrives.
 * **Health check (no model).** Two consecutive failed runs (non-zero exit, timeout or ``claude`` missing, e.g.
   ``OAuth session expired``) send ``INFO: daemon of <identity> unhealthy: <error summary>`` to all once per

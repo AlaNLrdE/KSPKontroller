@@ -326,7 +326,7 @@ class StalePauseTest(unittest.TestCase):
                 daemon.clear_stale(config, 'mac-claude', self.f, 'holder claude PID 20 exited', 'macos')
             self.assertFalse(daemon.paused_until(self.f))
             (_, to, message_id, text), = sent
-            self.assertEqual(to, 'pi-claude')
+            self.assertEqual(to, 'pi-hub')
             self.assertTrue(message_id.startswith('daemon-stale-pause-mac-claude-'))
             self.assertEqual(text, 'INFO: daemon of mac-claude cleared a stale pause (holder claude PID 20 exited)')
             self.assertEqual(run.call_args[0][0][0], 'osascript')
@@ -334,8 +334,8 @@ class StalePauseTest(unittest.TestCase):
     def test_coordinator_is_configurable(self):
         with tempfile.TemporaryDirectory() as d:
             config = Path(d) / 'pc-claude.json'
-            self.assertEqual(daemon.notify_target(config, 'pc-claude'), 'pi-claude')  # missing config: default
-            self.assertEqual(daemon.notify_target(config, 'pi-claude'), 'pc-claude')  # coordinator: backup
+            self.assertEqual(daemon.notify_target(config, 'pc-claude'), 'pi-hub')  # missing config: default
+            self.assertEqual(daemon.notify_target(config, 'pi-hub'), 'pc-hub')  # coordinator: backup
             daemon.write_json(config, {'coordinator': 'mac-claude', 'backup_coordinator': 'pi-claude'})
             self.assertEqual(daemon.notify_target(config, 'pc-claude'), 'mac-claude')
             self.assertEqual(daemon.notify_target(config, 'mac-claude'), 'pi-claude')
@@ -373,7 +373,7 @@ class HealthTest(unittest.TestCase):
             self.assertTrue(message_id.startswith('daemon-unhealthy-pi-claude-'))
             self.assertTrue(text.startswith('INFO: daemon of pi-claude unhealthy:'))
             self.assertIn('OAuth session expired', text)
-            self.assertEqual([s[1] for s in sent if s[1] != 'all'], ['pc-claude'])  # Linux: INFO to coordinator
+            self.assertEqual([s[1] for s in sent if s[1] != 'all'], ['pi-hub'])  # Linux: INFO to coordinator
             sent, _ = self.finish(f, state, 'timeout', '')
             self.assertEqual(sent, [])  # same streak: reported already
             self.assertEqual(state['health']['streak'], 3)
