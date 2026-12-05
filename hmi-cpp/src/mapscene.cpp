@@ -1936,7 +1936,7 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
     if (!info.events.empty() && section("NEXT EVENTS"))
         for (size_t i = 0; i < info.events.size() && i < 4; ++i)
             row(info.events[i].label,
-                countdown(info.events[i].seconds) + (info.events[i].detail.empty() ? "" : "  " + info.events[i].detail),
+                fmt::countdown(info.events[i].seconds) + (info.events[i].detail.empty() ? "" : "  " + info.events[i].detail),
                 info.events[i].planned ? plan : value);
     // Review R-034: what each cluster pin holds, after the events: its legend, then all its members' names wrapped
     // over as many 2.2u lines as they need (never cut short while the column has room).

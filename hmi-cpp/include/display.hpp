@@ -380,6 +380,12 @@ public:
     /// chip, at `descent_title_units` (3.4u in the panel, 4.5u in the ORBIT scene). Classic computes its own.
     Rect descent_title;
     float descent_title_units = 3.4f;
+    /// The panel's own title (text or name plate) in that row: the chips start right of it and shrink to fit the room
+    /// left, so the title always stays readable (Steampunk's centred ORBIT plate read "OI" under them, 2026-12-05).
+    Rect descent_title_keepout;
+    /// The DESCENT countdown chip of the last frame, empty when none was drawn, and the title it kept clear of (tests).
+    const Rect& descent_chip() const { return descent_chip_; }
+    const Rect& descent_chip_keepout() const { return descent_chip_keepout_; }
     /// The DESCENT view (descent.hpp) of the last ORBIT drawing: set while the vessel comes down, which replaces the
     /// orbit drawing (not the SYSTEM zoom) in the panel and the ORBIT scene; the scene's data column lists it.
     std::optional<Descent> last_descent;
@@ -428,7 +434,7 @@ private:
     void orbit_contents(const Rect& rect, const Snapshot& s);
     bool descent_active_ = false;
     void descent_view(const Rect& rect, const Snapshot& s, const Descent& d);
-    void descent_title_chips(const Rect& row, const Descent& d);
+    void descent_title_chips(const Rect& row, const Rect& keepout, const Descent& d);
     void descent_profile(const Rect& area, const Snapshot& s, const Descent& d, bool readouts);
     void descent_map(const Rect& area, const Snapshot& s, const Descent& d);
     /// The ground map around the path, rebuilt only when its window, size, body look or colour mode change.
@@ -570,7 +576,7 @@ private:
     /// Text drawn by the live pass of a stale frame (Canvas::text_log), so a tag can avoid it (Steampunk).
     std::vector<Rect> live_text_;
     /// The DESCENT countdown chip of the last frame (descent_title_chips): a STALE tag steps left of it.
-    Rect descent_chip_;
+    Rect descent_chip_, descent_chip_keepout_;
     bool contracts_shown_ = false;
     bool docking_shown_ = false;
     bool vessel_scene_shown_ = false;
@@ -600,13 +606,17 @@ private:
 /// Sets Display::descent_title (and its text size) for one ORBIT drawing and puts the previous values back.
 struct DescentTitleScope {
     Display& d;
-    Rect previous;
+    Rect previous, previous_keepout;
     float units;
-    DescentTitleScope(Display& display, const Rect& row, float size = 3.4f)
-        : d(display), previous(display.descent_title), units(display.descent_title_units) {
-        d.descent_title = row, d.descent_title_units = size;
+    /// `title`: the panel title's extent in that row (empty when the row has none), which the chips never cover.
+    DescentTitleScope(Display& display, const Rect& row, float size = 3.4f, const Rect& title = Rect())
+        : d(display), previous(display.descent_title), previous_keepout(display.descent_title_keepout),
+          units(display.descent_title_units) {
+        d.descent_title = row, d.descent_title_units = size, d.descent_title_keepout = title;
     }
-    ~DescentTitleScope() { d.descent_title = previous, d.descent_title_units = units; }
+    ~DescentTitleScope() {
+        d.descent_title = previous, d.descent_title_units = units, d.descent_title_keepout = previous_keepout;
+    }
     DescentTitleScope(const DescentTitleScope&) = delete;
     DescentTitleScope& operator=(const DescentTitleScope&) = delete;
 };

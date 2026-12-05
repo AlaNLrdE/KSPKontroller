@@ -3003,6 +3003,37 @@ int main(int argc, char** argv) {
     return rc;
 }
 
+TEST(descent_chips_never_cover_the_panel_title) {
+    // The BURN / IMPACT chips covered Steampunk's centred ORBIT plate ("OI" at 2520x1680, gone at 1024x768) and the
+    // end of Classic's "DESCENT" and KSP2's "ORBIT" at 1024x768 (review 2026-12-05): they start right of the title,
+    // shrink to the room left and never leave the panel's title row. Every skin, the 3:2, 16:10, 16:9 and 4:3 sizes,
+    // the INSTRUMENTS panel and the ORBIT scene.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : {std::pair<int, int>{2520, 1680}, {1260, 840}, {1280, 800}, {1920, 1080}, {1024, 768}})
+            for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Orbit}) {
+                const std::string where = std::string(skin) + " " + std::to_string(size.first) + "x" +
+                                          std::to_string(size.second) + (scene == FlightScene::Orbit ? " scene" : " panel");
+                Screen s(size.first, size.second, skin);
+                std::vector<std::pair<std::string, Rect>> placed;  // every text of the frame, art included
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) { placed.push_back({t, r}); };
+                s.display->set_flight_scene(scene);
+                s.display->draw(demo_descent(3), monotonic());
+                const Rect chip = s.display->descent_chip(), title = s.display->descent_chip_keepout();
+                auto fail = [&](const std::string& what) { check::fail(__FILE__, __LINE__, where + ": " + what); };
+                if (chip.w <= 0 || chip.h <= 0) {
+                    fail("no BURN / IMPACT chip");
+                    continue;
+                }
+                if (!Rect(0, 0, size.first, size.second).contains(chip)) fail("chip off screen");
+                // the title the skin reported (Steampunk's whole plate) stays clear...
+                if (scene == FlightScene::Instruments && title.w <= 0) fail("no panel title to keep clear of");
+                if (title.w > 0 && chip.collides(title)) fail("chip on the panel title");
+                // ... and so does every letter drawn this frame outside the chip (titles, body names, readouts)
+                for (const auto& [t, r] : placed)
+                    if (!chip.contains(r) && r.collides(chip)) fail("chip covers \"" + t + "\"");
+            }
+}
+
 TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
     // "A special view when the course is an impact" (user, 2026-12-02): the profile with the impact and the burn in
     // the ORBIT panel, the profile and the ground map in the ORBIT scene, the readouts in its data column.

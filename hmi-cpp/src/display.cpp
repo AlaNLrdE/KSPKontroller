@@ -1055,7 +1055,7 @@ void Display::stale_tags(const Snapshot& snap, double now) {
 void Display::draw_skin(const Snapshot& snap, double now) {
     popup_rect_ = Rect();
     left_panels_.clear();
-    descent_chip_ = Rect();
+    descent_chip_ = descent_chip_keepout_ = Rect();
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
@@ -2110,7 +2110,8 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
     descent_active_ = last_descent.has_value();
     last_descent_map = false;
     const bool descending = last_descent && !orbit_system;
-    if (panel_titles) c_.text(descending ? "DESCENT" : "ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
+    Rect title;
+    if (panel_titles) title = c_.text(descending ? "DESCENT" : "ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
     if (s.orbit_state && panel_titles && !descending)  // coming down: BURN / IMPACT there, the model on the bottom line
         c_.text("INERTIAL", 1.8, MUTED, rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
     // Escape trajectories are unbounded: contain every primitive, including off-screen vessel markers, without
@@ -2140,11 +2141,14 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
     c_.set_clip(previous_clip);
     if (descending) {
         const Rect row = panel_titles ? Rect::f(rect.x, rect.y + 1.2 * u, rect.w - 1.8 * u, 3.4 * u) : descent_title;
-        if (row.w > 0) descent_title_chips(row, *last_descent);
+        const Rect keep = panel_titles ? title : descent_title_keepout;
+        if (row.w > 0) descent_title_chips(row, keep, *last_descent);
     }
 }
 
-void Display::descent_title_chips(const Rect& row, const Descent& d) {
+// Right-aligned in `row`, never over the panel's title (`keepout`) nor past the row: the text shrinks to fit the room
+// left (down to 1.4u), then the impact countdown gives way to the burn's; with no room at all nothing is drawn.
+void Display::descent_title_chips(const Rect& row, const Rect& keepout, const Descent& d) {
     const double u = c_.u;
     const auto clock = [](double t) { return fmt::mmss(t); };
     std::vector<std::pair<std::string, Color>> parts;
@@ -2155,14 +2159,31 @@ void Display::descent_title_chips(const Rect& row, const Descent& d) {
     }
     if (std::isfinite(d.impact_in) && d.impact_in >= 0) parts.push_back({"IMPACT " + clock(d.impact_in), BAD});
     if (parts.empty()) return;
-    const float units = descent_title_units;
-    Font& f = c_.font(units, true);
-    const double gap = 2.0 * u, pad = .8 * u;
-    double w = 2 * pad;
-    for (size_t i = 0; i < parts.size(); ++i) w += c_.text_width(f, parts[i].first) + (i ? gap : 0);
-    const double h = f.height() + .3 * u;
+    const double left = keepout.w > 0 ? std::max(double(row.x), keepout.right() + .8 * u) : double(row.x);
+    const double room = row.right() - left;
+    constexpr float MIN_UNITS = 1.4f;
+    float units = descent_title_units;
+    double w = 0, gap = 0, pad = 0;
+    auto measure = [&] {
+        Font& f = c_.font(units);
+        const double k = units / descent_title_units;  // the chip's padding and gap shrink with its text
+        gap = 2.0 * u * k, pad = .8 * u * k, w = 2 * pad;
+        for (size_t i = 0; i < parts.size(); ++i) w += c_.text_width(f, parts[i].first) + (i ? gap : 0);
+    };
+    for (measure(); w > room;) {
+        if (units > MIN_UNITS) {  // proportional first, then 0.1u steps: glyph widths round to whole pixels
+            const float next = float(std::floor(units * room / w * 10) / 10);
+            units = std::max(MIN_UNITS, std::min(next, units - .1f));
+        } else if (parts.size() > 1) {
+            parts.pop_back(), units = descent_title_units;
+        } else {
+            return;
+        }
+        measure();
+    }
+    const double h = c_.font(units).height() + .3 * u * units / descent_title_units;
     const Rect chip = Rect::f(row.right() - w, row.centery() - h / 2, w, h);
-    descent_chip_ = chip;
+    descent_chip_ = chip, descent_chip_keepout_ = keepout;
     c_.rounded_rect(chip, float(.5 * u), Color{14, 16, 18});
     double x = chip.right() - pad;
     for (size_t i = parts.size(); i-- > 0;) {

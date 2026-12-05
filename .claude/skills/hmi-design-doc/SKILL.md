@@ -37,6 +37,10 @@ Never commit renders to the repo: they are large, and some states may carry game
 * Splash: `ksphmi --splash --screenshot F --size 2520x1680 --splash-state system|network|offline|hmi|ready|failed`.
 * ksphmi's PNGs are stored almost uncompressed (about 12.7 MB at 2520x1680): recompress losslessly (Pillow
   `save(optimize=True)` about 0.4 MB, `sips -s format png` about 0.5 MB) and check pixels are unchanged.
+* Run `ksphmi` from its build folder (`cd build/hmi-cpp`): fonts load from `./assets` relative to the working
+  directory, so a copy elsewhere (e.g. a "before" binary in a scratch folder) falls back to a plain background.
+  Keep a before binary as `build/hmi-cpp/ksphmi-before` instead. Before/after captures of one fix, 2026-12-05:
+  `/Users/alan/Claude_Designs/proposals/p1/followup/<skin>/{before,after}-*.png`.
 * zsh does not split flags kept in a variable: loops over flag sets fail silently; write them as a bash script.
 * Re-rendering a branch after merging main (2026-12-05, P2 on e1aea28): copy `proposals/p2/tools/render_set.sh` and
   `extra.sh`; their second size is 1280x800 (16:10), so swap in 1600x1200 when a 4:3 set is asked for, and drop the

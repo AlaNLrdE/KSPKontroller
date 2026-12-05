@@ -325,6 +325,25 @@ TEST(format_countdown_as_minutes_and_seconds) {
     CHECK_EQ(fmt::mmss(59.6), "1:00");
     CHECK_EQ(fmt::mmss(-3), "0:00");
     CHECK_EQ(fmt::mmss(NAN), "--");
+    // the hour boundary (ORBIT data column, NEXT EVENTS, DESCENT chips; owner 2026-12-05)
+    CHECK_EQ(fmt::mmss(3599), "59:59");
+    CHECK_EQ(fmt::mmss(3599.4), "59:59");
+    CHECK_EQ(fmt::mmss(3599.5), "1:00:00");  // rounds to the second first
+    CHECK_EQ(fmt::mmss(3600), "1:00:00");
+    CHECK_EQ(fmt::mmss(3601), "1:00:01");
+    CHECK_EQ(fmt::mmss(36000), "10:00:00");
+    CHECK_EQ(fmt::mmss(30 * 3600 + 5), "30:00:05");  // hours do not wrap into (6 h) days
+    CHECK_EQ(fmt::mmss(0), "0:00");
+    CHECK_EQ(fmt::mmss(-0.0), "0:00");
+    CHECK_EQ(fmt::mmss(-0.4), "0:00");
+    CHECK_EQ(fmt::mmss(-3600), "0:00");
+    CHECK_EQ(fmt::mmss(INFINITY), "--");
+    CHECK_EQ(fmt::countdown(3599), "T-59:59");
+    CHECK_EQ(fmt::countdown(3600), "T-1:00:00");
+    CHECK_EQ(fmt::countdown(65), "T-1:05");
+    CHECK_EQ(fmt::countdown(0), "T-0:00");
+    CHECK_EQ(fmt::countdown(-1), "--");  // already past
+    CHECK_EQ(fmt::countdown(NAN), "--");
 }
 
 TEST(format_clock_and_situation) {

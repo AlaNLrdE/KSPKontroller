@@ -490,7 +490,9 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
         return c.text(label, size, color, x, y, anchor);
     };
     {
-        const DescentTitleScope title(d_, Rect::f(rect.x, rect.y + .1 * u, rect.w - 2.2 * u, 3.4 * u));
+        const Rect plate = Rect::f(rect.x + 2 * u, rect.y + .2 * u, std::min(double(c.text_width(c.font(3.2f), "ORBIT")), rect.w - 4 * u),
+                                   3.2 * u);  // where group() letters the panel's title
+        const DescentTitleScope title(d_, Rect::f(rect.x, rect.y + .1 * u, rect.w - 2.2 * u, 3.4 * u), 3.4f, plate);
         d_.orbit(Rect::f(rect.x + 1.2 * u, rect.y, rect.w - 2.4 * u, rect.h - 2 * u), s);
     }
     text(c, s.body, 2.2f, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.y + 6.5 * u, Anchor::MidRight,
