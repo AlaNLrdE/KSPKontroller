@@ -6,12 +6,15 @@
 #pragma once
 
 #include <array>
+#include <condition_variable>
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "vesselwire.hpp"
@@ -122,19 +125,104 @@ struct ModelVertex {
     uint8_t r, g, b, a;
     float u, v;
 };
-/// One projected frame: vertices and the visible triangles' indices, farthest first.
+/// One projected frame: vertices and the triangles' indices. Painter's frames (`depth_buffered` false) hold only the
+/// front faces, farthest first. Depth-buffered frames hold every triangle in model order, each vertex's view depth in
+/// pixels (`z`, larger is farther) and its colour lit from the other side (`back`, for triangles seen from behind).
 struct ModelFrame {
     std::vector<ModelVertex> verts;
     std::vector<int> indices;
     size_t culled = 0;
+    bool depth_buffered = false;
+    std::vector<float> z;
+    std::vector<std::array<uint8_t, 3>> back;
 };
 /// Projects `g` with `proj` (the wireframe's spin, tilt and fit), lights each vertex (a fixed light from the upper
 /// left front plus ambient), tints it by its part's Vessel Viewer colour in `mode` (from `wire`'s live state; REAL keeps
-/// the textures' and materials' own colours), drops
-/// back faces and sorts the rest farthest first.
+/// the textures' and materials' own colours). Painter's frame (`depth_buffered` false): drops back faces and sorts the
+/// rest farthest first (wrong for shells around other parts: interstages, fairings, engine mounts). Depth-buffered:
+/// keeps every triangle for rasterize_model, back faces lit as seen from inside (two-sided lighting).
 void project_model(const ModelGeometry& g, const VesselWire& wire, VesselMode mode, const WireProjection& proj,
-                   ModelFrame& out);
+                   ModelFrame& out, bool depth_buffered = false);
+/// The same with the per-part tints already chosen (model_part_tints): what the render thread uses, so it never reads
+/// the wireframe.
+void project_model(const ModelGeometry& g, const std::vector<Rgb>& tint, const WireProjection& proj, ModelFrame& out,
+                   bool depth_buffered);
+/// Each wireframe part's tint in `mode` (white in REAL and WIRE: the model's own colours).
+std::vector<Rgb> model_part_tints(const VesselWire& wire, VesselMode mode);
+
+/// A depth-buffered software rendering of the model (docs/hmi.rst "VESSEL 3D model"): ARGB8888 colour (opaque black
+/// background) and float depth, `w` x `h`. Only the rectangle drawn last time is cleared, and `dirty` is what changed
+/// (last and this drawing's bounds), so the caller uploads only that part.
+struct ModelRaster {
+    int w = 0, h = 0;
+    std::vector<uint32_t> color;
+    std::vector<float> depth;
+    std::vector<uint32_t> id;  ///< the nearest triangle's `shade` index per pixel (0xFFFFFFFF: none)
+    /// A covering triangle's texel and colour planes over the pixel centres (value = k[0] + k[1] * x + k[2] * y).
+    struct Shade {
+        float u[3], v[3], r[3], g[3], b[3];
+    };
+    std::vector<Shade> shade;
+    struct Box {
+        int x0 = 0, y0 = 0, x1 = 0, y1 = 0;  ///< half-open; empty when x0 >= x1 or y0 >= y1
+        bool empty() const { return x0 >= x1 || y0 >= y1; }
+    };
+    Box drawn, dirty;
+    size_t triangles = 0, pixels = 0;  ///< last rasterization: triangles that won a pixel at some point, pixels shaded
+    void resize(int width, int height);
+};
+/// Rasterizes a depth-buffered `frame` into `r` with a z-buffer in two passes (visibility: depth and the nearest
+/// triangle per pixel; then each covered pixel shaded once) (nearest wins, a triangle seen from behind loses a pixel's
+/// depth to a front face at the same place, so a two-sided panel never z-fights), affine (orthographic) interpolation,
+/// bilinear texels from the ARGB8888 `atlas` (`atlas_size` squared) modulated by the vertex colours. A frame that is not
+/// depth buffered draws nothing.
+void rasterize_model(const ModelFrame& frame, const uint32_t* atlas, int atlas_size, ModelRaster& r);
 /// The tint over the real look: 30 % white plus 70 % of the mode colour.
 Rgb model_tint(Rgb mode_color);
+
+/// Depth-buffered renders (project_model + rasterize_model) on a thread of their own, so the UI thread never waits for
+/// one (a 53 000 triangle vessel takes about 8 ms on the PC, several times that on the Pi 4). One job at a time: start()
+/// when idle, ready() when it is done, read raster() / frame() / job() / ms() and upload, then take(). render_now() is
+/// the same on the caller's thread (the first image, a new size or mode). `threaded` false: start() renders at once.
+class ModelRenderer {
+public:
+    struct Job {
+        std::shared_ptr<const ModelGeometry> geometry;  ///< with its CPU atlas
+        std::vector<Rgb> tint;                          ///< model_part_tints
+        WireProjection proj;
+        int w = 0, h = 0;                               ///< the raster
+    };
+    explicit ModelRenderer(bool threaded = true);
+    ~ModelRenderer();
+    ModelRenderer(const ModelRenderer&) = delete;
+    ModelRenderer& operator=(const ModelRenderer&) = delete;
+    /// Queues `job`; false (nothing done) unless idle.
+    bool start(Job job);
+    /// Renders `job` on this thread, after any job still running; a result not taken yet is replaced.
+    void render_now(Job job);
+    bool ready();
+    bool idle();
+    void take();
+    /// Between ready() and take() only (the thread does not touch them then).
+    ModelRaster& raster() { return raster_; }
+    const ModelFrame& frame() const { return frame_; }
+    const Job& job() const { return job_; }
+    double ms() const { return ms_; }
+
+private:
+    enum class State { Idle, Queued, Running, Done };
+    void run();
+    void render(const Job& job);
+    bool threaded_;
+    std::thread thread_;
+    std::mutex mutex_;
+    std::condition_variable wake_, done_;
+    State state_ = State::Idle;
+    bool quit_ = false;
+    Job job_;
+    ModelFrame frame_;
+    ModelRaster raster_;
+    double ms_ = 0;
+};
 
 }  // namespace ksphmi

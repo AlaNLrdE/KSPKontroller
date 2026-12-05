@@ -95,13 +95,23 @@ public:
     void set_vessel_3d_allowed(bool allowed) { model_allowed_ = allowed; }
     bool vessel_3d_allowed() const { return model_allowed_; }
     void set_vessel_view_3d(bool chosen) { model_chosen_ = chosen; }
+    /// The 3D view's hidden surfaces: a CPU z-buffer (true, default) or the painter's sort (false, the fallback).
+    /// Set before the first model is built (the z-buffer keeps the atlas on the CPU).
+    void set_vessel_depth_buffer(bool on) {
+        if (on != model_zbuffer_) model_built_ = nullptr;  // build the model again (atlas kept or not)
+        model_zbuffer_ = on;
+    }
+    bool vessel_depth_buffer() const { return model_zbuffer_; }
+    /// Depth-buffered renders on their own thread (default) or within draw() (render tests: deterministic).
+    void set_vessel_render_thread(bool threaded) { model_renderer_ = std::make_unique<ModelRenderer>(threaded), model_shown_ = false; }
     bool vessel_view_3d() const { return model_chosen_; }
     /// The 3D button's lamp for `s`: nullopt (dark) in REAL and WIRE or when no 3D view can be shown (no model, not
     /// allowed), else the choice (lit: 3D, dark: wireframe).
     std::optional<bool> vessel_view_lamp(const Snapshot& s) const;
     /// Whether the last VESSEL drawing was the 3D model, and its last frame (tests, bench).
     bool vessel_model_drawn() const { return model_drawn_; }
-    const ModelFrame& vessel_model_frame() const { return model_frame_; }
+    /// The last projected frame: the render thread's when depth-buffered (read it only while that thread is idle).
+    const ModelFrame& vessel_model_frame() const { return model_target_stream_ ? model_renderer_->frame() : model_frame_; }
     int vessel_model_projections() const { return model_projections_; }
     /// The 3D view's renders (projection + geometry into its cached texture) since the last call, for the perf line.
     struct ModelStats {
@@ -445,7 +455,7 @@ private:
     bool model_allowed_ = false, model_chosen_ = true, model_drawn_ = false;
     std::shared_ptr<const VesselModel> model_built_;
     bool model_failed_ = false;
-    ModelGeometry model_geometry_;
+    std::shared_ptr<ModelGeometry> model_geometry_;
     SDL_Texture* model_atlas_ = nullptr;
     ModelFrame model_frame_;
     VesselOverlay model_overlay_;
@@ -454,9 +464,15 @@ private:
     Rect model_plot_;
     double model_at_ = -1e9, model_spin_ = 0;
     int model_projections_ = 0;
-    SDL_Texture* model_target_ = nullptr;  ///< null when the renderer has no target textures: drawn every frame then
+    /// Streaming (depth-buffered, model_target_stream_) or a render target (painter's); null when the renderer has
+    /// neither: drawn every frame then.
+    SDL_Texture* model_target_ = nullptr;
     int model_tw_ = 0, model_th_ = 0;
-    bool model_target_failed_ = false;
+    bool model_target_failed_ = false, model_stream_failed_ = false, model_target_stream_ = false;
+    bool model_zbuffer_ = true;  ///< [display] vessel_depth: "zbuffer" (default) or "painter"
+    bool model_shown_ = false;   ///< the streaming texture holds a render of the current model and plot
+    std::unique_ptr<ModelRenderer> model_renderer_ = std::make_unique<ModelRenderer>();
+    void draw_model_depth_buffered(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker);
     bool map_drawn_ = false, model_target_used_ = false;  ///< used since the last draw(): else release_unused() frees them
     void release_unused();
     ModelStats model_stats_;

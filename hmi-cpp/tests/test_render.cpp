@@ -70,6 +70,7 @@ struct Screen {
         cfg.display.skin = skin;
         display = std::make_unique<Display>(cfg, *canvas);
         display->hold_vessel_spin(30);  // frames drawn at different times stay comparable
+        display->set_vessel_render_thread(false);  // the 3D view's renders finish within their draw()
     }
     ~Screen() {
         display.reset();

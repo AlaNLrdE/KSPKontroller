@@ -709,7 +709,8 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 
 ## VESSEL 3D model (2026-12-04, plugin 0.19.13.0 / 0.19.15.0, docs/hmi.rst "VESSEL 3D model")
 
-- Real meshes exported by the plugin (`VesselModelExport`, 4 ms per frame), drawn by `Display::draw_model` with ONE
+- Real meshes exported by the plugin (`VesselModelExport`, 4 ms per frame), drawn by `Display::draw_model` with a CPU
+  z-buffer (below) or, as the painter's fallback, ONE
   textured `SDL_RenderGeometry` call: CPU projection/light/cull/painter sort in `src/vesselmodel.cpp` (core, no SDL,
   `ModelVertex` has SDL_Vertex's layout, static_assert in display.cpp), all textures in one atlas so the sort is
   never broken by texture switches. SDL >= 2.0.18 suffices (PC deps 2.30, Pi sysroot 2.32): no raw GL path needed.
@@ -761,6 +762,21 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   cached target texture at `VESSEL_MODEL_HZ` (15). A perf line of ~600 frames/min means "drawn only on samples", not
   necessarily a slow draw: compare draw + present with 33 ms. The perf line adds `vessel 3D N renders, project X ms,
   submit Y ms`.
+- **Depth buffer (2026-12-04, `[display] vessel_depth`, `--vessel-depth zbuffer|painter`)**: black triangles across an
+  interstage/fairing cone, green/dark fragments around engine mounts = the painter's sort, which can never order a
+  shell around another part (live "Orion": the ICPS decoupler cone around the DHSS stage). Default now a CPU z-buffer:
+  `rasterize_model` (core; visibility pass = depth + triangle id, then shading each pixel once; two-sided lighting,
+  back faces +0.5 px depth) run by `ModelRenderer` on its own thread; the UI thread uploads only `ModelRaster::dirty`
+  into a streaming texture. Painter's stays the fallback. No GPU depth: SDL_Renderer has none and a raw GL path would
+  miss Metal (Mac/iOS) and WebGL. Cost: `KSPHMI_DEMO_VESSEL=<dump> ksphmi_tests vessel_model_projection_cost` prints
+  `VESSEL_MODEL_ZBUFFER_MS` (Orion 53k tris: 7.5 ms raster on the PC; Pi ~3x slower). Perf gotchas met: std::floor/ceil
+  are libm calls on x86-64 without SSE4.1 (use `ifloor`/`iceil`), a branchy pixel test mispredicts (select instead),
+  span rows from the edge crossings with 0.01 px slack (1 px slack doubled the tests). Render tests set
+  `set_vessel_render_thread(false)` (Screen helper) so a draw() finishes its render; don't leave `KSPHMI_DEMO_VESSEL`
+  exported when running `./ci test_hmi` (the wire fixture test then reads the dump and fails).
+- Isolating parts offline: a scratch script that keeps only some `i=PART,...` manifest lines (and fixes `instances=`)
+  plus kRPC `space_center.active_vessel.parts.all` names/modules (same order as the wire's parts, clamps skipped) told
+  which part was which. Decimation check: the largest `tris=` of the dump's meshes is the per-mesh cap (Orion: ~518).
 - Plugin export: decimation/encoding run on a pool thread (`ModelJob`, copies only); Unity's thread does mesh array
   copies and GPU read-backs. The finish line names the slowest step of each kind; a single read-back or array copy is
   the floor of the busiest frame.

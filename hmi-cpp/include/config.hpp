@@ -46,6 +46,8 @@ struct Config {
         std::string vessel_3d = "auto";
         /// 3d | wire: the VESSEL view shown first when the 3D view is available (Ctrl+7 switches)
         std::string vessel_view = "3d";
+        /// zbuffer | painter: the VESSEL 3D view's hidden surfaces (CPU depth buffer, or the painter's sort fallback)
+        std::string vessel_depth = "zbuffer";
         bool fullscreen = true;
         int width = 0, height = 0;
         /// auto (the last display when there are several, so the game keeps the primary one) | display index
