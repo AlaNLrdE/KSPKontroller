@@ -1442,12 +1442,19 @@ revert) or of another game mode announces nothing either. Events carry rising se
 seen and shows them one after another over whatever flight scene is up, in every skin, drawn last with the skin's
 ``CockpitPainter`` (frame, lettering at ``readable_units``): a contract for 10 s, a requirement for 5 s, a bar
 along the bottom emptying meanwhile and ``+N MORE`` while others wait (at most 12; a burst drops the oldest
-waiting requirement notices first). The popup sits centred below the ribbon (``contract_popup_rect``). A click or
+waiting requirement notices first). The popup docks over the VESSEL panel (R-013, owner 2026-12-05:
+``contract_popup_rect`` takes ``flight_layout()``'s VESSEL rectangle in the skin's profile), the least critical live
+panel, so it never covers the metric tiles: headline on two lines, title and requirement wrapped (the last line ends
+with ``...``), one reward per line. Queued popups are **held** while the throttle is above 0 or a maneuver node is
+less than 60 s away (``contract_popups_held``; not for a kerbal on EVA): nothing shows or expires then, and the
+popup that waited gets its full time once the burn is over. A click or
 touch on it dismisses it and goes no further; a click elsewhere reaches the scene as usual, and once the popup is
 gone it blocks nothing. While a popup is up (and for the frame after it) every frame is drawn in full, since a
 NavBall-only frame would paint the globe over it. ``--demo`` shows one: two seconds in the rescue contract's last
 requirement is met, at four seconds the contract completes (``DEMO_PARAM_AT`` / ``DEMO_DONE_AT``), so
-``--screenshot`` with ``--seconds 3`` shows ``REQUIREMENT MET`` and ``--seconds 9`` ``CONTRACT COMPLETED``.
+``--screenshot`` with ``--seconds 3`` shows ``REQUIREMENT MET`` and ``--seconds 9`` ``CONTRACT COMPLETED`` when the
+demo's throttle is closed; the demo flies at 42 % throttle, so its popups are held (the render test
+``contract_popups_show_over_every_flight_scene_and_go`` captures them with the throttle at 0).
 
 ``hmi-cpp/tests/data/contracts_report_v1.txt`` is the shared fixture: the plugin's formatter writes it exactly
 (``tools/plugin-shipreport-tests``), the HMI parses it (``contracts_report_v1_parses_the_shared_fixture``), the

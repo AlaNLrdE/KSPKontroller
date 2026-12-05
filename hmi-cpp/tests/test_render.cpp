@@ -2977,10 +2977,41 @@ TEST(contract_popups_queue_one_after_another) {
     CHECK(q.waiting() + 1 == ContractPopups::MAX_QUEUE && q.current(30)->seq == 10);
 }
 
+TEST(contract_popups_wait_during_a_burn_and_near_a_node) {
+    // R-013 (owner, 2026-12-05): nothing shows or expires while held; the held popup then gets its full time.
+    ContractPopups q;
+    std::vector<ContractEvent> ev(2);
+    ev[0].seq = 1, ev[1].seq = 2;
+    q.feed(&ev, 10);
+    CHECK(q.current(10) && q.current(10)->seq == 1);
+    CHECK(!q.current(12, true) && !q.current(40, true) && !q.empty());  // a 30 s burn: held, nothing expires
+    CHECK(q.current(41) && q.current(41)->seq == 1 && q.age(41) == 0);  // shown again from the start
+    CHECK(q.current(50.9)->seq == 1 && q.current(51)->seq == 2);
+    // The rule: throttle above 0, or a node less than 60 s ahead; never for a kerbal on EVA or a passed node.
+    Snapshot s = demo(0);
+    s.nav->throttle = 0, s.nav->node_time = 579;
+    CHECK(!contract_popups_held(s));
+    s.nav->throttle = .01;
+    CHECK(contract_popups_held(s));
+    s.nav->eva = true;
+    CHECK(!contract_popups_held(s));
+    s.nav->eva = false, s.nav->throttle = 0, s.nav->node_time = 59.5;
+    CHECK(contract_popups_held(s));
+    s.nav->node_time = 60;
+    CHECK(!contract_popups_held(s));
+    s.nav->node_time = -5;
+    CHECK(!contract_popups_held(s));
+    s.nav->node_time.reset();
+    CHECK(!contract_popups_held(s));
+    s.nav.reset();
+    CHECK(!contract_popups_held(s));
+}
+
 TEST(contract_popups_show_over_every_flight_scene_and_go) {
     // Contract popups (user, 2026-12-04): a completed contract with its rewards, then a met requirement, over each
     // flight scene in every skin and size. The popup stays on screen and clear of the header, a click on it
-    // dismisses it, the queue moves on after 10 s, and nothing is drawn or hit once it is gone.
+    // dismisses it, the queue moves on after 10 s, and nothing is drawn or hit once it is gone. R-013: docked over
+    // the VESSEL panel, its texts wrapped inside it; held while the throttle is open.
     ContractEvent done;
     done.seq = 1, done.kind = ContractEvent::Kind::Completed;
     done.contract = "Position satellite in a specific highly elliptical, polar orbit of the Mun with a long title.";
@@ -2989,15 +3020,21 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
     met.seq = 2, met.kind = ContractEvent::Kind::ParamComplete;
     met.contract = "Rescue Jebdorf Kerman from orbit of Kerbin.", met.param = "Recover Jebdorf Kerman on Kerbin";
     const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done, met});
+    std::vector<std::pair<int, int>> sizes(std::begin(SIZES), std::end(SIZES));
+    sizes.push_back({1280, 800});
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
-        for (const auto& size : SIZES) {
+        for (const auto& size : sizes) {
             const int w = size.first, h = size.second;
             for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Contracts}) {
                 Screen s(w, h, skin);
                 std::set<std::string> seen;
-                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                const bool deck = std::string(skin) == "apollo" || std::string(skin) == "ksp1" || std::string(skin) == "ksp2";
+                const Rect r = contract_popup_rect(*s.canvas, deck);
+                std::map<std::string, Rect> where;
+                s.canvas->on_text = [&](const std::string& t, const Rect& tr) {
                     seen.insert(t);
-                    if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+                    where[t] = tr;
+                    if (!Rect(0, 0, w, h).contains(tr)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
                 };
                 auto has = [&](const std::string& part) {
                     for (const std::string& t : seen)
@@ -3008,22 +3045,33 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
                 s.display->set_flight_scene(scene);
                 Snapshot snap = demo(0);
                 snap.contract_events = events;
+                snap.nav->throttle = .42;  // a burn: the popups wait
+                s.display->draw(snap, 99);
+                CHECK(!s.display->popup_hit(r.centerx(), r.centery()) && (scene == FlightScene::Contracts || !has("COMPLETED")));
+                snap.nav->throttle = 0;
                 s.display->draw(snap, 100);
-                const Rect r = contract_popup_rect(*s.canvas, done);
-                CHECK(Rect(0, 0, w, h).contains(r) && r.y >= int(17 * s.canvas->u));
+                CHECK(r == flight_layout(*s.canvas, deck).vessel && Rect(0, 0, w, h).contains(r));
                 CHECK(s.display->popup_busy() && s.display->popup_hit(r.centerx(), r.centery()));
                 CHECK(!s.display->popup_hit(r.x - 2, r.bottom() + 2));
-                CHECK(lettered || (has("CONTRACT COMPLETED") && has("FUNDS +73,002") && has("REPUTATION +18")));
+                CHECK(lettered || (has("CONTRACT") && has("COMPLETED") && has("FUNDS +73,002") && has("REPUTATION +18")));
+                for (const auto& [t, tr] : where)  // the popup's own texts stay inside the panel it covers
+                    if (scene == FlightScene::Instruments)
+                    if (t == "COMPLETED" || t.rfind("FUNDS +", 0) == 0 || t.rfind("REPUTATION +", 0) == 0 ||
+                        t.rfind("Position", 0) == 0)
+                        if (!r.contains(tr)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(w) + ": outside the popup: " + t);
                 if (const char* dir = std::getenv("KSPHMI_SHOTS"))
-                    if (w == 1920 && scene == FlightScene::Instruments)
-                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup.png"));
+                    if ((w == 1920 || w == 2520) && scene == FlightScene::Instruments)
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup" + (w == 2520 ? "_2520" : "") + ".png"));
                 seen.clear();
                 s.display->draw(snap, 110.5);  // 10 s on: the requirement's notice
-                CHECK(lettered || (has("REQUIREMENT MET") && has("Recover Jebdorf")));
+                CHECK(lettered || (has("REQUIREMENT") && has("MET") && has("Recover Jebdorf")));
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (w == 2520 && scene == FlightScene::Instruments)
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup_requirement_2520.png"));
                 s.display->dismiss_popup(111);  // a click on it
                 seen.clear();
                 s.display->draw(snap, 111);
-                CHECK(!has("REQUIREMENT MET") && !has("CONTRACT COMPLETED"));
+                CHECK(scene == FlightScene::Contracts || (!has("REQUIREMENT") && !has("COMPLETED")));
                 CHECK(!s.display->popup_busy() && !s.display->popup_hit(r.centerx(), r.centery()));
                 s.display->draw(snap, 200);  // the same events again: never shown twice
                 CHECK(!s.display->popup_busy());

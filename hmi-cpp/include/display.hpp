@@ -277,6 +277,8 @@ public:
     /// A popup is waiting or the last frame showed one: draw every frame in full (a NavBall-only frame would
     /// draw the globe over it, and the frame after the last popup must erase it).
     bool popup_busy() const { return !popups_.empty() || popup_rect_.w > 0; }
+    /// Whether this skin uses flight_layout()'s flight-deck profile (Apollo, KSP1, KSP2): where the popup docks.
+    bool popup_flight_deck() const;
     /// Whether the last frame drew the spinning VESSEL drawing (wireframe or 3D, not held): it moves between
     /// samples, so the frame loop draws every tick while it shows (both are cached textures between their redraws).
     bool vessel_spinning() const { return vessel_spinning_; }
