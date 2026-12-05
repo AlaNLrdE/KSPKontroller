@@ -491,7 +491,7 @@ std::string mechjeb_status(MjPage page, const MechJebReport& r) {
             const std::optional<double> m = r.number("translatron.mode");
             std::string text = m && *m >= 0 && *m <= 4 ? modes[int(*m)] : "--";
             if (m && *m > 0)
-                if (const auto v = r.number("translatron.active_speed")) text += dot + fmt::str("%.1f M/S", *v);
+                if (const auto v = r.number("translatron.active_speed")) text += dot + fmt::str("%.1f m/s", *v);
             return text;
         }
         case MjPage::Spaceplane: {

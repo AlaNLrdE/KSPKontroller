@@ -120,13 +120,49 @@ std::vector<std::string> chars(const std::string& s) {
 
 constexpr float TRACK = .12f;  // letter spacing of the painted labels, in font heights
 
+// Style review S-007 (owner Q6): Cinzel has no lower case ("30.00 MM" read as millimetres, "37M 17S" as megametres),
+// so steampunk letters only words in it; every word holding a figure, and every SI unit, is set in Crimson Pro, in
+// its own case. Crimson's capitals are 0.40 of the size against Cinzel's ~0.48: figures are drawn 1.2x larger.
+constexpr float FIGURE_SCALE = 1.2f;
+bool unit_word(const std::string& w) {
+    static const char* const units[] = {"m", "km", "Mm", "Gm", "m/s", "m/s²", "t", "kg", "s", "ms", "min", "h", "d",
+                                        "kN", "kPa", "atm", "K", "°", "%", "g", "mm", "kn"};
+    for (const char* unit : units)
+        if (w == unit) return true;
+    return false;
+}
+// Per character of `cs`: whether its word (between spaces) is a figure word in steampunk (no one else uses this).
+std::vector<bool> figure_chars(const std::vector<std::string>& cs) {
+    std::vector<bool> out(cs.size(), false);
+    for (size_t i = 0; i < cs.size();) {
+        size_t j = i;
+        std::string word;
+        bool digit = false;
+        while (j < cs.size() && cs[j] != " ") {
+            word += cs[j];
+            digit = digit || (cs[j].size() == 1 && std::isdigit(static_cast<unsigned char>(cs[j][0])));
+            ++j;
+        }
+        if (digit || unit_word(word))
+            for (size_t k = i; k < j; ++k) out[k] = true;
+        i = j + 1;
+    }
+    return out;
+}
+
 int spaced_width(Canvas& c, const std::string& s, float units, float track = TRACK) {
     std::unique_ptr<TypefaceScope> face;
     if (brass) face = std::make_unique<TypefaceScope>(c, steam_font(true));
     Font& f = c.font(units);
     auto cs = chars(s);
+    const std::vector<bool> figure = brass ? figure_chars(cs) : std::vector<bool>(cs.size(), false);
+    Font* fig = nullptr;
+    if (std::find(figure.begin(), figure.end(), true) != figure.end()) {
+        TypefaceScope crimson(c, steam_font(false));
+        fig = &c.font(units * FIGURE_SCALE);
+    }
     int w = 0;
-    for (const auto& ch : cs) w += c.text_width(f, ch);
+    for (size_t i = 0; i < cs.size(); ++i) w += c.text_width(figure[i] ? *fig : f, cs[i]);
     return w + static_cast<int>(std::lround(track * f.height() * .6)) * std::max(0, int(cs.size()) - 1);
 }
 
@@ -160,9 +196,25 @@ Rect label(Canvas& c, const std::string& s, float units, double x, double y, Anc
             break;
     }
     const int off = std::max(1, static_cast<int>(.07 * c.u));
+    const auto cs = chars(s);
+    const std::vector<bool> figure = brass ? figure_chars(cs) : std::vector<bool>(cs.size(), false);
+    Font* fig = nullptr;
+    int lift = 0;  // Crimson's baseline onto Cinzel's
+    if (std::find(figure.begin(), figure.end(), true) != figure.end()) {
+        TypefaceScope crimson(c, steam_font(false));
+        fig = &c.font(units * FIGURE_SCALE);
+        lift = TTF_FontAscent(f.ttf()) - TTF_FontAscent(fig->ttf());
+    }
     for (int pass = shadow ? 0 : 1; pass < 2; ++pass) {
         int pen = r.x + (pass ? 0 : off);
-        for (const auto& ch : chars(s)) {
+        for (size_t i = 0; i < cs.size(); ++i) {
+            const std::string& ch = cs[i];
+            if (figure[i]) {
+                TypefaceScope crimson(c, steam_font(false));
+                c.text(ch, units * FIGURE_SCALE, pass ? color : palette.SHADOW, pen, r.y + lift + (pass ? 0 : off));
+                pen += c.text_width(*fig, ch) + sp;
+                continue;
+            }
             if (ch != " ") c.text(ch, units, pass ? color : palette.SHADOW, pen, r.y + (pass ? 0 : off));
             pen += c.text_width(f, ch) + sp;
         }
@@ -1270,7 +1322,9 @@ void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s
         // R-006: value labels (distances, T- times) arrive at VALUE_FLOOR and keep it, drawn plain like the tiles'
         // readouts ("132.3 km") so they take exactly the room Display::pin_value measured; captions stay engraved.
         if (units >= VALUE_FLOOR) return c.text(t, units, color, x, y, a);
-        return label(c, t.size() > 2 ? upper(t) : t, units * .8f, x, y, a, color, false, .08f);
+        // Names upper case; figures and units keep their SI case (S-007).
+        const bool figures = std::any_of(t.begin(), t.end(), [](char ch) { return std::isdigit(static_cast<unsigned char>(ch)); });
+        return label(c, t.size() > 2 && !figures ? upper(t) : t, units * .8f, x, y, a, color, false, .08f);
     };
     d_.orbit(orbit_well, s);
     label(c, upper(s.body), 1.6f, orbit_well.right() - u, orbit_well.y + 1.5 * u, Anchor::MidRight, palette.INK, false);
@@ -1350,12 +1404,12 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     const double k = (last - 3.3 * u) / (32.7 * u);
     const double rows[5] = {rect.y + 3.3 * u, rect.y + (3.3 + 10.3 * k) * u, rect.y + (3.3 + 17.9 * k) * u,
                             rect.y + (3.3 + 25.5 * k) * u, rect.y + last};
-    const Readout speed = readout(c, art, lx, rows[0] + 3.4 * u, lw, "SPEED  M/S", "8888888", 2.4 * u);
+    const Readout speed = readout(c, art, lx, rows[0] + 3.4 * u, lw, "SPEED  m/s", "8888888", 2.4 * u);
     const Readout pitch = readout(c, art, lx, rows[1], lw, "PITCH  DEG", "88888", 2.6 * u);
     // A kerbal on EVA has no throttle, no maneuver node and no SAS: those windows and lamps are left out.
     const bool eva = s.eva(), craft_art = art && !eva;
     const Readout thr = readout(c, craft_art, lx, rows[2], lw, "THROTTLE  %", "888", 2.6 * u);
-    const Readout node_dv = readout(c, craft_art, lx, rows[3], lw, "NODE DV  M/S", "888888", 2.1 * u);
+    const Readout node_dv = readout(c, craft_art, lx, rows[3], lw, "NODE DV  m/s", "888888", 2.1 * u);
     const Readout burn = readout(c, craft_art, lx, rows[4], lw, "BURN  H:M:S", "888:88:88", 2.1 * u);
     const Readout hdg = readout(c, art, rx, rows[0], rw, "HEADING  DEG", "888", 3.4 * u, true);
     const Readout roll = readout(c, art, rx, rows[1], rw, "ROLL  DEG", "88888", 2.6 * u, true);
@@ -1627,7 +1681,7 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         frame(c, rect, "STAGING");
         label(c, "STAGE", 1.3f, sx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         label(c, "PARTS", 1.3f, ppx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
-        label(c, "DELTA-V  M/S", 1.3f, dx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
+        label(c, "DELTA-V  m/s", 1.3f, dx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         label(c, "CURRENT", 1.5f, cx + current.w / 2, cy + current.h + .5 * u, Anchor::MidTop);
         instrument_window(c, cx, cy, current);
         // R-016: a row per stage only (none beyond the last one), ACTIVE on the current stage and PENDING on the
@@ -1740,15 +1794,15 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     if (!pending && target) total_color = mtotal >= target->delta_v ? theme::GOOD : theme::BAD;
     const std::string target_name = target ? "TARGET " + destination_label(target->key) : "NO TARGET";
     tile(c, art, d_, Rect::f(x0, top, col_w, row_h), "TOTAL \xCE\x94V", "888888",
-         {pending ? "-----" : clamp_dv(total), "M/S"}, pending ? theme::WARN : theme::VALUE);
+         {pending ? "-----" : clamp_dv(total), "m/s"}, pending ? theme::WARN : theme::VALUE);
     tile(c, art, d_, Rect::f(x0 + col_w + metric_gap, top, col_w, row_h), "MISSION \xCE\x94V", "888888",
-         {pending ? "-----" : clamp_dv(mtotal), "M/S"}, pending ? theme::WARN : theme::VALUE);  // R-038: plain
+         {pending ? "-----" : clamp_dv(mtotal), "m/s"}, pending ? theme::WARN : theme::VALUE);  // R-038: plain
     const double y2 = top + row_h + metric_gap;
     tile(c, art, d_, Rect::f(x0, y2, col_w, row_h), target_name.c_str(), "888888",
-         {target ? clamp_dv(target->delta_v) : "-----", "M/S"}, target ? theme::VALUE : theme::WARN);
+         {target ? clamp_dv(target->delta_v) : "-----", "m/s"}, target ? theme::VALUE : theme::WARN);
     std::string margin = "-----";
     if (!pending && target) margin = (mtotal < target->delta_v ? "-" : "") + clamp_dv(mtotal - target->delta_v);
-    tile(c, art, d_, Rect::f(x0 + col_w + metric_gap, y2, col_w, row_h), "MARGIN", "888888", {margin, "M/S"},
+    tile(c, art, d_, Rect::f(x0 + col_w + metric_gap, y2, col_w, row_h), "MARGIN", "888888", {margin, "m/s"},
          pending || !target ? theme::WARN : total_color);
 
     // ---- stage stack: one band per stage across the well, the target as a pointer; the calc lamp beside it
@@ -1797,7 +1851,7 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     const double ev_room = left_w - .6 * u - cx_ev, row0 = ty + 2.2 * u;
     const double pitch = std::max(dv.h + .8 * u, (bottom - 1.5 * u - row0) / (ROWS + 1));
     if (art) {
-        const char* heads[] = {"STG", "\xCE\x94V M/S", "VAC M/S", "TWR", "BURN S", "FIRES"};
+        const char* heads[] = {"STG", "\xCE\x94V m/s", "VAC m/s", "TWR", "BURN s", "FIRES"};
         const double xs[] = {cx_stage, cx_dv, cx_vac, cx_twr, cx_burn, cx_ev};
         for (int i = 0; i < 6; ++i) label(c, heads[i], 1.2f, xs[i], ty, Anchor::TopLeft, palette.DIM_INK, true, .06f);
         for (int i = 0; i < ROWS; ++i) {
@@ -1909,7 +1963,7 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
         }
         const double room = rw - .8 * u;
         const std::string basis = "MISSION \xCE\x94V " + (pending ? std::string("-----") : clamp_dv(mtotal)) +
-                                  " M/S  \xC2\xB7  " + mission_basis(*r, mission);
+                                  " m/s  \xC2\xB7  " + mission_basis(*r, mission);
         label(c, basis, std::min(1.4f, fit(c, {basis}, 1.4f, room)), x1 + .4 * u, notes_y, Anchor::TopLeft,
               mission.kerbin_asl ? palette.INK : palette.L_AMBER, false);
         const std::string why =
@@ -1952,13 +2006,13 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
         Color color;
     };
     const T tiles[8] = {
-        {"MASS", "888888", {r ? mass_text(r->mass) : "", "T"}, theme::VALUE},
-        {"DRY MASS", "888888", {r ? mass_text(r->dry) : "", "T"}, theme::VALUE},
+        {"MASS", "888888", {r ? mass_text(r->mass) : "", "t"}, theme::VALUE},
+        {"DRY MASS", "888888", {r ? mass_text(r->dry) : "", "t"}, theme::VALUE},
         {"COST", "88888888", {r ? whole(r->cost) : "", ""}, theme::VALUE},
         {"FUNDS", "88888888", {r ? whole(r->funds) : "", ""}, funds_color},
         {"PARTS", "8888", {r ? count(r->parts, 4) : "", ""}, theme::VALUE},
         {"CREW  SEATS", "88 88", {r ? count(r->crew, 2) + " " + count(r->seats, 2) : "", ""}, theme::VALUE},
-        {"HEIGHT  WIDTH", "8888 8888", {size, "M"}, theme::VALUE},
+        {"HEIGHT  WIDTH", "8888 8888", {size, "m"}, theme::VALUE},
         {"ENGINES", "888", {r ? count(r->engines, 3) : "", ""}, theme::VALUE},
     };
     for (int i = 0; i < 8; ++i)

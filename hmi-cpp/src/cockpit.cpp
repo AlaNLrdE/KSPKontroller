@@ -177,7 +177,7 @@ CockpitLayout cockpit_layout(const Canvas& c) {
         const double rw = (iw - 1.6 * u) / 3;
         for (int i = 0; i < 3; ++i) l.face[at(ctl_at(Ctl::RefOrbit, i))] = R(ix + i * (rw + .8 * u), T + 47.8 * u, rw, 4.2 * u);
         l.speed_readout = R(ix, T + 53.8 * u, iw, 6.2 * u);
-        caption("SPEED  M/S", 1.3f, ix, T + 60.7 * u, Anchor::TopLeft);
+        caption("SPEED  m/s", 1.3f, ix, T + 60.7 * u, Anchor::TopLeft);
     }
     // STAGING & ABORT
     {
