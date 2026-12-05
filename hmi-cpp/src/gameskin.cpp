@@ -934,39 +934,55 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     const double u = c.u;
     // S-028: no outer TELEMETRY LINK band around the three panels (three nested title bands said nothing more):
     // the panels move up 6u.
+    // The main screen's portrait canvas (two displays): LINK SEARCH across the width under the header, LINK STATUS
+    // and CONNECTION side by side below it (the same 60u panels), the detail, network and build lines at the foot.
+    const bool tall = main_portrait(c);
+    const double half = (c.w - 7 * u) / 2;
     const Rect outer = Rect::f(2 * u, 10 * u, c.w - 4 * u, 70 * u);  // where the address line is centred
-    const Rect left = Rect::f(3 * u, 11 * u, c.w * .21 - 3 * u, 60 * u);
-    const Rect middle = Rect::f(c.w * .23, 11 * u, c.w * .42, 60 * u);
-    const Rect right = Rect::f(c.w * .67, 11 * u, c.w * .30 - 2 * u, 60 * u);
-    const double cx = middle.centerx(), cy = middle.y + middle.h * .51, radius = std::min(middle.w * .39, 20 * u);
+    const Rect left = tall ? Rect::f(3 * u, 74 * u, half, 60 * u) : Rect::f(3 * u, 11 * u, c.w * .21 - 3 * u, 60 * u);
+    const Rect middle = tall ? Rect::f(3 * u, 11 * u, c.w - 6 * u, 60 * u) : Rect::f(c.w * .23, 11 * u, c.w * .42, 60 * u);
+    const Rect right = tall ? Rect::f(4 * u + half, 74 * u, half, 60 * u) : Rect::f(c.w * .67, 11 * u, c.w * .30 - 2 * u, 60 * u);
+    const double cx = middle.centerx(), cy = middle.y + middle.h * .51;
+    const double radius = tall ? 24 * u : std::min(middle.w * .39, 20 * u), k = tall ? 1.2 : 1.0;  // k: the drawing's scale
     if (art) {
         p.group(left, "LINK STATUS");
         p.group(middle, "LINK SEARCH");
         p.group(right, "CONNECTION");
         c.circle(float(cx), float(cy), float(radius), p.well);
         bezel(c, redux_, cx, cy, radius + 1.5 * u, radius);
-        c.ring(float(cx), float(cy), float(12 * u), 1, p.rail);
+        c.ring(float(cx), float(cy), float(12 * k * u), 1, p.rail);
         c.line({float(cx - radius + u), float(cy)}, {float(cx + radius - u), float(cy)}, 1, p.rail);
         c.line({float(cx), float(cy - radius + u)}, {float(cx), float(cy + radius - u)}, 1, p.rail);
-        p.text("LINK SEARCH / ILLUSTRATION", 1.6f, p.muted, cx, cy + 15 * u, Anchor::Center, middle.w - 3 * u);
+        p.text("LINK SEARCH / ILLUSTRATION", 1.6f, p.muted, cx, cy + 15 * k * u, Anchor::Center, middle.w - 3 * u);
         // Neutral connection glyphs; status and endpoint remain live data.
         c.ring(float(left.centerx()), float(left.y + 16 * u), float(4 * u), float(.25 * u), WHITE);
         c.line({float(left.centerx() - 2 * u), float(left.y + 18 * u)},
                {float(left.centerx() + 2 * u), float(left.y + 14 * u)}, float(.6 * u), WHITE);
     } else {
-        orbit_art_.body(c, "Kerbin", cx, cy, 8 * u, false);
+        orbit_art_.body(c, "Kerbin", cx, cy, 8 * k * u, false);
         const double ang = waiting_sweep_angle(redux_ ? "ksp2" : "ksp1", now);  // the radar ping follows it
-        c.circle(float(cx + 12 * u * std::cos(ang)), float(cy + 12 * u * std::sin(ang)), float(.5 * u),
+        c.circle(float(cx + 12 * k * u * std::cos(ang)), float(cy + 12 * k * u * std::sin(ang)), float(.5 * k * u),
                  s.state == State::Connecting ? AMBER : p.green);
         // S-028: green is kept for CONNECTED (R-007); NOT IN FLIGHT is a plain fact in white.
         p.text(s.state == State::Connecting ? "WAITING FOR GAME" : "NOT IN FLIGHT", 3.8f,
                s.state == State::Connecting ? AMBER : WHITE, left.centerx(), left.y + 29 * u, Anchor::Center,
                left.w - 3 * u);
         p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
-        p.text(shown_address(s.detail, {d_.config().krpc.address}), 2.2f, p.muted, outer.centerx(), 75 * u, Anchor::Center, outer.w - 6 * u);
-        p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, 94 * u, Anchor::Center, c.w - 5 * u);
-        p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, 98 * u, Anchor::Center,
-               c.w - 5 * u);
+        const std::string detail = shown_address(s.detail, {d_.config().krpc.address});
+        if (!tall) {
+            p.text(detail, 2.2f, p.muted, outer.centerx(), 75 * u, Anchor::Center, outer.w - 6 * u);
+        } else {
+            double y = left.bottom() + 4 * u;
+            const auto measure = [&](const std::string& t) { return double(c.text_width(c.font(2.2f), t)); };
+            for (const auto& line : wrap_words(detail, c.w - 10 * u, measure)) {
+                p.text(line, 2.2f, p.muted, c.w / 2.0, y, Anchor::Center, c.w - 6 * u);
+                y += 3.2 * u;
+            }
+        }
+        const double foot = tall ? c.h - 100 * u : 0;  // the network and build lines keep their place above the foot
+        p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, foot + 94 * u, Anchor::Center, c.w - 5 * u);
+        p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, foot + 98 * u,
+               Anchor::Center, c.w - 5 * u);
     }
     const std::string endpoint =
         shown_address(s.server.empty() ? d_.config().krpc.address : s.server, {d_.config().krpc.address});

@@ -9,6 +9,7 @@
 #include <memory>
 #include <string>
 #include <optional>
+#include <vector>
 
 #include "camerascene.hpp"
 #include "canvas.hpp"
@@ -43,9 +44,15 @@ struct FlightLayout {
 /// On the main screen's portrait canvas (main_portrait()) the portrait INSTRUMENTS' ORBIT, VESSEL and NAVBALL.
 FlightLayout flight_layout(const Canvas& c, bool flight_deck = false);
 
-/// Outside flight the main screen's facility screens (the Space Center, each building, the Tracking Station) have
-/// portrait layouts too (two displays); waiting and the editor keep their landscape ones, letterboxed.
+/// Outside flight every main-screen screen has a portrait layout too (two displays): the facility screens (the Space
+/// Center, each building, the Tracking Station), the VAB / SPH editor and the waiting screens (LINK SEARCH, LINK LOST,
+/// NOT IN FLIGHT, the SIMULATOR's LINK SEARCH); none is letterboxed.
 bool has_main_portrait_screen(const Snapshot& s);
+
+/// `text` split at its spaces into lines at most `room` pixels wide as `width` measures them (a word wider than
+/// `room` keeps a line of its own): the waiting screens' sentences on the main screen's narrow portrait canvas.
+std::vector<std::string> wrap_words(const std::string& text, double room,
+                                    const std::function<double(const std::string&)>& width);
 
 /// INSTRUMENTS on the main screen's portrait canvas (two displays; docs/hmi.rst "Two displays"): below the skin's
 /// header the telemetry tiles across the width, the NavBall across the width (its globe larger than in landscape),

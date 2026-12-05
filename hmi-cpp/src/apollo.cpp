@@ -2271,36 +2271,40 @@ void ApolloSkin::facility(Canvas& c, bool art, const Snapshot& s) {
 
 void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, bool no_vessel) {
     const double u = c.u;
-    const double cx = c.w / 2.0, sy = 34 * u, sr = 18 * u;
-    Rect annunciator = Rect::f(cx - 24 * u, 57 * u, 48 * u, 7.5 * u);
+    // The main screen's portrait canvas (two displays): the TELEMETRY LINK frame down to the build line, the dial
+    // 1.75 times larger, the annunciator under it and the sentences wrapped to the width at their landscape sizes.
+    const bool tall = main_portrait(c);
+    const double k = tall ? 1.75 : 1.0;
+    const double cx = c.w / 2.0, sy = (tall ? 56 : 34) * u, sr = 18 * k * u;
+    Rect annunciator = tall ? Rect::f(cx - 30 * u, 102 * u, 60 * u, 8 * u) : Rect::f(cx - 24 * u, 57 * u, 48 * u, 7.5 * u);
     const char* legend = no_vessel ? "NOT IN FLIGHT" : "WAITING FOR KSP";
     if (art) {
-        frame(c, Rect::f(3 * u, 13 * u, c.w - 6 * u, 72 * u), "TELEMETRY LINK");
+        frame(c, Rect::f(3 * u, 13 * u, c.w - 6 * u, tall ? c.h - 30 * u : 72 * u), "TELEMETRY LINK");
         c.circle(float(cx), float(sy), float(sr + 1.6 * u), Color{82, 84, 85});
         c.circle(float(cx), float(sy), float(sr + 1.2 * u), palette.BEZEL);
         c.arc(float(cx), float(sy), float(sr + 1.1 * u), 40 * PI / 180, 140 * PI / 180, std::max(1.0f, rnd(.2 * u)),
               palette.BEZEL_HI);
         c.circle(float(cx), float(sy), float(sr), palette.WELL);
-        for (int k = 0; k < 4; ++k) {
-            double a = PI / 4 + k * PI / 2;
+        for (int i = 0; i < 4; ++i) {
+            double a = PI / 4 + i * PI / 2;
             screw(c, cx + (sr + 3.2 * u) * std::cos(a), sy + (sr + 3.2 * u) * std::sin(a), .55 * u, a);
         }
         if (steam_art) steam_art->bezel(cx, sy, sr + 1.2 * u, sr - u);
         // This is a labelled link-search illustration, never an orbit from unavailable telemetry.
         const Color grid = brass ? Color{53, 88, 84} : Color{22, 83, 37};
-        c.ring(float(cx), float(sy), float(11 * u), std::max(1.0f, rnd(.2 * u)), grid);
+        c.ring(float(cx), float(sy), float(11 * k * u), std::max(1.0f, rnd(.2 * u)), grid);
         c.line({float(cx - sr + 2 * u), float(sy)}, {float(cx + sr - 2 * u), float(sy)}, 1, grid);
         c.line({float(cx), float(sy - sr + 2 * u)}, {float(cx), float(sy + sr - 2 * u)}, 1, grid);
-        label(c, "LINK SEARCH / ILLUSTRATION", 1.1f, cx, sy + 14 * u, Anchor::Center,
+        label(c, "LINK SEARCH / ILLUSTRATION", 1.1f, cx, sy + 14 * k * u, Anchor::Center,
               brass ? palette.DIM_INK : Color{93, 191, 114}, false);
         lamp(c, annunciator, legend, 3.0f, true, nullptr);
         return;
     }
-    orbit_art_->body(c, "Kerbin", cx, sy, 6 * u, !brass);
+    orbit_art_->body(c, "Kerbin", cx, sy, 6 * k * u, !brass);
     const double ang = waiting_sweep_angle(brass ? "steampunk" : "apollo", now);  // the radar ping follows it
     const Color scan = brass ? palette.L_AMBER : Color{114, 246, 145};
-    c.circle(float(cx + 11 * u * std::cos(ang)), float(sy + 11 * u * std::sin(ang)), float(.6 * u), scan);
-    if (!brass) orbit_art_->glass(c, Rect::f(cx - 12 * u, sy - 12 * u, 24 * u, 24 * u));
+    c.circle(float(cx + 11 * k * u * std::cos(ang)), float(sy + 11 * k * u * std::sin(ang)), float(.6 * k * u), scan);
+    if (!brass) orbit_art_->glass(c, Rect::f(cx - 12 * k * u, sy - 12 * k * u, 24 * k * u, 24 * k * u));
     // the annunciator blinks at 1 Hz, as a master caution
     if (waiting_lamp_lit(now)) {  // the lamp click follows it
         Color lit = no_vessel ? palette.L_WHITE : palette.L_AMBER;
@@ -2309,10 +2313,24 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
     std::string hint = no_vessel ? "Launch or switch to a vessel to see its orbit"
                                  : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)";
     const std::string shown = brass ? hint : upper(hint);  // S-025: steampunk sets a sentence in Crimson Pro, as written
-    label(c, shown, fit(c, {shown}, 2.2f, c.w - 10 * u), cx, 67 * u, Anchor::MidTop);
-    if (!s.detail.empty()) {
-        std::string detail = shown_address(s.detail, {d_.config().krpc.address}).substr(0, 110);
-        c.text(detail, 2.4f, palette.DIM_INK, cx, 72 * u, Anchor::MidTop);
+    const std::string detail =
+        s.detail.empty() ? "" : shown_address(s.detail, {d_.config().krpc.address}).substr(0, 110);
+    if (!tall) {
+        label(c, shown, fit(c, {shown}, 2.2f, c.w - 10 * u), cx, 67 * u, Anchor::MidTop);
+        if (!detail.empty()) c.text(detail, 2.4f, palette.DIM_INK, cx, 72 * u, Anchor::MidTop);
+    } else {
+        double y = annunciator.bottom() + 4 * u;
+        const auto spaced = [&](const std::string& t) { return double(spaced_width(c, t, 2.2f)); };
+        for (const auto& line : wrap_words(shown, c.w - 14 * u, spaced)) {
+            label(c, line, 2.2f, cx, y, Anchor::MidTop);
+            y += 3.6 * u;
+        }
+        y += 1.4 * u;
+        const auto plain = [&](const std::string& t) { return double(c.text_width(c.font(2.4f), t)); };
+        for (const auto& line : wrap_words(detail, c.w - 14 * u, plain)) {
+            c.text(line, 2.4f, palette.DIM_INK, cx, y, Anchor::MidTop);
+            y += 3.6 * u;
+        }
     }
     c.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 2.2f, palette.DIM_INK, cx, c.h - 13 * u, Anchor::MidTop);
     c.text(net_.line(), 2.8f, palette.INK, cx, c.h - 9.5 * u, Anchor::MidTop);
