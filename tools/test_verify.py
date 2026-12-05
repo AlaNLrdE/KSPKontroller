@@ -194,5 +194,14 @@ class HmiScreenTest(unittest.TestCase):
         self.assertEqual(screen[0][0], "PASS", screen[0][2])
 
 
+class ShipReportInstalledTest(unittest.TestCase):
+    def test_no_ksp_folder_skips_instead_of_built_but_not_installed(self):
+        """Without KSPDIR the GameData path used to resolve against the cwd: a FAIL for an install that matched."""
+        with mock.patch.object(verify, "results", []), mock.patch.object(verify, "HMI_BUILT_DLL", __file__):
+            verify.check_install_hmi_service({"ksp": ""})
+            self.assertEqual([r[0] for r in verify.results], ["WARN"])
+            self.assertIn("skipped: no KSP install", verify.results[0][2])
+
+
 if __name__ == "__main__":
     unittest.main()

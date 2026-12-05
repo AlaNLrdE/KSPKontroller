@@ -1218,11 +1218,21 @@ def check_sim(ctx):
     """kspsim tests: wire packing against the firmware sizes, the flight model, and the krpc client against the
     simulated server (catches a krpc client upgrade that the stand-in no longer serves). The C++ HMI against the
     simulator is ./ci test_hmi --sim (needs WSL)."""
-    p = subprocess.run([sys.executable, "-m", "unittest", os.path.join("tools", "kspsim", "test_kspsim.py")],
+    # The krpc client lives in build/venv (tools/requirements.txt, as ./ci test_sim); without it those tests skip.
+    venv = [os.path.join(ROOT, "build", "venv", d, exe) for d, exe in (("bin", "python"), ("Scripts", "python.exe"))]
+    python = next((v for v in venv if os.path.isfile(v)), sys.executable)
+    p = subprocess.run([python, "-m", "unittest", "-v", os.path.join("tools", "kspsim", "test_kspsim.py")],
                        cwd=ROOT, capture_output=True, text=True, timeout=300,
                        env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
     tail = [l for l in p.stderr.strip().splitlines() if l.startswith(("Ran ", "OK", "FAILED"))]
-    report("PASS" if p.returncode == 0 else "FAIL", "sim: tests", " ".join(tail) if p.returncode == 0 else p.stderr.strip()[-300:])
+    krpc_skips = p.stderr.count("needs the krpc client")
+    if p.returncode != 0:
+        report("FAIL", "sim: tests", p.stderr.strip()[-300:])
+    elif krpc_skips:
+        report("WARN", "sim: tests", " ".join(tail) + "; %d krpc client test(s) skipped: no krpc in %s (./ci test_sim)"
+               % (krpc_skips, os.path.relpath(python, ROOT) if python in venv else "this python, no build/venv"))
+    else:
+        report("PASS", "sim: tests", " ".join(tail))
 
 
 def check_vessel_view_contract(ctx):
@@ -1413,6 +1423,8 @@ def check_install_hmi_service(ctx):
     """KSPSerialIO.Hmi.dll (the Pi's VAB report) installed in GameData/KSPSerialIO/Plugins and identical to the build,
     with its KSPSerialIO.Hmi.xml (kRPC reads the service documentation from it and warns at every launch without it).
     It needs kRPC in the game; without it only that DLL fails to load and the Pi keeps its static VAB cards."""
+    if ksp_missing(ctx, "ship report: installed"):  # else GameData resolves against the cwd: "built but not installed"
+        return
     gd = os.path.join(ctx["ksp"], "GameData")
     installed = os.path.join(gd, "KSPSerialIO", "Plugins", "KSPSerialIO.Hmi.dll")
     krpc = os.path.isfile(os.path.join(gd, "kRPC", "KRPC.Core.dll"))
