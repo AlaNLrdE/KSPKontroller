@@ -24,6 +24,20 @@ namespace KSPSerialIO.Hmi
         public int Color = 0xFFFFFF;
     }
 
+    /// <summary>A distinct mesh's claim on the vessel budget (VesselModelFormat.Allocate): its triangles, how often it
+    /// is placed, its largest placed scale (mesh units to metres) and bounding-box diagonal (metres), its error curve
+    /// (null: unknown, all its triangles at any error) and the budget it gets.</summary>
+    public sealed class MeshDemand
+    {
+        public string Name = "";
+        public int Triangles;
+        public int Instances;
+        public double Scale = 1;
+        public double Size;
+        public ErrorCurve Curve;
+        public int Budget;
+    }
+
     /// <summary>A mesh placed in the vessel: the wireframe part it belongs to (wire order, same revision), the mesh
     /// key, the 3x4 transform from mesh space into the root part's frame (row-major rotation/scale, then the
     /// translation in metres) and one material per submesh.</summary>
@@ -44,13 +58,16 @@ namespace KSPSerialIO.Hmi
     public static class VesselModelFormat
     {
         public const int Version = 1;
-        /// <summary>Triangles kept per distinct mesh at most (vertex clustering above it).</summary>
+        /// <summary>Triangles kept per distinct mesh at most.</summary>
         public const int MeshTriangleBudget = 6000;
-        /// <summary>Triangles drawn per vessel at most, over every placed mesh: the HMI projects, lights and sorts them
-        /// on the CPU at up to 15 Hz (docs/hmi.rst "VESSEL 3D model", budget).</summary>
+        /// <summary>Triangles drawn per vessel at most, over every placed mesh: the HMI rasterizes them with a CPU z-buffer
+        /// on a worker thread (docs/hmi.rst "VESSEL 3D model", budget).</summary>
         public const int VesselTriangleBudget = 60000;
-        /// <summary>A mesh never drops below this many triangles when the vessel budget scales every mesh down.</summary>
-        public const int MinMeshTriangles = 64;
+        /// <summary>A mesh whose placed bounding box is smaller than this fraction of the vessel's (diagonals) is left
+        /// out: bolts, rivets, flags and small antennas are a pixel or two on the HMI.</summary>
+        public const double TinyFraction = 0.006;
+        /// <summary>A kept mesh never gets fewer triangles than this (or its own count, when smaller).</summary>
+        public const int MinMeshTriangles = 8;
         /// <summary>Textures are read back at most this size (pixels per side).</summary>
         public const int MaxTextureSize = 128;
 
@@ -78,25 +95,82 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>
-        /// The per-mesh triangle cap for a vessel whose placed meshes have `triangles` each: the largest cap (at most
-        /// MeshTriangleBudget, at least MinMeshTriangles) for which the sum of min(triangles, cap) stays within
-        /// VesselTriangleBudget.
+        /// Shares VesselTriangleBudget over the vessel's distinct meshes by visual importance (0.19.31.0; before, one cap
+        /// for every mesh gave a 5 m tank, the pod and each engine bell the ~520 triangles of a bolt): all meshes are
+        /// simplified to one common geometric error `error` (metres, in the vessel's frame), the smallest for which
+        /// the placed total (each mesh's triangles times its instances) fits. A mesh's triangles at that error come
+        /// from its ErrorCurve (measured by MeshSimplifier, in mesh units, so scaled by the mesh's largest placed
+        /// scale): flat, big surfaces (tank walls) reach it with few triangles, curved ones (engine bells, nozzles,
+        /// domes) need more, and a mesh is counted once however often it is placed. A mesh smaller than TinyFraction
+        /// of the vessel, or than the error itself, is dropped (budget 0). Budgets are capped by MeshTriangleBudget
+        /// and floored at MinMeshTriangles. `sticky`, the error of the previous export, is kept when it still fits
+        /// and uses at least three quarters of the budget, so staging reuses every decimated mesh. Returns the error.
         /// </summary>
-        public static int MeshBudget(IList<int> triangles)
+        public static double Allocate(IList<MeshDemand> meshes, double vesselSize, double sticky)
         {
-            Func<int, long> total = cap => { long t = 0; foreach (int n in triangles) t += Math.Min(n, cap); return t; };
-            if (total(MeshTriangleBudget) <= VesselTriangleBudget) return MeshTriangleBudget;
-            int lo = MinMeshTriangles, hi = MeshTriangleBudget;
-            while (lo < hi)
+            Func<double, long> total = e => { long t = 0; foreach (MeshDemand d in meshes) t += (long)BudgetAt(d, e, vesselSize) * Math.Max(1, d.Instances); return t; };
+            double error;
+            if (total(0) <= VesselTriangleBudget) error = 0;
+            else if (sticky > 0 && total(sticky) <= VesselTriangleBudget && total(sticky) >= VesselTriangleBudget * 3 / 4) error = sticky;
+            else
             {
-                int mid = (lo + hi + 1) / 2;
-                if (total(mid) <= VesselTriangleBudget) lo = mid; else hi = mid - 1;
+                double hi = Math.Max(1e-3, vesselSize);
+                for (int i = 0; i < 40 && total(hi) > VesselTriangleBudget; ++i) hi *= 2;
+                double lo = hi * 1e-7;  // bisect in log space: the smallest error that fits, to 0.1 %
+                if (total(lo) <= VesselTriangleBudget) hi = lo;
+                while (hi > lo * 1.001)
+                {
+                    double mid = Math.Sqrt(lo * hi);
+                    if (total(mid) <= VesselTriangleBudget) hi = mid; else lo = mid;
+                }
+                error = hi;
             }
-            return lo;
+            foreach (MeshDemand d in meshes) d.Budget = BudgetAt(d, error, vesselSize);
+            return error;
+        }
+
+        /// <summary>One mesh's budget at a common error (Allocate).</summary>
+        public static int BudgetAt(MeshDemand d, double error, double vesselSize)
+        {
+            if (d.Triangles <= 0) return 0;
+            if (d.Size < TinyFraction * vesselSize || (error > 0 && d.Size < error)) return 0;
+            int n = d.Curve != null ? d.Curve.TrianglesAt(error / Math.Max(1e-9, d.Scale)) : d.Triangles;
+            n = Math.Min(n, MeshTriangleBudget);
+            return Math.Max(n, Math.Min(d.Triangles, MinMeshTriangles));
         }
 
         /// <summary>
-        /// Vertex clustering down to `budget` triangles: vertices on a grid over the mesh's bounds share the position of
+        /// A mesh simplified to at most `budget` triangles (none for 0): MeshSimplifier's quadric edge collapse, which
+        /// keeps closed surfaces closed, borders, hard edges and UV seams; vertex clustering (Cluster) only finishes a
+        /// mesh the edge collapse could not bring down far enough (many tiny loose pieces, locked corners). A mesh
+        /// within the budget comes back unchanged. Deterministic. `method` says what was done ("kept", "qem",
+        /// "qem+cluster", "dropped").
+        /// </summary>
+        public static ModelMesh Decimate(ModelMesh m, int budget, out string method)
+        {
+            if (TriangleCount(m) <= budget) { method = "kept"; return m; }
+            if (budget <= 0)
+            {
+                method = "dropped";
+                var empty = new ModelMesh();
+                foreach (int[] s in m.Submeshes) empty.Submeshes.Add(new int[0]);
+                if (m.Normals != null) empty.Normals = new float[0];
+                if (m.Uvs != null) empty.Uvs = new float[0];
+                return empty;
+            }
+            bool reached;
+            ModelMesh r = MeshSimplifier.Simplify(m, budget, null, out reached);
+            method = "qem";
+            if (reached) return r;
+            method = "qem+cluster";
+            return Cluster(r, budget);
+        }
+
+        /// <summary>Decimate without the method.</summary>
+        public static ModelMesh Decimate(ModelMesh m, int budget) { string method; return Decimate(m, budget, out method); }
+
+        /// <summary>
+        /// Vertex clustering down to `budget` triangles (the last resort of Decimate since 0.19.31.0): vertices on a grid over the mesh's bounds share the position of
         /// the first one of their cell (split by the normal's octant, so hard edges survive) and, inside a cell, merge
         /// only with vertices whose UV lies in the same 1/UvCells square of the texture: a UV seam (the same place
         /// twice, once per side of the texture island) stays two vertices. Each merged vertex takes the normal and UV
@@ -107,7 +181,7 @@ namespace KSPSerialIO.Hmi
         /// Before 0.19.15.0 a cell kept its first vertex's UV for every merged vertex: on a decimated tank most
         /// triangles stretched across the whole texture atlas and showed its black gaps (the HMI's black patches).
         /// </summary>
-        public static ModelMesh Decimate(ModelMesh m, int budget)
+        public static ModelMesh Cluster(ModelMesh m, int budget)
         {
             if (TriangleCount(m) <= budget) return m;
             int n = m.VertexCount;

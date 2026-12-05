@@ -1273,7 +1273,7 @@ def check_vessel_view_contract(ctx):
             ("only HmiFlightService.cs references kRPC", "KRPC" not in addon and "KRPC" not in fmt),
             ("project builds every VESSEL source",
              all('Compile Include="%s"' % f in project for f in ("HmiFlightService.cs", "VesselViewFormat.cs", "VesselWireFormat.cs", "VesselViewReport.cs",
-                                                                  "VesselModelFormat.cs", "VesselModelExport.cs",
+                                                                  "VesselModelFormat.cs", "VesselModelSimplify.cs", "VesselModelExport.cs",
                                                                   "MechJebMembers.cs", "MechJebBridge.cs")))):
         if not ok:
             problems.append(what)

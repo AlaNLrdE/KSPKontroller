@@ -988,18 +988,47 @@ for the 3D model and dark for the wireframe (``Display::vessel_view_lamp``; also
 export of the renderers the wireframe kept (same filters: effect shaders, depth masks, TransparentFX, launch clamps,
 meshes outside the colliders), so variants, B9 switches, TweakScale, animation poses (the 1 s / 4 s settle re-measures) and
 procedural meshes (fairings) appear as the game shows them; skinned meshes are baked. Per distinct mesh: vertices,
-normals, UVs and one triangle list per submesh, decimated by vertex clustering (cells over the mesh's bounds, split by
-the normal's octant so hard edges survive, and inside a cell by the 1/8 UV square, ``UvCells``, so UV seams and atlas
-islands never merge; a merged vertex keeps the cell's position and the UV and normal of its member nearest to it) to
-``MeshTriangleBudget`` = 6 000 triangles, and every mesh scaled down together when the placed total would pass
-``VesselTriangleBudget`` = 60 000 (never below 64; a 78-part vessel gets about 160 per mesh). Per material: ``_Color``
+normals, UVs and one triangle list per submesh, simplified to a budget per mesh (below; since 0.19.31.0). Per material: ``_Color``
 and the ``_MainTex`` texture scaled by the GPU (``Graphics.Blit`` into a temporary ``RenderTexture``, KSP's textures
 are not CPU-readable) to at most 128 px a side and read back with ``ReadPixels``. Unity's thread only copies each
 mesh's arrays and reads each texture back, in steps of at most ``FrameBudgetMs`` = 4 ms per frame (a step is not
 started when the slowest one of its kind so far would overrun the frame); decimation, encoding and hashing run on a
 pool thread (``ModelJob``, copies only, no Unity object). The export logs ``vessel model rev N: I instances, M meshes
 (n new), T textures (t new), K kB new, ... F frames, busiest X ms, Y ms in all; slowest steps: mesh read A ms NAME
-(V verts), texture read-back B ms NAME (WxH), finish C ms; pool thread D ms (decimate, encode, J jobs)``.
+(V verts) (R reads), texture read-back B ms NAME (WxH), finish C ms; pool thread D ms (measure, decimate, encode, J
+jobs)``, preceded by the budget lines below.
+
+*Triangle budget and simplifier* (0.19.31.0, ``VesselModelFormat.Allocate``, ``MeshSimplifier``): the vessel keeps
+``VesselTriangleBudget`` = 60 000 placed triangles (what the HMI's CPU z-buffer renders on the Pi in about 25-40 ms),
+shared by visual importance instead of one cap for every mesh:
+
+* Each distinct mesh (one Unity mesh, however often it is placed) is measured once on the pool thread: the quadric
+  simplifier runs it down as far as it goes and records its *error curve*, how many triangles it keeps for a given
+  error (root-mean-square distance to the original surface's planes). Curves are kept by mesh, so a re-export reads
+  nothing.
+* ``Allocate`` picks one error in metres for the whole vessel (each mesh's curve scaled by its largest placed scale),
+  the smallest for which the placed total (triangles times instances) fits. Flat, big surfaces reach it with few
+  triangles (a 5 m tank wall), curved ones need more (engine bells, nozzles, domes): on the Orion an RL79 bell kept
+  216 of 2 184 triangles x6, the 16 m core tank 604 of 2 016, the LES nozzles 392 of 7 488. A mesh smaller than
+  ``TinyFraction`` = 0.6 % of the vessel's bounding diagonal (or than the error) is dropped (bolts, rivets, small
+  antennas); a kept mesh gets at most ``MeshTriangleBudget`` = 6 000 and at least ``MinMeshTriangles`` = 8 (or its
+  own count). The previous export's error is kept while it still fits and fills at least three quarters of the
+  budget, so staging reuses every decimated mesh (keys by mesh and budget).
+* ``MeshSimplifier`` is a quadric error edge collapse (Garland-Heckbert, half-edge collapses: no new positions, every
+  kept vertex keeps its own normal and UV). Positions are welded (a millionth of the mesh's size); the Unity vertices
+  at one place are its wedges (vertices with one UV and normals within ~25 degrees merge, so faceted surfaces turn
+  smooth). Interior vertices move anywhere; open-border vertices only along the border (a perpendicular plane in the
+  quadric keeps rims); UV-seam / hard-edge vertices (two wedges) only along the seam, each wedge onto the matching
+  one, so a seam never takes one side's UV; seam corners, cone tips and non-manifold places never move. The link
+  condition keeps closed surfaces closed (the old clustering left T-junction cracks and holes) and no collapse may
+  turn a triangle over. Vertex clustering (``Cluster``, the pre-0.19.31.0 method, cells split by normal octant and
+  1/8 UV square) only finishes a mesh the collapses could not bring down to its budget.
+* KSP.log: ``vessel model budgets rev N: error E mm over S m, P of 60000 triangles placed (I instances), M meshes, D
+  dropped below 0.6 % of the vessel``, then lines of ``NAME ORIGINAL->KEPT/BUDGET xINSTANCES SIZE m METHOD`` per mesh,
+  biggest budget first (METHOD ``kept``, ``qem``, ``qem+cluster``, ``cached``, ``dropped``).
+* Cost (.NET 8 on the PC, Unity's Mono is slower): measuring all 82 Orion meshes (289 000 triangles, one of 64 600)
+  1.8 s and decimating them 1.1 s more, on the pool thread, once per vessel; Unity's thread only copies arrays as
+  before.
 
 *Black patches* (fixed in 0.19.15.0, found in a live 78-part vessel): before, a decimation cell kept its first
 vertex's UV for every vertex it merged, so on a heavily decimated tank most triangles stretched across the whole
@@ -1146,11 +1175,14 @@ in REAL and FUEL at five spins; parts isolated by filtering the manifest's ``i=`
 - **Dark and green fragments around the engine cluster and at the base**: the same with the NR-U3 engine mount
   (``ModuleJettison`` shroud) around six RL79s and the Kerbodyne cluster adapter around five KS-107s, tank interiors
   through open tops, and flags under the tank walls. Fixed by the z-buffer; flags now show.
-- **Holes and crumpled engines**: decimation. The vessel budget (60 000 triangles) is shared per instance with one cap
+- **Holes and crumpled engines**: decimation. The vessel budget (60 000 triangles) was shared per instance with one cap
   for all meshes (``MeshBudget``): with 207 instances the cap came out at about 520 triangles per mesh, so a 5 m tank, the
   pod and each engine bell got as many triangles as a bolt, and vertex clustering left T-junction cracks. The
-  two-sided z-buffer shows the lit inside through a crack instead of black; a size-weighted budget in the plugin would
-  be the real fix (not done: needs a new export in the game to verify).
+  two-sided z-buffer shows the lit inside through a crack instead of black. Fixed in the plugin 0.19.31.0 (budget by
+  importance, quadric edge collapse, above); checked offline by rebuilding the Orion from its parts' original ``.mu``
+  meshes (matched to the dump by bounds, scratch only) through the old and the new pipeline: the old one reproduced
+  the dump's cap (536), the new one gives round engine bells and a closed pod at the same 60 000 triangles. Needs the
+  new plugin in the game for a live export.
 
 Both HMI fixes work on the current export; the white patch needs a plugin with the mask rule and a new export (any
 vessel change, or the next scene load).

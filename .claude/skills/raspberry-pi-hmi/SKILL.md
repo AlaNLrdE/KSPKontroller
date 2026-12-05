@@ -776,7 +776,20 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   exported when running `./ci test_hmi` (the wire fixture test then reads the dump and fails).
 - Isolating parts offline: a scratch script that keeps only some `i=PART,...` manifest lines (and fixes `instances=`)
   plus kRPC `space_center.active_vessel.parts.all` names/modules (same order as the wire's parts, clamps skipped) told
-  which part was which. Decimation check: the largest `tris=` of the dump's meshes is the per-mesh cap (Orion: ~518).
+  which part was which. Decimation check (plugin < 0.19.31.0): the largest `tris=` of the dump's meshes is the
+  per-mesh cap (Orion: ~518). From 0.19.31.0 read the `vessel model budgets` lines in KSP.log instead.
+- Mesh budget offline (0.19.31.0): the plugin exports only decimated meshes, but the ORIGINALS are in the install's
+  `.mu` files. Map part names (`space_center.active_vessel.parts`, or the wire's order) to cfg PART blocks
+  (`model =` / `mesh =`, names with `.` are `_` in cfg) by one walk over GameData (~50 s on /mnt/d), read the
+  `.mu` with a Python mu reader (Taniwha's io_object_mu `mu.py`: it swaps y/z and reverses winding for Blender,
+  undo both) and match each dumped mesh to the part's .mu mesh with the nearest bounds (clustered dumps shrink
+  bounds by up to ~12 %). A scratch dotnet tool linking VesselModelFormat.cs + VesselModelSimplify.cs then rebuilds
+  the bundle through any pipeline (old cap + `Cluster`, new `Allocate` + `Decimate`, or none) for `KSPHMI_DEMO_VESSEL`
+  renders. Scratchpad only: never commit .mu-derived meshes. The white dotted ring on the Orion's core tank is in
+  the undecimated original too (not decimation).
+- Simplifier gotchas: weld keys must fold -0 into 0 (a lathe's seam column at sin(2 pi) is -2e-16); pick each
+  vertex's cheapest VALID collapse (try a few neighbours), or skinny strips stall the passes; a test mesh with
+  inconsistent winding locks its vertices (directed edge used twice) and falls back to clustering.
 - Plugin export: decimation/encoding run on a pool thread (`ModelJob`, copies only); Unity's thread does mesh array
   copies and GPU read-backs. The finish line names the slowest step of each kind; a single read-back or array copy is
   the floor of the busiest frame.

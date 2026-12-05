@@ -1,5 +1,17 @@
 # Changelog
 
+* **0.19.31.0**: 20261204
+  VESSEL 3D model: holes and crumpled engines (user, 2026-12-04). The vessel budget (60 000 triangles) was one
+  per-mesh cap for every placed mesh (~520 on the 207-instance Orion: a 5 m tank, the pod and each engine bell got
+  what a bolt got) and vertex clustering left cracks. Now `VesselModelFormat.Allocate` shares the budget by visual
+  importance: each distinct mesh is measured once on the pool thread (`MeshSimplifier` error curve, kept across
+  exports), one common error in metres is chosen so the placed total fits (curved bells and nozzles get more, flat
+  tank walls fewer), meshes under 0.6 % of the vessel's size are dropped, the previous error is kept on staging so
+  decimated meshes are reused. `MeshSimplifier` (new `VesselModelSimplify.cs`) is a quadric error edge collapse
+  that keeps closed surfaces closed, borders, hard edges and UV seams (each side keeps its own UV); clustering is
+  only the last resort. KSP.log gets `vessel model budgets` lines (error, placed total, per mesh original->kept/
+  budget, instances, size, method). Checked offline on the Orion rebuilt from its original .mu meshes; needs a
+  live export with this plugin.
 * **0.19.30.0**: 20261204
   CAMERAS: sky, size and load (user, 2026-12-04, live with 0.19.26.0: "sky black, ground black, only a bluish
   horizon band that moves with the flight camera"; "raise the resolution"; game frame +10-17 ms per render). The
