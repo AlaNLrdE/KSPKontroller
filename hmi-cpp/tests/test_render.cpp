@@ -1221,6 +1221,47 @@ TEST(facility_screens_show_the_space_program_strip_in_every_skin) {
         }
 }
 
+TEST(facility_screens_show_the_buildings_own_data_in_every_skin) {
+    // S-029: the left half under the strip holds the building's own data from the fleet report (Mission Control the
+    // contract titles, the Astronaut Complex the crewed vessels, ...); the checklist moves to the right half. Without
+    // a report one dim line and no values. KSPHMI_SHOTS=DIR saves <skin>_<scene>_<WxH>.png.
+    const std::pair<int, int> sizes[] = {{2520, 1680}, {1920, 1080}, {1600, 1200}};
+    const char* scenes[] = {"space_center", "mission_control", "astronaut_complex", "research", "administration", "sph", "vab"};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& [w, h] : sizes)
+            for (const char* scene : scenes) {
+                Screen s(w, h, skin);
+                std::map<std::string, Rect> seen;
+                const std::string where = std::string(skin) + " " + scene + " " + std::to_string(w) + ": ";
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    seen[t] = r;
+                    if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, where + "off screen: " + t);
+                };
+                Snapshot snap = demo_tracking(0);
+                snap.scene = scene;
+                for (int i = 0; i < 2; ++i) s.display->draw(snap, monotonic());
+                const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+                std::vector<std::string> expect;
+                if (std::string(scene) == "mission_control") expect = {"Explore the Mun", "ACTIVE"};
+                if (std::string(scene) == "astronaut_complex") expect = {"KERBALS IN FLIGHT", "Elios 1", "Mun Lander"};
+                if (std::string(scene) == "space_center") expect = {"KERBIN", "MUN", "VESSELS (DEBRIS AND FLAGS LEFT OUT)"};
+                if (std::string(scene) == "research") expect = {"SCIENCE TO SPEND", "179"};
+                if (!lettered)
+                    for (const std::string& text : expect) {
+                        auto it = seen.find(text);
+                        if (it == seen.end()) check::fail(__FILE__, __LINE__, where + "missing " + text);
+                        else if (it->second.right() > w / 2) check::fail(__FILE__, __LINE__, where + "not in the left half: " + text);
+                    }
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_" + scene + "_" + std::to_string(w) + "x" +
+                                                  std::to_string(h) + ".png"));
+                snap.fleet.reset();
+                seen.clear();
+                s.display->draw(snap, monotonic());
+                CHECK(!seen.count("Explore the Mun") && !seen.count("Elios 1"));
+            }
+}
+
 TEST(tracking_station_shows_the_fleet_in_every_skin) {
     // The Tracking Station "felt empty" (user, 2026-12-02): the program strip, the system scope and the fleet list.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})

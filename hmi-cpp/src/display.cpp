@@ -1645,21 +1645,27 @@ void Display::facility(const Snapshot& snap) {
     const double u = c_.u;
     const View* view = find_view(snap.scene);
     c_.text(view->title, 6.5, VALUE, 4 * u, 13 * u);
-    // S-029: the SPACE PROGRAM strip under the title, the checklist below it.
+    // S-029: the SPACE PROGRAM strip under the title; below it the building's own data on the left and the checklist
+    // compacted to the right half.
+    const double half = (c_.w - 10 * u) / 2, cards_x = 4 * u + half + 2 * u;
     {
         ClassicCockpitPainter painter;
         const Rect strip = Rect::f(4 * u, 20.5 * u, c_.w - 8 * u, 10 * u);
-        paint_program_strip(c_, true, snap, painter, strip);
-        paint_program_strip(c_, false, snap, painter, strip);
+        const Rect data = Rect::f(4 * u, 32.5 * u, half, 51.1 * u);
+        for (bool art : {true, false}) {
+            paint_program_strip(c_, art, snap, painter, strip);
+            paint_facility_data(c_, art, snap, painter, data);
+        }
     }
-    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, 4 * u, 32.5 * u);
+    c_.text("PREPARATION CHECKLIST", 2.8, ACCENT, cards_x, 32.5 * u);
     for (int index = 0; index < 3; ++index) {
         const Card& card = view->cards[index];
         double y = (37 + index * 16.3) * u;
-        panel(c_, Rect::f(4 * u, y, c_.w - 8 * u, 14 * u));
-        c_.text(card.label, 2.6, ACCENT, 6 * u, y + 1.5 * u);
-        c_.text(card.heading, 4.2, VALUE, 6 * u, y + 4.7 * u);
-        c_.text(card.hint, 2.8, LABEL, 6 * u, y + 10 * u);
+        const double room = half - 4 * u;
+        panel(c_, Rect::f(cards_x, y, half, 14 * u));
+        c_.text(card.label, 2.6, ACCENT, cards_x + 2 * u, y + 1.5 * u);
+        c_.text(card.heading, fit_units(c_, card.heading, 4.2f, room), VALUE, cards_x + 2 * u, y + 4.7 * u);
+        c_.text(card.hint, fit_units(c_, card.hint, 2.8f, room), LABEL, cards_x + 2 * u, y + 10 * u);
     }
     c_.text("Scene context live  |  Flight telemetry resumes when you launch", 2.6, MUTED, 4 * u, 87 * u);
 }
