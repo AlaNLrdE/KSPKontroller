@@ -168,7 +168,10 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const Rect header = Rect::f(.5 * u, .5 * u, w - u, 5.4 * u);
     if (art) {
         sliced(c, assets->panel, header, 1.5 * u);
-        text(c, "APOLLO FLIGHT DECK", 3.6f, INK, 2 * u, 3 * u, Anchor::MidLeft, w * .19 - 3 * u);
+        // INSTRUMENTS has no ribbon: the name plate carries the scene indicator (scene_indicator(), user-facing
+        // name INSTRUMENTS) instead of the skin's name.
+        paint_scene_indicator(c, scene_indicator(c, "apollo"), {Color{13, 16, 16}, Color{48, 52, 52}, WHITE, GREEN},
+                              ctl_legend(Ctl::TabInstruments));
         glass(c, Rect::f(w * .20, 1.3 * u, w * .23, 3.5 * u));
         glass(c, Rect::f(w * .44, 1.3 * u, w * .17, 3.5 * u));
         glass(c, Rect::f(w * .62, 1.3 * u, w * .16, 3.5 * u));

@@ -2251,6 +2251,36 @@ TEST(cockpit_renders_inside_its_groups_in_every_skin) {
         }
 }
 
+TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            const Canvas& c = *s.canvas;
+            const SceneIndicator si = scene_indicator(c, skin);
+            const Rect screen(0, 0, c.w, c.h);
+            CHECK(screen.contains(si.box));
+            // touch targets: square arrows at least 4.3u (about 9 mm on the Pi's 15" screen), never overlapping
+            for (const Rect& a : {si.prev, si.next}) CHECK(a.h >= 4.3 * c.u - 1 && a.w >= 4.3 * c.u - 1 && si.box.contains(a));
+            CHECK(!si.prev.collides(si.next));
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+            d.set_flight_scene(FlightScene::Instruments);
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            for (const auto& [t, r] : texts)
+                if (t != "INSTRUMENTS" && r.collides(si.box))
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": text under the scene indicator: " + t);
+            CHECK(d.scene_step_hit(si.prev.centerx(), si.prev.centery()) == -1);
+            CHECK(d.scene_step_hit(si.next.centerx(), si.next.centery()) == 1);
+            CHECK(!d.scene_step_hit(si.box.centerx(), si.box.centery()));  // the name itself is not a button
+            // other scenes have their ribbon and take no indicator clicks
+            d.set_flight_scene(FlightScene::Cockpit);
+            d.draw(demo(30), 2);
+            CHECK(!d.scene_step_hit(si.prev.centerx(), si.prev.centery()));
+        }
+}
+
 TEST(cockpit_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;

@@ -435,9 +435,15 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         p.box(r);
         return;
     }
-    p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
-           Anchor::MidLeft, c.w * .29);
     const bool flight = s.state == State::Flight;
+    if (flight && d_.flight_scene() == FlightScene::Instruments)  // no ribbon here: the scene indicator instead
+        paint_scene_indicator(c, scene_indicator(c, redux_ ? "ksp2" : "ksp1"),
+                              redux_ ? SceneIndicatorStyle{Color{20, 22, 44}, Color{62, 66, 156}, WHITE, WHITE}
+                                     : SceneIndicatorStyle{Color{24, 28, 30}, Color{70, 78, 84}, WHITE, WHITE},
+                              ctl_legend(Ctl::TabInstruments));
+    else
+        p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
+               Anchor::MidLeft, c.w * .29);
     const std::string title = flight ? s.vessel : s.ship ? s.ship->name : context(s);
     p.text(upper(title), 2.4f, redux_ ? WHITE : AMBER, c.w * .34, r.centery(), Anchor::MidLeft, c.w * .28);
     if (!redux_ && flight) {

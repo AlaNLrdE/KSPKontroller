@@ -184,6 +184,51 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
     return l;
 }
 
+SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
+    const double u = c.u, W = c.w;
+    Rect box;
+    if (skin == "apollo") box = Rect::f(1.2 * u, 1.0 * u, W * .19 - 1.6 * u, 4.4 * u);  // the header's name plate
+    else if (skin == "ksp1" || skin == "ksp2") box = Rect::f(1.3 * u, 1.0 * u, std::min(W * .32 - 1.3 * u, 30 * u), 4.3 * u);
+    else if (skin == "steampunk") {
+        const FlightLayout l = flight_layout(c);  // the free band between the header and ORBIT / VESSEL
+        const double w = std::min(30 * u, double(l.vessel.right() - l.orbit.x));
+        box = Rect::f((l.orbit.x + l.vessel.right()) / 2 - w / 2, l.orbit.y - 5.4 * u, w, 4.4 * u);
+    } else box = Rect::f(W / 2 - 15 * u, 3.0 * u, 30 * u, 4.6 * u);  // classic: the header's free centre
+    SceneIndicator si;
+    si.box = box;
+    const double a = std::min(double(box.h), box.w / 4.0);
+    si.prev = Rect::f(box.x, box.y, a, box.h);
+    si.next = Rect::f(box.right() - a, box.y, a, box.h);
+    return si;
+}
+
+std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x, int y) {
+    auto in = [&](const Rect& r) {
+        const double m = .4 * u;
+        return r.w > 0 && x >= r.x - m && x < r.right() + m && y >= r.y - m && y < r.bottom() + m;
+    };
+    if (in(si.prev)) return -1;
+    if (in(si.next)) return 1;
+    return std::nullopt;
+}
+
+void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& st, const std::string& name) {
+    const double u = c.u;
+    c.rounded_rect(si.box, float(.6 * u), st.fill);
+    for (int side = 0; side < 2; ++side) {
+        const Rect face = (side ? si.next : si.prev).inflate(-.35 * u, -.35 * u);
+        c.rounded_rect(face, float(.45 * u), st.arrow_fill);
+        const double cx = face.centerx(), cy = face.centery(), hw = face.h * .22, hh = face.h * .28;
+        const float dir = side ? 1.0f : -1.0f;
+        c.polygon({{float(cx + dir * hw), float(cy)}, {float(cx - dir * hw), float(cy - hh)}, {float(cx - dir * hw), float(cy + hh)}},
+                  st.arrow_ink, false);
+    }
+    const double room = si.next.x - si.prev.right() - 1.2 * u;
+    float units = float(std::min(2.6, si.box.h / u * .5));
+    while (units > 1.4f && c.text_width(c.font(units), name) > room) units -= .05f;
+    c.text(name, units, st.ink, si.box.centerx(), si.box.centery(), Anchor::Center);
+}
+
 namespace {
 
 /// Blue (cold) to green, yellow, orange and red at the part's maximum temperature.
@@ -855,6 +900,7 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
+    instruments_shown_ = snap.state == State::Flight && flight_scene_ == FlightScene::Instruments;
     contracts_shown_ = contracts_scene(snap);
     docking_shown_ = docking_scene(snap);
     vessel_scene_shown_ = vessel_scene(snap);
@@ -890,8 +936,11 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     else if (vessel_scene_shown_) vessel_scene_classic(snap);
     else if (map_shown_) map_scene_classic(snap, now);
     else if (cameras_shown_) cameras_classic(snap, now);
-    else if (snap.state == State::Flight) flight(snap);
-    else if (tracking_shown(snap)) {
+    else if (snap.state == State::Flight) {
+        flight(snap);
+        paint_scene_indicator(c_, scene_indicator(c_, "classic"), {Color{26, 30, 34}, Color{48, 56, 66}, ACCENT, VALUE},
+                              ctl_legend(Ctl::TabInstruments));
+    } else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
         paint_tracking_station(c_, true, snap, painter, now, 12.0 * c_.u);
         paint_tracking_station(c_, false, snap, painter, now, 12.0 * c_.u);
@@ -939,6 +988,11 @@ void Display::mechjeb(const Snapshot& s, double now) {
     const MechJebView view{mechjeb_input_, now};
     paint_mechjeb(c_, true, s, view, painter);
     paint_mechjeb(c_, false, s, view, painter);
+}
+
+std::optional<int> Display::scene_step_hit(int x, int y) const {
+    if (!instruments_shown_) return std::nullopt;
+    return scene_indicator_hit(scene_indicator(c_, skin_), c_.u, x, y);
 }
 
 std::optional<OrbitHit> Display::orbit_hit(int x, int y) const {
@@ -1065,7 +1119,11 @@ void Display::header(const Snapshot& snap, double now) {
     const double top = 1.5 * u;
     const int w = c_.w;
     if (snap.state == State::Flight) {
-        c_.text(snap.vessel.empty() ? "Unnamed vessel" : snap.vessel, 5.2, VALUE, 2.5 * u, top);
+        const std::string name = snap.vessel.empty() ? "Unnamed vessel" : snap.vessel;
+        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it.
+        const double room = flight_scene_ == FlightScene::Instruments ? scene_indicator(c_, "classic").box.x - 4.0 * u
+                                                                      : w - 30 * u;
+        c_.text(name, fit_units(c_, name, 5.2f, room, 3.0f), VALUE, 2.5 * u, top);
         c_.text(snap.body + "  \xC2\xB7  " + fmt::situation(snap.situation), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
         c_.text(fmt::clock(snap.ut, day_hours_), 3.4, LABEL, w - 2.5 * u, top + 5.0 * u, Anchor::TopRight);
     } else if (snap.state == State::NoVessel && snap.scene == "vab" && snap.ship) {
