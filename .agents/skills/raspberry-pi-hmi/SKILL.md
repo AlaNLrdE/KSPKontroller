@@ -840,6 +840,18 @@ the cockpit layout render test): update them.
   string, not only the rect. To test cached lamp art, call `FlightDeck(display).draw(canvas, true, snap, 0)` on the
   test canvas with `on_text` set. Mutation-check fit tests (widen the room): 1.8u legends fit without shrinking at
   most sizes, so a passing test may be measuring nothing.
+- Text fit in a skin's own typeface (2026-12-05): a test `Screen` canvas measures in the DEFAULT face, but Apollo
+  (`flight_deck_font()`, condensed), Steampunk (`steam_font(false)`) and KSP1/KSP2 (`game_skin_font(redux)`) draw
+  inside a `TypefaceScope`; "INSTRUMENTS 1/9" at 3.2u is 13u in Apollo's face and 19u in the default one. Wrap the
+  test's own `paint_...()` call and `text_width()` in the same `TypefaceScope` (see
+  `instruments_scene_indicator_steps_scenes_and_covers_no_text`), or a fit check fails (or passes) for the wrong face.
+- Stale telemetry (2026-12-05): `Display::stale_tags` puts a 3.2u `STALE_TAG_UNITS` tag on each panel. INSTRUMENTS'
+  left-column panels come from the skins' live pass via `Display::left_panel(rect)` (titled panels only; untitled
+  metric grids are not tagged); a tag steps left of DESCENT's countdown chip (`descent_chip_`). Steampunk's centred
+  plaques leave no room in narrow frames: the tag tries top right, then bottom right, then below the plaque, skipping
+  spots that cover live text (`Canvas::text_log`, filled only on stale frames). NavBall markers draw in the dim colour,
+  never the game's icons. `KSPHMI_SHOTS=DIR ksphmi_render_tests stale_data` writes `SKIN_stale_<scene>.png` for
+  every flight scene plus `SKIN_stale_descent.png`, to review tag placement.
 - A drawing placed on a light painted panel (Apollo) needs its own dark well (`p.well()` in the art pass), and
   the style's text colour must be light on it.
 - Scene text size is not set per call: `readable_units()` in cockpit.hpp scales every CockpitPainter text()/
