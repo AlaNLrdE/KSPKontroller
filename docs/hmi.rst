@@ -1256,8 +1256,10 @@ out of the port. Lateral offset = (x, -z) of the target; closure = the range rat
 Alignment: the target's axis reversed should be our +y; ``yaw = atan2(a.x, a.y)``, ``pitch = atan2(-a.z, a.y)``
 with ``a = -direction`` tell where to steer. Roll brings the two ports' tops (-z) together. The approach cone is
 the angle of our port off the target port's axis. Lamps: **ALIGNED** pitch and yaw under 2 degrees, **ON AXIS**
-inside a 3 degree cone or within 0.15 m of the axis, **ROLL** under 5 degrees, **TOO FAST** closing faster than
-``docking_speed_limit`` (a tenth of the distance per second, 0.2 to 5 m/s), **DOCKED** the own port docked.
+inside a 3 degree cone or within 0.15 m of the axis, **ROLL OK** under 5 degrees, **DOCKED** the own port docked
+and, 2u apart from these four good lamps (R-032), the red **TOO FAST** closing faster than ``docking_speed_limit``
+(a tenth of the distance per second, 0.2 to 5 m/s). An ALIGNMENT ERRORS value outside its lamp's tolerance (pitch
+or yaw 2 degrees, roll 5 degrees, off axis 3 degrees and 0.15 m) is amber, inside it green.
 
 **Screen** (``docking_scene_layout`` / ``paint_docking_scene``, one layout for every skin with its
 ``CockpitPainter``). The ALIGNMENT frame holds a dark well (light drawing in every skin): crosshair, half and full

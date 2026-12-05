@@ -2822,7 +2822,7 @@ TEST(docking_scene_fits_every_screen_in_every_state) {
     };
     const std::vector<Case> cases = {
         {"approach", [](Snapshot&) {}, {"SCALE ", "Clamp-O-Tron Docking Port  CONTROL", "Demo Station", "TARGET PORT"}},
-        {"close", [](Snapshot& s) { s.docking = demo_docking(80); }, {"ALIGNED", "ROLL"}},
+        {"close", [](Snapshot& s) { s.docking = demo_docking(80); }, {"ALIGNED", "ROLL OK"}},
         {"fast", [](Snapshot& s) { s.docking->velocity = s.docking->position * -.5; }, {"TOO FAST"}},
         {"vessel", [](Snapshot& s) {
              s.docking->target = Docking::Target::Vessel, s.docking->facing.reset(), s.docking->bottom.reset();
@@ -2873,6 +2873,8 @@ TEST(docking_scene_fits_every_screen_in_every_state) {
                 CHECK(screen.contains(l.lamps[i]) && l.lamps[i].h >= 3 * s.canvas->u && !l.lamps[i].collides(l.alignment));
                 for (size_t j = 0; j < i; ++j) CHECK(!l.lamps[i].collides(l.lamps[j]));
             }
+            // R-032: TOO FAST (last) stands 2u apart from the four good lamps.
+            CHECK(l.lamps[4].x - l.lamps[3].right() >= int(1.9 * s.canvas->u));
             for (int i = 0; i < FLIGHT_SCENES; ++i) {
                 const Rect& t = l.ribbon.tabs[size_t(i)];
                 const auto hit = docking_scene_hit(l, t.centerx(), t.centery());

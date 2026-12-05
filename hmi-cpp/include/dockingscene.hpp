@@ -5,7 +5,7 @@
 // port to face the target head on, 20 degrees full scale) and the roll index on the rim. Beside it the PORTS in use
 // (KSP's "Control From Here" port, else the first port facing the target; the targeted port, else the target
 // vessel's nearest free port, else its centre of mass), the APPROACH (distance, closure against the safe speed,
-// lateral offsets and drift), the ALIGNMENT errors and lamps (ALIGNED, ON AXIS, ROLL, TOO FAST, DOCKED). The ports
+// lateral offsets and drift), the ALIGNMENT errors and lamps (ALIGNED, ON AXIS, ROLL OK, DOCKED; TOO FAST apart). The ports
 // are chosen in KSP (no plugin command picks them); the scene shows which ones it uses. Read only. One layout for
 // every skin, drawn with its CockpitPainter.
 #pragma once
@@ -23,7 +23,7 @@ namespace ksphmi {
 struct DockingSceneLayout {
     RibbonLayout ribbon;
     Rect view, well, ports, approach, alignment;
-    std::array<Rect, 5> lamps{};  ///< ALIGNED, ON AXIS, ROLL, TOO FAST, DOCKED
+    std::array<Rect, 5> lamps{};  ///< ALIGNED, ON AXIS, ROLL OK, DOCKED, then TOO FAST after a 2u gap (R-032)
 };
 DockingSceneLayout docking_scene_layout(const Canvas& c);
 
