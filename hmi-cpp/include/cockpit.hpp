@@ -26,6 +26,10 @@ struct RibbonLayout {
     std::array<Rect, FLIGHT_SCENES> tabs{};
 };
 RibbonLayout ribbon_layout(const Canvas& c);
+/// Each tab's click area (R-011, owner 2026-12-05): the tab's columns, stretched up into the skin's empty band
+/// between its header and the ribbon and down to the scene's panels; the art is unchanged. Top / bottom in u:
+/// KSP1 / KSP2 6.0 to 15.8, Apollo 10.9 to 16.4, Classic 11.0 to 16.4, Steampunk 7.0 to 16.4.
+std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::string& skin);
 
 /// Where everything of the panel goes, in pixels, from the screen size alone (same for every skin).
 struct CockpitLayout {

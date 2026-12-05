@@ -2334,6 +2334,71 @@ TEST(instruments_button_rows_press_what_cockpit_presses) {
         }
 }
 
+TEST(ribbon_tab_hits_reach_the_empty_band_above_the_ribbon) {
+    // R-011: every tab's click area is taller than its art, in the empty band of each skin's header, and selects
+    // that tab's scene in every scene with the ribbon; INSTRUMENTS (no ribbon) takes no tab clicks.
+    struct Band { const char* skin; double top, bottom; };
+    for (const Band band : {Band{"ksp1", 6.0, 15.8}, Band{"ksp2", 6.0, 15.8}, Band{"apollo", 10.9, 16.4},
+                            Band{"classic", 11.0, 16.4}, Band{"steampunk", 7.0, 16.4}})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, band.skin);
+            Display& d = *s.display;
+            const Canvas& c = *s.canvas;
+            const double u = c.u;
+            const RibbonLayout ribbon = ribbon_layout(c);
+            const auto hits = ribbon_tab_hits(c, band.skin);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = ribbon.tabs[size_t(i)];
+                const Rect& h = hits[size_t(i)];
+                CHECK(h.contains(t) && h.x == t.x && h.w == t.w);
+                if (std::abs(h.y - band.top * u) > 2 || std::abs(h.bottom() - band.bottom * u) > 2)
+                    check::fail(__FILE__, __LINE__, std::string(band.skin) + ": tab click area " + std::to_string(h.y) + ".." +
+                                                        std::to_string(h.bottom()) + " px, not the skin's band");
+                for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!h.collides(hits[size_t(j)]));
+            }
+            for (FlightScene shown : {FlightScene::Cockpit, FlightScene::MechJeb, FlightScene::Orbit, FlightScene::Docking,
+                                      FlightScene::Vessel, FlightScene::Contracts, FlightScene::Map, FlightScene::Cameras}) {
+                d.set_flight_scene(shown);
+                // nothing else is drawn in the band above the ribbon: no text between the band's top and the ribbon
+                std::vector<std::pair<std::string, Rect>> texts;
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+                d.draw(demo(30), 2);
+                s.canvas->on_text = nullptr;
+                for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                    const Rect& h = hits[size_t(i)];
+                    const Rect above = Rect::f(h.x, h.y, h.w, ribbon.ribbon.y - h.y);
+                    for (const auto& [t, r] : texts)
+                        if (r.collides(above))
+                            check::fail(__FILE__, __LINE__, std::string(band.skin) + ": text in a tab's click band: " + t);
+                    for (const double y : {h.y + 1.0, double(ribbon.tabs[size_t(i)].centery()), h.bottom() - 1.0}) {
+                        const auto tab = d.ribbon_tab_hit(int(h.centerx()), int(y));
+                        if (!tab || *tab != static_cast<FlightScene>(i))
+                            check::fail(__FILE__, __LINE__, std::string(band.skin) + ": tab band missed in " + flight_scene_name(shown));
+                    }
+                }
+                CHECK(!d.ribbon_tab_hit(int(hits[0].centerx()), int(hits[0].y - 2)));
+            }
+            d.set_flight_scene(FlightScene::Instruments);
+            d.draw(demo(30), 2);
+            CHECK(!d.ribbon_tab_hit(int(hits[1].centerx()), int(hits[1].centery())));
+            // KSPHMI_SHOTS=DIR: SKIN_ribbon_hits.png, the COCKPIT scene with the old tab rects (red) and the new click areas (green)
+            // outlined, for the review page only (never drawn by the HMI).
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"); dir && size.first == 2520) {
+                d.set_flight_scene(FlightScene::Cockpit);
+                d.draw(demo(30), 2);
+                auto box = [&](const Rect& r, Color col) {
+                    const float t = 3;
+                    s.canvas->fill_rect(float(r.x), float(r.y), float(r.w), t, col);
+                    s.canvas->fill_rect(float(r.x), float(r.bottom() - t), float(r.w), t, col);
+                    s.canvas->fill_rect(float(r.x), float(r.y), t, float(r.h), col);
+                    s.canvas->fill_rect(float(r.right() - t), float(r.y), t, float(r.h), col);
+                };
+                for (int i = 0; i < FLIGHT_SCENES; ++i) box(hits[size_t(i)], Color{40, 255, 80}), box(ribbon.tabs[size_t(i)], Color{255, 40, 40});
+                CHECK(save_png(s.surface, std::string(dir) + "/" + band.skin + "_ribbon_hits.png"));
+            }
+        }
+}
+
 TEST(cockpit_small_controls_have_large_click_areas) {
     // R-028: each switch's lamp, lever and key cap are one click area; chute state and safety lamps and FULL / CUT
     // are taller.

@@ -896,6 +896,13 @@ int run(int argc, char** argv) {
                             last = nullptr;
                             continue;
                         }
+                        // A ribbon tab, with its taller click area (R-011): the same scene change as the tab itself.
+                        if (const auto tab = right ? std::nullopt : display->ribbon_tab_hit(x, y)) {
+                            log::info(LOG, std::string("click: tab ") + flight_scene_name(*tab));
+                            set_scene(*tab);
+                            last = nullptr;
+                            continue;
+                        }
                         std::optional<MjControl> mj = display->mechjeb_hit(x, y);
                         if (mj && right && mj->kind != MjControl::Minus && mj->kind != MjControl::Plus) mj.reset();
                         if (mj && shown) {

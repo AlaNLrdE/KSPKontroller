@@ -1155,6 +1155,19 @@ std::optional<int> Display::scene_step_hit(int x, int y) const {
     return scene_indicator_hit(scene_indicator(c_, skin_), c_.u, x, y);
 }
 
+std::optional<FlightScene> Display::ribbon_tab_hit(int x, int y) const {
+    const bool ribbon = cockpit_shown_ || mechjeb_shown_ || orbit_scene_shown_ || docking_shown_ || vessel_scene_shown_ ||
+                        contracts_shown_ || map_shown_ || cameras_shown_;
+    if (!ribbon) return std::nullopt;
+    if (mechjeb_shown_ && mechjeb_input_ && mechjeb_input_->keypad().is_open()) return std::nullopt;  // modal keypad
+    const auto hits = ribbon_tab_hits(c_, skin_);
+    for (int i = 0; i < FLIGHT_SCENES; ++i) {
+        const Rect& r = hits[size_t(i)];
+        if (x >= r.x && x < r.right() && y >= r.y && y < r.bottom()) return static_cast<FlightScene>(i);
+    }
+    return std::nullopt;
+}
+
 std::optional<Ctl> Display::instruments_hit(int x, int y) const {
     if (!instruments_shown_) return std::nullopt;
     for (const auto& b : instrument_buttons(c_, skin_, instruments_eva_))

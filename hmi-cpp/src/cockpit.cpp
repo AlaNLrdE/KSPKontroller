@@ -94,6 +94,20 @@ RibbonLayout ribbon_layout(const Canvas& c) {
     return r;
 }
 
+std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::string& skin) {
+    const RibbonLayout r = ribbon_layout(c);
+    const double u = c.u;
+    const bool game = skin == "ksp1" || skin == "ksp2";
+    const double top = (game ? 6.0 : skin == "apollo" ? 10.9 : skin == "steampunk" ? 7.0 : 11.0) * u;
+    const double bottom = (game ? 15.8 : 16.4) * u;
+    std::array<Rect, FLIGHT_SCENES> hits{};
+    for (int i = 0; i < FLIGHT_SCENES; ++i) {
+        const Rect& t = r.tabs[size_t(i)];
+        hits[size_t(i)] = Rect::f(t.x, std::min<double>(top, t.y), t.w, std::max<double>(bottom, t.bottom()) - std::min<double>(top, t.y));
+    }
+    return hits;
+}
+
 void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;

@@ -534,6 +534,11 @@ NODE row, the Classic and Apollo SAS mode rows, Steampunk's SAS MODE and SPEED R
 ``Display::instruments_hit`` gives the clicked control to the same ``CockpitInput::press`` and command queue. They
 stay lit from the game's reported state only.
 
+**Ribbon tabs (R-011).** Each tab's click area (``ribbon_tab_hits()``) keeps the tab's columns and reaches up into
+the skin's empty band above the ribbon and down to the panels (KSP1 / KSP2 6.0u to 15.8u, Apollo 10.9u, Classic
+11.0u and Steampunk 7.0u to 16.4u); the art is unchanged. ``KSPHMI_SHOTS`` makes ``ksphmi_render_tests ribbon_tab``
+save ``SKIN_ribbon_hits.png`` with the old (red) and new (green) rects outlined, for review only.
+
 **Data only while shown, never blocking.** ``Source::set_cockpit`` tells the telemetry thread whether the panel is
 on screen; ``CockpitStreams`` (``src/telemetry.cpp``) exist only then. Everything read per sample is a stream:
 switch states, groups, abort, stage lock, warp rate, the part lists (which systems are fitted, the parachutes, all

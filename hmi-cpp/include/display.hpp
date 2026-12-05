@@ -217,6 +217,9 @@ public:
     const std::vector<Rect>& left_panels() const { return left_panels_; }
     /// INSTRUMENTS' scene indicator: -1 / +1 for a click on its previous / next arrow (scene_indicator()).
     std::optional<int> scene_step_hit(int x, int y) const;
+    /// The flight scene whose ribbon tab's click area (ribbon_tab_hits()) holds (x, y), if the last frame showed a
+    /// scene with the ribbon (every flight scene but INSTRUMENTS).
+    std::optional<FlightScene> ribbon_tab_hit(int x, int y) const;
     /// INSTRUMENTS' button rows (instrument_buttons()): the COCKPIT control a click there presses, if the last frame
     /// showed INSTRUMENTS.
     std::optional<Ctl> instruments_hit(int x, int y) const;
