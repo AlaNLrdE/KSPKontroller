@@ -19,6 +19,7 @@
 #include "apollo.hpp"
 #include "gameskin.hpp"
 #include "bootstate.hpp"
+#include "cautions.hpp"
 #include "check.hpp"
 #include "cockpit.hpp"
 #include "config.hpp"
@@ -29,6 +30,7 @@
 #include "camerascene.hpp"
 #include "contractscene.hpp"
 #include "dockingscene.hpp"
+#include "flightdeck.hpp"
 #include "theme.hpp"
 #include "vesselscene.hpp"
 #include "mapscene.hpp"
@@ -1206,6 +1208,208 @@ TEST(apollo_and_steampunk_report_pe_surf_red_and_status_lamps_green) {
         CHECK(seen.count("PE ATMO") && !seen["PE ATMO"]);
         CHECK(seen["UPLINK"] && green(*seen["UPLINK"]));
         if (snap.nav && snap.nav->sas) CHECK(seen["SAS"] && green(*seen["SAS"]));
+        // The approved hex values (F1, R-003): Apollo #F64E3A / #F6BE3E, status lamps #9BF28B; Steampunk
+        // #F64230 / #FFB22A, status jewels #7CE878.
+        const bool apollo = std::string(skin) == "apollo";
+        CHECK(seen["PE SURF"] && *seen["PE SURF"] == (apollo ? Color{246, 78, 58} : Color{246, 66, 48}));
+        CHECK(seen["LOW FUEL"] && *seen["LOW FUEL"] == (apollo ? Color{246, 190, 62} : Color{255, 178, 42}));
+        CHECK(seen["UPLINK"] && *seen["UPLINK"] == (apollo ? Color{155, 242, 139} : Color{124, 232, 120}));
+    }
+}
+
+namespace {
+// A demo vessel on an escape trajectory (ESCAPE) with LiquidFuel and Oxidizer at `fuel` and ElectricCharge at
+// `power`; `stale` makes the sample 10 s old (NO DATA).
+Snapshot caution_snapshot(double now, bool stale_sample, double periapsis, double power, double fuel) {
+    Snapshot snap = demo(1200);
+    snap.eccentricity = 1.2, snap.periapsis = periapsis;
+    for (auto& r : snap.systems->resources)
+        if (r.name == "ElectricCharge") r.amount = *r.capacity * power;
+        else if (r.name == "LiquidFuel" || r.name == "Oxidizer") r.amount = *r.capacity * fuel;
+    snap.received = stale_sample ? now - 10 : now;
+    return snap;
+}
+}  // namespace
+
+// R-001b (owner, 2026-12-05): the single caution window holds the shown legend and the " +N" count of the others at
+// the longest combinations, shrunk to fit and never cut or spilled, in every skin and at the HMI's screen sizes:
+// Apollo's fourth lamp (lamp width - 1.2u), Steampunk's CAUTION jewel (the room right of the jewel), the KSP1/KSP2
+// status button (width - 0.7u) and Classic's header word (3.4u, right-aligned at w - 2.5u, clear of the vessel name).
+TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
+    struct Case {
+        bool stale;
+        double periapsis, power, fuel;
+        const char *instrument, *game, *classic;
+    };
+    const Case cases[] = {
+        {true, 40000, .05, .18, "NO DATA +4", "NO DATA +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
+        {false, -50000, .05, .18, "PE SURF +3", "PE SURFACE +3", "PE SURF +3"},
+        {false, 250000, .05, .18, "LOW PWR +2", "LOW POWER +2", "LOW PWR +2"},
+        {false, 250000, 1, .18, "LOW FUEL +1", "LOW FUEL +1", "LOW FUEL +1"},
+    };
+    const std::pair<int, int> sizes[] = {{2520, 1680}, {1920, 1080}, {1260, 840}, {1024, 600}};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string name = skin;
+        for (const auto& [width, height] : sizes) {
+            Screen s(width, height, skin);
+            const double u = s.canvas->u, w = s.canvas->w;
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (r.y < 7 * u) texts.emplace_back(t, r);  // the header band
+            };
+            for (const Case& k : cases) {
+                const double now = monotonic();
+                const Snapshot snap = caution_snapshot(now, k.stale, k.periapsis, k.power, k.fuel);
+                texts.clear();
+                s.display->draw(snap, now);
+                const std::string want =
+                    name == "classic" ? k.classic : name == "ksp1" || name == "ksp2" ? k.game : k.instrument;
+                const std::string where = name + " " + std::to_string(width) + "x" + std::to_string(height) + " " + want;
+                if (name == "steampunk") {
+                    // label() draws one glyph at a time: gather the jewel's glyphs left to right.
+                    const Rect jewel = Rect::f(w * .60 + 3 * w * .10, .9 * u, w * .10 - 1.2 * u, 5.2 * u);
+                    std::vector<std::pair<std::string, Rect>> glyphs;
+                    for (const auto& t : texts)
+                        if (t.second.x >= jewel.x && t.second.centery() < jewel.bottom()) glyphs.push_back(t);
+                    std::sort(glyphs.begin(), glyphs.end(),
+                              [](const auto& a, const auto& b) { return a.second.x < b.second.x; });
+                    std::string shown, expected;
+                    int right = 0;
+                    for (const auto& g : glyphs) shown += g.first, right = std::max(right, g.second.right());
+                    for (char ch : want)
+                        if (ch != ' ') expected += ch;
+                    if (shown != expected || right > jewel.right() - .2 * u + 1)
+                        std::fprintf(stderr, "  %s: shown '%s', right %d of %d\n", where.c_str(), shown.c_str(), right,
+                                     jewel.right());
+                    CHECK(shown == expected);
+                    CHECK(right <= jewel.right() - .2 * u + 1);
+                    continue;
+                }
+                const Rect* found = nullptr;
+                for (const auto& t : texts)
+                    if (t.first == want) found = &t.second;
+                if (!found) std::fprintf(stderr, "  %s: legend not drawn whole\n", where.c_str());
+                CHECK(found != nullptr);
+                if (!found) continue;
+                const Rect r = *found;
+                Rect room;
+                if (name == "apollo") {
+                    const Rect lamp = Rect::f(w * .79 + 3 * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
+                    room = Rect::f(lamp.x + .6 * u, lamp.y, lamp.w - 1.2 * u, lamp.h);
+                } else if (name == "ksp1" || name == "ksp2") {
+                    const Rect button = Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u);
+                    room = Rect::f(button.x + .35 * u, button.y, button.w - .7 * u, button.h);
+                } else {
+                    // Classic: the dot (0.9u, 1.6u left of the word) stays clear of the vessel name.
+                    int name_right = 0;
+                    for (const auto& t : texts)
+                        if (t.first == snap.vessel) name_right = t.second.right();
+                    CHECK(name_right > 0);
+                    room = Rect::f(name_right + 2.5 * u + u, 0, w - 2.5 * u - (name_right + 3.5 * u), 7 * u);
+                }
+                const bool inside = r.x >= room.x - 1 && r.right() <= room.right() + 1;
+                if (!inside)
+                    std::fprintf(stderr, "  %s: text %d..%d, room %d..%d\n", where.c_str(), r.x, r.right(), room.x,
+                                 room.right());
+                CHECK(inside);
+            }
+        }
+    }
+}
+
+// R-021 (owner, 2026-12-05): Apollo's fourth annunciator is a master caution. Unlit, its engraved legend (cached
+// art) reads CAUTION in the dim ink #778F75 and the live layer leaves it alone; lit, the live face shows the top
+// caution and covers the engraving.
+TEST(apollo_unlit_caution_lamp_reads_caution) {
+    Screen s(1260, 840, "apollo");
+    const double u = s.canvas->u, w = s.canvas->w;
+    const Rect lamp = Rect::f(w * .79 + 3 * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
+    double now = monotonic();
+    Snapshot calm = caution_snapshot(now, false, 250000, 1, 1);
+    calm.eccentricity = .1;
+    CHECK(top_caution(caution_flags(calm, now, resource_fraction(calm, "LiquidFuel"))) == Caution::None);
+    std::vector<std::string> texts;
+    s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+        if (r.centerx() > lamp.x && r.centerx() < lamp.right() && r.centery() < lamp.bottom()) texts.push_back(t);
+    };
+    {
+        FlightDeck deck(*s.display);
+        deck.draw(*s.canvas, true, calm, 0);  // the panel art, as ApolloSkin caches it
+        CHECK(texts.size() == 1 && texts[0] == "CAUTION");
+        texts.clear();
+        deck.draw(*s.canvas, false, calm, now);  // unlit: nothing over the engraving
+        CHECK(texts.empty());
+        Snapshot low = caution_snapshot(now, false, 250000, 1, .18);
+        low.eccentricity = .1;
+        texts.clear();
+        deck.draw(*s.canvas, false, low, now);
+        CHECK(texts.size() == 1 && texts[0] == "LOW FUEL");
+    }
+    s.canvas->on_text = nullptr;
+    auto dim_pixels = [&](const Rect& r) {
+        int n = 0;
+        for (int y = r.y; y < r.bottom(); ++y)
+            for (int x = r.x; x < r.right(); ++x) n += s.pixel(x, y) == 0x778F75;
+        return n;
+    };
+    now = monotonic(), calm.received = now;
+    s.display->draw(calm, now);
+    CHECK(dim_pixels(lamp) > 0);
+    Snapshot low = caution_snapshot(now, false, 250000, 1, .18);
+    low.eccentricity = .1;
+    s.display->draw(low, now);
+    CHECK(dim_pixels(lamp.inflate(-.5 * u, -.5 * u)) == 0);
+}
+
+// F1 (owner, 2026-12-05): Classic's header word shows the top caution in flight with fresh data (WARN #FFBA48, PE
+// SURF BAD #FF5C5C), LIVE in GOOD #60DE8C when none; NO DATA stays WARN. KSP1/KSP2 keep their words (PE SURFACE,
+// LOW POWER) on the status button, amber #F8C72F / red #F85543. The colour is read from the Classic dot's centre and
+// from the left edge of the KSP button.
+TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
+    struct Case {
+        bool stale;
+        double periapsis, power, fuel, eccentricity;
+        const char *classic, *game;
+        uint32_t classic_color, game_color;
+    };
+    const Case cases[] = {
+        {false, 250000, 1, 1, .1, "LIVE", nullptr, 0x60DE8C, 0},
+        {false, -50000, .05, .18, 1.2, "PE SURF +3", "PE SURFACE +3", 0xFF5C5C, 0xF85543},
+        {false, 40000, 1, 1, .1, "PE ATMO", "PE ATMO", 0xFFBA48, 0xF8C72F},
+        {false, 250000, .05, 1, .1, "LOW PWR", "LOW POWER", 0xFFBA48, 0xF8C72F},
+        {false, 250000, 1, 1, 1.2, "ESCAPE", "ESCAPE", 0xFFBA48, 0xF8C72F},
+        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA", 0xFFBA48, 0xF8C72F},
+    };
+    for (const char* skin : {"classic", "ksp1", "ksp2"}) {
+        const bool classic = std::string(skin) == "classic";
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u, w = s.canvas->w;
+        std::map<std::string, Rect> texts;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (r.y < 7 * u) texts[t] = r;
+        };
+        for (const Case& k : cases) {
+            if (!classic && !k.game) continue;
+            const double now = monotonic();
+            Snapshot snap = caution_snapshot(now, k.stale, k.periapsis, k.power, k.fuel);
+            snap.eccentricity = k.eccentricity;
+            texts.clear();
+            s.display->draw(snap, now);
+            const std::string want = classic ? k.classic : k.game;
+            CHECK(texts.count(want) == 1);
+            if (!texts.count(want)) {
+                std::fprintf(stderr, "  %s: '%s' not drawn\n", skin, want.c_str());
+                continue;
+            }
+            const Rect r = texts[want];
+            const uint32_t got =
+                classic ? s.pixel(int(r.x - 1.6 * u), r.centery())
+                        : s.pixel(int(Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u).x + .1 * u),
+                                  Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u).centery());
+            const uint32_t expected = classic ? k.classic_color : k.game_color;
+            if (got != expected) std::fprintf(stderr, "  %s '%s': colour %06X, want %06X\n", skin, want.c_str(), got, expected);
+            CHECK(got == expected);
+        }
     }
 }
 

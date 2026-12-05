@@ -6263,3 +6263,50 @@ TEST(top_caution_follows_the_shared_priority_order) {
     CHECK(std::string(caution_legend(Caution::PeSurf)) == "PE SURF");
     CHECK(std::string(caution_legend(Caution::LowPower)) == "LOW PWR");
 }
+
+// R-001c and R-020 (owner, 2026-12-05): PERIAPSIS is red below the surface, amber inside the atmosphere and plain on
+// the ground; a resource readout is red at or below 10 %, amber at or below 25 % (Steampunk's thresholds; Apollo's
+// bars use < and keep their own comparison), plain otherwise or when the amount is unknown.
+TEST(periapsis_and_resource_levels_follow_the_approved_thresholds) {
+    Snapshot s;
+    s.state = State::Flight, s.situation = "orbiting", s.atmosphere_depth = 70000;
+    s.periapsis = -1;
+    CHECK(periapsis_level(s) == Level::Bad);
+    s.periapsis = 0;
+    CHECK(periapsis_level(s) == Level::Warn);
+    s.periapsis = 69999;
+    CHECK(periapsis_level(s) == Level::Warn);
+    s.periapsis = 70000;
+    CHECK(periapsis_level(s) == Level::Normal);
+    for (const char* situation : {"landed", "splashed", "pre_launch"}) {
+        s.situation = situation;
+        for (double pe : {-600000.0, 30000.0}) {
+            s.periapsis = pe;
+            CHECK(periapsis_level(s) == Level::Normal);
+        }
+    }
+    // A world without air: any periapsis above the surface is plain.
+    s.situation = "sub_orbital", s.atmosphere_depth = 0, s.periapsis = 5;
+    CHECK(periapsis_level(s) == Level::Normal);
+    CHECK(resource_level(std::nullopt) == Level::Normal);
+    CHECK(resource_level(0.0) == Level::Bad);
+    CHECK(resource_level(0.10) == Level::Bad);
+    CHECK(resource_level(0.1001) == Level::Warn);
+    CHECK(resource_level(0.25) == Level::Warn);
+    CHECK(resource_level(0.2501) == Level::Normal);
+    CHECK(resource_level(1.0) == Level::Normal);
+    // The longest counts the windows must hold: NO LINK and NO DATA exclude each other, so do PE SURF and PE ATMO.
+    CautionFlags all;
+    all.no_data = all.pe_atmo = all.low_power = all.low_fuel = all.escape = true;
+    CHECK(caution_text(caution_legend(top_caution(all)), other_cautions(all)) == "NO DATA +4");
+    all.pe_atmo = false, all.pe_surf = true;
+    CHECK(caution_text(caution_legend(top_caution(all)), other_cautions(all)) == "NO DATA +4");
+    // A resource the vessel lacks, or with unknown amounts, raises no caution.
+    Snapshot dry;
+    dry.state = State::Flight, dry.situation = "orbiting", dry.periapsis = 100000, dry.atmosphere_depth = 70000;
+    Systems sys;
+    sys.resources = {{"ElectricCharge", std::nullopt, 100.0}};
+    dry.systems = sys;
+    const CautionFlags none = caution_flags(dry, 0, resource_fraction(dry, "LiquidFuel"));
+    CHECK(!none.low_power && !none.low_fuel && top_caution(none) == Caution::None);
+}
