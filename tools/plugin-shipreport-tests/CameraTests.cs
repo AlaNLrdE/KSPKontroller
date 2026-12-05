@@ -97,8 +97,80 @@ internal static partial class Program
         Check(CameraFormat.Adler32(Encoding.ASCII.GetBytes("Wikipedia")) == 0x11E60398, "Adler-32 reference value");
         Check(z.Length < data.Length / 4, "zlib compresses (" + z.Length + " bytes)");
 
+        // The managed encoder (0.19.32.0): edge sizes, incompressible data within MaxZlib, and a 960 x 540 picture
+        // (sky gradient, noisy ground, a dark vessel) against .NET's own deflate, with times.
+        var rng = new Random(7);
+        foreach (int size in new[] { 0, 1, 3, 4, 5, 259, 70000 })
+        {
+            var d = new byte[size];
+            rng.NextBytes(d);
+            Check(Inflate(CameraFormat.Zlib(d)) == Convert.ToBase64String(d) && CameraFormat.Zlib(d).Length <= CameraFormat.MaxZlib(size),
+                  "zlib round trip of " + size + " random bytes");
+        }
+        var run = new byte[100000];
+        Check(Inflate(CameraFormat.Zlib(run)) == Convert.ToBase64String(run) && CameraFormat.Zlib(run).Length < 1000, "zlib: a long run");
+        const int W = 960, H = 540;
+        var rgbaFrame = new byte[W * H * 4];
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x)
+            {
+                int at = (y * W + x) * 4, noise = y < H / 2 ? rng.Next(24) : 0;
+                bool vessel = Math.Abs(x - W / 2) < 60 && y > 150 && y < 470;
+                rgbaFrame[at] = (byte)(vessel ? 40 : y < H / 2 ? 60 + noise + x / 40 : 90 + y / 6);
+                rgbaFrame[at + 1] = (byte)(vessel ? 42 : y < H / 2 ? 80 + noise : 140 + y / 8);
+                rgbaFrame[at + 2] = (byte)(vessel ? 45 : y < H / 2 ? 50 + noise / 2 : 220 - y / 10);
+                rgbaFrame[at + 3] = 255;
+            }
+        var pooled565 = new byte[W * H * 2];
+        var pooledZ = new byte[CameraFormat.MaxZlib(pooled565.Length)];
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        CameraFormat.Rgb565(rgbaFrame, W, H, false, pooled565);
+        double ms565 = watch.Elapsed.TotalMilliseconds;
+        watch.Restart();
+        int zn = CameraFormat.Zlib(pooled565, pooled565.Length, pooledZ);
+        double msZ = watch.Elapsed.TotalMilliseconds;
+        var pooledZ4 = new byte[CameraFormat.MaxZlib(pooled565.Length)];
+        CameraFormat.Zlib(pooled565, pooled565.Length, pooledZ4, 4);  // warm the pool threads
+        watch.Restart();
+        int zn4 = CameraFormat.Zlib(pooled565, pooled565.Length, pooledZ4, 4);
+        double msZ4 = watch.Elapsed.TotalMilliseconds;
+        var ours4 = new byte[zn4];
+        Buffer.BlockCopy(pooledZ4, 0, ours4, 0, zn4);
+        Check(Inflate(ours4) == Convert.ToBase64String(pooled565), "zlib round trip of a frame in 4 parallel strips");
+        var strips = new byte[200001];
+        rng.NextBytes(strips);
+        Check(Inflate(CameraFormat.Zlib(strips)) == Convert.ToBase64String(strips), "zlib: odd size");
+        var stripsZ = new byte[CameraFormat.MaxZlib(strips.Length)];
+        int stripsN = CameraFormat.Zlib(strips, strips.Length, stripsZ, 8);
+        var stripsOut = new byte[stripsN];
+        Buffer.BlockCopy(stripsZ, 0, stripsOut, 0, stripsN);
+        Check(Inflate(stripsOut) == Convert.ToBase64String(strips), "zlib: 8 strips of random data");
+        var ours = new byte[zn];
+        Buffer.BlockCopy(pooledZ, 0, ours, 0, zn);
+        Check(Inflate(ours) == Convert.ToBase64String(pooled565), "zlib round trip of a 960 x 540 frame");
+        Check(Convert.ToBase64String(CameraFormat.Rgb565(rgbaFrame, W, H)) == Convert.ToBase64String(pooled565), "pooled RGB565 = RGB565");
+        watch.Restart();
+        var net = new MemoryStream();
+        using (var d = new DeflateStream(net, CompressionLevel.Fastest, true)) d.Write(pooled565, 0, pooled565.Length);
+        double msNet = watch.Elapsed.TotalMilliseconds;
+        Check(zn < pooled565.Length / 2, "a camera frame compresses: " + zn);
+        Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "camera encode 960x540: RGB565 {0:F1} ms, zlib {1:F1} ms -> {2} KB, 4 strips {5:F1} ms -> {6} KB (.NET DeflateStream fastest {3:F1} ms -> {4} KB) (.NET)",
+            ms565, msZ, zn / 1024, msNet, net.Length / 1024, msZ4, zn4 / 1024));
+
         byte[] frame = CameraFormat.Frame("x", 1, 2, 2, false, 0.5, 3, px);
         string head = Encoding.UTF8.GetString(frame, 7, frame.Length - 7 - px.Length);
         Check(frame[2] == 'F' && head == "v1 frame id=x seq=1 w=2 h=2 fmt=rgb565 render=0.50 age=3 bytes=8\n", "frame message: " + head);
+    }
+
+    private static string Inflate(byte[] z)
+    {
+        if (z.Length < 6 || z[0] != 0x78 || (z[0] * 256 + z[1]) % 31 != 0) return "bad header";
+        var back = new MemoryStream();
+        using (var d = new DeflateStream(new MemoryStream(z, 2, z.Length - 6), CompressionMode.Decompress)) d.CopyTo(back);
+        byte[] data = back.ToArray();
+        uint adler = CameraFormat.Adler32(data);
+        if (z[z.Length - 4] != (byte)(adler >> 24) || z[z.Length - 1] != (byte)adler) return "bad Adler-32";
+        return Convert.ToBase64String(data);
     }
 }

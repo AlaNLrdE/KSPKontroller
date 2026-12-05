@@ -1,5 +1,22 @@
 # Changelog
 
+* **0.19.32.0**: 20261204
+  Game freezes and CAMERAS frame rate (user, 2026-12-04: "the game FREEZES a few seconds when I activate action group
+  1 and when the first stage separates"; KSP.log `vessel view rev 3..8` at 4.2-6.5 s each, three per change; CAMERAS
+  "asked 8, ~6 fps", HMI showing 640x360). VESSEL: Unity's thread only reads now, in a gather spread over frames (3 ms
+  each, between parts; mesh arrays cached per Unity mesh); `VesselViewBuild` transforms, filters, builds the outline
+  hulls and the wireframe text on a pool thread and Unity's thread publishes. The 1 s / 4 s re-measures compare a
+  `VesselSignature` (renderers, meshes, poses of renderers, skinned bones and engines within 2 cm) first and skip the
+  rebuild when nothing moved. `VesselWireFormat`: same text, ~30x faster (single pass per part, flat arrays, a
+  multiplicative-hash map instead of `Dictionary<long, int>`, whose XOR hash collided on edge keys): a 42-part,
+  684 k-triangle test vessel 5.2 s -> 0.18 s under .NET 8. The log line splits Unity-thread and pool-thread time.
+  CAMERAS: pipelined, up to 3 frames in flight in a ring of targets (0.19.30.0 waited for each read-back); a client
+  keeps the newest finished frame; pooled buffers; managed zlib encoder (dynamic Huffman, pixel-aligned LZ77,
+  parallel strips joined by sync flushes) instead of Mono's DeflateStream, which ignored the fastest level (21-44 ms
+  live; 5.4 ms / 3 ms in 4 strips for 960 x 540 under .NET 8, same size); load rule retuned (budget 200 ms of
+  overhead a second, 640-px fallback only above 35 ms per render, back under 25 ms: the old 14 ms limit tripped on
+  every normal 960 x 540 render). The HMI SIZE row shows `640x360 OF 960x540` while the fallback is on. Camera server
+  threads log through KSPLogQueue. VesselModelExport untouched (its trigger now follows the published revision).
 * **0.19.31.0**: 20261204
   VESSEL 3D model: holes and crumpled engines (user, 2026-12-04). The vessel budget (60 000 triangles) was one
   per-mesh cap for every placed mesh (~520 on the 207-instance Orion: a 5 m tank, the pod and each engine bell got

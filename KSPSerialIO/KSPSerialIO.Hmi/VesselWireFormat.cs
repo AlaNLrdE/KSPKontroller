@@ -82,14 +82,23 @@ namespace KSPSerialIO.Hmi
             public int Total;
         }
 
-        private sealed class Edge
+        /// <summary>
+        /// A part's welded points (cm, flat x y z) and unique edges with their rank, before decimation (Collect). Flat
+        /// arrays, one allocation per growth instead of one object per edge or triangle: 0.19.30.0 kept an object and a
+        /// normal array per edge and sorted with a comparer that took four logarithms per comparison, 4.5-6.5 s for a
+        /// 42-part vessel on Unity's thread (live log, 2026-12-04).
+        /// </summary>
+        public sealed class EdgeSet
         {
-            public int A, B, Index, Count;
-            public double[] Normal;
-            /// <summary>The largest angle between two of its triangles (radians); Math.PI for a border or a line.</summary>
-            public double Angle;
-            /// <summary>Its length (cm).</summary>
-            public double Length;
+            internal int[] Points = new int[3 * 256];
+            internal int PointCount;
+            internal int[] A = new int[256], B = new int[256], Count = new int[256];
+            internal double[] Nx = new double[256], Ny = new double[256], Nz = new double[256], Angle = new double[256];
+            internal bool[] HasNormal = new bool[256];
+            internal int[] Ranks;
+            internal int EdgeCount;
+            /// <summary>Unique edges (before decimation).</summary>
+            public int Total { get { return EdgeCount; } }
         }
 
         /// <summary>Centimetres, rounded half away from zero.</summary>
@@ -117,10 +126,15 @@ namespace KSPSerialIO.Hmi
         /// </summary>
         public static PartEdges Edges(WirePart part, int budget)
         {
-            var welded = new Dictionary<long, int>();
-            var points = new List<int[]>();
-            var edges = new Dictionary<long, Edge>();
-            var list = new List<Edge>();
+            return Select(Collect(part), budget);
+        }
+
+        /// <summary>Welds the part's points and collects its unique edges with their rank (Edges without the budget).</summary>
+        public static EdgeSet Collect(WirePart part)
+        {
+            var s = new EdgeSet();
+            var welded = new LongMap(1024);
+            var edges = new LongMap(4096);
             foreach (WireMesh mesh in part.Meshes)
             {
                 var index = new int[mesh.Vertices.Count];
@@ -129,61 +143,91 @@ namespace KSPSerialIO.Hmi
                     double[] v = mesh.Vertices[i];
                     int x = Cm(v[0]), y = Cm(v[1]), z = Cm(v[2]);
                     long key = ((long)(x & 0x1FFFFF) << 42) | ((long)(y & 0x1FFFFF) << 21) | (long)(z & 0x1FFFFF);
-                    int w;
-                    if (!welded.TryGetValue(key, out w))
+                    int w = welded.GetOrAdd(key, s.PointCount);
+                    if (w == s.PointCount)
                     {
-                        w = points.Count;
-                        welded.Add(key, w);
-                        points.Add(new[] { x, y, z });
+                        ++s.PointCount;
+                        if (3 * s.PointCount > s.Points.Length) Array.Resize(ref s.Points, 2 * s.Points.Length);
+                        s.Points[3 * w] = x;
+                        s.Points[3 * w + 1] = y;
+                        s.Points[3 * w + 2] = z;
                     }
                     index[i] = w;
                 }
-                for (int t = 0; t + 2 < mesh.Triangles.Count; t += 3)
+                List<int> tris = mesh.Triangles;
+                for (int t = 0; t + 2 < tris.Count; t += 3)
                 {
-                    int a = Get(index, mesh.Triangles[t]), b = Get(index, mesh.Triangles[t + 1]), c = Get(index, mesh.Triangles[t + 2]);
+                    int a = Get(index, tris[t]), b = Get(index, tris[t + 1]), c = Get(index, tris[t + 2]);
                     if (a < 0 || b < 0 || c < 0 || a == b || b == c || a == c) continue;
-                    double[] n = Normal(points[a], points[b], points[c]);
-                    Add(edges, list, a, b, n);
-                    Add(edges, list, b, c, n);
-                    Add(edges, list, c, a, n);
+                    // The triangle's unit normal (none when it is degenerate), from the welded centimetre points.
+                    int[] P = s.Points;
+                    double ux = P[3 * b] - P[3 * a], uy = P[3 * b + 1] - P[3 * a + 1], uz = P[3 * b + 2] - P[3 * a + 2];
+                    double vx = P[3 * c] - P[3 * a], vy = P[3 * c + 1] - P[3 * a + 1], vz = P[3 * c + 2] - P[3 * a + 2];
+                    double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+                    double l = Math.Sqrt(nx * nx + ny * ny + nz * nz);
+                    bool has = l > 1e-9;
+                    if (has) { nx /= l; ny /= l; nz /= l; }
+                    Add(s, edges, a, b, has, nx, ny, nz);
+                    Add(s, edges, b, c, has, nx, ny, nz);
+                    Add(s, edges, c, a, has, nx, ny, nz);
                 }
-                for (int l = 0; l + 1 < mesh.Lines.Count; l += 2)
+                for (int k = 0; k + 1 < mesh.Lines.Count; k += 2)
                 {
-                    int a = Get(index, mesh.Lines[l]), b = Get(index, mesh.Lines[l + 1]);
+                    int a = Get(index, mesh.Lines[k]), b = Get(index, mesh.Lines[k + 1]);
                     if (a < 0 || b < 0 || a == b) continue;
-                    Edge e = Add(edges, list, a, b, null);
-                    e.Angle = Math.PI;
+                    s.Angle[Add(s, edges, a, b, false, 0, 0, 0)] = Math.PI;
                 }
             }
-            foreach (Edge e in list)
+            s.Ranks = new int[s.EdgeCount];
+            for (int e = 0; e < s.EdgeCount; ++e)
             {
-                if (e.Count == 1) e.Angle = Math.PI;  // a border (open mesh edge) is as important as a line
-                int[] p = points[e.A], q = points[e.B];
-                double dx = p[0] - q[0], dy = p[1] - q[1], dz = p[2] - q[2];
-                e.Length = Math.Sqrt(dx * dx + dy * dy + dz * dz);
+                if (s.Count[e] == 1) s.Angle[e] = Math.PI;  // a border (open mesh edge) is as important as a line
+                int p = 3 * s.A[e], q = 3 * s.B[e];
+                double dx = s.Points[p] - s.Points[q], dy = s.Points[p + 1] - s.Points[q + 1], dz = s.Points[p + 2] - s.Points[q + 2];
+                s.Ranks[e] = Rank(s.Angle[e], Math.Sqrt(dx * dx + dy * dy + dz * dz));
             }
-            var result = new PartEdges { Total = list.Count };
-            List<Edge> kept = list;
-            if (list.Count > budget)
+            return s;
+        }
+
+        /// <summary>Keeps `budget` of the collected edges (see Edges) and numbers their points by first use.</summary>
+        public static PartEdges Select(EdgeSet s, int budget)
+        {
+            int n = s.EdgeCount;
+            var result = new PartEdges { Total = n };
+            int[] kept;
+            int keptCount;
+            if (n > budget)
             {
-                var ranked = new List<Edge>(list);
-                ranked.Sort((p, q) => Rank(q).CompareTo(Rank(p)) != 0 ? Rank(q).CompareTo(Rank(p)) : p.Index.CompareTo(q.Index));
-                kept = new List<Edge>();
+                // Rank high to low, then mesh order: one primitive sort of packed keys.
+                var order = new long[n];
+                for (int e = 0; e < n; ++e) order[e] = ((long)(int.MaxValue - s.Ranks[e]) << 32) | (uint)e;
+                Array.Sort(order);
+                kept = new int[budget];
+                keptCount = 0;
                 int i = 0;
-                while (i < ranked.Count && kept.Count < budget)
+                while (i < n && keptCount < budget)
                 {
-                    int rank = Rank(ranked[i]), end = i;
-                    while (end < ranked.Count && Rank(ranked[end]) == rank) ++end;
-                    int m = end - i, room = budget - kept.Count;
-                    if (m <= room) for (int k = i; k < end; ++k) kept.Add(ranked[k]);
-                    else for (int k = 0; k < room; ++k) kept.Add(ranked[i + (int)((long)k * m / room)]);
+                    int rank = s.Ranks[(int)order[i]], end = i;
+                    while (end < n && s.Ranks[(int)order[end]] == rank) ++end;
+                    int m = end - i, room = budget - keptCount;
+                    if (m <= room) for (int k = i; k < end; ++k) kept[keptCount++] = (int)order[k];
+                    else for (int k = 0; k < room; ++k) kept[keptCount++] = (int)order[i + (int)((long)k * m / room)];
                     i = end;
                 }
-                kept.Sort((p, q) => p.Index.CompareTo(q.Index));
+                Array.Sort(kept, 0, keptCount);
             }
-            var renumber = new Dictionary<int, int>();
-            foreach (Edge e in kept)
-                result.Edges.Add(new[] { Renumber(renumber, result.Points, points, e.A), Renumber(renumber, result.Points, points, e.B) });
+            else
+            {
+                kept = null;
+                keptCount = n;
+            }
+            var renumber = new int[s.PointCount];
+            for (int i = 0; i < renumber.Length; ++i) renumber[i] = -1;
+            for (int k = 0; k < keptCount; ++k)
+            {
+                int e = kept != null ? kept[k] : k;
+                result.Edges.Add(new[] { Renumber(renumber, result.Points, s.Points, s.A[e]), Renumber(renumber, result.Points, s.Points, s.B[e]) });
+            }
             return result;
         }
 
@@ -195,54 +239,129 @@ namespace KSPSerialIO.Hmi
         /// <summary>0 for an edge between (nearly, under a degree) coplanar triangles, else 1 + four steps per doubling
         /// of angle x length (radian-centimetres): equal edges of a symmetric part share a rank, so the cut through a
         /// rank is even.</summary>
-        private static int Rank(Edge e)
+        private static int Rank(double angle, double length)
         {
-            double ink = e.Angle * e.Length;
-            if (!(e.Angle >= Math.PI / 180) || !(ink > 0)) return 0;
+            double ink = angle * length;
+            if (!(angle >= Math.PI / 180) || !(ink > 0)) return 0;
             return 1 + Math.Max(0, (int)Math.Round(4 * Math.Log(1 + ink, 2)));
         }
 
-        private static int Renumber(Dictionary<int, int> map, List<int[]> outPoints, List<int[]> points, int p)
+        private static int Renumber(int[] map, List<int[]> outPoints, int[] points, int p)
         {
-            int n;
-            if (map.TryGetValue(p, out n)) return n;
+            int n = map[p];
+            if (n >= 0) return n;
             n = outPoints.Count;
-            map.Add(p, n);
-            outPoints.Add(points[p]);
+            map[p] = n;
+            outPoints.Add(new[] { points[3 * p], points[3 * p + 1], points[3 * p + 2] });
             return n;
         }
 
-        private static double[] Normal(int[] a, int[] b, int[] c)
-        {
-            double ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2];
-            double vx = c[0] - a[0], vy = c[1] - a[1], vz = c[2] - a[2];
-            double nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-            double l = Math.Sqrt(nx * nx + ny * ny + nz * nz);
-            return l > 1e-9 ? new[] { nx / l, ny / l, nz / l } : null;
-        }
-
-        private static Edge Add(Dictionary<long, Edge> edges, List<Edge> list, int a, int b, double[] normal)
+        /// <summary>The edge a-b (found or added, first seen as a to b); a triangle's normal widens its angle to the
+        /// largest between its first triangle and any other.</summary>
+        private static int Add(EdgeSet s, LongMap edges, int a, int b, bool hasNormal, double nx, double ny, double nz)
         {
             int lo = Math.Min(a, b), hi = Math.Max(a, b);
             long key = ((long)lo << 32) | (uint)hi;
-            Edge e;
-            if (!edges.TryGetValue(key, out e))
+            int e = edges.GetOrAdd(key, s.EdgeCount);
+            if (e == s.EdgeCount)
             {
-                e = new Edge { A = a, B = b, Index = list.Count, Normal = normal };
-                edges.Add(key, e);
-                list.Add(e);
+                ++s.EdgeCount;
+                if (e >= s.A.Length)
+                {
+                    int size = 2 * s.A.Length;
+                    Array.Resize(ref s.A, size);
+                    Array.Resize(ref s.B, size);
+                    Array.Resize(ref s.Count, size);
+                    Array.Resize(ref s.Nx, size);
+                    Array.Resize(ref s.Ny, size);
+                    Array.Resize(ref s.Nz, size);
+                    Array.Resize(ref s.Angle, size);
+                    Array.Resize(ref s.HasNormal, size);
+                }
+                s.A[e] = a;
+                s.B[e] = b;
+                if (hasNormal)
+                {
+                    s.HasNormal[e] = true;
+                    s.Nx[e] = nx;
+                    s.Ny[e] = ny;
+                    s.Nz[e] = nz;
+                }
+                ++s.Count[e];
+                return e;
             }
-            ++e.Count;
-            if (normal != null)
+            ++s.Count[e];
+            if (hasNormal)
             {
-                if (e.Normal == null) e.Normal = normal;
+                if (!s.HasNormal[e])
+                {
+                    s.HasNormal[e] = true;
+                    s.Nx[e] = nx;
+                    s.Ny[e] = ny;
+                    s.Nz[e] = nz;
+                }
                 else
                 {
-                    double dot = e.Normal[0] * normal[0] + e.Normal[1] * normal[1] + e.Normal[2] * normal[2];
-                    e.Angle = Math.Max(e.Angle, Math.Acos(Math.Max(-1.0, Math.Min(1.0, dot))));
+                    double dot = s.Nx[e] * nx + s.Ny[e] * ny + s.Nz[e] * nz;
+                    s.Angle[e] = Math.Max(s.Angle[e], Math.Acos(Math.Max(-1.0, Math.Min(1.0, dot))));
                 }
             }
             return e;
+        }
+
+        /// <summary>
+        /// long -> int, open addressing with a multiplicative hash. Dictionary&lt;long, int&gt; hashes a long as its
+        /// two halves XORed, and an edge key (two nearby point indices) or a welded point key then collides by the
+        /// thousand: most of 0.19.30.0's time went there.
+        /// </summary>
+        private sealed class LongMap
+        {
+            private long[] keys;
+            private int[] values;  // index + 1, 0 = empty
+            private int count, shift;
+
+            public LongMap(int capacity)
+            {
+                int size = 16;
+                shift = 60;
+                while (size < 2 * capacity) { size *= 2; --shift; }
+                keys = new long[size];
+                values = new int[size];
+            }
+
+            /// <summary>The value of `key`, or `value` after adding it.</summary>
+            public int GetOrAdd(long key, int value)
+            {
+                int mask = keys.Length - 1;
+                int i = unchecked((int)((ulong)(key * -7046029254386353131L) >> shift));
+                while (values[i] != 0)
+                {
+                    if (keys[i] == key) return values[i] - 1;
+                    i = (i + 1) & mask;
+                }
+                keys[i] = key;
+                values[i] = value + 1;
+                if (2 * ++count > keys.Length) Grow();
+                return value;
+            }
+
+            private void Grow()
+            {
+                long[] oldKeys = keys;
+                int[] oldValues = values;
+                keys = new long[2 * oldKeys.Length];
+                values = new int[2 * oldValues.Length];
+                --shift;
+                int mask = keys.Length - 1;
+                for (int k = 0; k < oldKeys.Length; ++k)
+                {
+                    if (oldValues[k] == 0) continue;
+                    int i = unchecked((int)((ulong)(oldKeys[k] * -7046029254386353131L) >> shift));
+                    while (values[i] != 0) i = (i + 1) & mask;
+                    keys[i] = oldKeys[k];
+                    values[i] = oldValues[k];
+                }
+            }
         }
 
         /// <summary>Per part budgets: at most PartEdgeBudget each, scaled down together (never below MinPartEdges)
@@ -265,33 +384,35 @@ namespace KSPSerialIO.Hmi
         /// </summary>
         public static string Wire(uint revision, int stages, IList<WirePart> parts, int partBudget, int vesselBudget)
         {
-            var edges = new List<PartEdges>(parts.Count);
+            var sets = new List<EdgeSet>(parts.Count);
             var totals = new List<int>(parts.Count);
             foreach (WirePart p in parts)
             {
-                PartEdges all = Edges(p, int.MaxValue);
-                edges.Add(all);
-                totals.Add(all.Edges.Count);
+                EdgeSet all = Collect(p);
+                sets.Add(all);
+                totals.Add(all.Total);
             }
             int[] budgets = Budgets(totals, partBudget, vesselBudget);
-            var sb = new StringBuilder();
+            var sb = new StringBuilder(1024 + 16 * Math.Min(vesselBudget, 1 << 20));
             sb.Append("v=1 rev=").Append(revision.ToString(CultureInfo.InvariantCulture))
               .Append(" parts=").Append(parts.Count.ToString(CultureInfo.InvariantCulture))
               .Append(" stages=").Append(stages.ToString(CultureInfo.InvariantCulture)).Append('\n');
             for (int i = 0; i < parts.Count; ++i)
             {
-                PartEdges e = budgets[i] < edges[i].Edges.Count ? Edges(parts[i], budgets[i]) : edges[i];
-                sb.Append("p=").Append(I(parts[i].Stage)).Append(',').Append(parts[i].Root ? '1' : '0').Append("\nx=");
+                PartEdges e = Select(sets[i], budgets[i] < sets[i].Total ? budgets[i] : int.MaxValue);
+                sets[i] = null;  // its arrays can go
+                sb.Append("p=");
+                Int(sb, parts[i].Stage).Append(',').Append(parts[i].Root ? '1' : '0').Append("\nx=");
                 for (int k = 0; k < e.Points.Count; ++k)
                 {
                     if (k > 0) sb.Append(',');
-                    sb.Append(I(e.Points[k][0])).Append(':').Append(I(e.Points[k][1])).Append(':').Append(I(e.Points[k][2]));
+                    Int(Int(Int(sb, e.Points[k][0]).Append(':'), e.Points[k][1]).Append(':'), e.Points[k][2]);
                 }
                 sb.Append("\ne=");
                 for (int k = 0; k < e.Edges.Count; ++k)
                 {
                     if (k > 0) sb.Append(',');
-                    sb.Append(I(e.Edges[k][0])).Append(':').Append(I(e.Edges[k][1]));
+                    Int(Int(sb, e.Edges[k][0]).Append(':'), e.Edges[k][1]);
                 }
                 sb.Append('\n');
                 foreach (WireEngine g in parts[i].Engines)
@@ -301,6 +422,22 @@ namespace KSPSerialIO.Hmi
                       .Append(g.Kind).Append('\n');
             }
             return sb.ToString();
+        }
+
+        /// <summary>Appends `v` in invariant decimal digits without a temporary string (the text has ~100 k numbers).</summary>
+        private static StringBuilder Int(StringBuilder sb, int v)
+        {
+            if (v == int.MinValue) return sb.Append(I(v));
+            if (v < 0)
+            {
+                sb.Append('-');
+                v = -v;
+            }
+            if (v < 10) return sb.Append((char)('0' + v));
+            int div = 1;
+            while (v / div >= 10) div *= 10;
+            for (; div > 0; div /= 10) sb.Append((char)('0' + v / div % 10));
+            return sb;
         }
 
         /// <summary>The same text under another revision (only the header's rev= changes).</summary>

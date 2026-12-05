@@ -17,8 +17,9 @@ namespace KSPSerialIO.Hmi
     /// and up to MaxClients clients at once (0.19.28.0: the Pi and the Mac HMI kicked each other out every 3 s when a new
     /// connection replaced the old one). Each client has a reader thread for its request lines, its own request (camera,
     /// rate, size) and a sender thread that writes the newest list, status and frame for it. Unity is never touched
-    /// here: the streamer (main thread) reads Requests() and hands over finished messages. Frames are never queued: a
-    /// frame waits in one slot per client until the previous one is written, and a busy client simply misses frames, so
+    /// here (logs go through KSPLogQueue): the streamer (main thread) reads Requests() and hands over finished messages.
+    /// Frames are never queued: a frame waits in one slot per client (a newer one replaces it until its sending starts),
+    /// and a busy client simply misses frames, so
     /// a slow link lowers its own frame rate instead of adding latency or slowing the others.
     /// </summary>
     public static class CameraServer
@@ -37,6 +38,7 @@ namespace KSPSerialIO.Hmi
             public string Peer;
             public CameraFormat.Request Request;
             public byte[] List, Status, Frame;
+            public int FrameSeq;
             public bool Gone;
         }
 
@@ -111,13 +113,18 @@ namespace KSPSerialIO.Hmi
             }
         }
 
-        /// <summary>A finished frame message for `key` (any thread): to every client of that key with room for it.</summary>
-        public static void SendFrame(string key, byte[] message)
+        /// <summary>A finished frame message for `key` (any thread, frames of a pipeline may finish out of order): to every
+        /// client of that key, replacing an older frame it has not started sending; an older frame than its own is dropped.</summary>
+        public static void SendFrame(string key, int seq, byte[] message)
         {
             lock (Gate)
             {
                 foreach (Client c in clients)
-                    if (c.Request != null && !c.Request.Stop && c.Frame == null && Key(c.Request) == key) c.Frame = message;
+                    if (c.Request != null && !c.Request.Stop && Key(c.Request) == key && (c.Frame == null || seq > c.FrameSeq))
+                    {
+                        c.Frame = message;
+                        c.FrameSeq = seq;
+                    }
                 Monitor.PulseAll(Gate);
             }
         }
@@ -129,11 +136,11 @@ namespace KSPSerialIO.Hmi
             {
                 server = new TcpListener(IPAddress.Any, CameraFormat.Port);
                 server.Start();
-                Debug.Log(Tag + "cameras: listening on TCP " + CameraFormat.Port + " (up to " + MaxClients + " clients)");
+                KSPLogQueue.Log(Tag + "cameras: listening on TCP " + CameraFormat.Port + " (up to " + MaxClients + " clients)");
             }
             catch (Exception e)
             {
-                Debug.LogWarning(Tag + "cameras: TCP " + CameraFormat.Port + " unavailable: " + e.Message);
+                KSPLogQueue.LogWarning(Tag + "cameras: TCP " + CameraFormat.Port + " unavailable: " + e.Message);
                 return;
             }
             while (true)
@@ -142,7 +149,7 @@ namespace KSPSerialIO.Hmi
                 try { tcp = server.AcceptTcpClient(); }
                 catch (Exception e)
                 {
-                    Debug.LogWarning(Tag + "cameras: accept failed: " + e.Message);
+                    KSPLogQueue.LogWarning(Tag + "cameras: accept failed: " + e.Message);
                     Thread.Sleep(1000);
                     continue;
                 }
@@ -170,10 +177,10 @@ namespace KSPSerialIO.Hmi
                     }
                     catch (Exception) { }
                     tcp.Close();
-                    Debug.Log(Tag + "cameras: client " + c.Peer + " refused: " + MaxClients + " already connected");
+                    KSPLogQueue.Log(Tag + "cameras: client " + c.Peer + " refused: " + MaxClients + " already connected");
                     continue;
                 }
-                Debug.Log(Tag + "cameras: client " + c.Peer + " (" + (count + 1) + " connected)");
+                KSPLogQueue.Log(Tag + "cameras: client " + c.Peer + " (" + (count + 1) + " connected)");
                 new Thread(() => Read(c)) { IsBackground = true, Name = "KSPHMI cameras read" }.Start();
                 new Thread(() => Write(c)) { IsBackground = true, Name = "KSPHMI cameras send" }.Start();
             }
@@ -191,7 +198,7 @@ namespace KSPSerialIO.Hmi
                 Monitor.PulseAll(Gate);
             }
             try { c.Tcp.Close(); } catch (Exception) { }
-            Debug.Log(Tag + "cameras: client " + c.Peer + " gone (" + why + "), " + left + " left");
+            KSPLogQueue.Log(Tag + "cameras: client " + c.Peer + " gone (" + why + "), " + left + " left");
         }
 
         private static void Read(Client c)
@@ -275,6 +282,8 @@ namespace KSPSerialIO.Hmi
     /// scaled space (at ScaledSpace.LocalToScaledSpace of the part camera's position) and the local scene, all with the
     /// part camera's rotation and field of view and reset view / projection matrices, composited in that order over a
     /// cleared target. AsyncGPUReadback brings it back; a pool thread turns it into RGB565 (+ zlib) for CameraServer.
+    /// Pipelined (0.19.32.0): up to MaxInFlight frames between render and send, each in its own target of a ring, so a
+    /// new render starts while earlier frames wait for the GPU or encode (0.19.30.0 waited for each read-back: ~6 fps).
     /// The copies are disabled cameras on their own untagged GameObjects (never Camera.main, the MainCamera tag,
     /// FlightCamera, InternalCamera or input), rendered by hand with shadows off, destroyed when no client streams and
     /// when the flight scene closes. Cost in the "cameras perf" log line.
@@ -286,6 +295,9 @@ namespace KSPSerialIO.Hmi
         private const int HiddenLayers = (1 << 16) | (1 << 20);  // IVA / kerbal layers, as RPM's FlyingCamera hides them
         private const float MaxRendersPerSecond = 15;            // every client and camera together
         private const int ReducedWidth = 640;                     // the fallback size's width (640 x 360 at 16:9)
+        private const int MaxInFlight = 3;                        // frames rendered and not yet encoded (read-back + encode)
+        /// <summary>Encode strips in parallel: a quarter of the logical cores, 1 to 4.</summary>
+        private static readonly int Strips = Math.Max(1, Math.Min(4, Environment.ProcessorCount / 4));
         private static readonly string[] SourceNames =
             { "GalaxyCamera", "Camera ScaledSpace", "Camera VE Underlay", "Camera VE Overlay", "Camera 01", "Camera 00", "FXCamera" };
         private const int Galaxy = 0, Scaled = 1, Far = 4, Near = 5;
@@ -301,19 +313,24 @@ namespace KSPSerialIO.Hmi
         private float listAt = -10;
         private Vessel listVessel;
 
-        private RenderTexture target;
+        private RenderTexture target;  // the ring slot being rendered
+        private readonly RenderTexture[] targets = new RenderTexture[MaxInFlight];
+        private readonly bool[] slotBusy = new bool[MaxInFlight];  // waiting for its read-back
         private Camera[] copies;
         private Camera[] originals;
         private bool farSkipped;
         private float renderAt = -10;
         private readonly Dictionary<string, float> keyRenderAt = new Dictionary<string, float>();
-        private bool readbackPending;
+        private int readbacks;  // Unity's thread only
+        private int encoding;   // Interlocked: pool threads finish them
         private Material skyMaterial;  // the fallback sky's unlit, alpha-blended vertex colours
         private bool diagnosed;        // the one-off per-layer coverage log of this setup
         // Load control: the game's frame time with / without a camera render (moving averages), the render rate it
-        // allows (renders of the extra scene may cost at most RenderBudgetMs a second), and reduced size when even the
-        // lowest rate costs too much or the link backs up.
-        private const double RenderBudgetMs = 80;
+        // allows (renders of the extra scene may cost at most RenderBudgetMs a second), and reduced size when a render
+        // costs more than ReduceAboveMs (back under RestoreBelowMs) or the link backs up. 0.19.30.0 allowed 80 ms a
+        // second and fell back above 14 ms: a 960 x 540 render costs the live game 15-27 ms (deferred, scatterer), so it
+        // flipped to 640 x 360 every minute and the cap held it near 5 fps (user, 2026-12-04: "asked 8, ~6 fps").
+        private const double RenderBudgetMs = 200, ReduceAboveMs = 35, RestoreBelowMs = 25;
         private double emaWith = -1, emaWithout = -1, rateCap = MaxRendersPerSecond;
         private int dueFrames, busyFrames;
         private float loadAt;
@@ -325,11 +342,43 @@ namespace KSPSerialIO.Hmi
         // perf, logged once a minute while streaming
         private float perfSince;
         private int perfFrames, perfRenderFrames, perfOtherFrames;
-        private double perfRenderMs, perfRenderMax, perfReadbackMs, perfEncodeMs, perfGameRender, perfGameOther;
+        private double perfRenderMs, perfRenderMax, perfReadbackMs, perfEncodeMs, perfConvertMs, perfZlibMs, perfGameRender, perfGameOther;
+        private int perfInFlightMax, perfSkippedFull;
         private long perfBytes, perfBytesSent;
         private bool renderedThisFrame, perfSync;
         private int[] perfMean;  // the last frame's mean R, G, B (pool thread, perfLock): tells a colour mix-up from the log
         private readonly object perfLock = new object();  // the pool thread adds encode time and size
+        private static readonly BufferPool Buffers = new BufferPool();
+
+        /// <summary>Byte arrays by exact length (read-back copies, RGB565, zlib output), so a stream of 1-2 MB frames does
+        /// not feed Mono's garbage collector 4 MB a frame (its collections stop Unity's thread).</summary>
+        private sealed class BufferPool
+        {
+            private readonly List<byte[]> free = new List<byte[]>();
+
+            public byte[] Take(int length)
+            {
+                lock (free)
+                    for (int i = free.Count - 1; i >= 0; --i)
+                        if (free[i].Length == length)
+                        {
+                            byte[] b = free[i];
+                            free.RemoveAt(i);
+                            return b;
+                        }
+                return new byte[length];
+            }
+
+            public void Give(byte[] b)
+            {
+                if (b == null) return;
+                lock (free)
+                {
+                    if (free.Count >= 12) free.RemoveAt(0);
+                    free.Add(b);
+                }
+            }
+        }
 
         public void Awake()
         {
@@ -353,12 +402,17 @@ namespace KSPSerialIO.Hmi
             copies = null;
             originals = null;
             diagnosed = false;
-            if (target != null)
+            for (int i = 0; i < targets.Length; ++i)
             {
-                target.Release();
-                Destroy(target);
-                target = null;
+                if (targets[i] != null)
+                {
+                    targets[i].Release();
+                    Destroy(targets[i]);
+                }
+                targets[i] = null;
+                slotBusy[i] = false;  // a read-back still running reports into the void (its callback checks the slot's texture)
             }
+            target = null;
         }
 
         private static object Field(object o, string name)
@@ -503,30 +557,43 @@ namespace KSPSerialIO.Hmi
             return t.graphicsFormat.ToString().StartsWith("B8G8R8A8", StringComparison.Ordinal);
         }
 
+        /// <summary>A ring slot free of read-backs, its target at w x h (made or remade here); -1 when all are busy.</summary>
+        private int Slot(int w, int h)
+        {
+            for (int i = 0; i < targets.Length; ++i)
+            {
+                if (slotBusy[i]) continue;
+                RenderTexture t = targets[i];
+                if (t != null && (t.width != w || t.height != h))
+                {
+                    t.Release();
+                    Destroy(t);
+                    targets[i] = t = null;
+                }
+                if (t == null)
+                {
+                    t = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "KSPHMI camera " + i };
+                    if (!t.Create())
+                    {
+                        Destroy(t);
+                        return -1;
+                    }
+                    targets[i] = t;
+                }
+                return i;
+            }
+            return -1;
+        }
+
         private bool EnsureCopies(int w, int h)
         {
-            if (target != null && (target.width != w || target.height != h))
-            {
-                target.Release();
-                Destroy(target);
-                target = null;
-            }
-            if (target == null)
-            {
-                target = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "KSPHMI camera" };
-                if (!target.Create())
-                {
-                    Release();
-                    return false;
-                }
-            }
             if (copies != null)
             {
                 bool lost = false;
                 for (int i = 0; i < copies.Length; ++i) lost |= (originals[i] != null) != (copies[i] != null);  // a flight camera destroyed (Unity null) or a copy lost
                 if (!lost) return true;
                 Release();
-                return EnsureCopies(w, h);
+                return false;  // set up again next frame
             }
             // KSP 1.9+ on Direct3D draws the local scene with Camera 00 alone (RPM skips Camera 01 there too).
             farSkipped = SystemInfo.graphicsDeviceVersion.StartsWith("Direct3D", StringComparison.Ordinal) &&
@@ -575,8 +642,8 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>Every 5 s: the render rate the game's frame time allows and whether to fall back to the reduced
-        /// size (overhead per render over 14 ms, or the clients' links busy for half the due frames); back to the asked
-        /// size after 30 s of a cheap, free-flowing stream.</summary>
+        /// size (overhead per render over ReduceAboveMs, or the clients' links busy for half the due frames); back to the
+        /// asked size after 30 s of a cheap (under RestoreBelowMs), free-flowing stream.</summary>
         private void Load()
         {
             float now = Time.realtimeSinceStartup;
@@ -585,7 +652,7 @@ namespace KSPSerialIO.Hmi
             double overhead = emaWith >= 0 && emaWithout >= 0 ? Math.Max(0, emaWith - emaWithout) : 0;
             rateCap = overhead > 0.5 ? Math.Max(2, Math.Min(MaxRendersPerSecond, RenderBudgetMs / overhead)) : MaxRendersPerSecond;
             double busy = dueFrames > 0 ? (double)busyFrames / dueFrames : 0;
-            bool struggling = overhead > 14 || (dueFrames >= 10 && busy > .5);
+            bool struggling = overhead > ReduceAboveMs || (dueFrames >= 10 && busy > .5);
             if (struggling && !reduced)
             {
                 reduced = true;
@@ -593,7 +660,7 @@ namespace KSPSerialIO.Hmi
                 Debug.Log(Tag + string.Format(System.Globalization.CultureInfo.InvariantCulture,
                     "cameras: falling back to {0} px wide (game frame +{1:F1} ms per render, link busy {2:P0})", ReducedWidth, overhead, busy));
             }
-            else if (!struggling && reduced && overhead < 8 && busy < .2 && now - reducedSince > 30)
+            else if (!struggling && reduced && overhead < RestoreBelowMs && busy < .2 && now - reducedSince > 30)
             {
                 reduced = false;
                 Debug.Log(Tag + "cameras: back to the asked size");
@@ -754,7 +821,7 @@ namespace KSPSerialIO.Hmi
             renderedThisFrame = false;
             if (!CameraServer.HasClient)
             {
-                if (target != null || copies != null) Release();
+                if (HasResources) Release();
                 listAt = -10;
                 return;
             }
@@ -771,18 +838,34 @@ namespace KSPSerialIO.Hmi
             }
         }
 
+        private bool HasResources
+        {
+            get
+            {
+                if (copies != null) return true;
+                foreach (RenderTexture t in targets) if (t != null) return true;
+                return false;
+            }
+        }
+
         public void LateUpdate()
         {
             List<CameraFormat.Request> asked = CameraServer.Requests();
             if (asked.Count == 0)
             {
-                if (target != null || copies != null) Release();
+                if (HasResources) Release();
                 if (CameraServer.HasClient) CameraServer.SendStatus(CameraFormat.Status("idle", ""));
                 Perf();
                 return;
             }
             float now = Time.realtimeSinceStartup;
-            if (readbackPending || now - renderAt < 1f / (float)rateCap - 0.004f) return;
+            int inFlight = readbacks + Interlocked.CompareExchange(ref encoding, 0, 0);
+            if (now - renderAt < 1f / (float)rateCap - 0.004f) return;
+            if (inFlight >= MaxInFlight)
+            {
+                ++perfSkippedFull;  // the pipeline is full: the GPU or the encoder lags
+                return;
+            }
             // The asked cameras take turns: the due one rendered longest ago, if a client of it has room for a frame.
             CameraFormat.Request pick = null;
             Source source = null;
@@ -828,6 +911,9 @@ namespace KSPSerialIO.Hmi
                 h = Math.Max(CameraFormat.MinHeight, (int)Math.Round(h * (double)ReducedWidth / w)) & ~1;
                 w = ReducedWidth;
             }
+            int slot = Slot(w, h);
+            if (slot < 0) return;
+            target = targets[slot];
             if (!EnsureCopies(w, h)) return;
             if (!diagnosed)
             {
@@ -879,18 +965,26 @@ namespace KSPSerialIO.Hmi
             int frame = ++seq;
             bool zlib = pick.Zlib;
             var asked2 = Stopwatch.StartNew();
+            perfInFlightMax = Math.Max(perfInFlightMax, inFlight + 1);
             if (SystemInfo.supportsAsyncGPUReadback)
             {
-                readbackPending = true;
                 // The target's own layout, no conversion on the GPU: BGRA or RGBA by its graphics format, swapped by
-                // Rgb565 on the pool thread (a blue / black picture is what a red / blue mix-up looks like).
+                // Rgb565 on the pool thread (a blue / black picture is what a red / blue mix-up looks like). The slot stays
+                // busy until the read-back lands; renders meanwhile go to the other slots.
                 bool bgra = Bgra(target);
+                RenderTexture mine = target;
+                slotBusy[slot] = true;
+                ++readbacks;
                 AsyncGPUReadback.Request(target, 0, req =>
                 {
-                    readbackPending = false;
+                    --readbacks;
+                    if (targets[slot] == mine) slotBusy[slot] = false;
                     perfReadbackMs += asked2.Elapsed.TotalMilliseconds;
                     if (req.hasError) return;
-                    Encode(req.GetData<byte>().ToArray(), bgra, key2, id, frame, w, h, zlib, renderMs, asked2);
+                    var data = req.GetData<byte>();
+                    byte[] copy = Buffers.Take(data.Length);  // the native array lives only during this callback
+                    data.CopyTo(copy);
+                    Encode(copy, bgra, key2, id, frame, w, h, zlib, renderMs, asked2);
                 });
             }
             else
@@ -909,29 +1003,57 @@ namespace KSPSerialIO.Hmi
             Perf();
         }
 
-        /// <summary>RGB565 (+ zlib) on a pool thread, never on Unity's thread.</summary>
+        /// <summary>RGB565 (+ zlib, in Strips parallel strips) on a pool thread, never on Unity's thread; the buffers
+        /// come from and go back to the pool.</summary>
         private void Encode(byte[] rgba, bool bgra, string key, string id, int frame, int w, int h, bool zlib, double renderMs, Stopwatch since)
         {
+            Interlocked.Increment(ref encoding);
             WaitCallback job = _ =>
             {
+                byte[] pixels = null, packed = null;
                 try
                 {
                     var watch = Stopwatch.StartNew();
-                    byte[] pixels = CameraFormat.Rgb565(rgba, w, h, bgra);
+                    pixels = Buffers.Take(w * h * 2);
+                    CameraFormat.Rgb565(rgba, w, h, bgra, pixels);
+                    Buffers.Give(rgba);
+                    rgba = null;
                     int[] mean = CameraFormat.MeanRgb(pixels);
-                    if (zlib) pixels = CameraFormat.Zlib(pixels);
+                    double convertMs = watch.Elapsed.TotalMilliseconds;
+                    byte[] message;
+                    int bytes;
+                    if (zlib)
+                    {
+                        packed = Buffers.Take(CameraFormat.MaxZlib(pixels.Length));
+                        bytes = CameraFormat.Zlib(pixels, pixels.Length, packed, Strips);
+                        message = CameraFormat.Frame(id, frame, w, h, true, renderMs, (int)since.Elapsed.TotalMilliseconds, packed, bytes);
+                    }
+                    else
+                    {
+                        bytes = pixels.Length;
+                        message = CameraFormat.Frame(id, frame, w, h, false, renderMs, (int)since.Elapsed.TotalMilliseconds, pixels, bytes);
+                    }
+                    double totalMs = watch.Elapsed.TotalMilliseconds;
                     lock (perfLock)
                     {
                         perfMean = mean;
-                        perfEncodeMs += watch.Elapsed.TotalMilliseconds;
-                        perfBytes += pixels.Length;
+                        perfEncodeMs += totalMs;
+                        perfConvertMs += convertMs;
+                        perfZlibMs += totalMs - convertMs;
+                        perfBytes += bytes;
                     }
-                    CameraServer.SendFrame(key, CameraFormat.Frame(id, frame, w, h, zlib, renderMs,
-                                                                   (int)since.Elapsed.TotalMilliseconds, pixels));
+                    CameraServer.SendFrame(key, frame, message);
                 }
                 catch (Exception e)
                 {
-                    Debug.LogWarning(Tag + "cameras: frame not encoded: " + e.Message);
+                    KSPLogQueue.LogWarning(Tag + "cameras: frame not encoded: " + e.Message);
+                }
+                finally
+                {
+                    Buffers.Give(rgba);
+                    Buffers.Give(pixels);
+                    Buffers.Give(packed);
+                    Interlocked.Decrement(ref encoding);
                 }
             };
             if (!ThreadPool.QueueUserWorkItem(job)) job(null);
@@ -952,23 +1074,25 @@ namespace KSPSerialIO.Hmi
                     double seconds = now - perfSince;
                     Debug.Log(Tag + string.Format(System.Globalization.CultureInfo.InvariantCulture,
                         "cameras perf: {0} frames in {1:F0} s ({2:F1} fps), render {3:F2} ms (max {4:F2}), read-back latency " +
-                        "{5:F1} ms ({13}), encode {6:F1} ms (pool thread), {7:F0} KB per frame, {8:F0} KB/s sent; game frame " +
-                        "{9:F2} ms with a render, {10:F2} ms without ({11} / {12} frames); mean colour of the last frame {14}; " +
-                        "rate cap {15:F1}/s, size {16}",
+                        "{5:F1} ms ({13}), encode {6:F1} ms (pool thread: RGB565 {17:F1}, zlib {18:F1} in {19} strips), {7:F0} KB " +
+                        "per frame, {8:F0} KB/s sent; game frame {9:F2} ms with a render, {10:F2} ms without ({11} / {12} frames); " +
+                        "mean colour of the last frame {14}; rate cap {15:F1}/s, size {16}; pipeline up to {20} frames, full {21} times",
                         perfFrames, seconds, perfFrames / seconds, perfRenderMs / perfFrames, perfRenderMax,
                         perfReadbackMs / perfFrames, perfEncodeMs / perfFrames, perfBytes / 1024.0 / perfFrames,
                         (sent - perfBytesSent) / 1024.0 / seconds,
                         perfRenderFrames > 0 ? perfGameRender / perfRenderFrames : 0, perfOtherFrames > 0 ? perfGameOther / perfOtherFrames : 0,
                         perfRenderFrames, perfOtherFrames, perfSync ? "ReadPixels" : "async",
                         perfMean == null ? "--" : "R " + perfMean[0] + " G " + perfMean[1] + " B " + perfMean[2],
-                        rateCap, reduced ? "reduced (" + ReducedWidth + " wide)" : "as asked"));
+                        rateCap, reduced ? "reduced (" + ReducedWidth + " wide)" : "as asked",
+                        perfConvertMs / perfFrames, perfZlibMs / perfFrames, Strips, perfInFlightMax, perfSkippedFull));
                     perfBytesSent = sent;
                 }
             perfSince = now;
             perfFrames = perfRenderFrames = perfOtherFrames = 0;
             perfRenderMs = perfRenderMax = perfReadbackMs = perfGameRender = perfGameOther = 0;
             lock (perfLock) perfBytes = 0;
-            lock (perfLock) perfEncodeMs = 0;
+            lock (perfLock) perfEncodeMs = perfConvertMs = perfZlibMs = 0;
+            perfInFlightMax = perfSkippedFull = 0;
         }
     }
 }

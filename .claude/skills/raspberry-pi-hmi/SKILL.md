@@ -389,6 +389,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   `animTime` vs the cfg's `closedPosition`). The address from WSL is the default gateway
   (`ip route | awk '/default/{print $3}'`), not 127.0.0.1. Since 0.19.9.0 the shape is measured again 1 s and 4 s
   after each rebuild; a part animated later (shroud, panels) only updates on the next vessel change.
+  Game freezes of seconds on staging / action groups (0.19.30.0, 2026-12-04): `vessel view rev N ... T ms` lines of
+  4-6 s were the wireframe built on Unity's thread, three times per change. Since 0.19.32.0 the line splits
+  `Unity's thread U ms over F frames (busiest B ms ...)` from `pool thread W ms`: a busiest over ~4 ms is a
+  regression; re-measures log `re-measure unchanged (signature ...)` when they skip. Benchmarks run offline:
+  `tools/plugin-shipreport-tests` prints `vessel wire: ... ms (0.19.30.0: ... ms)` and `camera encode 960x540: ...`.
 - ORBIT target / encounter (2026-11-16): this install's kRPC has no `Orbit.time_of_closest_approach` or
   `distance_at_closest_approach`; use `Orbit.next_closest_approach(target_orbit)` (a `ClosestApproach` object:
   `ut`, `distance`, `position(frame)`, `target_position(frame)`; C++ `Orbit_NextClosestApproach`,
@@ -857,6 +862,9 @@ the cockpit layout render test): update them.
   Overlay, Camera 01 (skipped on D3D from KSP 1.9), Camera 00, FXCamera; culling mask & ~(1<<16|1<<20)).
 - Which part is "a camera" on a save: grep the vessel's block in `saves/<game>/persistent.sfs` for `MODULE name`
   (the user's "Elios light" has only a claw: ModuleGrappleNode). Game-side cost: KSP.log `cameras perf:` line.
+  The HMI SIZE row reads `640x360 OF 960x540` while the plugin's fallback is on (`cameras: falling back to 640 px
+  wide (game frame +X ms per render ...)` in KSP.log: since 0.19.32.0 only above 35 ms per render). `pipeline up to
+  D frames, full P times` in the perf line: P large means the GPU read-back or the encoder is the limit.
 - Offline checks: `ksphmi --demo --flight-scene cameras [--demo-cameras 0]`; end to end against kspsim on spare ports
   (other agents' kspsim may hold 50000/50004): `python -m kspsim --headless --no-board --address 127.0.0.1 --rpc-port
   50120 --stream-port 50121 --camera-port 50124` and a `--config` TOML with `[krpc]` those ports, `discovery = false`

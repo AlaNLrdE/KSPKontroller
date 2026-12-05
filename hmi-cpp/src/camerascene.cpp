@@ -174,7 +174,12 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     const double age = feed ? feed->frame_age(now) : -1;
     row("FRAME AGE", camera_age_text(age), age > 1 ? warn : age >= 0 ? good : value);
     row("RATE", f && feed->fps > 0 ? fmt::str("%.1f FPS (ASKED %d)", feed->fps, feed->rate) : "--", value);
-    row("SIZE", f ? fmt::str("%dx%d  %.0f KB", f->w, f->h, feed->kb_per_frame) : "--", value);
+    // The frame's own size: the plugin sends a smaller picture (640 wide) while a render costs the game too much or
+    // the link backs up, so a size below the asked one says so.
+    const bool smaller = f && feed->width > 0 && (f->w < feed->width || f->h < feed->height);
+    row("SIZE", !f ? "--" : smaller ? fmt::str("%dx%d OF %dx%d  %.0f KB", f->w, f->h, feed->width, feed->height, feed->kb_per_frame)
+                                    : fmt::str("%dx%d  %.0f KB", f->w, f->h, feed->kb_per_frame),
+        smaller ? warn : value);
     row("GAME RENDER", f ? fmt::str("%.1f ms", f->render_ms) : "--", f && f->render_ms > 8 ? warn : value);
     std::string link = "--";
     Color link_ink = value;

@@ -3877,6 +3877,15 @@ TEST(cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture) {
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
                 if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_cameras.png"));
 
+            // The frame's own size; with the asked one when the plugin sends a smaller picture (its 640-wide fallback).
+            CHECK(lettered || has("64x36  1 KB"));
+            auto smaller = std::const_pointer_cast<CameraFeedState>(camera_state(3, 0xc02040u, 2));
+            smaller->width = 128, smaller->height = 72;
+            seen.clear();
+            s.display->set_cameras(smaller);
+            s.display->draw(snap, 1.2);
+            CHECK(lettered || has("64x36 OF 128x72"));
+
             // Layout and hits: tabs, PREV / NEXT, the list rows, a touch on the picture.
             const Rect screen(0, 0, w, h);
             for (const Rect& r : {l.view, l.side, l.prev, l.next, l.list, l.info}) CHECK(screen.contains(r));

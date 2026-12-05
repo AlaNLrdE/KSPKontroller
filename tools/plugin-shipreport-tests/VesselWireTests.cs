@@ -178,8 +178,66 @@ internal static partial class Program
         return v;
     }
 
+    /// <summary>A big vessel like the live one that took 4.5-6.5 s per wireframe in 0.19.30.0 (42 parts, 13 engines,
+    /// ~370 k chars): finely lathed tanks and bells with jittered vertices, split normals (duplicated vertices) and
+    /// detail boxes, deterministic.</summary>
+    public static List<WirePart> HeavyVessel(int partCount = 42)
+    {
+        var random = new Random(4242);
+        var parts = new List<WirePart>();
+        for (int i = 0; i < partCount; ++i)
+        {
+            double y = 1.5 * i, r = 0.6 + 0.4 * (i % 4);
+            int segments = 48 + 16 * (i % 5);
+            var profile = new List<double>();
+            for (int k = 0; k <= 40 + 10 * (i % 3); ++k) profile.AddRange(new[] { r * (1 + 0.15 * Math.Sin(k * 0.3)), y + 0.035 * k });
+            WireMesh hull = Lathe(0, 0, segments, true, profile.ToArray());
+            foreach (double[] v in hull.Vertices) { v[0] += 0.002 * random.NextDouble(); v[2] += 0.002 * random.NextDouble(); }
+            var split = new WireMesh();  // the same surface again with its own vertices (split normals weld back)
+            split.Vertices.AddRange(hull.Vertices);
+            split.Triangles.AddRange(hull.Triangles);
+            var part = Part(i % 7, hull, split);
+            for (int b = 0; b < 12; ++b)
+                part.Meshes.Add(Box(new[] { r + 0.02 * b, y + 0.1 * b, 0.0 }, new[] { r + 0.02 * b + 0.05, y + 0.1 * b + 0.04, 0.05 }, 30 * b));
+            if (i % 3 == 0)
+            {
+                part.Meshes.Add(Lathe(0, 0, 64, false, 0.3, y, 0.5, y - 0.6, 0.8, y - 1.4));
+                part.Engines.Add(Engine(0, y - 1.4 + PodY, 'L'));
+            }
+            part.Root = i == partCount - 1;
+            parts.Add(part);
+        }
+        return parts;
+    }
+
+    /// <summary>The faster edge extraction (0.19.32.0) gives the text of 0.19.30.0's, on the fixture and on a big
+    /// vessel with decimation; prints both times.</summary>
+    private static void WireSpeed()
+    {
+        Check(VesselWireFormat.Wire(12, 6, WireRocket(), VesselWireFormat.PartEdgeBudget, VesselWireFormat.VesselEdgeBudget) ==
+              VesselWireReference.Wire(12, 6, WireRocket(), VesselWireFormat.PartEdgeBudget, VesselWireFormat.VesselEdgeBudget),
+              "wire text: the reference implementation on the fixture");
+        List<WirePart> heavy = HeavyVessel();
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        string old = VesselWireReference.Wire(3, 8, heavy, VesselWireFormat.PartEdgeBudget, VesselWireFormat.VesselEdgeBudget);
+        double oldMs = clock.Elapsed.TotalMilliseconds;
+        clock.Restart();
+        string now = VesselWireFormat.Wire(3, 8, heavy, VesselWireFormat.PartEdgeBudget, VesselWireFormat.VesselEdgeBudget);
+        double nowMs = clock.Elapsed.TotalMilliseconds;
+        Check(now == old, "wire text: the reference implementation on a heavy vessel");
+        Check(VesselWireFormat.Edges(heavy[3], 200).Edges.Count == 200 &&
+              VesselWireFormat.Edges(heavy[3], 200).Points.Count == VesselWireReference.Edges(heavy[3], 200).Points.Count,
+              "decimated part: same points as the reference");
+        int triangles = 0;
+        foreach (WirePart p in heavy) foreach (WireMesh m in p.Meshes) triangles += m.Triangles.Count / 3;
+        Console.WriteLine(string.Format(System.Globalization.CultureInfo.InvariantCulture,
+            "vessel wire: {0} parts, {1} triangles -> {2} chars: {3:F0} ms (0.19.30.0: {4:F0} ms) (.NET)",
+            heavy.Count, triangles, now.Length, nowMs, oldMs));
+    }
+
     private static void VesselWire(string root)
     {
+        WireSpeed();
         string data = Path.Combine(root, "hmi-cpp", "tests", "data");
         string wirePath = Path.Combine(data, "vessel_wire_v1.txt"), statePath = Path.Combine(data, "vessel_wire_state_v1.txt");
         string wire = VesselWireFormat.Wire(12, 6, WireRocket(), VesselWireFormat.PartEdgeBudget, VesselWireFormat.VesselEdgeBudget);
