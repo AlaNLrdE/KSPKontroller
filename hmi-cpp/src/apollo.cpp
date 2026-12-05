@@ -293,8 +293,9 @@ void frame(Canvas& c, const Rect& r, const std::string& title) {
         steam_art->panel(r, 2.0 * u);
         if (brass)
             steam_title(c, r, title);
-        else if (!title.empty())
-            label(c, title, fit(c, {title}, 1.7f, r.w - 5 * u), r.x + 2.5 * u, r.y + 1.4 * u, Anchor::MidLeft);
+        else if (!title.empty())  // S-017: one Apollo title size, 2.6u INK with +0.06 em, as INSTRUMENTS' panels
+            label(c, title, fit(c, {title}, 2.6f, r.w - 5 * u), r.x + 2.5 * u, r.y + 1.7 * u, Anchor::MidLeft,
+                  palette.INK, true, .06f);
         return;
     }
     const float t = std::max(2.0f, rnd(.17 * u));
