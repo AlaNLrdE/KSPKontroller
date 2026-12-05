@@ -26,7 +26,7 @@ struct Inks {
         text = p.ink(), dim = p.dim_ink();
         const bool light = text.r * .3 + text.g * .59 + text.b * .11 < 110;
         good = light ? Color{20, 112, 50} : theme::GOOD;
-        warn = light ? Color{168, 86, 0} : theme::WARN;
+        warn = light ? Color{107, 53, 0} : theme::WARN;  // 4.6:1 on Apollo's #B1B2AE plate (#A85600 was 2.5:1)
         bad = light ? Color{176, 30, 30} : theme::BAD;
     }
 };
