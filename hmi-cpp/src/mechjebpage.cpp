@@ -102,22 +102,43 @@ struct Rows {
         l.arm_text = Rect::f(x, y + bh + .3 * t(), aw + 4 * t(), 2.4 * t());
         y += bh + 3.2 * t();
     }
+    // Readouts are not controls: on the touch screen they keep the screen's unit (t), not the finger-sized rows.
     /// A reported number: its label, a window where the stepper would be and the unit.
     void readout(const std::string& key, const char* label = nullptr) {
         const MjField* f = mj_field(key);
-        const double vw = 11 * u + 2 * (STEP + .5) * u;  // where a stepper's keys and value would be (S-021)
-        const Rect face = Rect::f(x + w - vw, y, vw, RH * u);
-        l.readouts.push_back({face, key, false});
-        caption(with_unit(label ? label : f ? f->label : key, f), 1.5f, x, y + RH * u / 2, Anchor::MidLeft,
-                face.x - .8 * u - x);
-        y += PITCH * u;
+        const double ru = t(), vw = 11 * ru + 2 * (STEP + .5) * ru;  // where a stepper's keys and value would be (S-021)
+        const Rect face = Rect::f(x + w - vw, y, vw, RH * ru);
+        l.readouts.push_back({face, key, MjReadout::Number});
+        caption(with_unit(label ? label : f ? f->label : key, f), 1.5f, x, y + RH * ru / 2, Anchor::MidLeft,
+                face.x - .8 * ru - x);
+        y += PITCH * ru;
     }
-    /// A reported text: its label on the left, the text in the rest of the row.
-    void text(const std::string& key, const char* label) {
-        const double lw = w * .34;
-        caption(label, 1.5f, x, y + RH * u / 2, Anchor::MidLeft, lw - .6 * u);
-        l.readouts.push_back({Rect::f(x + lw, y, w - lw, RH * u), key, true});
-        y += PITCH * u;
+    /// A reported text (or a text built from the report: `kind`): its label on the left, the text in the rest.
+    void text(const std::string& key, const char* label, MjReadout::Kind kind = MjReadout::Text,
+              const std::string& key2 = "", const std::string& none = "") {
+        const double ru = t(), lw = w * .56;  // room for MechJeb's long planner labels
+        caption(label, 1.5f, x, y + RH * ru / 2, Anchor::MidLeft, lw - .6 * ru);
+        l.readouts.push_back({Rect::f(x + lw, y, w - lw, RH * ru), key, kind, key2, none});
+        y += (RH + .5) * ru;
+    }
+    /// The Rendezvous Planner's message line across the group (MechJeb's own text, amber).
+    void message() {
+        const double ru = t();
+        l.readouts.push_back({Rect::f(x, y, w, RH * ru), "rendezvous.planner_error", MjReadout::Message});
+        y += (RH + .5) * ru;
+    }
+    /// An action button with the setting it uses at its right ("ESTABLISH NEW ORBIT" [- 200 +], "NEW ORBIT AT km").
+    void action_number(const char* action, const std::string& key) {
+        const double left = stepper(key);
+        const Rect value = l.items[l.items.size() - 2].face;
+        const int a = mj_action_index(action);
+        l.items.push_back({MjControl{MjControl::Action, a}, Rect::f(x, y, left - x, RH * u),
+                           a >= 0 ? mj_actions()[size_t(a)].legend : action});
+        const MjField* f = mj_field(key);
+        const bool unit = f && *f->unit;
+        if (unit)  // the unit under the value window, as MechJeb's "km" beside its text box
+            caption(f->unit, 1.4f, value.centerx(), y + RH * u + .2 * t(), Anchor::MidTop, value.w, true);
+        y += PITCH * u + (unit ? 1.8 * t() : 0);
     }
     /// STATUS, MechJeb's text (two lines) and the last refusal.
     void status() {
@@ -349,8 +370,35 @@ void page_groups(Flow& f, MjPage page, int path) {
             });
             break;
         case MjPage::Rendezvous:
+            // MechJeb's Rendezvous Autopilot and Rendezvous Planner windows, line for line (user, 2026-12-05, with an
+            // in-game screenshot): both in the one page, the autopilot first.
+            f.add("AUTOPILOT", [&](Rows& r) {
+                r.text("target.name", "RENDEZVOUS TARGET", MjReadout::Text, "", "NONE: SELECT ONE IN THE GAME");
+                r.arm({"rendezvous.engage", "rendezvous.disengage"});
+                for (const char* k : {"rendezvous.desired_distance", "rendezvous.max_phasing_orbits", "rendezvous.max_closing_speed"})
+                    r.number(k);
+                r.flags({"rendezvous.autowarp"});
+                r.status();
+            });
+            f.add("PLANNER", [&](Rows& r) {
+                r.text("rendezvous.target_pe", "TARGET ORBIT", MjReadout::Orbit, "rendezvous.target_ap");
+                r.text("rendezvous.orbit_pe", "CURRENT ORBIT", MjReadout::Orbit, "rendezvous.orbit_ap");
+                r.text("rendezvous.relative_inclination", "RELATIVE INCLINATION", MjReadout::Angle);
+                r.text("rendezvous.closest_approach_in", "TIME UNTIL CLOSEST APPROACH", MjReadout::Duration);
+                r.text("rendezvous.closest_approach_separation", "SEPARATION AT CLOSEST APPROACH", MjReadout::Distance);
+                r.message();
+                // MechJeb's buttons, in its order
+                r.actions({"rendezvous.align_planes"});
+                r.action_number("rendezvous.establish_orbit", "rendezvous.phasing_altitude");
+                r.actions({"rendezvous.hohmann"});
+                r.actions({"rendezvous.match_velocities"});
+                r.actions({"rendezvous.get_closer"});
+                r.actions({"rendezvous.remove_nodes"});
+                r.flags({"rendezvous.autowarp"});
+            });
+            break;
         case MjPage::Docking: {
-            const bool rdv = page == MjPage::Rendezvous;
+            const bool rdv = false;
             f.add("AUTOPILOT", [&](Rows& r) {
                 r.arm({rdv ? "rendezvous.engage" : "docking.engage", rdv ? "rendezvous.disengage" : "docking.disengage"});
                 r.status();
@@ -447,50 +495,84 @@ void page_groups(Flow& f, MjPage page, int path) {
 // ============================================================================================ layout
 namespace {
 
-/// The touch screen's portrait page (two displays, docs/hmi.rst "Two displays"): no ribbon; the page bar on top, the
-/// nine modules in a 3 x 3 grid below it, the module page in one column under them with its rows 1.7 times as tall
-/// (7.8u, at least 90 px: every key a finger target), the sheets beyond the first behind a full-width PAGE n/m key
-/// at the bottom.
-MechJebLayout mechjeb_layout_portrait(const Canvas& c, MjPage page, int path, int sheet) {
+/// The touch screen's portrait MechJeb (two displays, docs/hmi.rst "Two displays"; redesign approved by the user,
+/// 2026-12-05): no ribbon. A 7.8u page bar on top: "MODULES" back to the list at its left on a module page, the
+/// module's name, MechJeb's state at the right, or a red DISENGAGE there while an autopilot runs. Below it either the
+/// module list (nine full-width rows, MJ_HOME_ORDER) or the module's page at full height in one column with its rows
+/// 1.7 times as tall (7.8u, at least 90 px: every key a finger target); the sheets beyond the first behind a
+/// full-width PAGE n/m key at the bottom.
+MechJebLayout mechjeb_layout_portrait(const Canvas& c, MjPage page, int path, int sheet, bool home) {
     constexpr double ROW = 1.7;  // the page's row unit, in u
     const double u = c.u, W = c.w, m = 1.5 * u, H = c.h;
     const int module = std::clamp(int(page) - 1, 0, MJ_MODULE_COUNT - 1);
-    const double bh = 7.8 * u, gap = .8 * u, menu_h = (IN + PAD) * u + 3 * bh + 2 * gap;
-    const Rect bar = Rect::f(m, m, W - 2 * m, 6 * u);
-    const Rect menu = Rect::f(m, bar.bottom() + 1.2 * u, W - 2 * m, menu_h);
-    const Rect sheet_key = Rect::f(m, H - m - bh, W - 2 * m, bh);
-    const double top = menu.bottom() + 1.5 * u, bottom = sheet_key.y - 1.2 * u;
-    auto build = [&](int want) {
-        MechJebLayout l;
+    const double bh = 7.8 * u, gap = .8 * u;
+    const Rect bar = Rect::f(m, m, W - 2 * m, bh);
+    const double top = bar.bottom() + 1.5 * u;
+    auto head = [&](MechJebLayout& l) {
         l.ribbon = ribbon_layout(c);  // empty tabs on the touch screen
         l.bar = bar;
-        l.groups.push_back({menu, "MODULES"});
-        const double mx = menu.x + PAD * u, mw = (menu.w - 2 * PAD * u - 2 * gap) / 3, my = menu.y + IN * u;
-        for (int i = 0; i < MJ_MODULE_COUNT; ++i)
-            l.items.push_back({MjControl{MjControl::Module, i},
-                               Rect::f(mx + (i % 3) * (mw + gap), my + (i / 3) * (bh + gap), mw, bh), MJ_MODULES[i].title});
+        l.home = home;
+        l.message = Rect::f(m, top, W - 2 * m, H - m - top);
+        double title_x = bar.x + 1.2 * u;
+        if (!home) {
+            const Rect back = Rect::f(bar.x, bar.y, 22 * u, bar.h);
+            l.items.push_back({MjControl{MjControl::Back}, back, "<  MODULES"});
+            title_x = back.right() + 1.6 * u;
+        }
+        // DISENGAGE: always placed, drawn and answering only while an autopilot runs (paint_mechjeb, MechJebInput).
+        const int all = mj_action_index("all.disengage");
+        l.items.push_back({MjControl{MjControl::Action, all}, Rect::f(bar.right() - 26 * u, bar.y, 26 * u, bar.h),
+                           mj_actions()[size_t(all)].legend});
+        // The control strip already says MECHJEB: the bar names the module only (the list: MechJeb itself).
+        l.captions.push_back({home ? "MECHJEB 2" : MJ_MODULES[module].title, 2.4f, title_x, double(bar.centery()),
+                              Anchor::MidLeft, bar.right() - 27 * u - title_x, false, true});
+    };
+    if (home) {
+        MechJebLayout l;
+        head(l);
+        const double rh = std::min(13.0 * u, (H - m - top - (MJ_MODULE_COUNT - 1) * gap) / MJ_MODULE_COUNT);
+        for (int row = 0; row < MJ_MODULE_COUNT; ++row)
+            l.items.push_back({MjControl{MjControl::Module, MJ_HOME_ORDER[row]}, Rect::f(m, top + row * (rh + gap), W - 2 * m, rh), ""});
+        return l;
+    }
+    auto build = [&](int want, double bottom) {
+        MechJebLayout l;
+        head(l);
         Flow f(l, ROW * u, m, W - 2 * m, top, bottom, want, 1, IN * u);
-        f.tu = u;  // STATUS and FLIGHT are text and windows: the screen's own unit
+        f.tu = u;  // STATUS, FLIGHT and readouts are text and windows: the screen's own unit
         page_groups(f, page, page == MjPage::Ascent ? path : -1);
         l.sheets = f.finish();
         l.sheet = want;
-        // The control strip already says MECHJEB: the bar names the module only.
-        l.captions.push_back({MJ_MODULES[module].title, 2.2f, l.bar.x + 1.2 * u, double(l.bar.centery()), Anchor::MidLeft,
-                              l.bar.w * .36, false, true});
         if (l.sheets > 1)
-            l.items.push_back({MjControl{MjControl::Sheet}, sheet_key, fmt::str("PAGE %d/%d  >", want + 1, l.sheets)});
+            l.items.push_back({MjControl{MjControl::Sheet}, Rect::f(m, H - m - bh, W - 2 * m, bh), fmt::str("PAGE %d/%d  >", want + 1, l.sheets)});
         return l;
     };
-    MechJebLayout l = build(std::max(0, sheet));
-    if (sheet < 0 || sheet >= l.sheets) l = build(((sheet % l.sheets) + l.sheets) % l.sheets);
-    return l;
+    // The PAGE key names the next sheet's first group ("PAGE 1/2  \xC2\xB7  PLANNER  >").
+    auto named = [&](MechJebLayout l, double bottom) {
+        if (l.sheets > 1) {
+            const MechJebLayout next = build((l.sheet + 1) % l.sheets, bottom);
+            for (MjItem& it : l.items)
+                if (it.ctl.kind == MjControl::Sheet && !next.groups.empty())
+                    it.legend = fmt::str("PAGE %d/%d  \xC2\xB7  %s  >", l.sheet + 1, l.sheets, next.groups[0].title.c_str());
+        }
+        return l;
+    };
+    // One sheet when everything fits down to the bottom; otherwise room for the PAGE n/m key.
+    const MechJebLayout whole = build(0, H - m);
+    if (whole.sheets == 1) return whole;
+    const double bottom = H - m - bh - 1.2 * u;
+    MechJebLayout l = build(std::max(0, sheet), bottom);
+    if (sheet < 0 || sheet >= l.sheets) l = build(((sheet % l.sheets) + l.sheets) % l.sheets, bottom);
+    return named(std::move(l), bottom);
 }
 
 }  // namespace
 
-MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet) {
+const int MJ_HOME_ORDER[MJ_MODULE_COUNT] = {0, 1, 2, 4, 5, 3, 6, 7, 8};
+
+MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet, bool home) {
     if (page == MjPage::Menu) page = MjPage::Ascent;  // the menu is always beside a module page
-    if (c.touch_panel && c.h > c.w) return mechjeb_layout_portrait(c, page, path, sheet);
+    if (c.touch_panel && c.h > c.w) return mechjeb_layout_portrait(c, page, path, sheet, home);
     const double u = c.u, W = c.w, m = 2.5 * u, g = 1.8 * u;
     const RibbonLayout ribbon = ribbon_layout(c);
     const double bar_y = ribbon.ribbon.bottom() + .6 * u, top = bar_y + 5.8 * u, bottom = c.h - 1.5 * u;
@@ -594,9 +676,12 @@ int mechjeb_path(const Snapshot& s) {
 void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v, CockpitPainter& p) {
     const MechJebInput* in = art ? nullptr : v.input;
     const MjPage page = v.input && v.input->page() != MjPage::Menu ? v.input->page() : MjPage::Ascent;
-    const MechJebLayout l = mechjeb_layout(c, page, mechjeb_path(s), v.input ? v.input->sheet() : 0);
+    const MechJebLayout l = mechjeb_layout(c, page, mechjeb_path(s), v.input ? v.input->sheet() : 0, v.input && v.input->home());
     const double u = c.u, now = v.now;
     const MechJebReport* mj = s.mechjeb && s.mechjeb->ok() ? s.mechjeb.get() : nullptr;
+    const bool portrait = c.touch_panel && c.h > c.w;
+    const int disengage_all = mj_action_index("all.disengage");
+    const bool any_engaged = mj && mj_any_engaged(*mj);
 
     paint_ribbon(c, art, FlightScene::MechJeb, p);
     if (art) {
@@ -615,8 +700,11 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
     else if (s.mechjeb->status == MechJebReport::Status::Error) state = "MECHJEB ERROR: " + upper(s.mechjeb->error), tone = Lamp::Red;
     else state = "MECHJEB " + s.mechjeb->version, tone = Lamp::Green;
     // R-031: while an autopilot flies the ship, a white lit chip replaces the version string.
-    const std::string chip = mj ? mj_autopilot_chip(*mj) : "";
-    if (!art && !chip.empty()) {
+    // The touch screen has its red DISENGAGE there instead.
+    const std::string chip = mj && !portrait ? mj_autopilot_chip(*mj) : "";
+    if (!art && portrait && any_engaged) {
+        // the DISENGAGE key (below) takes the bar's right end
+    } else if (!art && !chip.empty()) {
         // As wide as the bar allows right of PAGE n/m (or of the page title when the module has one sheet).
         double left = l.bar.x + l.bar.w * .385;
         for (const MjItem& item : l.items)
@@ -628,7 +716,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
         p.text(c, chip, MJ_CHIP_UNITS, p.lit_ink(), face.centerx(), face.centery(), Anchor::Center, w - 2.0 * u);
     } else if (!art)
         p.text(c, state, 1.6f, tone == Lamp::Off ? p.key_ink() : p.lamp_color(tone), l.bar.right() - 1.2 * u,
-               l.bar.centery(), Anchor::MidRight, l.bar.w * .45);
+               l.bar.centery(), Anchor::MidRight, portrait ? 25 * u : l.bar.w * .45);
 
     const std::optional<bool> engaged = mj ? mj->flag("ascent.enabled") : std::nullopt;
     const bool armed = in && in->armed(now);
@@ -650,8 +738,27 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             case MjControl::Tab: break;  // paint_ribbon
             case MjControl::Module: {
                 // The menu: the shown module lit; a dot at the left, green while that module's autopilot runs.
-                const bool shown = int(page) - 1 == k.index;
-                {
+                const bool shown = !l.home && int(page) - 1 == k.index;
+                if (l.home) {
+                    // The touch list: a full-width key per module in the page bar's material (a lamp would put
+                    // Steampunk's jewel under the text), its title and one-line description at the left.
+                    const double tx = item.face.x + 4.2 * u, room = item.face.w * .62;
+                    if (art) {
+                        c.rounded_rect(item.face, float(.6 * u), p.key_fill());
+                        // the key's own ink (light on every skin's key face; p.ink() is for engraved panel captions)
+                        p.text(c, MJ_MODULES[k.index].title, 3.0f, p.key_ink(), tx, item.face.y + item.face.h * .36,
+                               Anchor::MidLeft, room);
+                        p.text(c, MJ_MODULES[k.index].summary, 1.9f, p.key_ink(), tx, item.face.y + item.face.h * .72,
+                               Anchor::MidLeft, room);
+                    } else if (mj) {
+                        if (const auto why = mj_module_unavailable(k.index, *mj, s)) {
+                            p.veil(c, item.face);  // not applicable now: dimmed, still opens
+                            p.text(c, *why, 1.9f, p.veil_ink(), item.face.right() - 2.0 * u, item.face.centery(),
+                                   Anchor::MidRight, item.face.w * .3);
+                        }
+                    }
+                }
+                if (!l.home) {
                     // S-020: the module list letters at up to 2.6u (Apollo / Steampunk lamps start from 2.24u).
                     struct Base {
                         CockpitPainter& p;
@@ -666,7 +773,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 auto state_word = [&](const char* word) {
                     const Color ink = shown ? p.face_ink(Lamp::White) : Color{155, 242, 139};  // #9BF28B on dark faces
                     // The touch screen's narrower module keys: the word in the lower right corner, under the legend.
-                    const bool corner = c.touch_panel && c.h > c.w;
+                    const bool corner = portrait && !l.home;
                     p.text(c, word, exact_units(2.2f), ink, item.face.right() - 1.0 * u,
                            corner ? item.face.bottom() - 1.3 * u : dy, Anchor::MidRight, item.face.w * .3);
                 };
@@ -680,7 +787,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                     c.circle(rx, dy, rr, green);
                     c.ring(rx, dy, rr, float(.18 * u), shown ? p.lit_ink() : p.dim_ink());
                     state_word("FLYING");
-                } else if (mj && mj_module_engaged(k.index, *mj).value_or(false)) {
+                } else if (mj && mj_module_engaged(k.index, *mj).value_or(false) && !(l.home && k.index == 1)) {
                     const Color green = p.lamp_color(Lamp::Green);
                     c.fill_rect(float(item.face.x), float(item.face.y), float(.8 * u), float(item.face.h), green);
                     c.circle(dx, dy, dr, green);
@@ -718,6 +825,13 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             }
             case MjControl::Arm: p.lamp(c, item.face, item.legend, armed ? Lamp::Amber : Lamp::Off, art); break;
             case MjControl::Action: {
+                if (k.index == disengage_all) {  // the touch screen's red DISENGAGE: only while an autopilot runs
+                    if (!art && any_engaged) {
+                        p.lamp(c, item.face, item.legend, Lamp::Off, true);
+                        p.lamp(c, item.face, item.legend, Lamp::Red, false);
+                    }
+                    break;
+                }
                 // An action that starts something is lit green while the report says it runs (white while armed);
                 // ABORT TIMED LAUNCH amber while a countdown runs.
                 Lamp lit = Lamp::Off;
@@ -743,22 +857,39 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 p.lamp(c, item.face, item.legend, Lamp::Off, art);
                 break;
             }
-            default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;  // Back
+            default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;
         }
         // Without MechJeb data the page's controls cannot act: veiled, with no value behind them.
         const bool setting = k.kind != MjControl::Tab && k.kind != MjControl::Back && k.kind != MjControl::Module &&
-                             k.kind != MjControl::Sheet;
+                             k.kind != MjControl::Sheet && !(k.kind == MjControl::Action && k.index == disengage_all);
         if (!art && setting && !mj) p.veil(c, item.face);
         else if (!art && mj && (k.kind == MjControl::Value || k.kind == MjControl::Flag) && !mj->has(k.key))
             p.veil(c, item.face);  // this MechJeb has no such setting
     }
 
     for (const MjReadout& r : l.readouts) {
-        if (r.text) {
-            if (!art && mj)
-                if (const auto t = mj->text(r.key); t && !t->empty())
-                    p.text(c, shorten_to(p, c, upper(*t), 1.6f, r.face.w), 1.6f, p.ink(), r.face.x, r.face.centery(),
-                           Anchor::MidLeft, r.face.w);
+        if (r.kind != MjReadout::Number) {
+            if (art || !mj) continue;
+            std::string text;
+            Color ink = p.ink();
+            if (r.kind == MjReadout::Text) {
+                text = upper(mj->text(r.key).value_or(""));
+                if (text.empty() && !r.none.empty() && !mj->has(r.key)) text = r.none, ink = p.dim_ink();
+            } else if (r.kind == MjReadout::Orbit) {  // "PE x AP", as MechJeb's planner
+                const auto pe = mj->number(r.key), ap = mj->number(r.key2);
+                if (pe && ap) text = fmt::distance(*pe) + "  x  " + fmt::distance(*ap);
+            } else if (r.kind == MjReadout::Duration) {
+                if (const auto t = mj->number(r.key)) text = fmt::duration(std::max(0.0, *t));
+            } else if (r.kind == MjReadout::Angle) {  // MechJeb: "6.00º"
+                if (const auto a = mj->number(r.key)) text = fmt::str("%.2f\xC2\xB0", *a);
+            } else if (r.kind == MjReadout::Distance) {
+                if (const auto m = mj->number(r.key)) text = fmt::distance(*m);
+            } else {
+                text = mj_rendezvous_message(*mj), ink = p.lamp_color(Lamp::Amber);
+            }
+            if (!text.empty())
+                p.text(c, shorten_to(p, c, text, 1.6f, r.face.w), 1.6f, ink, r.face.x, r.face.centery(), Anchor::MidLeft,
+                       r.face.w);
             continue;
         }
         const MjField* f = mj_field(r.key);
@@ -827,8 +958,29 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
         }
     }
 
+    // The touch screen without MechJeb data: one clear sentence over the page (user-approved, 2026-12-05).
+    if (!art && portrait && !mj && l.message.w > 0) {
+        std::string head = "NO MECHJEB DATA", sub = s.mechjeb_problem.empty() ? "WAITING FOR THE GAME" : upper(s.mechjeb_problem);
+        if (s.mechjeb && s.mechjeb->status == MechJebReport::Status::Missing)
+            head = "MECHJEB IS NOT INSTALLED", sub = "INSTALL MECHJEB 2 IN THE GAME TO USE THESE MODULES";
+        else if (s.mechjeb && s.mechjeb->status == MechJebReport::Status::NoCore)
+            head = "MECHJEB NOT ON THIS VESSEL", sub = "THIS VESSEL HAS NO MECHJEB PART OR CORE";
+        else if (s.mechjeb && s.mechjeb->status == MechJebReport::Status::Error)
+            head = "MECHJEB ERROR", sub = upper(s.mechjeb->error);
+        // the whole page below the bar: nothing under it can act without MechJeb
+        const Rect box = l.message;
+        c.rounded_rect(box, float(.8 * u), p.well());
+        p.frame(c, box, "MECHJEB");
+        const double cy = box.y + std::min(box.h * .4, 40 * u);
+        p.text(c, head, 3.4f, p.lamp_color(Lamp::Amber), box.centerx(), cy, Anchor::Center, box.w - 4 * u);
+        p.text(c, shorten_to(p, c, sub, 1.9f, box.w - 4 * u), 1.9f, p.ink(), box.centerx(), cy + 6 * u, Anchor::Center,
+               box.w - 4 * u);
+    }
+
     if (!in) return;
-    for (const MjItem& item : l.items) p.feedback(c, item.face, in->feedback(item.ctl.id(), now), now);
+    for (const MjItem& item : l.items)
+        if (!(item.ctl.kind == MjControl::Action && item.ctl.index == disengage_all && !any_engaged))
+            p.feedback(c, item.face, in->feedback(item.ctl.id(), now), now);
 
     // The keypad overlay, on top of everything (live pass only).
     const Keypad& pad = in->keypad();

@@ -1046,7 +1046,8 @@ void Display::stale_tags(const Snapshot& snap, double now) {
         panels = {l.attitude, l.staging, l.recovery, l.systems, l.groups, l.strip};
     } else if (mechjeb_shown_) {
         const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Ascent;
-        for (const auto& g : mechjeb_layout(c_, page, mechjeb_path_, mechjeb_input_ ? mechjeb_input_->sheet() : 0).groups)
+        for (const auto& g : mechjeb_layout(c_, page, mechjeb_path_, mechjeb_input_ ? mechjeb_input_->sheet() : 0,
+                                            mechjeb_input_ && mechjeb_input_->home()).groups)
             panels.push_back(g.rect);
     } else if (orbit_scene_shown_) {
         const OrbitSceneLayout l = orbit_scene_layout(c_);
@@ -1198,7 +1199,8 @@ std::optional<MjControl> Display::mechjeb_hit(int x, int y) const {
     const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Ascent;
     const bool pad = mechjeb_input_ && mechjeb_input_->keypad().is_open();
     const int sheet = mechjeb_input_ ? mechjeb_input_->sheet() : 0;
-    return ksphmi::mechjeb_hit(mechjeb_layout(c_, page, mechjeb_path_, sheet), pad, keypad_layout(c_), x, y);
+    const bool home = mechjeb_input_ && mechjeb_input_->home();
+    return ksphmi::mechjeb_hit(mechjeb_layout(c_, page, mechjeb_path_, sheet, home), pad, keypad_layout(c_), x, y);
 }
 
 void Display::mechjeb(const Snapshot& s, double now) {
@@ -1359,8 +1361,9 @@ std::string Display::mechjeb_key(const Snapshot& s) const {
     const MjPage page = mechjeb_input_ && mechjeb_input_->page() != MjPage::Menu ? mechjeb_input_->page() : MjPage::Ascent;
     const int path = page == MjPage::Ascent ? mechjeb_path(s) : -1;
     // the art holds the page, its path's rows and the sheet's groups (PAGE n/m)
-    const int sheet = mechjeb_layout(c_, page, path, mechjeb_input_ ? mechjeb_input_->sheet() : 0).sheet;
-    return std::string(mj_page_name(page)) + ":" + std::to_string(path) + ":" + std::to_string(sheet);
+    const bool home = mechjeb_input_ && mechjeb_input_->home();
+    const int sheet = mechjeb_layout(c_, page, path, mechjeb_input_ ? mechjeb_input_->sheet() : 0, home).sheet;
+    return std::string(home ? "home" : mj_page_name(page)) + ":" + std::to_string(path) + ":" + std::to_string(sheet);
 }
 
 void Display::header(const Snapshot& snap, double now) {

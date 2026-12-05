@@ -3081,6 +3081,43 @@ TEST(touch_portrait_mechjeb_pages_place_every_control_finger_sized) {
         d.set_flight_scene(FlightScene::MechJeb);
         d.set_mechjeb_input(&input);
         const Snapshot snap = demo(30);
+        {
+            // the module list (user-approved redesign, 2026-12-05): nine full-width rows in flight-phase order under
+            // the page bar, the bar's DISENGAGE, no MODULES key; each a finger target hit at its centre
+            input.set_page(MjPage::Menu);
+            const MechJebLayout l = mechjeb_layout(c, MjPage::Ascent, mechjeb_path(snap), 0, true);
+            CHECK(l.home && l.sheets == 1);
+            std::vector<int> order;
+            int disengage = 0;
+            for (const MjItem& it : l.items) {
+                CHECK(it.ctl.kind != MjControl::Back && it.ctl.kind != MjControl::Tab);
+                if (it.ctl.kind == MjControl::Module) {
+                    order.push_back(it.ctl.index);
+                    CHECK(it.face.w > c.w * .9 && it.face.h >= 90 - 1 && screen.contains(it.face) && !it.face.collides(l.bar));
+                }
+                if (it.ctl.kind == MjControl::Action) {
+                    disengage += it.ctl.index == mj_action_index("all.disengage");
+                    CHECK(l.bar.contains(it.face));
+                }
+                const auto hit = mechjeb_hit(l, false, keypad_layout(c), it.face.centerx(), it.face.centery());
+                CHECK(hit && hit->id() == it.ctl.id());
+            }
+            CHECK_EQ(disengage, 1);
+            CHECK(order == std::vector<int>(MJ_HOME_ORDER, MJ_HOME_ORDER + MJ_MODULE_COUNT));
+            CHECK_EQ(MJ_MODULES[order[3]].title, std::string("RENDEZVOUS"));
+            CHECK_EQ(MJ_MODULES[order[5]].title, std::string("LANDING GUIDANCE"));
+            double smallest = 1e9;
+            s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                if (!screen.contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + " list: text off the screen: " + text);
+                smallest = std::min(smallest, double(r.h));
+            };
+            d.draw(snap, 1);
+            s.canvas->on_text = nullptr;
+            CHECK(d.mechjeb_shown() && smallest >= PORTRAIT_TEXT_MIN_U * u);
+            const auto [x, y] = t.tap(l.items.back().face.centerx(), l.items.back().face.centery());
+            const auto hit = d.mechjeb_hit(x, y);
+            CHECK(hit && hit->kind == MjControl::Module && hit->index == MJ_HOME_ORDER[MJ_MODULE_COUNT - 1]);
+        }
         for (int pi = 1; pi < MJ_PAGE_COUNT; ++pi) {
             const MjPage page = MjPage(pi);
             input.set_page(page);
@@ -3090,6 +3127,9 @@ TEST(touch_portrait_mechjeb_pages_place_every_control_finger_sized) {
                 const MechJebLayout l = mechjeb_layout(c, page, mechjeb_path(snap), sheet);
                 const std::string where = std::string(skin) + " " + mj_page_name(page) + fmt::str(" sheet %d", sheet + 1);
                 CHECK(screen.contains(l.bar));
+                // MODULES back to the list at the bar's left on every module page
+                CHECK(!l.items.empty() && l.items[0].ctl.kind == MjControl::Back && l.bar.contains(l.items[0].face) &&
+                      l.items[0].face.x == l.bar.x);
                 for (const auto& g : l.groups) CHECK(screen.contains(g.rect) && !g.rect.collides(l.bar));
                 for (size_t i = 0; i < l.groups.size(); ++i)
                     for (size_t j = i + 1; j < l.groups.size(); ++j) CHECK(!l.groups[i].rect.collides(l.groups[j].rect));
@@ -3558,6 +3598,81 @@ TEST(mechjeb_review_screenshots_on_request) {
             s.display->draw(snap, 3 + pi);
             CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_" + mj_page_name(MjPage(pi)) + ".png"));
         }
+    }
+}
+
+TEST(touch_portrait_mechjeb_rendezvous_holds_both_mechjeb_windows) {
+    // The RENDEZVOUS page (user, 2026-12-05): MechJeb's Rendezvous Autopilot and Rendezvous Planner, every line and
+    // button of both, on the touch screen and on one landscape screen.
+    auto collect = [](const Canvas& c) {
+        std::set<std::string> ids, readouts, groups;
+        const int sheets = mechjeb_layout(c, MjPage::Rendezvous, -1, 0).sheets;
+        for (int sheet = 0; sheet < sheets; ++sheet) {
+            const MechJebLayout l = mechjeb_layout(c, MjPage::Rendezvous, -1, sheet);
+            for (const MjItem& it : l.items)
+                ids.insert(it.ctl.kind == MjControl::Action ? mj_actions()[size_t(it.ctl.index)].name : it.ctl.id());
+            for (const MjReadout& r : l.readouts) readouts.insert(r.key);
+            for (const auto& g : l.groups) groups.insert(g.title);
+        }
+        for (const char* k : {"rendezvous.engage", "rendezvous.disengage", "rendezvous.desired_distance",
+                              "rendezvous.max_phasing_orbits", "rendezvous.max_closing_speed", "rendezvous.autowarp",
+                              "rendezvous.align_planes", "rendezvous.establish_orbit", "rendezvous.phasing_altitude",
+                              "rendezvous.hohmann", "rendezvous.match_velocities", "rendezvous.get_closer",
+                              "rendezvous.remove_nodes"})
+            if (!ids.count(k)) check::fail(__FILE__, __LINE__, std::string("rendezvous page lacks ") + k);
+        for (const char* k : {"target.name", "rendezvous.target_pe", "rendezvous.orbit_pe", "rendezvous.relative_inclination",
+                              "rendezvous.closest_approach_in", "rendezvous.closest_approach_separation",
+                              "rendezvous.planner_error"})
+            if (!readouts.count(k)) check::fail(__FILE__, __LINE__, std::string("rendezvous page lacks readout ") + k);
+        CHECK(groups.count("AUTOPILOT") && groups.count("PLANNER"));
+    };
+    for (const char* skin : {"classic", "ksp2"}) {
+        PortraitTouch t(skin);
+        collect(*t.screen.canvas);
+        Screen wide(1920, 1080, skin);
+        collect(*wide.canvas);
+    }
+}
+
+TEST(touch_portrait_mechjeb_review_screenshots_on_request) {
+    // KSPHMI_SHOTS=DIR: the touch screen's module list (engaged, nothing to do, no MechJeb on the vessel) and the
+    // RENDEZVOUS page's sheets, in every skin (demo data, no game art).
+    const char* dir = std::getenv("KSPHMI_SHOTS");
+    if (!dir) return;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        PortraitTouch t(skin);
+        Screen& s = t.screen;
+        Display& d = *s.display;
+        MechJebInput input;
+        d.set_flight_scene(FlightScene::MechJeb);
+        d.set_mechjeb_input(&input);
+        const Snapshot snap = demo(30);
+        const std::string base = std::string(dir) + "/" + skin + "_touch_mechjeb_";
+        d.draw(snap, 1);
+        CHECK(save_png(s.surface, base + "list.png"));
+        Snapshot idle = snap;
+        auto r = std::make_shared<MechJebReport>(*snap.mechjeb);
+        r->values["ascent.enabled"] = "0", r->values["node.count"] = "0";
+        for (const char* k : {"target.name", "target.distance", "target.speed", "node.next_in", "node.next_dv", "node.burn_time",
+                              "rendezvous.same_soi", "rendezvous.target_pe", "rendezvous.target_ap", "rendezvous.orbit_pe",
+                              "rendezvous.orbit_ap", "rendezvous.relative_inclination", "rendezvous.closest_approach_in",
+                              "rendezvous.closest_approach_separation"})
+            r->values.erase(k);
+        idle.mechjeb = r;
+        d.draw(idle, 2);
+        CHECK(save_png(s.surface, base + "list_idle.png"));
+        Snapshot nocore = snap;
+        nocore.mechjeb = std::make_shared<const MechJebReport>(*parse_mechjeb_report("v=1 rev=3 mj=nocore version=2.15.3.0\n"));
+        d.draw(nocore, 3);
+        CHECK(save_png(s.surface, base + "nocore.png"));
+        input.press({MjControl::Module, 4}, snap, 4);
+        for (int sheet = 0; sheet < mechjeb_layout(*s.canvas, MjPage::Rendezvous, -1, 0).sheets; ++sheet) {
+            d.draw(snap, 5 + sheet);
+            CHECK(save_png(s.surface, base + fmt::str("rendezvous_%d.png", sheet + 1)));
+            input.press({MjControl::Sheet}, snap, 5 + sheet);
+        }
+        d.draw(idle, 9);
+        CHECK(save_png(s.surface, base + "rendezvous_notarget.png"));
     }
 }
 

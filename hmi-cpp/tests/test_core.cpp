@@ -4399,7 +4399,7 @@ TEST(mechjeb_phase2_pages_send_choices_and_actions) {
         CHECK_EQ(mj_action_index(mj_actions()[i].name), int(i));
         if (*mj_actions()[i].confirm) CHECK(mj_field(mj_actions()[i].confirm) || s.mechjeb->has(mj_actions()[i].confirm));
     }
-    CHECK_EQ(mj_action_index("all.disengage"), -1);  // the plugin has it; no page sends it
+    CHECK(mj_action_index("all.disengage") >= 0);  // the touch screen's red DISENGAGE (2026-12-05)
     // menu tiles follow the report
     const MechJebReport& r = *s.mechjeb;
     CHECK(*mj_module_engaged(1, r));   // one node planned
@@ -4462,6 +4462,83 @@ TEST(mechjeb_phase2_pages_send_choices_and_actions) {
     for (int k : {1, 2}) in.press({MjControl::Pad, k}, s, 10);
     p = in.press({MjControl::Pad, PAD_SET}, s, 10);
     CHECK(p.commands.size() == 1 && p.commands[0].key == "landing.target_lat" && p.commands[0].text == "12");
+}
+
+TEST(mechjeb_rendezvous_planner_and_touch_module_list) {
+    // MechJeb's Rendezvous Autopilot and Planner windows on one page (user, 2026-12-05, with an in-game screenshot),
+    // and the touch screen's module list: MODULES back to it, the last module again when the scene comes back, the
+    // red DISENGAGE only while an autopilot runs, modules dimmed when they cannot act.
+    const std::string text = mechjeb_fixture();
+    const Snapshot s = mechjeb_snapshot(text);
+    const MechJebReport& r = *s.mechjeb;
+    // the planner's readouts and settings come from the report
+    CHECK_EQ(r.number("rendezvous.target_pe").value_or(0), 99800.0);
+    CHECK_EQ(r.number("rendezvous.closest_approach_in").value_or(0), 1520.5);
+    CHECK(r.flag("rendezvous.autowarp").value_or(false));
+    CHECK(mj_field("rendezvous.autowarp") && mj_field("rendezvous.autowarp")->flag);
+    CHECK_EQ(mj_format(*mj_field("rendezvous.phasing_altitude"), 200000), "200");  // km, as MechJeb's text box
+    CHECK_EQ(mj_rendezvous_message(r), "");
+    CHECK_EQ(mj_rendezvous_message(*mechjeb_snapshot(replace_line(text, "rendezvous.same_soi", "0")).mechjeb),
+             "RENDEZVOUS TARGET MUST BE IN THE SAME SPHERE OF INFLUENCE.");
+    CHECK_EQ(mj_rendezvous_message(*mechjeb_snapshot(replace_line(text, "target.name", "")).mechjeb), "");  // named ""
+    CHECK_EQ(mj_rendezvous_message(*mechjeb_snapshot(replace_line(text, "rendezvous.planner_error",
+                                                                  "Target%20is%20escaping")).mechjeb),
+             "TARGET IS ESCAPING");
+    {
+        std::string none = text;
+        none.erase(none.find("target.name="), none.find('\n', none.find("target.name=")) - none.find("target.name=") + 1);
+        const Snapshot ns = mechjeb_snapshot(none);
+        CHECK_EQ(mj_rendezvous_message(*ns.mechjeb), "SELECT A TARGET TO RENDEZVOUS WITH.");
+        CHECK(mj_module_unavailable(4, *ns.mechjeb, ns) == std::optional<std::string>("NEEDS A TARGET"));
+        CHECK(mj_module_unavailable(5, *ns.mechjeb, ns).has_value());
+    }
+    CHECK(!mj_module_unavailable(4, r, s));  // a target in the fixture
+    Snapshot ground = s;
+    ground.situation = "landed";
+    CHECK(mj_module_unavailable(3, r, ground) == std::optional<std::string>("ON THE GROUND"));
+    CHECK(!mj_module_unavailable(3, r, s));
+    CHECK(mj_module_unavailable(2, *mechjeb_snapshot(replace_line(text, "node.count", "0")).mechjeb, s).has_value());
+    // the planner's buttons: no ARM, one MechJebAction each; REMOVE ALL NODES waits for node.count 0
+    MechJebInput in;
+    CHECK(in.home());  // the touch screen opens on the module list
+    in.press({MjControl::Module, 4}, s, 0);
+    CHECK(in.page() == MjPage::Rendezvous && !in.home());
+    for (const char* a : {"rendezvous.align_planes", "rendezvous.establish_orbit", "rendezvous.hohmann",
+                          "rendezvous.match_velocities", "rendezvous.get_closer", "rendezvous.remove_nodes"}) {
+        const int i = mj_action_index(a);
+        CHECK(i >= 0 && !mj_actions()[size_t(i)].arm);
+        const auto p = in.press({MjControl::Action, i}, s, 1);
+        CHECK(p.commands.size() == 1 && p.commands[0].kind == Command::MechJebAction && p.commands[0].key == a);
+    }
+    // NEW ORBIT AT: typed in km, sent in metres
+    in.press({MjControl::Value, 0, "rendezvous.phasing_altitude"}, s, 2);
+    for (int k : {3, 5, 0}) in.press({MjControl::Pad, k}, s, 2);
+    auto p = in.press({MjControl::Pad, PAD_SET}, s, 2);
+    CHECK(p.commands.size() == 1 && p.commands[0].key == "rendezvous.phasing_altitude" && p.commands[0].text == "350000");
+    p = in.press({MjControl::Flag, 0, "rendezvous.autowarp"}, s, 3);
+    CHECK(p.commands.size() == 1 && p.commands[0].text == "0");
+    // DISENGAGE (every autopilot): nothing while none runs, all.disengage while one does
+    const MjControl all{MjControl::Action, mj_action_index("all.disengage")};
+    const std::string idle_text = replace_line(text, "ascent.enabled", "0");  // the fixture's ascent is engaged
+    const Snapshot idle = mechjeb_snapshot(idle_text);
+    CHECK(mj_any_engaged(r) && !mj_any_engaged(*idle.mechjeb));
+    CHECK(in.press(all, idle, 4).commands.empty());
+    const Snapshot flying = mechjeb_snapshot(replace_line(idle_text, "rendezvous.enabled", "1"));
+    CHECK(mj_any_engaged(*flying.mechjeb));
+    CHECK_EQ(in.press(all, flying, 4).commands.at(0).key, "all.disengage");
+    CHECK(!mj_any_engaged(*mechjeb_snapshot(replace_line(idle_text, "node.count", "3")).mechjeb));  // planned nodes do not fly
+    // MODULES goes back to the list; leaving the scene and coming back opens the last module again
+    in.press({MjControl::Back}, s, 5);
+    CHECK(in.home() && in.page() == MjPage::Rendezvous);
+    in.reset();
+    CHECK(!in.home() && in.page() == MjPage::Rendezvous);
+    MechJebInput fresh;
+    fresh.reset();
+    CHECK(fresh.home());  // nothing opened yet: still the list
+    fresh.set_page(MjPage::Menu);
+    CHECK(fresh.home());
+    fresh.set_page(MjPage::Docking);
+    CHECK(!fresh.home() && fresh.page() == MjPage::Docking);
 }
 
 TEST(mechjeb_poller_fetches_on_revision_change_and_commands_reach_krpc) {

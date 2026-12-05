@@ -102,6 +102,10 @@ const std::vector<MjField>& mj_fields() {
         number("rendezvous.desired_distance", "FINAL DISTANCE", "m", 1, 10, 0, 0, 99999),
         number("rendezvous.max_phasing_orbits", "MAX PHASING ORBITS", "", 1, 1, 0, 0, 99),
         number("rendezvous.max_closing_speed", "MAX CLOSING SPEED", "m/s", 1, 10, 0, 0, 9999),
+        // Both rendezvous windows' Auto-warp is the node executor's flag (plugin: core.Node.Autowarp).
+        flag("rendezvous.autowarp", "AUTO-WARP"),
+        // The Rendezvous Planner: "Establish new orbit at N km" and its readouts (MechJeb's window's lines).
+        number("rendezvous.phasing_altitude", "NEW ORBIT AT", "km", .001, 10, 0, 0, 99999),
         number("docking.speed_limit", "SPEED LIMIT", "m/s", 1, .1, 1, 0, 99.9),
         flag("docking.force_roll", "FORCE ROLL"),
         number("docking.roll", "DOCKING ROLL", DEG, 1, 5, 0, -360, 360),
@@ -351,6 +355,13 @@ const std::vector<MjActionInfo>& mj_actions() {
         {"rendezvous.disengage", "DISENGAGE", false, "rendezvous.enabled", 0},
         {"docking.engage", "ENGAGE AUTOPILOT", true, "docking.enabled", 1},
         {"docking.disengage", "DISENGAGE", false, "docking.enabled", 0},
+        // The Rendezvous Planner's buttons: each replaces every node with its own (no ARM, like CREATE NODE)
+        {"rendezvous.align_planes", "ALIGN PLANES", false, "", 0},
+        {"rendezvous.establish_orbit", "ESTABLISH NEW ORBIT AT", false, "", 0},
+        {"rendezvous.hohmann", "INTERCEPT WITH HOHMANN TRANSFER", false, "", 0},
+        {"rendezvous.match_velocities", "MATCH VELOCITIES AT CLOSEST APPROACH", false, "", 0},
+        {"rendezvous.get_closer", "GET CLOSER", false, "", 0},
+        {"rendezvous.remove_nodes", "REMOVE ALL NODES", false, "node.count", 0},
         // Translatron: a mode other than OFF takes the throttle
         {"translatron.off", "OFF", false, "translatron.mode", 0},
         {"translatron.keep_orbital", "KEEP ORBITAL", true, "translatron.mode", 1},
@@ -364,6 +375,8 @@ const std::vector<MjActionInfo>& mj_actions() {
         {"spaceplane.off", "AUTOLAND OFF", false, "spaceplane.enabled", 0},
         {"airplane.engage", "ENGAGE HOLDS", true, "airplane.enabled", 1},
         {"airplane.disengage", "DISENGAGE HOLDS", false, "airplane.enabled", 0},
+        // The touch screen's red DISENGAGE: every autopilot the HMI can engage
+        {"all.disengage", "DISENGAGE", false, "", 0},
     };
     return actions;
 }
@@ -509,6 +522,37 @@ std::string mechjeb_status(MjPage page, const MechJebReport& r) {
     }
 }
 
+std::string mj_rendezvous_message(const MechJebReport& r) {
+    // MechJeb's own lines (MechJebModuleRendezvousGuidance: #MechJeb_RZplan_label1 / label2)
+    if (!r.has("target.name")) return "SELECT A TARGET TO RENDEZVOUS WITH.";
+    if (!r.flag("rendezvous.same_soi").value_or(true)) return "RENDEZVOUS TARGET MUST BE IN THE SAME SPHERE OF INFLUENCE.";
+    return upper(r.text("rendezvous.planner_error").value_or(""));
+}
+
+bool mj_any_engaged(const MechJebReport& r) {
+    for (int i = 0; i < MJ_MODULE_COUNT; ++i)
+        if (i != 1 && mj_module_engaged(i, r).value_or(false)) return true;
+    return false;
+}
+
+std::optional<std::string> mj_module_unavailable(int i, const MechJebReport& r, const Snapshot& s) {
+    switch (i) {
+        case 2:  // NODE EXECUTOR: nothing to execute
+            if (r.number("node.count").value_or(1) == 0 && !r.flag("node.enabled").value_or(false)) return "NO NODE PLANNED";
+            break;
+        case 3:  // LANDING: only from flight (not on the ground)
+            if (s.state == State::Flight && s.on_ground() && !r.flag("landing.enabled").value_or(false)) return "ON THE GROUND";
+            break;
+        case 4:
+        case 5:
+            if (!r.has("target.name") && !r.flag(i == 4 ? "rendezvous.enabled" : "docking.enabled").value_or(false))
+                return "NEEDS A TARGET";
+            break;
+        default: break;
+    }
+    return std::nullopt;
+}
+
 // ============================================================================================ keypad
 void Keypad::open(const MjField& f, const std::optional<double>& si) {
     key_ = f.key;
@@ -595,12 +639,15 @@ MechJebPress MechJebInput::press(const MjControl& c, const Snapshot& s, double n
     const MechJebReport* mj = s.mechjeb && s.mechjeb->ok() ? s.mechjeb.get() : nullptr;
     switch (c.kind) {
         case MjControl::Tab: r.scene = static_cast<FlightScene>(c.index); return r;
-        case MjControl::Back:  // no longer on any page (the menu is always beside the module)
+        case MjControl::Back:  // the touch screen's "MODULES": the module list (landscape has no Back)
+            keypad_.close(), armed_until_ = -1;
+            home_ = true;
             return r;
         case MjControl::Module:
             if (c.index >= 0 && c.index < MJ_MODULE_COUNT && MJ_MODULES[c.index].live) {
                 if (page_ != MjPage(c.index + 1)) keypad_.close(), armed_until_ = -1;  // ARM belongs to one module
                 page_ = MjPage(c.index + 1), sheet_ = 0;
+                home_ = false, opened_ = true;
             } else {
                 reject(c.id(), "", now);
             }
@@ -661,6 +708,8 @@ MechJebPress MechJebInput::press(const MjControl& c, const Snapshot& s, double n
             break;
         case MjControl::Action: {
             if (c.index < 0 || c.index >= int(mj_actions().size())) return r;
+            // DISENGAGE (all autopilots) only while one is engaged: it is drawn only then
+            if (std::string(mj_actions()[size_t(c.index)].name) == "all.disengage" && !mj_any_engaged(*mj)) return r;
             if (mj_actions()[size_t(c.index)].arm) {
                 if (!armed(now)) return rejected_["arm"] = now + REJECT_FLASH, r;  // the ARM lamp flashes: arm first
                 armed_until_ = -1;  // one engage per arming
@@ -732,6 +781,7 @@ void MechJebInput::update(const Snapshot& s, double now) {
 }
 
 void MechJebInput::reset() {
+    if (opened_) home_ = false;  // back in the scene: the last module, not the list
     keypad_.close();
     armed_until_ = -1;
     pending_.clear();

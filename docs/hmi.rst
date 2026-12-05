@@ -891,8 +891,9 @@ empty). A tile click opens its page.
 * **Landing Guidance**: TARGET (latitude and longitude: typing one sets the target; TARGET KSC), OPTIONS (touchdown
   speed, gear and chutes with their stage limits, RCS adjustment), AUTOPILOT (ARM, LAND AT TARGET, STOP, LAND
   SOMEWHERE, status, FLIGHT). The DESCENT view still shows MechJeb's predicted site while its predictions run.
-* **Rendezvous** and **Docking**: TARGET (name, distance, relative speed), SETTINGS, AUTOPILOT (ARM, ENGAGE,
-  DISENGAGE, status).
+* **Rendezvous** (2026-12-05: MechJeb's Rendezvous Autopilot and Rendezvous Planner windows, line for line):
+  AUTOPILOT and PLANNER, see "Two displays" for their contents. **Docking**: TARGET (name, distance, relative
+  speed), SETTINGS, AUTOPILOT (ARM, ENGAGE, DISENGAGE, status).
 * **Translatron**: SPEED (target speed, EXEC, active speed, kill horizontal speed), MODE (ARM; OFF, KEEP ORBITAL,
   KEEP SURFACE, KEEP VERTICAL, DIRECT and PANIC need ARM except OFF), STATE (mode and active speed, FLIGHT).
 * **Spaceplane**: AUTOLAND (runway index and name, glideslope, approach and touchdown speeds, maximum bank, brake on
@@ -2327,10 +2328,24 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   their own unit: the canvas is 92u wide (1u = 11.7 px, about 2.1 mm on the 15.6in panel, as on the main screen),
   so the type ramp and the census floor read the same. COCKPIT: ATTITUDE CONTROL across the width, STAGING &
   ABORT beside RECOVERY, SYSTEMS beside ACTION GROUPS, then THROTTLE · TIME WARP · VIEW in two rows; vertical
-  sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB: the page bar
-  (module name, MechJeb state or the autopilot chip), the nine modules in a 3x3 grid, the module page in one
-  column with 1.7 times taller rows (7.8u) and a full-width PAGE n/m key at the bottom. Every button is at least
-  90 px both ways. Outside flight (waiting, facility screens) the touch screen draws the same screen as the main
+  sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB (redesign approved
+  by the user, 2026-12-05): a 7.8u page bar, then either the **module list** or one module's page at full height.
+  The list (``MechJebInput::home``, ``--mechjeb-page menu``) is nine full-width rows, title and one-line description,
+  in flight-phase order (``MJ_HOME_ORDER``: ASCENT, MANEUVER PLANNER, NODE EXECUTOR, RENDEZVOUS, DOCKING, LANDING,
+  TRANSLATRON, SPACEPLANE, SMART A.S.S.); a green bar, dot and FLYING / RUNNING while that module's autopilot runs;
+  dimmed with the reason when it cannot act now (``mj_module_unavailable``: RENDEZVOUS / DOCKING without a target,
+  LANDING on the ground, NODE EXECUTOR without a node). A row opens its page; every page has **< MODULES** at the
+  bar's left (``MjControl::Back``). The bar's right end holds a red **DISENGAGE** (``all.disengage``) drawn and
+  answering only while an autopilot runs (``mj_any_engaged``), else MechJeb's state. Leaving the scene and coming
+  back reopens the last module (``MechJebInput::reset``). Without MechJeb data one sentence covers the page
+  ("MECHJEB NOT ON THIS VESSEL", "MECHJEB IS NOT INSTALLED", "NO MECHJEB DATA"). The module page is one column with
+  1.7 times taller rows (7.8u; readouts keep 1u) and, when it needs several sheets, a full-width PAGE n/m key naming
+  the next sheet's first group. RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
+  DISENGAGE, final distance, max phasing orbits, max closing speed, auto-warp, status) and PLANNER (target and
+  current orbit Pe x Ap, relative inclination, time to and separation at closest approach, MechJeb's message, ALIGN
+  PLANES, ESTABLISH NEW ORBIT AT [km], INTERCEPT WITH HOHMANN TRANSFER, MATCH VELOCITIES AT CLOSEST APPROACH, GET
+  CLOSER, REMOVE ALL NODES, auto-warp), one sheet each on the touch screen and side by side on one landscape screen.
+  Planner buttons need no ARM (they only place nodes, like CREATE NODE). Every button is at least 90 px both ways. Outside flight (waiting, facility screens) the touch screen draws the same screen as the main
   one, letterboxed 1080x608 above the strip; ``main.cpp`` rebuilds the touch view when it switches between the two
   (log ``display touch: portrait layout`` / ``landscape layout``), carrying the contract popup queue over.
 * **Main screen**: in flight INSTRUMENTS, GLANCE and ORBIT use **portrait layouts** filling the 1680x2520 canvas

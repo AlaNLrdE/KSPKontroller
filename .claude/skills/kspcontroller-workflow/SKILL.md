@@ -63,6 +63,11 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
 
 ## Facts learned (with where)
 
+- Reading MechJeb's IL (2026-12-05, mj-rdv): `tools/managed-inspect` (README there). The copy in the main checkout's
+  `build/managed-inspect/il` can predate `IL_ALL=1`; rebuild it into the scratchpad
+  (`dotnet build -c Release -o $SCRATCH/ilbin tools/managed-inspect/il`) and run it on a scratch copy of
+  MechJeb2.dll. `IL_ALL=1` shows the float constants and `ldloc` order needed to copy a button's exact arguments.
+
 - `~/dev` is a `repo` workspace (2026-11-22, mailbox #1109): a `repo init -g` with a bad group list
   (`default/ksp2,...`, slash instead of comma) followed by `repo sync` rewrote every checkout. The git stores in
   `~/dev/.repo/projects` + `project-objects` (branches, unpushed commits, `.claude/worktrees`) survived, but the
