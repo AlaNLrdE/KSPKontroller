@@ -113,10 +113,20 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
     if (art) {
-        c.rounded_rect(r.ribbon, float(.5 * u), p.key_fill());
+        c.rounded_rect(r.ribbon, float(.5 * u), p.ribbon_fill());
         p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft);
         p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight);
     }
+    // S-009: one legend size for the whole ribbon, the largest at which its longest legend still fits.
+    float units = 1e9f;
+    p.ribbon = true;
+    for (int i = 0; i < FLIGHT_SCENES; ++i)
+        units = std::min(units, p.lamp_units(c, r.tabs[size_t(i)], ctl_legend(ctl_at(Ctl::TabInstruments, i))));
+    struct Scope {
+        CockpitPainter& p;
+        ~Scope() { p.legend_units = 0, p.ribbon = false; }
+    } scope{p};
+    p.legend_units = units, p.ribbon = true;
     for (int i = 0; i < FLIGHT_SCENES; ++i) {
         const Ctl tab = ctl_at(Ctl::TabInstruments, i);
         p.lamp(c, r.tabs[size_t(i)], ctl_legend(tab), static_cast<FlightScene>(i) == shown ? Lamp::White : Lamp::Off, art);
@@ -285,6 +295,14 @@ std::string shorten_to(CockpitPainter& p, Canvas& c, std::string s, float units,
         s.resize(end);
     }
     return s.empty() ? s : s + "...";
+}
+
+float fitted_units(CockpitPainter& p, Canvas& c, const std::string& s, float units, double room) {
+    float size = units;
+    const int w = p.measure(c, s, units);
+    if (w > room) size = std::max(.8f, float(units * room / std::max(1, w)));
+    while (size > .8f && p.measure(c, s, size) > room) size = std::max(.8f, size - .05f);
+    return size;
 }
 
 bool split_number(const std::string& value, std::string& number, std::string& unit) {
@@ -663,19 +681,23 @@ void ClassicCockpitPainter::frame(Canvas& c, const Rect& r, const std::string& t
     text(c, title, 2.0f, theme::LABEL, r.x + 1.6 * c.u, r.y + 1.0 * c.u, Anchor::TopLeft, r.w - 3.2 * c.u);
 }
 
+float ClassicCockpitPainter::lamp_units(Canvas& c, const Rect& r, const std::string& legend) {
+    return fitted_units(*this, c, legend, std::min(1.7f, float(r.h / c.u * .5)), r.w - .8 * c.u);
+}
+
 void ClassicCockpitPainter::lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) {
     const double u = c.u;
     const float rad = float(std::min(.9 * u, r.h * .3));
+    float units = std::min(1.7f, float(r.h / u * .5));
+    if (legend_units > 0) units = std::min(units, legend_units);
     if (art) {
         c.rounded_rect(r, rad, Color{38, 50, 68});
-        text(c, legend, std::min(1.7f, float(r.h / u * .5)), Color{196, 208, 222}, r.centerx(), r.centery(),
-             Anchor::Center, r.w - .8 * u);
+        text(c, legend, units, Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center, r.w - .8 * u);
         return;
     }
     if (lit == Lamp::Off) return;
     c.rounded_rect(r, rad, lamp_color(lit));
-    text(c, legend, std::min(1.7f, float(r.h / u * .5)), lit_ink(), r.centerx(), r.centery(), Anchor::Center,
-         r.w - .8 * u);
+    text(c, legend, units, lit_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .8 * u);
 }
 
 }  // namespace ksphmi

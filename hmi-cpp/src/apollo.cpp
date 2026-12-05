@@ -42,7 +42,8 @@ struct InstrumentPalette {
     Color GREY_TOP{134, 137, 138}, GREY_BOTTOM{112, 115, 116};
     Color INK{240, 240, 232}, SHADOW{54, 56, 57}, DIM_INK{196, 198, 192};
     Color PLATE{20, 21, 22}, BEZEL{48, 50, 52}, BEZEL_HI{92, 95, 97}, WELL{6, 8, 9};
-    Color LAMP_OFF{60, 62, 61}, LAMP_LEGEND{122, 124, 118}, LAMP_TEXT{34, 26, 16};
+    // LAMP_LEGEND #B4B6AE: unlit legends 5.3:1 on LAMP_OFF (R-041, style review S-009 / S-020; was #7A7C76, 2.5:1).
+    Color LAMP_OFF{60, 62, 61}, LAMP_LEGEND{180, 182, 174}, LAMP_TEXT{34, 26, 16};
     Color L_WHITE{240, 236, 214}, L_GREEN{124, 232, 120}, L_AMBER{255, 178, 42}, L_RED{246, 66, 48};
     Color POINTER{246, 244, 232};
 };
@@ -654,6 +655,22 @@ std::vector<std::pair<float, float>> groups(const seg::Layout& l) {
 
 // ------------------------------------------------------------------------------------------- cockpit panel
 void panel_frame(Canvas& c, const Rect& r, const std::string& title) { frame(c, r, title); }
+// The size a steampunk bulb lamp letters `legend` at: beside its bulb, inside `r` (lamp() below).
+float brass_lamp_units(Canvas& c, const Rect& r, const std::string& legend, float units) {
+    const double u = c.u, radius = std::min(r.h * .34, r.w * .16), x = r.x + radius + .3 * u + radius + .45 * u;
+    return fit(c, {legend}, units, r.right() - x - .2 * u);
+}
+
+// S-009: a steampunk ribbon tab: a cream legend #F4E3BC on the dark brass (7.8:1), no bulb, so the legend gets the
+// whole tab; the shown tab is a cream plate with a dark legend #1A1208. Art draws the unlit tab, live the shown one.
+double steam_tab_room(Canvas& c, const Rect& r) { return r.w - 1.2 * c.u; }
+void steam_tab(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, bool shown) {
+    if (!art && !shown) return;
+    if (shown) c.rounded_rect(r, float(.5 * c.u), Color{240, 226, 190});
+    label(c, legend, units, r.centerx(), r.centery(), Anchor::Center, shown ? Color{26, 18, 8} : Color{244, 227, 188},
+          false, .03f);
+}
+
 void panel_lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, const Color* lit) {
     lamp(c, r, legend, units, art, lit);
 }
@@ -701,10 +718,22 @@ public:
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
         const double u = c.u;
         // Legends as readable as the scenes' text (readable_units), never taller than the lamp or wider than its face.
-        const float units = std::min(float(r.h / u * .5), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * u));
+        float units = std::min(float(r.h / u * .5), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * u));
+        if (legend_units > 0) units = std::min(units, legend_units);
         const Color color = lamp_color(lit);
+        if (brass && ribbon) {  // S-009: steampunk tabs, cream legends on the dark brass; the shown tab a cream plate
+            steam_tab(c, r, legend, std::max(.8f, units), art, lit != Lamp::Off);
+            return;
+        }
         panel_lamp(c, r, legend, std::max(.8f, units), art, lit == Lamp::Off ? nullptr : &color);
     }
+    float lamp_units(Canvas& c, const Rect& r, const std::string& legend) override {
+        const float units = std::max(.8f, std::min(float(r.h / c.u * .5), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * c.u)));
+        if (!brass) return units;
+        if (ribbon) return fit(c, {legend}, readable_units(1.6f), steam_tab_room(c, r));
+        return brass_lamp_units(c, r, legend, units);
+    }
+    Color ribbon_fill() const override { return brass ? Color{90, 61, 23} : key_fill(); }  // S-009: #5A3D17
     void readout(Canvas& c, const Rect& r, const std::string& pattern, const std::string& text, bool art) override {
         seg::Layout l = seg::layout(pattern, rnd(r.h * .6));
         if (l.w > r.w) l = seg::layout(pattern, rnd(r.h * .6 * r.w / l.w));

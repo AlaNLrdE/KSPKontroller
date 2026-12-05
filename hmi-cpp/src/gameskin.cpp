@@ -122,7 +122,16 @@ struct Paint {
         }
         text(title, 3.0f, WHITE, r.x + 1.15 * u, r.y + 2.0 * u, Anchor::MidLeft, r.w - 2.3 * u);
     }
-    void button(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false) {
+    /// The size button() letters `label` at in `r` (S-009), as text() fits it.
+    float button_units(const Rect& r, const std::string& label) {
+        const float size = std::min(3.0f, float(r.h / u * .68));
+        const double room = r.w - .7 * u;
+        float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, c.text_width(c.font(size), label))));
+        for (const float least = fitted * .85f; fitted > least && c.text_width(c.font(fitted), label) > room;) fitted -= .05f;
+        return fitted;
+    }
+    void button(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false,
+                float cap = 0) {
         c.rounded_rect(r, float(.5 * u), active ? on : rail);
         const Rect inside = r.inflate(-.22 * u, -.22 * u);
         if (redux)
@@ -133,7 +142,8 @@ struct Paint {
                    {float(inside.right() - .3 * u), float(inside.y + .3 * u)}, 1,
                    active ? Color{201, 255, 119} : Color{137, 143, 152});
         }
-        text(label, std::min(3.0f, float(r.h / u * .68)), active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
+        const float size = std::min(3.0f, float(r.h / u * .68));
+        text(label, cap > 0 ? std::min(size, cap) : size, active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
              r.centerx(), r.centery(), Anchor::Center, r.w - .7 * u);
     }
     /// `unit_split`: KSP2 draws a short last word ("120 km") as a small cyan unit; off for words ("LINK LOST").
@@ -350,9 +360,10 @@ public:
         p_.text(s, readable_units(units), color, x, y, a, room > 0 ? room : 1e9);
     }
     void lamp(Canvas&, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
-        if (art) p_.button(r, legend, false);
-        else if (lit != Lamp::Off) p_.button(r, legend, true, lamp_color(lit), true);
+        if (art) p_.button(r, legend, false, GREEN, false, legend_units);
+        else if (lit != Lamp::Off) p_.button(r, legend, true, lamp_color(lit), true, legend_units);
     }
+    float lamp_units(Canvas&, const Rect& r, const std::string& legend) override { return p_.button_units(r, legend); }
     Color lit_ink() const override { return Color{12, 25, 11}; }
     void bar(Canvas& c, const Rect& r, double fraction, bool art) override {
         if (art) p_.bar(r, 0, p_.green);

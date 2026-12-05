@@ -115,8 +115,17 @@ public:
         return c.text_width(c.font(readable_units(units)), s);
     }
     /// A backlit lamp or push button: art draws the housing and unlit legend, live the lit face (when `lit` is
-    /// not Off) with its legend. The legend is fitted inside the face.
+    /// not Off) with its legend. The legend is fitted inside the face, never larger than legend_units when set.
     virtual void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) = 0;
+    /// The size lamp() would letter `legend` at in `r` (style review S-009: one size per ribbon, the largest that
+    /// fits its longest legend).
+    virtual float lamp_units(Canvas& c, const Rect& r, const std::string& legend) = 0;
+    /// When > 0, lamps letter their legend at no more than this size (paint_ribbon sets it for its tabs).
+    float legend_units = 0;
+    /// True while paint_ribbon draws the scene tabs (skins with a tab look of their own: Steampunk).
+    bool ribbon = false;
+    /// The ribbon's fill (art).
+    virtual Color ribbon_fill() const { return key_fill(); }
     /// A toggle lever: art draws its base, live the lever up (`on`) or down; `fitted` false greys it.
     virtual void lever(Canvas& c, const Rect& r, std::optional<bool> on, bool fitted, bool art);
     /// A numeric window: art its glass (and unlit segments for `pattern`), live `text` aligned right.
@@ -141,6 +150,9 @@ Rect guard_plate(const Canvas& c, const Rect& guard);
 
 /// `s` shortened with "..." until measure(s, units) fits `room` (unchanged when it already fits).
 std::string shorten_to(CockpitPainter& p, Canvas& c, std::string s, float units, double room);
+
+/// The size CockpitPainter::text() ends at for `s` at `units` in `room` (before any "...").
+float fitted_units(CockpitPainter& p, Canvas& c, const std::string& s, float units, double room);
 
 /// The painter units that draw at `size` text units (the inverse of readable_units, for sizes from the type ramp).
 inline float exact_units(float size) { return size >= 2.8f ? size : std::max(1.4f, size / 1.4f); }
@@ -185,6 +197,7 @@ public:
     Color plate_ink() const override { return unlit_ink(); }  // #C4D0DE on #1E2836: 9.5:1 (key ink: 4.3:1)
     void frame(Canvas& c, const Rect& r, const std::string& title) override;
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override;
+    float lamp_units(Canvas& c, const Rect& r, const std::string& legend) override;
 };
 
 }  // namespace ksphmi
