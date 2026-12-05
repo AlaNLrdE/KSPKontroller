@@ -1450,41 +1450,102 @@ class KrpcProtoTest(unittest.TestCase):
 
 
 class BodiesTest(unittest.TestCase):
-    """KSPHMIBodies' synthetic art in the plugin's formats (hmi-cpp's parsers' rules)."""
+    """KSPHMIBodies from the HMI's own bundled art, in the plugin's formats (hmi-cpp's parsers' rules)."""
+
+    bodies = None
+
+    @classmethod
+    def setUpClass(cls):
+        from kspsim import bodies
+        cls.b = bodies.Bodies()  # the shared store: made once (or read from the disk cache)
+        assert cls.b.wait(120), "the looks were not ready in time"
 
     def test_formats(self):
         import base64
         from kspsim import bodies
-        b = bodies.Bodies()
+        b = self.b
         words = b.list().split()
-        self.assertEqual(words[:3], ["v1", "64", "32"])
+        self.assertEqual(words[:3], ["v1", "512", "256"])
+        self.assertEqual([w.partition("=")[0] for w in words[3:]], ["Kerbin", "Mun", "Minmus", "Sun"])
         for item in words[3:]:
             name, _, hash_ = item.rpartition("=")
             look = b.look(name).split()
             self.assertEqual((look[0], look[3]), ("v1", hash_))
-            self.assertEqual(len(base64.b64decode(look[4])), 64 * 32 * 3)
+            self.assertEqual(len(base64.b64decode(look[4])), 512 * 256 * 3)
         self.assertEqual(b.look("Jool"), "")
+        names = []
         for item in b.details().split()[1:]:
             name, _, info = item.rpartition("=")
             name = name.replace("%23", "#").replace("%3A", ":")
+            names.append(name)
             size, hash_, total = info.split(":")
-            part = b.detail_part(name, hash_, 0).split()
-            data = base64.b64decode(part[4])
-            self.assertEqual((part[0], part[1], int(part[2]), len(data)), ("v2", hash_, int(total), int(total)), name)
+            data = b""
+            while len(data) < int(total):
+                part = b.detail_part(name, hash_, len(data)).split()
+                self.assertEqual((part[0], part[1], int(part[2]), int(part[3])), ("v2", hash_, int(total), len(data)), name)
+                data += base64.b64decode(part[4])
             self.assertEqual(bodies.fnv1a(data), hash_)
             self.assertTrue(data.startswith(b"\x89PNG"))
+            self.assertEqual(size, "1024x512" if "#" not in name else "512x256")
+        self.assertIn("Kerbin#normal", names)
+        self.assertFalse(any("#clouds" in n for n in names))  # the illustrations carry their clouds
         self.assertEqual(b.detail_part("Kerbin", "00000000", 0), "")
         relief = b.relief("Mun").split()
-        self.assertEqual(relief[:4], ["v1", "relief", "Mun", "128"])
-        self.assertEqual(len(base64.b64decode(relief[7])), 128 * 64 * 2)
+        self.assertEqual(relief[:4], ["v1", "relief", "Mun", "256"])
+        self.assertEqual(len(base64.b64decode(relief[7])), 256 * 128 * 2)
         self.assertEqual(b.relief("Sun"), "v1 none")
-        clouds = b.clouds(10.0).splitlines()
-        self.assertEqual(clouds[0], "v1 clouds 10")
-        self.assertEqual(len(clouds[1].split()), 4 + 4 + 9 + 4)
+        self.assertEqual(b.clouds(10.0), "v1 clouds 10\n")
         art = b.game_art()
         atlas = next(line.split() for line in art.splitlines() if line.startswith("atlas "))
         part = b.game_art_part(atlas[1], atlas[4], 0).split()
         self.assertEqual(len(base64.b64decode(part[4])), int(atlas[5]))
+
+    def test_the_look_is_the_bundled_illustration(self):
+        """The served Kerbin is hmi-cpp/assets/bodies/kerbin.bmp unwrapped: at longitude 0 / latitude 0 the map shows
+        the disc's centre, and the small look matches the illustration over the front hemisphere (no noise planet)."""
+        import base64
+        from kspsim import bodies
+        sw, sh, src = bodies.read_bmp(os.path.join(bodies.ART, "kerbin.bmp"))
+        rgb = base64.b64decode(self.b.look("Kerbin").split()[4])
+        w, h = bodies.LOOK_W, bodies.LOOK_H
+        errors = []
+        for lat in range(-40, 41, 10):
+            for lon in range(-60, 61, 10):
+                x, y = int((lon + 180) / 360 * w), int((90 - lat) / 180 * h)
+                px = math.cos(math.radians(lat)) * math.sin(math.radians(lon) * 0.7) * 0.92
+                py = math.sin(math.radians(lat) * 0.9) * 0.92
+                sx, sy = int((0.5 + 0.466 * px) * sw), int((0.5 - 0.466 * py) * sh)
+                a, b = (y * w + x) * 3, (sy * sw + sx) * 3
+                # same hue family: compare chromaticity, the brightness carries the illustration's light taken out
+                ca, cb = rgb[a:a + 3], src[b:b + 3]
+                errors.append(sum(abs(ca[k] / (sum(ca) + 1) - cb[k] / (sum(cb) + 1)) for k in range(3)))
+        self.assertLess(sorted(errors)[len(errors) // 2], 0.06)
+        # oceans and land both present, and the sea is glossy in the RGBA detail PNG
+        blue = sum(1 for i in range(0, len(rgb), 3) if rgb[i + 2] > rgb[i] + 35)
+        self.assertTrue(0.3 < blue / (w * h) < 0.85, blue / (w * h))
+        info = dict(item.rpartition("=")[::2] for item in self.b.details().split()[1:])
+        hash_ = info["Kerbin"].split(":")[1]
+        head = base64.b64decode(self.b.detail_part("Kerbin", hash_, 0).split()[4])
+        self.assertEqual(head[25], 6)  # PNG colour type RGBA: the gloss mask
+
+    def test_relief_follows_the_art(self):
+        """Kerbin's relief: sea floor under the art's open sea, land above 0 under its continents."""
+        import base64
+        import struct as st
+        from kspsim import bodies
+        words = self.b.relief("Kerbin").split()
+        w, hgt = int(words[3]), int(words[4])
+        heights = st.unpack("<%dh" % (w * hgt), base64.b64decode(words[7]))
+        rgb = base64.b64decode(self.b.look("Kerbin").split()[4])
+        sea = bodies.water_mask(rgb)
+        agree = n = 0
+        for y in range(10, hgt - 10):
+            for x in range(w):
+                i = (y * 2 * bodies.LOOK_W + x * 2)
+                if sea[i]:
+                    n += 1
+                    agree += heights[y * w + x] < 0
+        self.assertGreater(agree / n, 0.85)
 
 
 class ScenarioTest(unittest.TestCase):

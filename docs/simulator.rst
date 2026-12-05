@@ -216,10 +216,11 @@ KSPHMIFlight                ``RemoteKeys`` / ``SceneSteps`` (the numpad remote, 
                             ``Descent`` live from the flight model in the descent scenario (fixture fields, the
                             synthetic terrain's signature so ``TerrainTile`` tiles belong to it); ``MapView`` /
                             ``MapCamera`` pick a fixture per scenario (pad, suborbital, Mun)
-KSPHMIBodies (new)          ``Revision``, ``List``, ``Look`` (64 x 32 procedural colour maps), ``Details`` /
-                            ``DetailPart`` (256 x 128 PNGs, Kerbin's sea as the gloss alpha, ``BODY#normal`` maps,
-                            one ``Kerbin#clouds:synthetic-clouds`` layer), ``Relief`` (128 x 64 heights),
-                            ``Clouds``, ``GameArt`` / ``GameArtPart`` (the atlases of
+KSPHMIBodies (new)          ``Revision``, ``List``, ``Look`` (512 x 256), ``Details`` / ``DetailPart`` (1024 x 512
+                            PNGs, Kerbin's sea as the gloss alpha, 512 x 256 ``BODY#normal`` maps), ``Relief``
+                            (256 x 128 heights), all made from the HMI's own bundled illustrations
+                            (``hmi-cpp/assets/bodies``) as described below; ``Clouds`` (no layers: the
+                            illustrations have their clouds painted in), ``GameArt`` / ``GameArtPart`` (the atlases of
                             ``tools/gameart/synthetic_atlas.py``, ``game_art_v1.txt``); ``tools/kspsim/bodies.py``
 ==========================  ==============================================================================
 
@@ -227,6 +228,20 @@ Already served before: KSPHMI (editor report, ``Press``), the rest of KSPHMIFlig
 ``finish_contract``, terrain tiles, vessel shape/state, wireframe, 3D model, MechJeb report/settings/actions,
 throttle and keyboard axes), the SpaceCenter flight subset, maneuver nodes, Mun encounters and the UDP 50002
 scene context. Not modelled: a Sun above Kerbin (Kerbin is the root body), real terrain or art.
+
+**Body looks from the HMI's own art** (2026-12-04; the procedural 64 x 32 noise maps before it looked like a blocky
+noise planet on the Pi). ``tools/kspsim/bodies.py`` unwraps each body's bundled illustration
+(``hmi-cpp/assets/bodies/<key>.bmp``, our own generated art) into an equirectangular map: the front hemisphere as
+MAP VIEW's ``equirect_from_disc`` does (the disc's inner 63 degrees), the back as the same disc turned half round
+the axis through longitude 90 (no mirrored continents), blended over 15 degrees at longitude +/-90; the
+illustration's light (ambient + Lambert from the upper left, fitted to ``kerbin.bmp``) is divided out. Kerbin's
+clearly blue texels are the sea (gloss alpha); the relief and normal maps follow the art's coasts (land rises
+inland, sea floors fall away, clouds left out of the decision) with the art's texture as fine bumps; airless bodies
+get gentle relief from brightness. No cloud layer: the illustrations have clouds painted in. The maps take about
+10 s of pure Python on the PC (more on the Pi), on a background thread started by the first ``KSPHMIBodies`` call;
+each body is listed when ready (``Revision`` bumps, as the plugin's capture) and the result is kept in
+``~/.cache/kspsim/bodies-<crc>.json`` (``$KSPSIM_BODIES_CACHE``; the crc covers ``bodies.py`` and the BMPs).
+The HMI caches the simulator's art apart from the game's (``docs/hmi.rst`` "Pi screen source").
 
 Scenarios
 ---------

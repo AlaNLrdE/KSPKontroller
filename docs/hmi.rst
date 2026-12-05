@@ -2774,6 +2774,14 @@ simulator's control page (``http://<pi>:8090/``, ``docs/simulator.rst``). Defaul
 * **Always visible**: while on the simulator every snapshot carries ``source_label = "SIMULATOR"``; every skin and
   scene draws an amber *SIMULATOR* badge at the top centre, and the waiting screen's server line reads
   ``SIMULATOR · kRPC 127.0.0.1:50010`` (the classic skin also says *Waiting for the simulator*).
+* **Art never crosses over** (user, 2026-12-04: after a visit to the simulator its stand-in Kerbin stayed on the
+  game's LINK SEARCH screen). In memory, ``Display`` keeps the body looks, detail looks, reliefs and game icons of
+  one source only (``HeldLooks``, ``src/bodylooks.cpp``, keyed by ``source_label``): a switch drops them (logged as
+  ``body looks and game art dropped: the source is now ...``) and every screen draws the bundled illustrations until
+  the new source sends its own; within a source, looks are keyed by content hash and reliefs by terrain signature,
+  so another game install replaces them. On disk, the simulator target (``KrpcSource::Options::cache_scope =
+  "sim"``) caches in ``<dir>-sim`` beside the game's dirs (``~/.cache/ksphmi/looks-sim``, ``terrain-sim``,
+  ``gameart-sim``, ``models-sim``): its art never replaces, nor is read as, the game's.
 * The browser HMI's ``?game=sim`` is independent of this switch.
 
 Interactive HMI and test app without the Pi

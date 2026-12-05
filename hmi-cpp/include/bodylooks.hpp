@@ -143,6 +143,38 @@ std::string body_look_cache_dir();
 /// <dir>/<name, %-escaped>-<hash>.png
 std::string body_detail_file(const std::string& dir, const std::string& name, const std::string& hash);
 
+/// A disk cache dir for one telemetry source: `dir` itself for the game (`scope` ""), else "<dir>-<scope>"
+/// (~/.cache/ksphmi/looks-sim for the Pi's simulator target); "" stays "" (no cache).
+std::string scoped_cache_dir(const std::string& dir, const std::string& scope);
+
+struct GameArt;  // gameart.hpp
+
+/// The art a display holds from its telemetry source's snapshots, kept per source (user, 2026-12-04: after a visit to
+/// the simulator, its stand-in Kerbin stayed on the game's LINK SEARCH screen). A snapshot's null field keeps what is
+/// held (a sample without looks), but a snapshot from another source (Snapshot::source_label: "" = the game,
+/// "SIMULATOR") first drops everything held, so the screens fall back to the bundled illustrations until the new
+/// source sends its own. Within one source, looks are keyed by their content hashes (another game install sends other
+/// hashes and replaces them).
+class HeldLooks {
+public:
+    /// Take a snapshot's art; true when the source changed and the held art was dropped.
+    bool take(const std::string& source, std::shared_ptr<const BodyLooks> looks, std::shared_ptr<const BodyDetails> details,
+              std::shared_ptr<const BodyReliefs> reliefs, std::shared_ptr<const GameArt> game_art);
+    const std::shared_ptr<const BodyLooks>& looks() const { return looks_; }
+    const std::shared_ptr<const BodyDetails>& details() const { return details_; }
+    const std::shared_ptr<const BodyReliefs>& reliefs() const { return reliefs_; }
+    const std::shared_ptr<const GameArt>& game_art() const { return game_art_; }
+    const std::string& source() const { return source_; }
+
+private:
+    bool first_ = true;
+    std::string source_;
+    std::shared_ptr<const BodyLooks> looks_;
+    std::shared_ptr<const BodyDetails> details_;
+    std::shared_ptr<const BodyReliefs> reliefs_;
+    std::shared_ptr<const GameArt> game_art_;
+};
+
 /// KSPHMIBodies.List, format v1 "v1 W H name=hash ...": the hashes by body name; empty when not v1.
 std::optional<std::map<std::string, std::string>> parse_body_look_list(const std::string& text);
 /// KSPHMIBodies.Look, format v1 "v1 W H hash base64": empty for "" or anything malformed (wrong size, bad base64).

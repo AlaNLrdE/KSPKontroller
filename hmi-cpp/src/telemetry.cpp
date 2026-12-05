@@ -2339,7 +2339,12 @@ std::shared_ptr<const ShipReport> ShipReportPoller::poll(Client& c, double now) 
 
 // ================================================================================================ KrpcSource
 KrpcSource::KrpcSource(Options options)
-    : Source("KrpcSource"), options_(std::move(options)), configured_(options_.address) {
+    : Source("KrpcSource"), options_(std::move(options)), configured_(options_.address),
+      details_(scoped_cache_dir(body_look_cache_dir(), options_.cache_scope)),
+      reliefs_(scoped_cache_dir(body_look_cache_dir(), options_.cache_scope)),
+      game_art_(scoped_cache_dir(game_art_cache_dir(), options_.cache_scope)),
+      terrain_(scoped_cache_dir(terrain_cache_dir(), options_.cache_scope)),
+      vessel_model_(scoped_cache_dir(ModelDiskCache::default_dir(), options_.cache_scope)) {
     period_ = 1.0 / std::max(options_.rate_hz, 0.5);
     if (!options_.label.empty()) {  // labelled from the first frame, before any connection attempt
         Snapshot first;

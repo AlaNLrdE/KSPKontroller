@@ -68,6 +68,7 @@ KrpcSource::Options simulator_options(const KrpcSource::Options& game) {
     o.prefer_mac.clear();
     o.tcp_timeout = 2;  // loopback: a closed port is refused at once anyway
     o.label = "SIMULATOR";
+    o.cache_scope = "sim";  // the simulator's art never lands in (nor is read from) the game's disk caches
     return o;
 }
 

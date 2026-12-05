@@ -461,6 +461,10 @@ public:
         /// Snapshot::source_label of every snapshot ("" = the game; "SIMULATOR" when the Pi screen follows kspsim,
         /// sourceswitch.hpp), also put in front of the waiting screen's server line.
         std::string label;
+        /// Where this target's art is cached on disk ("" = the usual dirs; "sim" for the Pi's simulator target): the
+        /// look, relief, terrain, game art and vessel model caches go to "<dir>-<scope>" (scoped_cache_dir), so the
+        /// simulator's stand-in art never replaces the game's cached art (user, 2026-12-04).
+        std::string cache_scope;
     };
     explicit KrpcSource(Options options);
     ~KrpcSource() override;

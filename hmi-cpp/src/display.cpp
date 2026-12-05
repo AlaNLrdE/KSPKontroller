@@ -138,7 +138,7 @@ Display::Display(const Config& cfg, Canvas& canvas)
     target_art_ = std::make_unique<OrbitArt>();
     if (const char* file = std::getenv("KSPHMI_GAME_ART"); file && *file) {  // --demo / screenshots: a synthetic atlas
         std::string why;
-        game_art_ = load_game_art_file(file, &why);
+        game_art_ = fixed_game_art_ = load_game_art_file(file, &why);
         log::info("ksphmi.display", game_art_ ? std::string("game art from ") + file : "KSPHMI_GAME_ART " + std::string(file) + ": " + why);
     }
     if (!known_skin(cfg.display.skin) && cfg.display.skin != "auto")
@@ -759,7 +759,16 @@ void Display::draw(const Snapshot& snap, double now) {
     now_ = now;
     release_unused();
     vessel_spinning_ = false;
-    if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);  // kept while a sample lacks them
+    // The source's art is kept while a sample lacks it, but never shown for another source: a switch between the
+    // game and the simulator drops it, and the screens draw the bundled illustrations until the new source sends its
+    // own (user, 2026-12-04: the simulator's Kerbin stayed on the game's LINK SEARCH screen).
+    if (held_art_.take(snap.source_label, snap.body_looks, snap.body_details, snap.body_reliefs, snap.game_art)) {
+        log::info("ksphmi.display", "body looks and game art dropped: the source is now " +
+                                         (snap.source_label.empty() ? std::string("the game") : snap.source_label));
+        OrbitArt::set_looks(nullptr), OrbitArt::set_details(nullptr), OrbitArt::set_reliefs(nullptr);
+        game_art_ = fixed_game_art_;
+    }
+    if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);
     if (snap.body_details) OrbitArt::set_details(snap.body_details);
     if (snap.body_reliefs) OrbitArt::set_reliefs(snap.body_reliefs);
     layer_valid_ = false;
@@ -852,7 +861,7 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     cameras_shown_ = cameras_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
-    if (snap.game_art) game_art_ = snap.game_art;  // kept while a sample lacks it
+    if (snap.game_art) game_art_ = snap.game_art;  // kept while a sample lacks it (dropped on a source switch: draw())
     icons_.set(c_, game_art_);
     navball_.icons = game_icons();
     if (skin_ == "ksp1" || skin_ == "ksp2") {
