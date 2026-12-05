@@ -750,6 +750,25 @@ bool Display::animate() {
 }
 
 void Display::draw_screen(const Snapshot& snap, double now) {
+    draw_scene(snap, now);
+    if (!snap.source_label.empty()) {
+        source_badge(snap.source_label);
+        c_.flush();
+    }
+}
+
+void Display::source_badge(const std::string& label) {
+    const double u = c_.u;
+    Font& f = c_.font(2.6f, true);
+    const double pad = 1.4 * u;
+    const double w = c_.text_width(f, label) + 2 * pad, h = f.height() + 0.6 * u;
+    const Rect box = Rect::f(c_.w / 2.0 - w / 2, 0.6 * u, w, h);
+    c_.rounded_rect(box.inflate(0.5 * u, 0.5 * u), static_cast<float>(0.9 * u), Color{30, 18, 0, 255});
+    c_.rounded_rect(box, static_cast<float>(0.8 * u), Color{255, 176, 40, 255});
+    c_.text(label, 2.6f, Color{20, 14, 0, 255}, c_.w / 2.0, box.centery(), Anchor::Center);
+}
+
+void Display::draw_scene(const Snapshot& snap, double now) {
     // A keyboard choice wins; then the simulator's context reply; otherwise the [display] setting, where "auto"
     // follows the game that answers (ksp1 for KSP 1 over kRPC, ksp2 for KSP2 Redux; user 2026-11-16). Each skin keeps
     // its own caches (built lazily, released with the Display), so switching back and forth costs nothing after
@@ -1011,8 +1030,11 @@ void Display::waiting(const Snapshot& snap, double now) {
     c_.circle(static_cast<float>(cx + 11 * u * std::cos(ang)), static_cast<float>(cy - 12 * u + 11 * u * std::sin(ang)),
               static_cast<float>(1.2 * u), ACCENT);
     bool no_vessel = snap.state == State::NoVessel;
-    c_.text(no_vessel ? "Not in flight" : "Waiting for KSP", 8, VALUE, cx, cy + 4 * u, Anchor::MidTop);
+    const bool sim = !snap.source_label.empty();
+    c_.text(no_vessel ? "Not in flight" : sim ? "Waiting for the simulator" : "Waiting for KSP", 8, VALUE, cx, cy + 4 * u,
+            Anchor::MidTop);
     c_.text(no_vessel ? "Launch or switch to a vessel to see its orbit"
+            : sim     ? "This screen follows kspsim on this Pi (kRPC 50010): GAME / SIMULATOR on its page :8090"
                       : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)",
             3.4, LABEL, cx, cy + 13 * u, Anchor::MidTop);
     if (!snap.detail.empty()) c_.text(clip_utf8(snap.detail, 110), 2.8, MUTED, cx, cy + 19 * u, Anchor::MidTop);

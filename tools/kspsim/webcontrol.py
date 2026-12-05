@@ -3,7 +3,12 @@
     GET  /            the page (inline HTML/CSS/JS, no external libraries)
     GET  /api/state   JSON: scenario, scene, clock, vessel, controls, events, contracts, kRPC clients, what was served
     POST /api/action  JSON {"action": NAME, ...}: scenario, scene, pause, warp, throttle, stage, sas, sas_mode, flag,
-                      node, contract, remote, skin, ship (see Control.act)
+                      node, contract, remote, skin, ship, pi_screen (see Control.act)
+
+Pi screen GAME / SIMULATOR (``--pi-source-file``, docs/simulator.rst): the Pi's physical screen (ksphmi.service)
+follows the game PC or this simulator. The ``pi_screen`` action writes ``source = "game" | "sim"`` into that file
+(the Pi's ~/dev/run/ksphmi/source.toml); ksphmi switches live and answers in source.applied next to it, which the
+page shows. The choice lives in the Pi's private state, so it survives restarts of either service.
 
 It drives the same Simulator as the window and the command line. POSTs must be same-origin JSON (a cross-site
 form cannot send one). There is no PIN: the page only drives the simulator, never the game; bind it to 127.0.0.1
@@ -13,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import socket
 import threading
 import time
@@ -25,13 +31,60 @@ from .sim import CAMERA_MODES, GAME_FLAGS, REMOTE_KEYS, SCENES, SKINS
 log = logging.getLogger("kspsim.web")
 
 CONTRACT_IDS = ("2101", "2102", "2103", "2104")
+PI_SCREEN_TARGETS = ("game", "sim")
+
+
+def _toml_source(path: str):
+    """The ``source`` value and the other top-level scalars of a source.toml / source.applied file, or None."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return None
+    values = {}
+    for line in text.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if "=" not in line:
+            continue
+        key, value = (part.strip() for part in line.split("=", 1))
+        values[key] = value.strip('"')
+    return values
+
+
+class PiScreen:
+    """The Pi screen's GAME / SIMULATOR choice: written to ``path`` (ksphmi's source.toml), read back from
+    source.applied, which ksphmi writes when it has switched."""
+
+    def __init__(self, path: str) -> None:
+        self.path = path
+        self.applied_path = os.path.join(os.path.dirname(path), "source.applied")
+
+    def state(self) -> dict:
+        requested = (_toml_source(self.path) or {}).get("source", "game")  # no file: the game, ksphmi's default
+        applied = _toml_source(self.applied_path) or {}
+        at = applied.get("applied", "")
+        return dict(available=True, file=self.path, requested=requested if requested in PI_SCREEN_TARGETS else "game",
+                    applied=applied.get("source", ""), applied_at=float(at) if at.replace(".", "", 1).isdigit() else 0.0,
+                    pid=applied.get("pid", ""))
+
+    def set(self, target: str) -> None:
+        if target not in PI_SCREEN_TARGETS:
+            raise ValueError("the Pi screen is %s, not %r" % (" or ".join(PI_SCREEN_TARGETS), target))
+        os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
+        tmp = self.path + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write("# The Pi screen's source, chosen on kspsim's control page (docs/hmi.rst \"Pi screen source\")\n"
+                    "source = \"%s\"  # game | sim\n" % target)
+        os.replace(tmp, self.path)  # ksphmi never reads a half-written file
 
 
 class Control:
     """The page's model: state() for GET, act() for POST (both usable without HTTP, as the tests do)."""
 
-    def __init__(self, sim, server=None, hmi_url: str = "https://{host}:8443/?game=sim") -> None:
+    def __init__(self, sim, server=None, hmi_url: str = "https://{host}:8443/?game=sim",
+                 pi_source_file: str = "") -> None:
         self.sim, self.server, self.hmi_url = sim, server, hmi_url
+        self.pi_screen = PiScreen(pi_source_file) if pi_source_file else None
         self.started = time.monotonic()
 
     # -- state ------------------------------------------------------------------------------------------------
@@ -59,6 +112,8 @@ class Control:
                                 sas_modes=list(physics.SAS_MODES), remote=list(REMOTE_KEYS),
                                 flags=list(GAME_FLAGS), contracts=list(CONTRACT_IDS))
         state["hmi_url"] = self.hmi_url.format(host=host)
+        state["pi_screen"] = self.pi_screen.state() if self.pi_screen else dict(available=False)
+        state["now"] = time.time()
         if server is not None:
             now = time.monotonic()
             with server._lock:
@@ -142,6 +197,12 @@ class Control:
         if action == "ship":
             sim.set_ship(str(value))
             return "ship " + (value or "none")
+        if action == "pi_screen":
+            if self.pi_screen is None:
+                raise ValueError("no Pi screen control here (kspsim runs without --pi-source-file)")
+            self.pi_screen.set(str(value))
+            log.info("Pi screen source: %s requested (%s)", value, self.pi_screen.path)
+            return "Pi screen: %s requested" % ("SIMULATOR" if value == "sim" else "GAME")
         raise ValueError("unknown action %r" % action)
 
 
@@ -219,8 +280,8 @@ class WebControl:
     """The page's HTTP server on its own thread; port 0 picks a free one (tests)."""
 
     def __init__(self, sim, server=None, host: str = "0.0.0.0", port: int = 8090,
-                 hmi_url: str = "https://{host}:8443/?game=sim") -> None:
-        self.control = Control(sim, server, hmi_url)
+                 hmi_url: str = "https://{host}:8443/?game=sim", pi_source_file: str = "") -> None:
+        self.control = Control(sim, server, hmi_url, pi_source_file)
         handler = type("Handler", (_Handler,), {"control": self.control})
         ThreadingHTTPServer.allow_reuse_address = True
         self.httpd = None
@@ -289,6 +350,9 @@ PAGE = r"""<!doctype html>
   <span id="clock" class="muted"></span>
   <a id="hmi" href="#" target="_blank" rel="noopener">Open the web HMI on the simulator</a>
   <span id="msg" class="muted"></span>
+  <span id="piscreen" class="row" style="margin:0" hidden>Pi screen:
+    <button data-piscreen="game">GAME</button><button data-piscreen="sim">SIMULATOR</button>
+    <span id="pistate" class="muted"></span></span>
 </header>
 <main>
   <section><h2>Scenarios</h2><div id="scenarios" class="scen"></div><p id="hooks" class="muted"></p></section>
@@ -358,6 +422,16 @@ function render() {
   var s = S;
   $('clock').textContent = 'UT ' + hms(s.ut) + (s.paused ? '  PAUSED' : '') + '  scenario ' + s.scenario;
   $('hmi').href = s.hmi_url;
+  var p = s.pi_screen;
+  $('piscreen').hidden = !p.available;
+  if (p.available) {
+    document.querySelectorAll('[data-piscreen]').forEach(function (b) {
+      b.className = b.dataset.piscreen === p.requested ? 'on' : ''; });
+    var shown = p.applied === 'sim' ? 'SIMULATOR' : p.applied === 'game' ? 'GAME' : '';
+    $('pistate').textContent = !shown ? 'ksphmi has not answered yet (is ksphmi.service running?)'
+      : p.applied === p.requested ? 'showing ' + shown : 'switching... (still ' + shown + ')';
+    $('pistate').className = p.applied && p.applied !== p.requested ? 'warn' : 'muted';
+  }
   var box = $('scenarios'); box.innerHTML = '';
   ['flight', 'facility', 'event'].forEach(function (group) {
     s.scenarios.filter(function (x) { return x.group === group; }).forEach(function (x) {
@@ -435,7 +509,8 @@ function refresh() {
 document.addEventListener('click', function (e) {
   var b = e.target.closest('button'); if (!b || !S) return;
   var d = b.dataset;
-  if (d.scenario) act({ action: 'scenario', value: d.scenario });
+  if (d.piscreen) act({ action: 'pi_screen', value: d.piscreen });
+  else if (d.scenario) act({ action: 'scenario', value: d.scenario });
   else if (d.flag) act({ action: 'flag', name: d.flag, value: !S.game[d.flag] });
   else if (d.contract) act({ action: 'contract', id: d.contract, value: d.value });
   else if (d.remote) act({ action: 'remote', key: d.remote, value: d.value === undefined ? null : +d.value });

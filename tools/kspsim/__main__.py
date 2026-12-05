@@ -89,6 +89,9 @@ def main(argv=None) -> int:
     ap.add_argument("--web-host", default="0.0.0.0", help="web control page listen address")
     ap.add_argument("--hmi-url", default="https://{host}:8443/?game=sim",
                     help="the web HMI link on the control page ({host} = the host the page was opened with)")
+    ap.add_argument("--pi-source-file", default="",
+                    help="the Pi screen's GAME / SIMULATOR control file (ksphmi's source.toml): the web page gets a "
+                         "switch for it (kspsim-web.service; default off)")
     ap.add_argument("--refresh", type=float, default=0.2, help="seconds between VesselData packets (plugin default)")
     ap.add_argument("--scenario", default="orbit", choices=scenarios.names(),
                     help="start in this scenario (scenarios.py; the web control page switches them at runtime)")
@@ -166,7 +169,7 @@ def main(argv=None) -> int:
     web = None
     if args.web_port:
         from .webcontrol import WebControl
-        web = WebControl(sim, server, args.web_host, args.web_port, args.hmi_url)
+        web = WebControl(sim, server, args.web_host, args.web_port, args.hmi_url, args.pi_source_file)
         web.start()
     sim.start()
     if board:

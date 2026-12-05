@@ -2684,6 +2684,36 @@ loading text goes at the first frame.
 Not covered yet: the GPU path (WebGL from a pthread needs OffscreenCanvas; frames are software), sound, touch
 pinch zoom and resizing without a reload.
 
+Pi screen source: GAME / SIMULATOR
+----------------------------------
+
+User decision (2026-12-04): the Pi's physical screen (``ksphmi.service``) follows either the game (the PC's kRPC
+50000/50001, context UDP 50002 with discovery, KSP 2 Redux with ``source = "auto"``) or the simulator running on
+the Pi itself (``kspsim-web.service``: ``127.0.0.1``, kRPC 50010/50011, context UDP 50012, no discovery). The
+choice is made live, without restarting anything, with the **Pi screen: GAME / SIMULATOR** buttons on the
+simulator's control page (``http://<pi>:8090/``, ``docs/simulator.rst``). Default: GAME.
+
+.. code-block:: text
+
+   kspsim control page :8090 --POST pi_screen--> kspsim writes ~/dev/run/ksphmi/source.toml   source = "sim"
+   ksphmi SwitchSource (reads it every 0.5 s) --> starts the new target, then stops the old one
+                                              --> writes ~/dev/run/ksphmi/source.applied (source, applied, pid)
+   control page (every second)               <-- reads source.applied: "showing SIMULATOR" / "switching..."
+
+* ``hmi-cpp/src/sourceswitch.cpp`` (``SwitchSource``) wraps the usual source. The control file comes from
+  ``KSPHMI_SOURCE_FILE`` (set by ``ksphmi.service``; empty disables the switch), else ``source.toml`` next to a
+  ``KSPHMI_LOCAL_CONFIG`` named ``config.local.toml``; desktops, tests and ``--address`` runs keep the plain source.
+* A missing file means GAME; an invalid one keeps the current target (logged once). Each switch is logged
+  (``Pi screen source: game -> sim (control file)``). The file lives in the Pi's private state, not the repository
+  configuration, so the choice survives restarts of either service.
+* **Commands never reach the wrong target**: keyboard commands, held keys and scene flags go only to the current
+  target; a switch makes the new target current first, then stops the old one, dropping whatever it still had
+  queued. Held keys are released on a switch.
+* **Always visible**: while on the simulator every snapshot carries ``source_label = "SIMULATOR"``; every skin and
+  scene draws an amber *SIMULATOR* badge at the top centre, and the waiting screen's server line reads
+  ``SIMULATOR · kRPC 127.0.0.1:50010`` (the classic skin also says *Waiting for the simulator*).
+* The browser HMI's ``?game=sim`` is independent of this switch.
+
 Interactive HMI and test app without the Pi
 -------------------------------------------
 

@@ -363,6 +363,8 @@ struct Snapshot {
     std::string server;  ///< current endpoint, including a server found after DHCP changes
     std::string skin;    ///< HMI look requested by the context reply (the simulator), "" = the [display] setting
     std::string game;    ///< "ksp1" (kRPC answered) or "ksp2" (KSP2 Redux UDP answered); "" before any game
+    /// "" = the game; "SIMULATOR" while the Pi screen follows kspsim (sourceswitch.hpp): every skin shows a badge.
+    std::string source_label;
     std::string vessel, situation, body;
     double body_radius = 0, atmosphere_depth = 0, ut = 0, altitude = 0;
     double apoapsis = 0, periapsis = 0, time_to_apoapsis = 0, time_to_periapsis = 0;
