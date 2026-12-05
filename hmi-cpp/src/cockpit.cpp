@@ -136,7 +136,8 @@ CockpitLayout cockpit_layout(const Canvas& c) {
     l.groups = R(x2, T + 39 * u, colw, 27 * u);
     l.strip = R(m, 84.5 * u, W - 2 * m, 14 * u);
 
-    // A switch cell: name lamp on top, lever below, key cap at the bottom (15.4u tall).
+    // A switch cell: name lamp on top, lever below, key cap at the bottom (15.4u tall). The whole cell is one click
+    // area (R-028): lamp, lever and key cap all press the switch.
     auto toggle = [&](Ctl id, double x, double y, double w) {
         l.face[at(id)] = R(x, y, w, 15.4 * u);
         l.lamp[at(id)] = R(x + .5 * u, y, w - u, 3.6 * u);
@@ -178,16 +179,17 @@ CockpitLayout cockpit_layout(const Canvas& c) {
         l.face[at(Ctl::Abort)] = R(ix + iw - aw, y2, aw, 12 * u);
         key_under(Ctl::Abort, l.face[at(Ctl::Abort)], 1.5);
     }
-    // RECOVERY
+    // RECOVERY: the chute state and safety lamps 5u tall (R-028), the safety row using the room that was left below
+    // the parachute count; the state lamps' two rows end level with DEPLOY.
     {
         const double ix = x1 + pad, y = l.recovery.y + IN, area = iw * .63, lx = ix + iw * .37;
         l.face[at(Ctl::Deploy)] = R(ix, y, iw * .34, 10.6 * u);
         const double lw = (area * .64 - .8 * u) / 2;
-        for (int i = 0; i < 4; ++i) l.chute_lamps[size_t(i)] = R(lx + (i % 2) * (lw + .8 * u), y + (i / 2) * 4.4 * u, lw, 3.6 * u);
+        for (int i = 0; i < 4; ++i) l.chute_lamps[size_t(i)] = R(lx + (i % 2) * (lw + .8 * u), y + (i / 2) * 5.6 * u, lw, 5 * u);
         l.face[at(Ctl::Cut)] = R(ix + iw - area * .33, y, area * .33, 8 * u);
-        caption("CHUTE SAFETY", 1.4f, ix, y + 12 * u, Anchor::TopLeft);
+        caption("CHUTE SAFETY", 1.4f, ix, y + 11.2 * u, Anchor::TopLeft);
         const double sw = (iw - 1.6 * u) / 3;
-        for (int i = 0; i < 3; ++i) l.safety_lamps[size_t(i)] = R(ix + i * (sw + .8 * u), y + 14.2 * u, sw, 3.6 * u);
+        for (int i = 0; i < 3; ++i) l.safety_lamps[size_t(i)] = R(ix + i * (sw + .8 * u), y + 13.5 * u, sw, 5 * u);
     }
     // SYSTEMS
     {
@@ -210,9 +212,10 @@ CockpitLayout cockpit_layout(const Canvas& c) {
         caption("THROTTLE", 1.3f, ix, l.throttle_bar.bottom() + 1.1 * u, Anchor::TopLeft);
         l.throttle_readout = R(l.throttle_bar.right() + 1.2 * u, y - .2 * u, 8.5 * u, 5 * u);
         double x = l.throttle_readout.right() + 1.2 * u;
+        // FULL / CUT 6u tall (R-028), as tall as the throttle bar with its caption below it.
         for (Ctl id : {Ctl::ThrottleFull, Ctl::ThrottleCut}) {
-            l.face[at(id)] = R(x, y, 6.5 * u, 4.2 * u);
-            key_under(id, l.face[at(id)]);
+            l.face[at(id)] = R(x, y + .3 * u, 6.5 * u, 6 * u);
+            key_under(id, l.face[at(id)], .4);
             x += 7.3 * u;
         }
         const double wx = std::max(x + 2 * u, ix + (right - ix) * .46);
@@ -529,7 +532,7 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
                                   : no_chutes   ? "NO PARACHUTES FITTED"
                                                 : fmt::str("%d PARACHUTE%s", *k->chutes, *k->chutes == 1 ? "" : "S");
         const Rect& last = l.safety_lamps[0];
-        p.text(c, count, 1.4f, p.dim_ink(), last.x, last.bottom() + 1.4 * u, Anchor::MidLeft, l.recovery.w - 2.4 * u);
+        p.text(c, count, 1.4f, p.dim_ink(), last.x, last.bottom() + 1.2 * u, Anchor::MidLeft, l.recovery.w - 2.4 * u);
     }
 
     // Action groups

@@ -2288,6 +2288,35 @@ TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
         }
 }
 
+TEST(cockpit_small_controls_have_large_click_areas) {
+    // R-028: each switch's lamp, lever and key cap are one click area; chute state and safety lamps and FULL / CUT
+    // are taller.
+    for (const auto& size : SIZES) {
+        Screen s(size.first, size.second);
+        const CockpitLayout l = cockpit_layout(*s.canvas);
+        const double u = s.canvas->u;
+        for (Ctl id : {Ctl::Sas, Ctl::Rcs, Ctl::Wheels, Ctl::Gear, Ctl::Lights, Ctl::Brakes, Ctl::Solar, Ctl::Antennas,
+                       Ctl::Radiators, Ctl::CargoBays, Ctl::Intakes}) {
+            const Rect& f = l.face[size_t(id)];
+            CHECK(f.contains(l.lamp[size_t(id)]) && f.contains(l.lever[size_t(id)]));
+            if (l.key[size_t(id)].w > 0) CHECK(f.contains(l.key[size_t(id)]));
+            CHECK(f.w >= 11 * u - 1 && f.h >= 11 * u - 1);
+            for (const Rect& part : {l.lamp[size_t(id)], l.lever[size_t(id)], l.key[size_t(id)]})
+                if (part.w > 0) {
+                    const auto hit = cockpit_hit(l, part.centerx(), part.centery());
+                    CHECK(hit && *hit == id);
+                }
+        }
+        for (const Rect& r : l.chute_lamps) CHECK(r.h >= 5 * u - 1 && l.recovery.contains(r));
+        for (const Rect& r : l.safety_lamps) CHECK(r.h >= 5 * u - 1 && l.recovery.contains(r));
+        CHECK(l.safety_lamps[0].bottom() + 2.2 * u < l.recovery.bottom());  // the parachute count below them
+        for (Ctl id : {Ctl::ThrottleFull, Ctl::ThrottleCut}) {
+            const Rect& f = l.face[size_t(id)];
+            CHECK(f.h >= 6 * u - 1 && f.y <= l.throttle_bar.y && l.strip.contains(l.key[size_t(id)]));
+        }
+    }
+}
+
 TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
         for (const auto& size : SIZES) {
