@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -406,6 +407,50 @@ class EndToEndTest(unittest.TestCase):
             log.close()
             service_log = (tmp / "service.log").read_text()
             self.assertNotIn("Traceback", service_log)
+        finally:
+            if service:
+                service.terminate()
+            sim.terminate()
+            shutil.rmtree(tmp, ignore_errors=True)
+
+    def test_wasm_hmi_on_the_simulator_page(self):
+        """?game=sim as on the Pi: kspsim as kspsim-web.service runs it (python -m kspsim, its own ports, the web
+        control page), the service's --sim-ports, ksphmi.js through /ws/sim/; the control page sees the HMI."""
+        tmp = Path(tempfile.mkdtemp(prefix="ksphmi-web-sim-"))
+        rpc, stream, context, web, port = (free_port() for _ in range(5))
+        sim = subprocess.Popen([sys.executable, "-S", "-m", "kspsim", "--no-board", "--headless", "--seconds", "120",
+                                "--status-period", "60", "--address", "127.0.0.1", "--rpc-port", str(rpc),
+                                "--stream-port", str(stream), "--context-port", str(context), "--web-port", str(web),
+                                "--web-host", "127.0.0.1", "--scenario", "mun_transfer"],
+                               cwd=str(HERE.parent.parent / "tools"), env=dict(os.environ, KSPSIM_LOG=str(tmp / "sim.log")),
+                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        service = None
+        try:
+            log = open(tmp / "service.log", "w")
+            service = subprocess.Popen([sys.executable, str(WEB / "ksphmi_web.py"), "--no-tls", "--host", "127.0.0.1",
+                                        "--port", str(port), "--root", os.environ["KSPHMI_WEB_BUNDLE"],
+                                        "--app-config", str(tmp / "none.toml"), "--local-config", str(tmp / "none.toml"),
+                                        "--game", "192.0.2.1", "--sim-ports", f"{rpc},{stream},{context}",
+                                        "--sim-web-port", str(web), "--state", str(tmp / "state")], stderr=log)
+            time.sleep(1.5)
+            shot = tmp / "shot.png"
+            run = subprocess.run(["node", str(WEB / "node_run.js"), os.environ["KSPHMI_WEB_BUNDLE"],
+                                  f"ws://127.0.0.1:{port}/ws/sim/", str(shot), "--seconds", "10", "--size", "1280x800",
+                                  "--flight-scene", "orbit"],
+                                 capture_output=True, text=True, timeout=180, cwd=os.environ["KSPHMI_WEB_BUNDLE"])
+            out = run.stdout + run.stderr
+            keep = os.environ.get("KSPHMI_WEB_E2E_OUT")
+            if keep:
+                Path(keep).mkdir(parents=True, exist_ok=True)
+                shutil.copy(shot, Path(keep) / "web-sim.png") if shot.exists() else None
+                (Path(keep) / "web-sim.log").write_text(out)
+            self.assertTrue(shot.exists() and shot.stat().st_size > 10000, out[-3000:])
+            self.assertIn("Mun Lander", out, out[-3000:])
+            with urllib.request.urlopen(f"http://127.0.0.1:{web}/api/state", timeout=5) as r:
+                state = json.load(r)
+            served = {row["name"]: row for row in state["served"]}
+            self.assertGreater(served["SpaceCenter.get_ActiveVessel"]["calls"], 0)
+            self.assertNotIn("refused", (tmp / "service.log").read_text())
         finally:
             if service:
                 service.terminate()

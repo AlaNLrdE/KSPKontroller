@@ -257,6 +257,7 @@ PAGE = r"""<!doctype html>
   .scen { display: grid; gap: 6px; }
   .scen button { text-align: left; display: block; width: 100%; }
   .scen small { display: block; color: var(--muted); }
+  .scen button.on small { color: inherit; opacity: .85; }
   table { width: 100%; border-collapse: collapse; font-size: 12px; }
   td, th { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
   td.n { text-align: right; font-variant-numeric: tabular-nums; }
