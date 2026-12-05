@@ -291,6 +291,7 @@ internal static partial class Program
         EditorContract(root);
         VesselView(root);
         VesselWire(root);
+        VesselViewBuilds();
         VesselModel(root);
         MechJebBridge(root);
         Contracts(root);

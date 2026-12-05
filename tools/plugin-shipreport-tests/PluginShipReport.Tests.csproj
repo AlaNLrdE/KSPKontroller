@@ -9,6 +9,7 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\ShipReportFormat.cs" Link="ShipReportFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\VesselViewFormat.cs" Link="VesselViewFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\VesselWireFormat.cs" Link="VesselWireFormat.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\VesselViewBuild.cs" Link="VesselViewBuild.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\VesselModelFormat.cs" Link="VesselModelFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MechJebFormat.cs" Link="MechJebFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\MechJebMembers.cs" Link="MechJebMembers.cs" />

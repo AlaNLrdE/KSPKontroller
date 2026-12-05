@@ -262,11 +262,25 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   KSP's Z / X / Shift / Ctrl. ``AxisInput`` first applies the board's axes by their ``*Enable`` modes, then a
   held key on each axis the board leaves neutral (link down, mode 0 or a centred joystick), so the board's
   joystick always wins. ``tools/button-events-tests`` tests ``HmiKeyboard``.
-* ``VesselViewReport`` (``KSPAddon`` for flight, 0.19.7.0) builds the HMI's VESSEL panel on Unity's main thread:
+* ``VesselViewReport`` (``KSPAddon`` for flight, 0.19.7.0) builds the HMI's VESSEL panel:
   per-part convex outlines from the model meshes, rebuilt on a vessel or part-count change and on
   ``onVesselWasModified`` (measured again 1 s and 4 s later and republished only if it changed, 0.19.9.0: the
   first frames still show the meshes' rest pose), and fuel / heat percentages twice a second, into
-  ``VesselViewCache``.
+  ``VesselViewCache``. Threading (0.19.32.0; 0.19.30.0 did it all in one frame and froze a 42-part vessel's game
+  4.5-6.5 s, three times per staging or action group): Unity's thread only *reads*, in a gather spread over frames
+  (at most ``FrameBudgetMs`` = 3 ms each, checked between parts): each mesh's vertices and triangles once (cached per
+  Unity mesh while its vertex count holds), the matrices to the root frame, the collider boxes and the skinned
+  meshes' baked pose. ``VesselViewBuild`` (plain C#, ``tools/plugin-shipreport-tests``) transforms, drops outliers,
+  builds the hulls and the wireframe text on a pool thread; Unity's thread publishes the result (and starts the 3D
+  model export, unchanged). The 1 s / 4 s re-measures first compare a ``VesselSignature`` (per renderer its
+  visibility, mesh id, vertex count and pose, the skinned bones' and the engines' poses, within 2 cm / 0.01) with
+  the last gather's and read the meshes only when it moved. ``VesselWireFormat`` itself got about 30 times faster
+  (one pass per part instead of two, flat arrays, a multiplicative-hash map: ``Dictionary<long, int>`` hashed an edge
+  key as its two halves XORed and collided by the thousand), with the same text (a verbatim copy of the old code in
+  the tests checks it). Log per rebuild: ``vessel view rev N: P parts; wireframe K parts, E engines, C chars; Unity's
+  thread U ms over F frames (busiest B ms; M meshes read R ms, skinned bakes S ms; publish Q ms), pool thread W ms
+  (transform, outline, edges and text), T ms from start to publish``; per re-measure ``vessel view: re-measure
+  unchanged (signature U ms ...)`` or ``vessel view re-measure unchanged: ...`` when the meshes were read.
   ``KSPHMIFlight.VesselShape`` / ``VesselState`` only read it. ``VesselViewFormat`` (plain C#) holds the hull,
   the fuel and heat rules and text format v1 (:doc:`hmi`, *VESSEL panel*). Since 0.19.10.0 the same rebuilds also
   measure the Vessel Viewer wireframe (every enabled mesh's triangle edges in the root part's frame, welded on a
@@ -536,10 +550,18 @@ Camera channel
   <path> HDR|LDR clear <flags> near far mask, command buffers N, components [...]; ...``: each copied layer rendered
   alone into a 64 x 36 target cleared to magenta (coverage = pixels it drew) and what scatterer / EVE / Parallax / TUFX
   hang on the game's own camera. The black ground (Parallax terrain) is still to be explained from that line.
-* Load control (0.19.30.0): moving averages of the game's frame time with and without a camera render give the
-  overhead per render; the render rate is capped at ``80 ms / overhead`` a second (2-15), and the size falls back to
-  640 px wide when the overhead passes 14 ms or the clients' links are busy for half the due frames (back after 30 s
-  under 8 ms and 20 %). The perf line adds ``rate cap N/s, size as asked | reduced``.
+* Load control (0.19.30.0, retuned 0.19.32.0): moving averages of the game's frame time with and without a camera
+  render give the overhead per render; the render rate is capped at ``200 ms / overhead`` a second (2-15; 80 ms
+  before), and the size falls back to 640 px wide when the overhead passes 35 ms or the clients' links are busy for
+  half the due frames (back after 30 s under 25 ms and 20 %). 0.19.30.0 fell back above 14 ms, but a 960 x 540
+  render costs the live game 15-27 ms (deferred rendering, scatterer), so it flipped to 640 x 360 every minute and its
+  cap held ~5 fps (user, 2026-12-04: "asked 8, ~6 fps, the HMI shows 640x360"). The perf line adds ``rate cap N/s,
+  size as asked | reduced``; the HMI's SIZE row shows ``640x360 OF 960x540`` (warning colour) while reduced.
+* Pipeline (0.19.32.0): up to 3 frames between render and send, each rendered into its own target of a ring; a
+  slot is free again when its read-back lands, so a new render starts while earlier frames wait for the GPU (40-80 ms)
+  or encode. 0.19.30.0 rendered only after the previous read-back (one frame in flight). A client keeps the newest
+  finished frame (a newer one replaces an unsent older one; frames may finish out of order). Read-back copies, RGB565
+  and zlib buffers come from a pool (1-2 MB a frame otherwise fed Mono's stop-the-world collector).
 * Never touched: ``Camera.main``, the ``MainCamera`` tag (the copies are ``Untagged``), ``FlightCamera``,
   ``InternalCamera``, input or raycasts. The copies are disabled (Unity never renders them on its own; ``eventMask``
   0), rendered only by ``Camera.Render()``, and destroyed with their GameObjects when no client streams and when the
@@ -547,14 +569,19 @@ Camera channel
 * Read-back: ``AsyncGPUReadback`` in the target's own layout (no GPU conversion); ``B8G8R8A8_*`` targets are
   swapped to RGB on the pool thread (``CameraFormat.Rgb565(..., bgra)``); ``ReadPixels`` only without async support.
   The perf line's read-back time is latency (frames until the GPU hands the picture back), not work on Unity's
-  thread. RGB565 (top row first) and zlib (``CompressionLevel.Fastest``; stored blocks when Mono has no deflate) run
-  on a pool thread, never on Unity's.
+  thread. RGB565 (top row first) and zlib run on a pool thread, never on Unity's. zlib is ``CameraFormat.Zlib``
+  (0.19.32.0), plain managed code: greedy LZ77 on pixel boundaries (4-byte hash, 32 KB window) with dynamic
+  Huffman codes, cut into 1-4 strips (a quarter of the logical cores) encoded in parallel, each ending in an empty
+  stored block (zlib's sync flush) so they simply follow each other. Mono's ``DeflateStream`` ignored
+  ``CompressionLevel.Fastest`` (21-44 ms per 960 x 540 frame live); the new encoder measures 5.4 ms single-threaded,
+  3 ms in 4 strips on a synthetic 960 x 540 frame under .NET 8 (same size as .NET's own zlib at its fastest level).
 * Log (tag ``KSPSerialIO[HMI]``): ``cameras: listening on TCP 50004 (up to 4 clients)``, ``cameras: client ... (N
   connected)`` / ``client ... gone (why), N left`` / ``refused``, ``cameras: rendering with <cameras copied>; target
   <graphics format>, colour space, Camera 00 <rendering path> HDR|LDR clear <flags>, <graphics API>`` once per setup,
   ``cameras: <why paused>`` once per reason, and once a minute while streaming ``cameras perf: N frames in T s (F
-  fps), render X ms (max Y), read-back latency R ms (async|ReadPixels), encode E ms (pool thread), K KB per frame, S
-  KB/s sent; game frame A ms with a render, B ms without (n / m frames); mean colour of the last frame R G B``: the
+  fps), render X ms (max Y), read-back latency R ms (async|ReadPixels), encode E ms (pool thread: RGB565 C, zlib Z in
+  N strips), K KB per frame, S KB/s sent; game frame A ms with a render, B ms without (n / m frames); mean colour of
+  the last frame R G B; rate cap N/s, size ...; pipeline up to D frames, full P times``: the
   render time is the CPU side on Unity's thread; A - B is the whole cost of a camera frame (GPU included); the mean
   colour tells a colour mix-up (an all blue / black picture) from the log.
 * Measured live with 0.19.26.0 (user, 2026-12-04, one camera at 640 x 360, before the shadow / matrix changes):

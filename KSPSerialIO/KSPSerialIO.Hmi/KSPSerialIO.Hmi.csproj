@@ -112,6 +112,7 @@
     <Compile Include="GameArt.cs" />
     <Compile Include="VesselViewFormat.cs" />
     <Compile Include="VesselWireFormat.cs" />
+    <Compile Include="VesselViewBuild.cs" />
     <Compile Include="VesselModelFormat.cs" />
     <Compile Include="VesselModelExport.cs" />
     <Compile Include="MechJebFormat.cs" />

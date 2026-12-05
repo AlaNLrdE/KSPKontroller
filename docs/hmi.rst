@@ -918,7 +918,8 @@ below 24 edges): the Kerbal X demo (64 parts, about 110 000 triangle edges befor
 319 kB of text; a 200-part vessel stays near the same budget, well under 1 MB. Per part also its inverse stage
 (kept in format v1 although the HMI no longer has a STAGE mode), the root flag and its engine (Vessel Viewer's: the first ``ModuleEngines`` and its first thrust transform, with
 the propellant class). ``KSPHMIFlight.VesselWire`` / ``VesselWireState`` only read ``VesselViewCache``; the plugin
-logs ``vessel view rev N: ... wireframe K parts, E engines, C chars, T ms`` on every rebuild.
+logs ``vessel view rev N: ... wireframe K parts, E engines, C chars; Unity's thread U ms over F frames ..., pool thread
+W ms ...`` on every rebuild (0.19.32.0: the heavy work runs on a pool thread, :doc:`plugin`).
 
 The telemetry thread's ``VesselWirePoller`` calls ``VesselWireState`` every 0.5 s and ``VesselWire`` only when the
 state's revision is not the geometry it holds (log ``vessel wireframe: K parts, E edges, G engines, C chars
