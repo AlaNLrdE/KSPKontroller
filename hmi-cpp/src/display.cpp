@@ -1374,7 +1374,8 @@ void Display::vab_report(const Snapshot& snap) {
     c_.text(pending ? "--" : dv_text(total), 8, pending ? WARN : VALUE, px, dvp.y + 4.2 * u);
     c_.text(pending ? "vacuum --" : "vacuum " + dv_text(vac), 2.4, LABEL, px, dvp.y + 14 * u);
     const std::string mission_text = pending ? "MISSION \xCE\x94v --" : "MISSION \xCE\x94v " + dv_text(mtotal);
-    c_.text(mission_text, fit_units(c_, mission_text, 2.4f, pw * .5), total_color, pr, dvp.y + 14 * u, Anchor::TopRight);
+    // R-038: MISSION is a requirement, not a warning: the normal value colour; only the margin is red / green.
+    c_.text(mission_text, fit_units(c_, mission_text, 2.4f, pw * .5), VALUE, pr, dvp.y + 14 * u, Anchor::TopRight);
     if (target) {
         const std::string want = "TARGET  " + destination_label(target->key) + "  " + dv_text(target->delta_v) +
                                  (choice.from_app ? "  \xC2\xB7 from KSP \xCE\x94v app" : "  \xC2\xB7 from config");
