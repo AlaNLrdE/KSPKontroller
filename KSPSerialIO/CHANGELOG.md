@@ -1,5 +1,26 @@
 # Changelog
 
+* **0.19.34.0**: 20261205
+  Facility commands from the HMI's touch screen (user, 2026-12-05: at the Space Center the touch screen opens the KSC
+  buildings like the game's own KSC view; VAB / SPH / Tracking Station / facility dialogs have a SPACE CENTER key).
+  New request on the scene context port, UDP 50002: `KSPHMI/1 GO <nonce> <target>[ confirm]`, one reply
+  `KSPHMI/1 GO <nonce> <status>[ <reason>]` echoing the nonce (statuses ok, disabled, invalid, refused, busy, unsaved,
+  failed; a repeated nonce from the same peer gets the same reply and never acts twice). Targets: space_center, vab,
+  sph, launchpad, runway, tracking_station, mission_control, astronaut_complex, research, administration. Off by
+  default: only with `<int name="HmiSceneCommands">1</int>` in PluginData/KSPSerialIO/config.xml (an existing
+  config.xml keeps working and stays read-only); the web HMI still forwards it only from a PIN-unlocked session.
+  The text and the decision table are `HmiSceneCommand` (KSPSerialIO.dll, no game types, tested in
+  tools/plugin-shipreport-tests against hmi-cpp/tests/data/facility_command_v1.txt, which kspsim reads too); the game
+  side is `HmiFacilityCommands` in KSPSerialIO.Hmi.dll (built against the install's Assembly-CSharp), which mirrors
+  the stock clicks read from Assembly-CSharp: buildings through `SpaceCenterBuilding.OnLeftClick()` (VAB / SPH /
+  Tracking Station save `persistent` and load their scene, launch pad / runway open the vessel selection dialog,
+  the four dialogs open; damaged or locked buildings get the stock repair menu / popup), refused while
+  `KSC_FACILITIES` is locked or a popup is open; back from a facility dialog or the launch dialog through the
+  despawn event the Space Center's Escape key fires; back from the editor through its own exit button (save, KSC),
+  refused as `unsaved` while the craft has changes since its last save (EditorLogic's undo level, read by
+  reflection; unreadable = unsaved) unless the HMI confirms with a second press, and then KSP's own exit dialog asks
+  on the PC; back from the Tracking Station through its leave button. Only from SPACECENTER, EDITOR and TRACKSTATION,
+  never in flight. KSP.log: `KSPSerialIO[HMI] facility command <target> from <peer> in <scene>: <status>`.
 * **0.19.33.0**: 20261205
   CAMERAS: straight seam across the planet (user, 2026-12-05: in daylight over Kerbin, clouds and atmospheric tint
   on one side, plain olive planet on the other; the seam moved with the flight camera). Scatterer's scaled-mode

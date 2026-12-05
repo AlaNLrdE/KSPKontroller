@@ -1,0 +1,39 @@
+# The HMI's facility command on UDP 50002 (docs/hmi.rst "Facility commands"), shared by the plugin
+# (tools/plugin-shipreport-tests, HmiSceneCommand) and kspsim (tools/kspsim/test_kspsim.py).
+# parse|<request>|<nonce> <target> <confirm 0/1> <known 0/1>, or "-" when the plugin sends no reply at all
+parse|KSPHMI/1 GO 17 vab|17 vab 0 1
+parse|KSPHMI/1 GO 4294967295 space_center confirm|4294967295 space_center 1 1
+parse|KSPHMI/1 GO 0 launchpad|0 launchpad 0 1
+parse|KSPHMI/1 GO 9 moon|9 moon 0 0
+parse|KSPHMI/1 GO 9 vab please|9 vab 0 0
+parse|KSPHMI/1 GO 4294967296 vab|-
+parse|KSPHMI/1 GO 12345678901 vab|-
+parse|KSPHMI/1 GO -1 vab|-
+parse|KSPHMI/1 GO +1 vab|-
+parse|KSPHMI/1 GO 17|-
+parse|KSPHMI/1 GO 17 vab confirm extra|-
+parse|KSPHMI/1 GO  17 vab|-
+parse|KSPHMI/1|-
+parse|KSPHMI/1 go 17 vab|-
+# reply|<nonce> <status> [<reason>]|<text>
+reply|17 ok|KSPHMI/1 GO 17 ok
+reply|17 busy locked|KSPHMI/1 GO 17 busy locked
+# plan|<place> <launch dialog 0/1> <target>|<action> [<reason>]
+plan|space_center 0 vab|OpenBuilding
+plan|space_center 0 runway|OpenBuilding
+plan|space_center 0 administration|OpenBuilding
+plan|space_center 0 space_center|Here
+plan|space_center 1 space_center|CloseLaunchDialog
+plan|space_center 1 vab|Refuse launch_dialog
+plan|mission_control 0 space_center|CloseDialog
+plan|mission_control 0 mission_control|Here
+plan|research 0 vab|Refuse facility_open
+plan|vab 0 space_center|LeaveEditor
+plan|sph 0 space_center|LeaveEditor
+plan|vab 0 sph|Refuse leave_the_editor_first
+plan|sph 0 sph|Here
+plan|tracking_station 0 space_center|LeaveTrackingStation
+plan|tracking_station 0 vab|Refuse leave_the_tracking_station_first
+plan|flight 0 space_center|Refuse scene
+plan|mainmenu 0 vab|Refuse scene
+plan|loading 0 space_center|Refuse scene
