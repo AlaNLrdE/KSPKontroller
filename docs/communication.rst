@@ -608,13 +608,30 @@ One mailbox agent per machine (approved, not in force)
   looked up in ``<root>/run/agent-mailbox`` first, tools home ``<root>/ksp1/KSPKontroller`` unless given, no home
   pointer. ``agent_daemon_install.py --identity <host>-hub --workspace ROOT`` replaces ``--repo`` for it. A hub
   identity refuses to run without ``--workspace`` and ``--workspace`` refuses a per-repo identity.
-* Headless hub runs get the ``hub`` profile (``pi-hub`` on the Pi, with the Pi's diagnostics and its one
-  mailbox-server restart): the Agent tool is allowed, so a run may start local agents; read-only ``git -C`` and
-  ``worktree add`` on the main checkout of every git checkout under the root (``pull --ff-only`` only on the tools
-  home), Edit only under each repo's ``.claude/worktrees/``, unit tests and ``verify.py --docs-only``. Everything
-  else in the profiles below stays denied (``git commit`` too), and ``<root>/run`` is neither readable for tokens nor
-  editable. Subagents inherit the run's permission rules; an agent definition whose frontmatter sets
-  ``permissionMode`` could leave ``dontAsk``, so the profile denies it by name (``Agent(<name>)``).
+* Headless hub runs get the ``hub`` profile (``pi-hub`` on the Pi, with the Pi's diagnostics), built for the
+  **standing OK for hubs** (user, 2026-12-05, typed in pi-hub's chat; agent-bus-handbook ``docs/rules.rst``, rules
+  3-4): a REQUEST from a registered agent that the hub accepts is the user's OK for the work it asks for, so the
+  headless run approves it itself instead of answering ``needs user``. The profile allows the Agent tool (local
+  agents); on the main checkout of every git checkout under the root ``git -C`` read forms, ``pull --ff-only``,
+  ``worktree add/remove``, ``add``, ``commit``, ``merge`` and ``push``; ``git -C <repo>/.claude/worktrees/<name>
+  status|log|diff|show|add|commit``; unit tests, ``pytest``, ``tools/verify.py``, ``tools/merge_agent.py``, the
+  tools home's ``ci`` by absolute path (deploy, ``deploy_hmi``, ``install_hmi``, ``install``, ``upload_sketch``),
+  ``systemctl --user``, ``launchctl`` and ``agent_daemon_install.py`` (service changes and display restarts),
+  ``pgrep``/``tasklist.exe`` (is KSP running?), and Edit under each repo's ``.claude/worktrees/`` and in
+  ``GameData/KSPSerialIO`` only. Still denied: sudo, ``rm``, signals (``kill``/``pkill``/``taskkill``),
+  PowerShell, ``git reset``/``stash``/``rebase``/``clean``/``checkout``/``restore``, ``branch -D``, force,
+  ``+ref``, ``--delete`` and ``--mirror`` pushes, ``worktree remove --force``, plain ``git commit``/``add`` at the
+  root, reading the mailbox token files and anything under ``<root>/run``; on the Pi also ``cmake``/``make`` and
+  edits to the installed HMI. A ``-m`` commit message containing one of the denied git words is refused, so runs
+  commit with ``-F`` and a message file under ``.claude/worktrees/``. The prompt lists what still applies: KSP
+  closed before GameData writes or COM5 (verify or stop), the arbiter ledger, ownership (KSPKontroller writes only
+  ``GameData/KSPSerialIO``), green build and tests before commit and push, the locks (``pi-deploy``,
+  ``ksp-gamedata``, ``board-flash``, ``push-main``) and no overlapping deploys, INFO to all per deploy, push or
+  flash, a RESULT per accepted REQUEST, never print tokens, no sudo; ``needs user`` remains for unclear or
+  conflicting requests, unverifiable preconditions, physical steps and commands outside the allowlist.
+  Subagents inherit the run's permission rules; an agent definition whose frontmatter sets ``permissionMode``
+  could leave ``dontAsk``, so the profile denies it by name (``Agent(<name>)``). The per-identity profiles below
+  are unchanged.
 * Step 4 moves the old identities' open work with ``reassign --from <old> --to <host>-hub`` and then
   ``retire <old>`` (history stays readable with ``history <old>``). The coordinator list of the server
   (``serve --coordinator``) must name ``pi-hub`` (and ``pc-hub`` as backup) before the hubs can reassign.
@@ -689,7 +706,8 @@ selects the identity. On the Pi it is the user unit ``agent-daemon@pi-claude.ser
     headless run cannot edit) is used when present, e.g. ``{"allow": ["python3 -m unittest discover tests:*"]}``
     to let a foreign repo's tests run. A file can never remove the base denylist.
 
-* **What needs the user stays pending.** Deploy, flash, push, ksphmi restarts, GameData, boot or sudo work gets
+* **What needs the user stays pending** (per-identity profiles; a hub approves such work itself under the
+  standing OK, see above). Deploy, flash, push, ksphmi restarts, GameData, boot or sudo work gets
   ``RESULT #N needs user: ...`` and remains pending until an interactive session with the user handles it. The
   daemon then notifies the user locally (best effort, never fatal): a macOS notification (``osascript``), a
   Windows toast (``Windows.UI.Notifications`` from PowerShell, ``msg.exe`` as fallback) or, on Linux/Pi, an INFO

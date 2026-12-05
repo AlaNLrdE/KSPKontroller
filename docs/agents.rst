@@ -356,6 +356,10 @@ mac-workbench chat).
    reused, or the identity's lease idle over 10 minutes) is cleared by the daemon, which tells the coordinator.
 3. Closed headless allowlist: read, diagnose, tests, worktree edits, mailbox replies. Never deploy, push,
    flash or touch GameData; anything that needs the user is answered ``needs user`` and left pending.
+   Hubs (since 2026-12-05): under the standing OK for hubs a headless hub run approves an accepted REQUEST
+   itself, including commit, merge, push, deploy, install, flash, GameData/KSPSerialIO writes and service or
+   display restarts; preconditions (KSP closed), locks, ownership, green tests, INFO and RESULT duties, the token
+   rules and no sudo still apply (:doc:`communication`, "One mailbox agent per machine").
 4. Notify the user locally on ``needs user``: macOS notification, Windows toast, Pi: INFO to the coordinator
    (config key ``coordinator``, the coordinator's own daemon informs the backup; the defaults in ``tools/agent_daemon.py`` are
    ``pi-hub``/``pc-hub`` since 2026-12-05).

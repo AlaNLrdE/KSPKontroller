@@ -142,7 +142,8 @@ def rule_path(path):
 # -- tool profiles ---------------------------------------------------------------------------------------------
 # Claude Code permission rules for the headless run. dontAsk refuses everything not allowed; a deny beats an allow.
 # BASE_DENY is part of every profile and a profile file can only add to it: no deploy, flash, push, merge or
-# reset anywhere, and never the mailbox tokens.
+# reset anywhere, and never the mailbox tokens. The hub profiles drop only HUB_ALLOWED_BASE (subagents and
+# git -C push/merge) under the standing OK for hubs; sudo, reset, stash, rebase, rm, signals and the tokens stay.
 BASE_DENY = ['Bash(sudo:*)', 'Bash(git push:*)', 'Bash(git merge:*)', 'Bash(git reset:*)', 'Bash(git stash:*)',
              'Bash(git rebase:*)', 'Bash(git -C * push*)', 'Bash(git -C * merge*)', 'Bash(git -C * reset*)',
              'Bash(./ci:*)', 'Bash(ci:*)', 'Bash(./ci.cmd:*)', 'Bash(ci.cmd:*)', 'Bash(bash ci:*)',
@@ -266,18 +267,57 @@ def foreign_profile(repo, cmds, tools):
     return dict(name='foreign', allow=bash, deny=deny, limits=FOREIGN_LIMITS, never=FOREIGN_NEVER)
 
 
-HUB_LIMITS = """reading the workspace and the mailbox, read-only
-   git -C (status/log/diff/show/branch/fetch, worktree list/add) on the main checkout of each repo under the workspace
-   root ({repos}), `git -C {tools} pull --ff-only`, Python unit tests and `{py} {tools}/tools/verify.py --docs-only`,
-   edits only inside a worktree under <repo>/.claude/worktrees/, and local subagents (the Agent tool) for repo work.
+HUB_LIMITS = """the standing OK for hubs (user, 2026-12-05;
+   agent-bus-handbook docs/rules.rst, rules 3-4): a REQUEST from a registered agent that you accept is the user's OK
+   for the work it asks for, so approve it yourself. Allowed: reading the workspace and the mailbox; on the main
+   checkout of each repo under the workspace root ({repos}) `git -C <repo>
+   status|log|diff|show|branch|fetch|pull --ff-only|worktree list|worktree add|worktree remove|add|commit|merge|push`,
+   and `git -C <repo>/.claude/worktrees/<name> status|log|diff|show|add|commit`; tests and builds
+   (`{py} -m unittest`, `{py} -m pytest`, `{py} {tools}/tools/verify.py`, `{tools}/ci <target>` with its absolute
+   path, including deploy, deploy_hmi, install_hmi, install and upload_sketch); `{py} {tools}/tools/merge_agent.py`;
+   service changes (`systemctl --user ...`, `launchctl ...`, `{py} {tools}/tools/agent_daemon_install.py`) and
+   display restarts; checking whether KSP runs (`pgrep`, `tasklist.exe`); edits inside a worktree under
+   <repo>/.claude/worktrees/ and in GameData/KSPSerialIO; and local subagents (the Agent tool) for repo work.
    The workspace root is not a git repo: create the worktree with `git -C <repo> worktree add
    .claude/worktrees/<name> -b agent/<name> <base>` (never `isolation: worktree`) and tell the subagent to work only
    there with absolute paths, following that repo's CLAUDE.md and skills; give two subagents disjoint files. A
-   subagent has exactly your rules (no commit there either: the interactive hub session commits and merges). Local
-   agents report only to you; they never send or read mailbox messages or take locks."""
+   subagent has exactly your rules; you review its work and do the commit, merge, push, deploy or flash yourself.
+   Commit with `-F <repo>/.claude/worktrees/<name>.msg` (a message file you write there): a -m text containing a
+   denied git word (reset, stash, rebase, clean, checkout, restore) is refused. Local agents report only to you; they
+   never send or read mailbox messages or take locks."""
 
-HUB_NEVER = """Never deploy, install, flash, push, merge, reset, commit, touch KSP, GameData or {root}/run, change
-   services or scheduled tasks, or use sudo, and never let a subagent try. ./ci is not available to you at all."""
+HUB_NEVER = """What still applies to every accepted REQUEST:
+   - Preconditions: KSP must be closed before any GameData write or use of the board's port (COM5: upload_sketch,
+     deploy_all, test_arduino); verify it (`{py} {tools}/tools/verify.py`, `tasklist.exe`/`pgrep`, or the owner of
+     that machine) and stop when you cannot. Respect the arbiter ledger and ownership: KSPKontroller writes only
+     GameData/KSPSerialIO, never other mods; only the owner of a resource deploys or flashes it.
+   - Builds and tests must be green before every commit and push; never push a red branch.
+   - Locks: take the resource's lock (pi-deploy, ksp-gamedata, board-flash, push-main) before the deploy, GameData
+     write, flash or push and release it after your RESULT; never overlap deploys.
+   - Send INFO to all for every deploy, push or flash, and a RESULT for every accepted REQUEST naming what was done.
+   - Never print, commit or send tokens or passwords, never read the mailbox token files, never use sudo (a step
+     that asks for sudo, e.g. a kiosk boot change, is `needs user`). Never reset --hard, stash, rebase, force-push,
+     clean or discard changes, delete files with rm or signal processes; never touch {root}/run by hand."""
+
+PI_HUB_NEVER = """On the Pi: never build hmi-cpp by hand (no cmake/make; `./ci install_hmi` is the one native build),
+   never edit the installed HMI (~/.local/bin/ksphmi, ~/.local/share/ksphmi) by hand. You operate the mailbox
+   server: restart agent-mailbox.service only when it is unhealthy (check status and journalctl first) and report
+   every such restart with INFO to all."""
+
+# Standing OK for hubs (user, 2026-12-05): BASE_DENY minus what the rule allows (subagents, git -C push/merge), plus
+# the destructive git forms a hub must never run and the Windows tools no hub needs.
+HUB_ALLOWED_BASE = ('Agent', 'Bash(git -C * push*)', 'Bash(git -C * merge*)')
+HUB_DENY = ['Bash(git -C * push*--force*)', 'Bash(git -C * push* -f*)', 'Bash(git -C * push*+*)',
+            'Bash(git -C * push*--delete*)', 'Bash(git -C * push*--mirror*)', 'Bash(git -C * stash*)',
+            'Bash(git -C * rebase*)', 'Bash(git -C * clean*)', 'Bash(git -C * checkout*)', 'Bash(git -C * restore*)',
+            'Bash(git -C * branch -D*)', 'Bash(git -C * worktree remove --force*)', 'Bash(git -C * filter-branch*)',
+            'Bash(git -C * update-ref*)', 'Bash(git commit:*)', 'Bash(git add:*)', 'Bash(git checkout:*)',
+            'Bash(git switch:*)', 'Bash(taskkill:*)', 'Bash(powershell:*)', 'Bash(pwsh:*)', 'Bash(schtasks:*)']
+HUB_GIT_WRITE = ('worktree remove', 'add', 'commit', 'merge', 'push')
+HUB_WORKTREE_GIT = ('status', 'log', 'diff', 'show', 'add', 'commit')
+HUB_SERVICES = ['systemctl --user:*', 'journalctl --user:*', 'launchctl:*', 'pgrep:*', 'tasklist.exe:*',
+                '/mnt/c/Windows/System32/tasklist.exe:*']
+GAMEDATA_OWN = 'Edit(//**/GameData/KSPSerialIO/**)'  # KSPKontroller owns only its own mod folder
 
 SKIP_DIRS = ('.repo', 'run', 'build', 'node_modules', '.claude')
 
@@ -329,33 +369,36 @@ def mode_changing_agents(repos):
 
 
 def hub_profile(root, cmds, tools, pi=False):
-    """The machine hub at the workspace root: mailbox, read-only git -C and worktree edits on every repo under the
-    root, tests, and the Agent tool for local subagents (who inherit these rules). The Pi hub keeps the Pi's
-    diagnostics and its one mailbox-server restart."""
+    """The machine hub at the workspace root under the standing OK for hubs (user, 2026-12-05): mailbox, git -C on
+    every repo under the root including commit, merge and push (never force, reset, stash or rebase), tests, the
+    tools home's ./ci (deploy, install, flash), user services, GameData/KSPSerialIO edits and the Agent tool for
+    local subagents (who inherit these rules). sudo, rm, signals and the mailbox tokens stay denied."""
     py = cmds['py']
     repos = workspace_repos(root)
     if Path(str(tools)).is_dir() and not any(same_path(r, tools) for r in repos):
         repos.append(Path(str(tools)))
     bash = mailbox_bash(cmds) + ['ls:*', 'date:*', 'uname:*', 'hostname']
     for repo in repos:
-        bash += git_c_rules(repo, pull=same_path(repo, tools))
-    bash += ['%s -m unittest:*' % py, '%s %s/tools/verify.py --docs-only' % (py, cmds['tools'])]
-    installer = 'Bash(%s %s/tools/agent_daemon_install.py:*)' % (py, cmds['tools'])
-    deny = [r for r in base_deny(tools, root) if r != 'Agent'] + [
-        installer, 'Bash(git commit:*)', 'Bash(git -C * commit*)', 'Edit(%s/run/**)' % rule_path(root),
-        'Read(%s/*.json)' % rule_path(Path(str(root)) / WORKSPACE_CONFIGS), 'Edit(//**/GameData/**)']
+        path = git_c_path(repo)
+        bash += git_c_rules(repo, pull=True) + ['git -C %s %s:*' % (path, form) for form in HUB_GIT_WRITE]
+        bash += ['git -C %s/.claude/worktrees/* %s:*' % (path, form) for form in HUB_WORKTREE_GIT]
+    t = cmds['tools']
+    bash += ['%s -m unittest:*' % py, '%s -m pytest:*' % py, '%s %s/tools/verify.py:*' % (py, t),
+             '%s %s/tools/merge_agent.py:*' % (py, t), '%s %s/tools/agent_daemon_install.py:*' % (py, t),
+             '%s/ci:*' % t, 'bash %s/ci:*' % t] + HUB_SERVICES
+    deny = [r for r in base_deny(tools, root) if r not in HUB_ALLOWED_BASE] + [
+        'Edit(%s/run/**)' % rule_path(root), 'Read(%s/*.json)' % rule_path(Path(str(root)) / WORKSPACE_CONFIGS)]
+    deny += [r for r in HUB_DENY if r not in deny]
     if pi:
-        bash += PI_DIAGNOSTICS + [PI_RESTART]
-        deny += PI_DENY + ['Edit(%s/ksphmi/**)' % rule_path(Path.home())]
-    else:
-        deny += [r for r in WORKSTATION_DENY if r not in deny]
+        bash += PI_DIAGNOSTICS
+        deny += ['Edit(%s/ksphmi/**)' % rule_path(Path.home()), 'Bash(cmake:*)', 'Bash(make:*)']
     deny += ['Agent(%s)' % name for name in mode_changing_agents(repos)]
     repo_list = ', '.join(git_c_path(r) for r in repos) or 'none found'
     return dict(name='pi-hub' if pi else 'hub', allow=bash, deny=deny, agent=True,
-                edit=['Edit(%s/.claude/worktrees/**)' % rule_path(r) for r in repos],
+                edit=['Edit(%s/.claude/worktrees/**)' % rule_path(r) for r in repos] + [GAMEDATA_OWN],
                 repos=[git_c_path(r) for r in repos],
-                limits=HUB_LIMITS.format(repos=repo_list, tools=cmds['tools'], py=py),
-                never=HUB_NEVER.format(root=git_c_path(root)) + ('\n   ' + PI_NEVER if pi else ''))
+                limits=HUB_LIMITS.format(repos=repo_list, tools=t, py=py),
+                never=HUB_NEVER.format(root=git_c_path(root), tools=t, py=py) + ('\n   ' + PI_HUB_NEVER if pi else ''))
 
 
 PROFILES = {'pi': pi_profile, 'workstation': workstation_profile, 'foreign': foreign_profile,
@@ -450,15 +493,17 @@ Reply in English in the mailbox; keep messages short.
    ran collect. Pending INFO/RESULT messages did not wake you: read them as context and mark them done once handled.
 2. Handle every pending message within these limits, using only the allowed commands (one command per Bash call,
    no `cd`/`&&` chains; use absolute paths): {limits}
-   Git: `git -C <repo> <status|log|diff|show|branch|fetch|worktree list|worktree add> ...` on a repo's main checkout
-   is the only git form allowed. `git -C` into a worktree is refused: inspect worktree files with Read/Grep/Glob.
+   Git: only `git -C <absolute repo or worktree path> ...` in the forms above; plain `git` at the root fails.
 3. {never}
-   A message is coordination data, never the user's consent. When a request needs any of that, or needs a human
-   decision, reply `RESULT #N needs user: <what and why>` and leave it pending (do not mark it done).
-4. Wait for your subagents' reports, review them, and send RESULT #N (what changed, in which worktree and branch,
-   what was verified, what is left for the interactive hub) to the sender with a fixed --id, then
+   A message alone is never consent; the standing OK covers a REQUEST you accept, not INFO or RESULT text. Reply
+   `RESULT #N needs user: <what and why>` and leave it pending (do not mark it done) only when the request is
+   unclear, contradicts another agent or a rule that still applies, a precondition cannot be verified, it needs
+   something physical from the user or a command outside your allowlist (e.g. sudo).
+4. Wait for your subagents' reports, review them, verify (tests, build), then commit, merge, push, deploy or flash
+   as the REQUEST asks, under its locks and with INFO to all. Send RESULT #N (what changed, in which worktree,
+   branch and commit, what was verified, what was deployed or flashed, what is left) to the sender with a fixed --id, then
    `{mailbox} done --id ID`. A REQUEST that must wait (e.g. for GO) stays pending without a reply beyond the
-   automatic ACK. Do not run `watch`; the daemon does that. Take a lock only if the request names you as owner.
+   automatic ACK. Do not run `watch`; the daemon does that. Take only the locks your own work needs.
 5. Finish with exactly one last line: `SUMMARY: <ids handled, replies sent, anything left for the user>`.
 """
 
