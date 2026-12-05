@@ -780,7 +780,7 @@ void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const double y = top + (i + .5) * row;
         const Color ink = ev.warning ? (ev.label == "SURFACE" ? RED : AMBER) : ev.planned ? CYAN : WHITE;
         p.text(ev.planned ? ev.label + " (PLAN)" : ev.label, 2.4f, ink, r.x + 1.2 * u, y, Anchor::MidLeft, label_w);
-        p.text("T- " + fmt::duration(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
+        p.text("T- " + fmt::mmss(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
                time_x - (r.x + 1.6 * u + label_w));
         p.text(ev.detail, 2.2f, p.muted, detail_x, y, Anchor::MidLeft, r.right() - u - detail_x);
     }

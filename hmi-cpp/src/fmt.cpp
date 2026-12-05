@@ -85,6 +85,8 @@ std::string mmss(double s) {
     return t >= 3600 ? str("%lld:%02lld:%02lld", t / 3600, t / 60 % 60, t % 60) : str("%lld:%02lld", t / 60, t % 60);
 }
 
+std::string countdown(double s) { return std::isfinite(s) && s >= 0 ? "T-" + mmss(s) : "--"; }
+
 std::string clock(double ut, int day_hours, int year_days) {
     // Use the exclusive power-of-two bound: double(LLONG_MAX) rounds up to 2^63.
     const double limit = std::ldexp(1.0, std::numeric_limits<long long>::digits);
