@@ -1702,9 +1702,18 @@ void Display::tile(const Rect& rect, const std::string& label, const std::string
     if (on_tile_begin) on_tile_begin(rect);
     const double u = c_.u, pad = 1 * u;
     panel(c_, rect);
-    c_.text(label, 1.9, caption.value_or(LABEL), rect.x + pad, rect.y + .7 * u);
+    // S-004: a caution / warning value also fills its label row in that colour, with a triangle / square, so the state
+    // never rests on hue alone (amber vs green or white is nearly invisible under deuteranopia).
+    const bool band = color == WARN || color == BAD;
+    if (band) {
+        c_.fill_rect(float(rect.x + .3 * u), float(rect.y + .3 * u), float(rect.w - .6 * u), float(2.5 * u), color);
+        caution_mark(c_, rect.x + pad, rect.y + 1.55 * u, 1.4 * u, color == BAD, BAND_INK);
+    }
+    const double label_x = band ? rect.x + pad + 2.0 * u : rect.x + pad;
+    c_.text(label, 1.9, band ? BAND_INK : caption.value_or(LABEL), label_x, rect.y + .7 * u);
     c_.text(value, 4.0, color, rect.x + pad, rect.y + 2.9 * u);
-    if (!note.empty()) c_.text(note, VALUE_FLOOR, LABEL, rect.right() - pad, rect.y + .5 * u, Anchor::TopRight);  // R-006
+    if (!note.empty())  // R-006
+        c_.text(note, VALUE_FLOOR, band ? BAND_INK : LABEL, rect.right() - pad, rect.y + .5 * u, Anchor::TopRight);
     if (on_tile_end) on_tile_end(rect);
 }
 

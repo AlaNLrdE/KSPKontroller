@@ -1467,6 +1467,43 @@ TEST(apollo_unlit_caution_lamp_reads_caution) {
 // SURF BAD #FF5C5C), LIVE in GOOD #60DE8C when none; NO DATA stays WARN. KSP1/KSP2 keep their words (PE SURFACE,
 // LOW POWER) on the status button, amber #F8C72F / red #F85543. The colour is read from the Classic dot's centre and
 // from the left edge of the KSP button.
+// S-004: a caution / warning tile value also fills its title row with the state colour and a dark mark (triangle /
+// square), so amber among green tiles does not rest on hue alone.
+TEST(caution_tiles_fill_their_title_row_with_a_mark_in_classic_and_game_skins) {
+    struct Case {
+        double periapsis;
+        uint32_t classic, game;
+    };
+    const Case cases[] = {{40000, 0xFFBA48, 0xF8C72F}, {-50000, 0xFF5C5C, 0xF85543}, {250000, 0, 0}};
+    for (const char* skin : {"classic", "ksp1", "ksp2"}) {
+        const bool classic = std::string(skin) == "classic";
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u;
+        for (const Case& k : cases) {
+            std::optional<Rect> label;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (t == "PERIAPSIS" && r.y < 40 * u) label = r;
+            };
+            const double now = monotonic();
+            s.display->draw(caution_snapshot(now, false, k.periapsis, 1, 1), now);
+            const uint32_t fill = classic ? k.classic : k.game;
+            CHECK(label.has_value() || (!fill && !classic));  // game skins letter a plain title in their cached art
+            if (!label) continue;
+            const int y = label->centery();
+            const uint32_t gap = s.pixel(int(label->x - .3 * u), y);
+            int marks = 0;
+            for (int x = int(label->x - 2.4 * u); x < int(label->x - .4 * u); ++x) marks += s.pixel(x, y) == 0x1A1D1E;
+            if (fill) {
+                if (gap != fill) std::fprintf(stderr, "  %s pe %.0f: band %06X, want %06X\n", skin, k.periapsis, gap, fill);
+                CHECK(gap == fill);
+                CHECK(marks > int(.4 * u));
+            } else {
+                CHECK(marks == 0);
+            }
+        }
+    }
+}
+
 TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
     struct Case {
         bool stale;

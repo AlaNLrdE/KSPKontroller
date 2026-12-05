@@ -143,6 +143,12 @@ struct Paint {
                      redux ? Color{45, 51, 119} : Color{60, 65, 70});
             text(label, 2.7f, WHITE, r.centerx(), r.y + 1.85 * u, Anchor::Center, r.w - 1.0 * u);
         } else {
+            if (ink == AMBER || ink == RED) {  // S-004: the title tab fills with the state colour, plus its mark
+                const Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
+                c.fill_rect(float(title.x), float(title.y), float(title.w), float(title.h), ink);
+                theme::caution_mark(c, title.x + .5 * u, title.centery(), 1.4 * u, ink == RED, theme::BAND_INK);
+                text(label, 2.7f, theme::BAND_INK, r.centerx() + .9 * u, r.y + 1.85 * u, Anchor::Center, r.w - 3.8 * u);
+            }
             const auto split = value.find_last_of(' ');
             if (unit_split && redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
                 number(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
