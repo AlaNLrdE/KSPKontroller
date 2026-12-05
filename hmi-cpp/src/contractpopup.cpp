@@ -33,6 +33,9 @@ double luma(Color c) { return c.r * .3 + c.g * .59 + c.b * .11; }
 
 }  // namespace
 
+const char* contract_popup_headline(ContractEvent::Kind k) { return headline(k); }
+bool contract_popup_bad(ContractEvent::Kind k) { return bad(k); }
+
 void ContractPopups::feed(const std::vector<ContractEvent>* events, double now) {
     if (!events) return;
     for (const ContractEvent& e : *events) {

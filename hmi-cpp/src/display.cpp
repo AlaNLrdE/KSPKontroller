@@ -946,7 +946,7 @@ bool Display::animate() {
 
 void Display::draw_screen(const Snapshot& snap, double now) {
     draw_scene(snap, now);
-    if (!snap.source_label.empty()) {
+    if (!snap.source_label.empty() && !bare_flight(c_, snap)) {  // touch screen in flight: in its status bar
         source_badge(snap.source_label);
         c_.flush();
     }
@@ -1137,6 +1137,9 @@ void Display::draw_skin(const Snapshot& snap, double now) {
 }
 
 void Display::contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, double now) {
+    // D-003: the touch screen of two displays never shows (nor queues) popups: they would cover its controls and
+    // take their presses. The main screen shows them; the touch status bar repeats the current one as a line.
+    if (c.touch_panel) return;
     popups_.feed(s.contract_events.get(), now);
     // R-013: queued popups wait while the throttle is open or a node is less than 60 s away.
     const ContractEvent* e = popups_.current(now, s.state == State::Flight && contract_popups_held(s));
