@@ -258,7 +258,7 @@ std::optional<BodyDetail> make_body_detail(const std::vector<uint8_t>& png, cons
     return d;
 }
 
-std::optional<BodyDetail> make_cloud_detail(const std::vector<uint8_t>& png, const std::string& hash) {
+std::optional<BodyDetail> make_cloud_detail(const std::vector<uint8_t>& png, const std::string& hash, int max_width) {
     auto img = decode_png(png);
     if (!img) return std::nullopt;
     BodyDetail d;
@@ -270,6 +270,60 @@ std::optional<BodyDetail> make_cloud_detail(const std::vector<uint8_t>& png, con
         const uint8_t* p = &img->pixels[i * size_t(ch)];
         d.argb[i] = uint32_t(ch == 4 ? p[3] : 255) << 24 | uint32_t(p[0]) << 16 | uint32_t(p[1]) << 8 | p[2];
     }
+    while (d.width > std::max(2, max_width) && d.width % 2 == 0 && d.height % 2 == 0) {
+        const int w = d.width / 2, h = d.height / 2;
+        std::vector<uint32_t> half(size_t(w) * size_t(h));
+        for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x) {
+                const uint32_t* a = &d.argb[size_t(2 * y) * size_t(d.width) + size_t(2 * x)];
+                const uint32_t* b = a + d.width;
+                uint32_t px = 0;
+                for (int s = 0; s < 32; s += 8)
+                    px |= ((((a[0] >> s) & 255u) + ((a[1] >> s) & 255u) + ((b[0] >> s) & 255u) + ((b[1] >> s) & 255u) + 2) / 4) << s;
+                half[size_t(y) * size_t(w) + size_t(x)] = px;
+            }
+        d.argb.swap(half), d.width = w, d.height = h;
+    }
+    return d;
+}
+
+bool same_cloud_frame(const CloudLayer& a, const CloudLayer& b) {
+    bool same = std::fabs(a.rate - b.rate) <= 1e-12 + 1e-6 * std::fabs(a.rate);
+    for (int i = 0; i < 9; ++i) same = same && std::fabs(a.c[i] - b.c[i]) < 1e-6;
+    for (int i = 0; i < 3; ++i) same = same && std::fabs(a.axis[i] - b.axis[i]) < 1e-6;
+    return same;
+}
+
+std::optional<BodyDetail> merge_cloud_textures(const std::vector<const CloudLayer*>& layers,
+                                               const std::vector<const BodyDetail*>& textures) {
+    if (layers.empty() || layers.size() != textures.size()) return std::nullopt;
+    const int w = textures[0]->width, h = textures[0]->height;
+    for (size_t i = 0; i < layers.size(); ++i)
+        if (!textures[i] || textures[i]->width != w || textures[i]->height != h ||
+            textures[i]->argb.size() != size_t(w) * size_t(h) || !same_cloud_frame(*layers[0], *layers[i]))
+            return std::nullopt;
+    BodyDetail d;
+    d.width = w, d.height = h;
+    d.argb.assign(size_t(w) * size_t(h), 0u);
+    std::string hashes;
+    for (size_t k = 0; k < layers.size(); ++k) {
+        const double* t = layers[k]->tint;
+        hashes += textures[k]->hash;
+        for (int c = 0; c < 4; ++c) hashes += ":" + std::to_string(std::lround(t[c] * 1000));
+        for (size_t i = 0; i < d.argb.size(); ++i) {
+            const uint32_t s = textures[k]->argb[i], u = d.argb[i];
+            const double ta = std::clamp((s >> 24) * t[3], 0.0, 255.0) / 255, ua = (u >> 24) / 255.0, oa = ta + ua * (1 - ta);
+            if (oa <= 0) continue;
+            uint32_t px = uint32_t(std::lround(oa * 255)) << 24;
+            for (int c = 0; c < 3; ++c) {
+                const int shift = 16 - 8 * c;
+                const double top = std::clamp(((s >> shift) & 255u) * t[c], 0.0, 255.0);
+                px |= uint32_t(std::lround((top * ta + ((u >> shift) & 255u) * ua * (1 - ta)) / oa)) << shift;
+            }
+            d.argb[i] = px;
+        }
+    }
+    d.hash = fnv1a_hex(std::vector<uint8_t>(hashes.begin(), hashes.end()));
     return d;
 }
 

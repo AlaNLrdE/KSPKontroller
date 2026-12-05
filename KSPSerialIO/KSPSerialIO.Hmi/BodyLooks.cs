@@ -329,10 +329,15 @@ namespace KSPSerialIO.Hmi
                     }
                     c.Strip.ReadPixels(new UnityEngine.Rect(0, c.Row, c.W, n), 0, 0, false);
                     byte[] raw = c.Strip.GetRawTextureData();  // bottom row first, as the render texture's rows
+                    // Where the strip lies in the texture (v from the bottom): on D3D (graphicsUVStartsAtTop) ReadPixels'
+                    // rect y counts render-texture rows from the top, so strip `Row` holds v rows H - Row - n .. H - Row
+                    // (0.19.27.0: taking them as Row .. Row + n cut every map read in several strips into bands placed
+                    // in reverse order: Kerbin's 2048 x 1024 colour map and clouds on the Pi, 2026-12-04).
+                    int first = SystemInfo.graphicsUVStartsAtTop ? c.H - c.Row - n : c.Row;
                     // Colour and normal maps top row north (texture v = 1); cloud layers in EVE's v order (v = 0, the
                     // layer's north, first: its shader samples v = acos(y) / pi).
                     for (int j = 0; j < n; ++j)
-                        Buffer.BlockCopy(raw, j * c.W * 4, c.Rgba, (c.Cloud ? c.Row + j : c.H - 1 - (c.Row + j)) * c.W * 4, c.W * 4);
+                        Buffer.BlockCopy(raw, j * c.W * 4, c.Rgba, (c.Cloud ? first + j : c.H - 1 - (first + j)) * c.W * 4, c.W * 4);
                     c.Row += n;
                     double took = watch.Elapsed.TotalMilliseconds - before;
                     if (took > 1.5 && c.Rows > 8) c.Rows /= 2;

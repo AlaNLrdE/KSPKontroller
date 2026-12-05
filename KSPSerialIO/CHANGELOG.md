@@ -1,5 +1,17 @@
 # Changelog
 
+* **0.19.27.0**: 20261204
+  MAP VIEW globe "cut into sections" since the clouds (user, 2026-12-04; Pi at 894 km: horizontal bands with hard
+  seams in surface and clouds, 20 fps). Root cause in `BodyLooks`' strip readback, not in the HMI: on D3D
+  (`SystemInfo.graphicsUVStartsAtTop`) `ReadPixels`' rect y counts render-texture rows from the top, so strip `Row`
+  holds texture rows `H - Row - n .. H - Row`; they were stored as `Row .. Row + n`, which placed every strip of a map
+  read in several strips (the strip height adapts to the 3 ms budget) in reverse order. Maps read in one strip were
+  right, which is why it showed only on large ones: Kerbin's 2048 x 1024 colour map, Mun / Minmus and both cloud
+  layers. Proven offline on the live dump: reordering the strips makes the captured cumulonimbus continuous and it
+  matches the source DDS (correlation 0.91, 0.29 flipped). The fixed captures replace the banded ones by hash at the
+  next session. HMI in the same change: cloud textures halved to at most 1024 x 512 and the layers that turn
+  together merged into one tinted texture (one blended shell instead of two 2048 x 1024 ones; the Pi's frame went
+  from about 8 to 27 ms with the clouds). `KSPSerialIO.dll` only changes version.
 * **0.19.26.0**: 20261204
   CAMERAS: the vessel's cameras on the Pi (user, 2026-12-04: a CAMERAS flight scene after INSTRUMENTS; docs/hmi.rst
   "CAMERAS scene", docs/plugin.rst "Camera channel"). New `CameraStreamer` (flight) + `CameraServer` (TCP 50004, its

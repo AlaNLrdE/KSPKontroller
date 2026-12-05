@@ -421,6 +421,7 @@ void halo_limb(Frame& f, const std::vector<Pt>& limb, Pt mid, double grow, Color
 /// the surface, its texture placed through `m` (geographic to EVE's texture frame at this frame's game time).
 struct CloudShell {
     const CloudLayer* layer = nullptr;
+    std::shared_ptr<const CloudLayer> owned;    ///< a merged layer's own description (`layer` points to it)
     std::shared_ptr<const BodyDetail> texture;  ///< ARGB, alpha the cover, rows from EVE's v = 0
     double m[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
 };
@@ -999,6 +1000,31 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                 shells.push_back(std::move(shell));
             }
         std::stable_sort(shells.begin(), shells.end(), [](const CloudShell& x, const CloudShell& y) { return x.layer->altitude < y.layer->altitude; });
+        if (shells.size() > 1) {  // layers turning together: one shell, one blended pass (merged once, kept)
+            std::vector<const CloudLayer*> ls;
+            std::vector<const BodyDetail*> ts;
+            std::string key;
+            for (const CloudShell& sh : shells) {
+                ls.push_back(sh.layer), ts.push_back(sh.texture.get());
+                key += sh.texture->hash + ":";
+                for (double x : sh.layer->tint) key += std::to_string(std::lround(x * 1000)) + ",";
+            }
+            MergedClouds& merged = merged_[b.name];
+            if (merged.key != key) {
+                merged.key = key;
+                merged.texture.reset();
+                if (auto m = merge_cloud_textures(ls, ts)) merged.texture = std::make_shared<const BodyDetail>(std::move(*m));
+            }
+            if (merged.texture) {
+                auto layer = std::make_shared<CloudLayer>(*shells.back().layer);  // the highest: outside the others
+                layer->detail = b.name + CLOUD_LOOK + "*";
+                for (double& x : layer->tint) x = 1;  // baked into the merged texture
+                CloudShell one;
+                one.owned = layer, one.layer = layer.get(), one.texture = merged.texture;
+                std::copy(shells[0].m, shells[0].m + 9, one.m);
+                shells.assign(1, std::move(one));
+            }
+        }
         for (const CloudShell& sh : shells) {
             cloud_key += ":c" + sh.texture->hash;
             for (double x : sh.m) cloud_key += "," + std::to_string(long(std::lround(x * 600)));

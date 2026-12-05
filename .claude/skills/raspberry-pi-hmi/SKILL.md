@@ -649,6 +649,15 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   layers loaded`, `body look of Kerbin#clouds:... captured`; Pi journal `clouds: N EVE layers from the game`, `body
   detail look of Kerbin#clouds:...`. Frames: `KSPHMI_SHOTS=D ksphmi_render_tests map_view_draws_the_games_cloud`
   (synthetic layer; `map_clouds_off_*` / `map_clouds_on_*`). Never commit a captured cloud texture.
+- **Banded globe (2026-12-04, plugin 0.19.27.0)**: horizontal bands with hard seams in the surface and clouds were the
+  plugin's strip readback (D3D `ReadPixels` rect y from the top: strips stored in reverse order), visible only on maps
+  read in several strips (2048 x 1024). Check a captured PNG for seams before touching the renderer: row-to-row
+  differences that jump at multiples of 8 rows (strip heights 8-256) = readback bug. Offline replay of a live frame:
+  dump `ksphmi_bodies.clouds()`, `details()` + `detail_part()` PNGs, `relief()`, `ksphmi_flight.map_view()` into the
+  scratchpad, then `KSPHMI_SHOTS=D KSPHMI_LIVE_SIZE=2520x1680 KSPHMI_LIVE_MAP=.. KSPHMI_LIVE_RELIEF=.. KSPHMI_LIVE_LOOK=..
+  KSPHMI_LIVE_NORMAL=.. KSPHMI_LIVE_CLOUDS=clouds.txt KSPHMI_LIVE_CLOUD_PNGS=base.png,top.png ksphmi_render_tests
+  map_view_live_dump_shot` (prints the view's cached and redrawn ms). A banded capture can be repaired for the replay
+  only by reordering its strips (DP over strip heights minimising seams), never in the HMI.
 
 - **Game icons for ksp1 (2026-12-04, plugin 0.19.23.0, docs/hmi.rst "The game's own icons")**. Plugin `GameArt` finds
   the textures through live objects (`MapView.UINodePrefab` -> `MapNode.iconSprites` = `OrbitIcons` sheet; index per

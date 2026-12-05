@@ -3318,6 +3318,28 @@ TEST(cloud_poller_reads_the_layers_and_their_textures_keep_the_cover) {
     const BodyDetail& t = *held->at(layer);
     // The fixture's left half has alpha 255, the right half 0: kept as the texture's alpha, no gloss mask.
     CHECK(t.width == 8 && t.gloss.empty() && (t.argb[0] >> 24) == 255 && (t.argb[7] >> 24) == 0);
+    // Halved (2 x 2 box) down to the Pi's width: alpha and colour averaged, no wrap between rows.
+    const auto small = make_cloud_detail(png, hash, 4);
+    CHECK(small && small->width == 4 && small->height == 2 && (small->argb[0] >> 24) == 255 && (small->argb[3] >> 24) == 0);
+    if (small) CHECK(((small->argb[1] >> 16) & 255) == 75);  // red x * 30 over x = 2, 3
+}
+
+TEST(cloud_layers_turning_together_merge_into_one_tinted_texture) {
+    // Kerbin's two EVE layers share one frame and rate: one shell, the upper layer over the lower, each tinted.
+    CloudLayer low, high;
+    low.tint[0] = low.tint[1] = low.tint[2] = 2, low.tint[3] = 1;
+    high.tint[3] = .5;
+    BodyDetail a, b;
+    a.width = b.width = 2, a.height = b.height = 1, a.hash = "aaaaaaaa", b.hash = "bbbbbbbb";
+    a.argb = {0xff404040u, 0x00000000u};  // grey cloud x2 = 128 grey, then clear
+    b.argb = {0x00ffffffu, 0xffff0000u};  // clear, then red at half cover
+    const auto m = merge_cloud_textures({&low, &high}, {&a, &b});
+    CHECK(m && m->width == 2 && m->argb.size() == 2);
+    if (!m) return;
+    CHECK(m->argb[0] == 0xff808080u);
+    CHECK((m->argb[1] >> 24) == 128 && ((m->argb[1] >> 16) & 255) == 255 && (m->argb[1] & 255) == 0);
+    high.rate = 1e-3;  // turning differently: not one shell
+    CHECK(!merge_cloud_textures({&low, &high}, {&a, &b}) && !same_cloud_frame(low, high));
 }
 
 TEST(body_relief_parses_heights_and_true_scale_normals) {

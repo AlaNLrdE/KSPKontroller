@@ -122,8 +122,17 @@ void cloud_frame(const CloudLayer& l, double ut, double t, double out[9]);
 /// EVE's texture coordinates (SphereCloud.shader through GetEquirectangularUV) of the geographic direction `p` in frame
 /// `m`: u = 0.5 + atan2(c.x, c.z) / 2 pi, v = acos(c.y) / pi (the texture's rows from v = 0).
 void cloud_uv(const double m[9], const double p[3], double* u, double* v);
-/// A cloud layer's texture from the plugin's PNG: ARGB with the cover as alpha (RGB PNG: opaque).
-std::optional<BodyDetail> make_cloud_detail(const std::vector<uint8_t>& png, const std::string& hash);
+/// A cloud layer's texture from the plugin's PNG: ARGB with the cover as alpha (RGB PNG: opaque), halved (2 x 2 box)
+/// until at most `max_width` wide: two 2048 x 1024 layers blended over a large sphere took the Pi from about 8 to 27 ms
+/// a frame (2026-12-04); soft clouds lose nothing at 1024 x 512.
+std::optional<BodyDetail> make_cloud_detail(const std::vector<uint8_t>& png, const std::string& hash, int max_width = 1024);
+/// Layers of one body in the same frame (same C, axis and rate: EVE's layers of one body turn together) as one
+/// texture: each tinted (_Color, saturated) and laid over the ones below, lowest first. Same size textures only;
+/// empty when they cannot be merged.
+std::optional<BodyDetail> merge_cloud_textures(const std::vector<const CloudLayer*>& layers,
+                                               const std::vector<const BodyDetail*>& textures);
+/// True when two layers' frames, axes and rates agree (they can share one shell).
+bool same_cloud_frame(const CloudLayer& a, const CloudLayer& b);
 
 /// The renderer asks for detail looks of the bodies it draws large (display thread); the telemetry thread fetches
 /// the ones asked for within `within` seconds, most recent first.
