@@ -52,6 +52,7 @@ struct ScreenLayout {
     int w = 0, h = 0;  ///< the canvas (portrait for 90 / 270)
     Box scene;         ///< the scene: a landscape layout fitted across the width, or (portrait) all above the strip
     Box strip;         ///< the control strip (touch screen only; empty otherwise)
+    Box status;        ///< D-002: the touch status bar across the top (portrait flight only; empty otherwise)
     Box picker;        ///< where the scene picker opens (over the scene and the space above the strip)
     int scene_px_w = 0, scene_px_h = 0;  ///< the scene's render target: scene * scale, at least 1 x 1
 };
@@ -59,10 +60,14 @@ struct ScreenLayout {
 /// Height of the control strip for a canvas of `w` x `h`: at least 150 px (buttons >= 90 px, ~12 mm on the 15.6 in).
 int strip_height(int w, int h);
 
+/// Height of the touch screen's status bar (D-002, caution and link lamp) for a canvas of `w` x `h`: 60 px on the
+/// 1080x1920 canvas, at least 48.
+int status_bar_height(int w, int h);
+
 /// The layout for a panel of pw x ph turned by `rotation`, with a control strip or not. The scene keeps the panel's
 /// own landscape aspect (what the landscape layouts were made for), across the full canvas width, centred in the
 /// space above the strip; with `portrait_scene` on a portrait canvas (the touch screen's COCKPIT and MECHJEB, which
-/// have portrait layouts) it fills the whole canvas above the strip instead.
+/// have portrait layouts) it fills the canvas between the status bar (top, D-002) and the strip instead.
 ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool strip, bool portrait_scene = false);
 
 /// The scenes a setting lists ("cockpit,mechjeb"), in FlightScene order, unknown names skipped (named in `unknown`).

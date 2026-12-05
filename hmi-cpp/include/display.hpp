@@ -274,6 +274,7 @@ public:
     std::optional<ContractsHit> contracts_hit(int x, int y) const;
     /// Turn the CONTRACTS list one page on (a click); the pages also turn by themselves.
     void next_contracts_page() { ++contracts_page_; }
+    void prev_contracts_page() { --contracts_page_; }  ///< the touch sheet's PREV PAGE (D-001)
     int contracts_page() const { return contracts_page_; }
     /// Classic skin's CONTRACTS scene.
     void contracts_classic(const Snapshot& s, double now);

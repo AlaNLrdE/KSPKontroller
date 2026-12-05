@@ -48,6 +48,8 @@
 #include "splash.hpp"
 #include "telemetry.hpp"
 #include "touchinput.hpp"
+#include "touchsheet.hpp"
+#include "touchstatus.hpp"
 #include "webout.hpp"
 
 using namespace ksphmi;
@@ -80,6 +82,7 @@ struct Args {
     bool no_audio = false;
     bool dual = false, dual_rotated = false;  ///< --dual / --dual-rotated: two screens as desktop windows or off-screen
     std::string vessel_mode, vessel_3d, vessel_view, vessel_depth;
+    std::string touch_sheet;  ///< --touch-sheet: the MAIN SCREEN sheet open at start (D-001, for screenshots)
     std::optional<double> vessel_spin;
     bool orbit_side = false, orbit_system = false;
     std::string map_camera;  ///< --map-camera
@@ -118,6 +121,8 @@ void usage(FILE* out) {
                  "  --bench-anim       with --bench: one sample, only the NavBall attitude changes (NavBall-only\n"
                  "                     frames over the cached layer; full frames when the layer cache is off)\n"
                  "  --layer-cache M    auto (GPU renderer only), on or off (overrides [display] layer_cache)\n"
+                 "  --touch-sheet T    two screens: start with the touch screen's MAIN SCREEN sheet open on its\n"
+                 "                     controls or scenes tab (screenshots of the sheet)\n"
                  "  --vessel-heat      start the VESSEL drawing on HEAT (= --vessel-mode heat)\n"
                  "  --vessel-mode M    first VESSEL mode: real (default), wire, fuel, heat or state (Ctrl+0 steps\n"
                  "                     through them, Ctrl+\".\" jumps to real and back)\n"
@@ -179,6 +184,7 @@ bool parse(int argc, char** argv, Args& a) {
         else if (k == "--offscreen") a.offscreen = true;
         else if (k == "--vessel-heat") a.vessel_mode = "heat";
         else if (k == "--vessel-mode") value(a.vessel_mode);
+        else if (k == "--touch-sheet") value(a.touch_sheet);
         else if (k == "--vessel-3d") value(a.vessel_3d);
         else if (k == "--vessel-view") value(a.vessel_view);
         else if (k == "--vessel-depth") value(a.vessel_depth);
@@ -1248,6 +1254,71 @@ int run(int argc, char** argv) {
                 redraw_all();  // redraw now in the chosen skin
             }
         };
+        // The main-screen scenes' own controls: a click on the scene and the touch sheet's buttons (D-001) both end
+        // here, so a button on either screen does exactly the same.
+        auto orbit_action = [&](const OrbitHit& oh) {
+            if (oh.kind == OrbitHit::Tab) {
+                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh.index)));
+                show_scene(static_cast<FlightScene>(oh.index));
+            } else {
+                KeyResult r;
+                (oh.kind == OrbitHit::Side ? r.orbit_side : r.orbit_system) = true;
+                apply_keys(r);
+            }
+        };
+        auto vessel_action = [&](const VesselHit& vh, const Display& display) {
+            if (vh.kind == VesselHit::Tab) {
+                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh.index)));
+                show_scene(static_cast<FlightScene>(vh.index));
+            } else if (vh.kind == VesselHit::View) {
+                KeyResult r;
+                r.vessel_view = true;  // the 3D switch (Ctrl+7)
+                apply_keys(r);
+            } else if (vh.index != static_cast<int>(display.vessel_mode())) {
+                KeyResult r;
+                r.vessel_pick = vh.index;  // a mode button: that mode (Ctrl+0 steps)
+                apply_keys(r);
+            }
+        };
+        auto map_action = [&](const MapHit& mh, Screen& s, int x, int y, double tick) {
+            switch (mh.kind) {
+                case MapHit::Tab:
+                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(mh.index)));
+                    show_scene(static_cast<FlightScene>(mh.index));
+                    break;
+                case MapHit::View: map_dragging = &s, map_drag_x = x, map_drag_y = y; break;
+                case MapHit::Follow: map_control.set_mode(MapControl::Mode::Follow); break;
+                case MapHit::Free: map_control.set_mode(MapControl::Mode::Free); break;
+                case MapHit::Focus: map_control.next_focus(); break;
+                case MapHit::Reset: map_control.reset(); break;
+                case MapHit::ZoomIn: map_control.zoom(1.5); break;
+                case MapHit::ZoomOut: map_control.zoom(1 / 1.5); break;
+            }
+            if (mh.kind != MapHit::View && mh.kind != MapHit::Tab)
+                log::info(LOG, std::string("click: map ") + (map_control.mode() == MapControl::Mode::Follow ? "follow game" : "free"));
+            map_input_at = tick;
+        };
+        auto cameras_action = [&](const CamerasHit& cm) {
+            if (cm.kind == CamerasHit::Tab) {
+                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(cm.index)));
+                show_scene(static_cast<FlightScene>(cm.index));
+            } else if (cameras) {
+                if (cm.kind == CamerasHit::Pick) cameras->pick(cm.index);
+                else cameras->step(cm.kind == CamerasHit::Prev ? -1 : 1);
+                log::info(LOG, std::string("click: camera ") + (cm.kind == CamerasHit::Pick ? fmt::str("%d", cm.index + 1)
+                                                                  : cm.kind == CamerasHit::Prev ? "previous" : "next"));
+            }
+        };
+        auto contracts_action = [&](const ContractsHit& ch, Display& display) {
+            if (ch.kind == ContractsHit::Tab) {
+                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch.index)));
+                show_scene(static_cast<FlightScene>(ch.index));
+            } else if (ch.kind == ContractsHit::PrevPage) {
+                display.prev_contracts_page();
+            } else {
+                display.next_contracts_page();
+            }
+        };
         // A press at scene pixel (x, y) of screen `s`: the left mouse button, a touch screen's primary finger, or a
         // right click (which only steps a MechJeb - / + by ten; user, 2026-11-17: Shift would also ramp the
         // throttle). A click on the cockpit panel acts like the control's KSP key: same Command, same queue.
@@ -1296,60 +1367,19 @@ int run(int argc, char** argv) {
                 return;
             }
             if (const auto oh = right ? std::nullopt : display->orbit_hit(x, y)) {
-                if (oh->kind == OrbitHit::Tab) {
-                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh->index)));
-                    show_scene(static_cast<FlightScene>(oh->index));
-                } else {
-                    KeyResult r;
-                    (oh->kind == OrbitHit::Side ? r.orbit_side : r.orbit_system) = true;
-                    apply_keys(r);
-                }
+                orbit_action(*oh);
                 last = nullptr;
             }
             if (const auto vh = right ? std::nullopt : display->vessel_hit(x, y)) {
-                if (vh->kind == VesselHit::Tab) {
-                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(vh->index)));
-                    show_scene(static_cast<FlightScene>(vh->index));
-                } else if (vh->kind == VesselHit::View) {
-                    KeyResult r;
-                    r.vessel_view = true;  // the 3D switch (Ctrl+7)
-                    apply_keys(r);
-                } else if (vh->index != static_cast<int>(display->vessel_mode())) {
-                    KeyResult r;
-                    r.vessel_pick = vh->index;  // a mode button: that mode (Ctrl+0 steps)
-                    apply_keys(r);
-                }
+                vessel_action(*vh, *display);
                 last = nullptr;
             }
             if (const auto mh = right ? std::nullopt : display->map_hit(x, y)) {
-                switch (mh->kind) {
-                    case MapHit::Tab:
-                        log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(mh->index)));
-                        show_scene(static_cast<FlightScene>(mh->index));
-                        break;
-                    case MapHit::View: map_dragging = &s, map_drag_x = x, map_drag_y = y; break;
-                    case MapHit::Follow: map_control.set_mode(MapControl::Mode::Follow); break;
-                    case MapHit::Free: map_control.set_mode(MapControl::Mode::Free); break;
-                    case MapHit::Focus: map_control.next_focus(); break;
-                    case MapHit::Reset: map_control.reset(); break;
-                    case MapHit::ZoomIn: map_control.zoom(1.5); break;
-                    case MapHit::ZoomOut: map_control.zoom(1 / 1.5); break;
-                }
-                if (mh->kind != MapHit::View && mh->kind != MapHit::Tab)
-                    log::info(LOG, std::string("click: map ") + (map_control.mode() == MapControl::Mode::Follow ? "follow game" : "free"));
-                map_input_at = tick;
+                map_action(*mh, s, x, y, tick);
                 last = nullptr;
             }
             if (const auto cm = right ? std::nullopt : display->cameras_hit(x, y)) {
-                if (cm->kind == CamerasHit::Tab) {
-                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(cm->index)));
-                    show_scene(static_cast<FlightScene>(cm->index));
-                } else if (cameras) {
-                    if (cm->kind == CamerasHit::Pick) cameras->pick(cm->index);
-                    else cameras->step(cm->kind == CamerasHit::Prev ? -1 : 1);
-                    log::info(LOG, std::string("click: camera ") + (cm->kind == CamerasHit::Pick ? fmt::str("%d", cm->index + 1)
-                                                                      : cm->kind == CamerasHit::Prev ? "previous" : "next"));
-                }
+                cameras_action(*cm);
                 last = nullptr;
             }
             if (const auto dh = right ? std::nullopt : display->docking_hit(x, y)) {
@@ -1358,12 +1388,7 @@ int run(int argc, char** argv) {
                 last = nullptr;
             }
             if (const auto ch = right ? std::nullopt : display->contracts_hit(x, y)) {
-                if (ch->kind == ContractsHit::Tab) {
-                    log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(ch->index)));
-                    show_scene(static_cast<FlightScene>(ch->index));
-                } else {
-                    display->next_contracts_page();
-                }
+                contracts_action(*ch, *display);
                 last = nullptr;
             }
             const std::optional<Ctl> hit = right ? std::nullopt : display->cockpit_hit(x, y);
@@ -1375,6 +1400,79 @@ int run(int argc, char** argv) {
                 last = nullptr;  // show the pressed state now
             }
         };
+        // ---- D-001 / D-002 / D-003 (dual-display review 2026-12-05): the touch screen's MAIN SCREEN sheet and its
+        // status bar, both painted on the strip's overlay (touchsheet.hpp, touchstatus.hpp).
+        TouchSheet sheet;
+        TouchStatus status_shown;          // what the touch status bar shows (its tap acts on this)
+        std::string touch_overlay_drawn;   // the bar's and the sheet's content when the overlay was last painted
+        if (touch_screen && !args.touch_sheet.empty()) {
+            sheet.open(primary.scene, 1e12);  // never idle: the screenshot shows it
+            if (args.touch_sheet == "scenes") sheet.set_tab(TouchSheet::Tab::Scenes);
+        }
+        auto sheet_area = [](const Screen& s) {
+            const int top = s.layout.status.y + s.layout.status.h;
+            return Box{0, top, s.layout.w, std::max(0, (s.layout.strip.h > 0 ? s.layout.strip.y : s.layout.h) - top)};
+        };
+        auto sheet_view = [&] {
+            SheetView v;
+            v.main_scene = primary.scene, v.scenes = primary.scenes;
+            v.vessel_mode = vessel_mode, v.vessel_3d = vessel_view_3d;
+            v.vessel_3d_usable = primary.display->vessel_3d_allowed() && !vessel_mode_plain(vessel_mode);
+            v.orbit_side = orbit_side, v.orbit_system = orbit_system;
+            v.map_free = map_control.mode() == MapControl::Mode::Free;
+            v.map_focus = map_control.focus() == MapControl::Focus::Vessel ? "VESSEL"
+                          : map_control.focus() == MapControl::Focus::Body ? "BODY" : "TARGET";
+            if (const CameraFeedState* feed = primary.display->cameras()) {
+                for (const CameraInfo& c : feed->list.cameras) v.cameras.push_back(c.name.empty() ? c.part : c.name);
+                v.camera = feed->selected;
+            }
+            return v;
+        };
+        // A press on the open sheet: the same handlers as a click on the main screen's scene.
+        auto sheet_press = [&](Screen& s, double cx, double cy, double tick) {
+            sheet.layout(sheet_area(s), sheet_view());
+            const SheetAction a = sheet.hit(int(cx), int(cy));
+            sheet.touched(tick);
+            s.input_at = tick;
+            Display& main = *primary.display;
+            switch (a.kind) {
+                case SheetAction::None: return;
+                case SheetAction::Close: sheet.close(), log::info(LOG, "click: sheet closed"); break;
+                case SheetAction::Controls: sheet.set_tab(TouchSheet::Tab::Controls); break;
+                case SheetAction::Scenes: sheet.set_tab(TouchSheet::Tab::Scenes); break;
+                case SheetAction::Pick:
+                    log::info(LOG, std::string("click: sheet pick ") + flight_scene_name(a.scene));
+                    set_scene(primary, a.scene);
+                    sheet.close();
+                    break;
+                case SheetAction::Orbit: log::info(LOG, "click: sheet orbit"), orbit_action(a.orbit); break;
+                case SheetAction::Vessel:
+                    log::info(LOG, "click: sheet vessel");
+                    if (a.vessel.kind != VesselHit::View || a.want_3d != vessel_view_3d) vessel_action(a.vessel, main);
+                    break;
+                case SheetAction::Map: log::info(LOG, "click: sheet map"), map_action(a.map, primary, 0, 0, tick); break;
+                case SheetAction::MapTurn: {
+                    // The arrow pad: a twelfth of a drag across the view (15 degrees), as pointer_drag turns it.
+                    const double h = map_scene_layout(main.canvas()).viewport.h;
+                    map_control.drag(a.dx * h / 12, a.dy * h / 12, h);
+                    map_input_at = tick;
+                    log::info(LOG, fmt::str("click: sheet map turn %+d %+d", a.dx, a.dy));
+                    break;
+                }
+                case SheetAction::Camera: log::info(LOG, "click: sheet camera"), cameras_action(a.camera); break;
+                case SheetAction::Contracts: log::info(LOG, "click: sheet contracts"), contracts_action(a.contracts, main); break;
+            }
+            s.overlay_dirty = true;
+            redraw_all();
+        };
+        // A tap on the status bar: only its contract notice acts (it dismisses the main screen's popup).
+        auto status_press = [&](Screen& s, double cx, double cy, double tick) {
+            s.input_at = tick;
+            if (touch_status_tap(s.layout.status, status_shown, int(cx), int(cy)) != StatusTap::DismissNotice) return;
+            log::info(LOG, "click: status bar contract notice dismissed");
+            for_displays([&](Display& d) { d.dismiss_popup(tick); });
+            redraw_all();
+        };
         // The touch screen's control strip (dualscreen.hpp): the main screen's scene and the touch screen's own.
         auto strip_action = [&](Screen& s, const ControlStrip::Action& a, double tick) {
             s.input_at = tick;
@@ -1385,7 +1483,12 @@ int run(int argc, char** argv) {
                     log::info(LOG, std::string("click: strip ") + (a.kind == A::Prev ? "previous" : "next") + " scene");
                     step_primary(a.kind == A::Prev ? -1 : 1);
                     break;
-                case A::OpenPicker: case A::ClosePicker:
+                case A::OpenPicker:  // D-001: the scene name opens the MAIN SCREEN sheet (its SCENES tab is the picker)
+                    if (sheet.is_open()) sheet.close();
+                    else sheet.open(primary.scene, tick);
+                    log::info(LOG, std::string("click: strip sheet ") + (sheet.is_open() ? "open" : "closed"));
+                    break;
+                case A::ClosePicker:
                     s.strip.set_picker_open(a.kind == A::OpenPicker);
                     log::info(LOG, std::string("click: strip picker ") + (a.kind == A::OpenPicker ? "open" : "closed"));
                     break;
@@ -1396,6 +1499,7 @@ int run(int argc, char** argv) {
                     break;
                 case A::Touch:
                     log::info(LOG, std::string("click: strip tab ") + flight_scene_name(a.scene));
+                    sheet.close();
                     if (has_scene(s.scenes, a.scene)) set_scene(s, a.scene);
                     else show_scene(a.scene);
                     break;
@@ -1406,7 +1510,11 @@ int run(int argc, char** argv) {
         // A press at canvas point (cx, cy) of screen `s` (after the rotation): the strip, else the scene.
         auto press_at = [&](Screen& s, double cx, double cy, bool right, double tick) {
             if (s.overlay && !right) {
+                // D-001: the open sheet takes every press off the strip (outside it a press only closes it).
+                if (sheet.is_open() && !s.strip.strip().contains(int(cx), int(cy))) return sheet_press(s, cx, cy, tick);
                 if (const auto a = s.strip.hit(int(cx), int(cy))) return strip_action(s, *a, tick);
+                // D-002: the status bar is never the scene's.
+                if (s.layout.status.contains(int(cx), int(cy))) return status_press(s, cx, cy, tick);
             }
             if (const auto p = s.to_scene(cx, cy)) pointer_down(s, p->first, p->second, right, tick);
         };
@@ -1701,6 +1809,19 @@ int run(int argc, char** argv) {
                         s.overlay_dirty = true;
                     }
                 }
+                if (s.overlay) {  // D-001 / D-002: repaint the overlay when the bar's or the sheet's content changes
+                    if (sheet.is_open() && (snap->state != State::Flight || sheet.expired(tick))) {
+                        sheet.close();
+                        log::info(LOG, "touch sheet closed (idle or out of flight)");
+                    }
+                    std::string key;
+                    if (s.layout.status.h > 0) {
+                        status_shown = touch_status(*snap, tick, s.display->skin(), primary.display->popups().shown());
+                        key = status_shown.key();
+                    }
+                    if (sheet.is_open()) key += "#" + std::to_string(int(sheet.tab())) + sheet_view().key();
+                    if (key != touch_overlay_drawn) touch_overlay_drawn = key, s.overlay_dirty = true;
+                }
                 Display& d = *s.display;
                 const bool busy = (d.cockpit_scene(*snap) && cockpit_input.busy(tick)) ||
                                   (d.mechjeb_scene(*snap) && mechjeb_input.busy(tick)) || d.popup_busy() ||
@@ -1718,6 +1839,11 @@ int run(int argc, char** argv) {
                 if (s.overlay && s.overlay_dirty) {
                     s.overlay->set_target(nullptr);
                     paint_control_strip(*s.overlay, s.strip, StripView{primary.scene, s.scene});
+                    paint_touch_status(*s.overlay, s.layout.status, status_shown);  // D-002
+                    if (sheet.is_open()) {                                          // D-001
+                        sheet.layout(sheet_area(s), sheet_view());
+                        paint_touch_sheet(*s.overlay, sheet);
+                    }
                     s.overlay_dirty = false;
                 }
                 if (s.dual()) s.compose();

@@ -39,6 +39,9 @@ public:
     /// Drop the current popup (a click on it); the next one starts at `now`.
     void dismiss(double now);
     bool empty() const { return queue_.empty(); }
+    /// The popup on screen now without advancing the queue (null when none or held): the touch screen's status bar
+    /// repeats it as one line (D-003).
+    const ContractEvent* shown() const { return queue_.empty() || held_ ? nullptr : &queue_.front(); }
 
 private:
     std::deque<ContractEvent> queue_;
@@ -46,6 +49,11 @@ private:
     bool held_ = false;
     uint64_t last_seq_ = 0;
 };
+
+/// The popup's headline: "CONTRACT COMPLETED", "REQUIREMENT MET", ...
+const char* contract_popup_headline(ContractEvent::Kind k);
+/// Failed, cancelled, expired and failed requirements (red), the rest good news.
+bool contract_popup_bad(ContractEvent::Kind k);
 
 /// Seconds before a maneuver node from which popups wait (R-013).
 constexpr double CONTRACT_POPUP_NODE_SECONDS = 60;

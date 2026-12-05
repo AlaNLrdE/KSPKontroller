@@ -41,7 +41,7 @@ std::vector<std::vector<ContractCard>> contract_pages(const Rect& list, double u
 
 /// What a click on the CONTRACTS scene hits: a ribbon tab (its FlightScene index) or the next page.
 struct ContractsHit {
-    enum Kind { Tab, NextPage } kind = Tab;
+    enum Kind { Tab, NextPage, PrevPage } kind = Tab;  ///< PrevPage: the touch sheet only (D-001)
     int index = 0;
 };
 std::optional<ContractsHit> contracts_scene_hit(const ContractsSceneLayout& l, int x, int y);

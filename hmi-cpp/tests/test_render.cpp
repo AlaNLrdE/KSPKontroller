@@ -35,6 +35,8 @@
 #include "dockingscene.hpp"
 #include "flightdeck.hpp"
 #include "theme.hpp"
+#include "touchsheet.hpp"
+#include "touchstatus.hpp"
 #include "touchinput.hpp"
 #include "vesselscene.hpp"
 #include "mapscene.hpp"
@@ -2954,10 +2956,10 @@ constexpr double PORTRAIT_TEXT_MIN_U = 1.15;
 TEST(touch_portrait_layouts_fill_the_screen_above_the_strip) {
     const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true, true);
     CHECK_EQ(l.scene.x, 0);
-    CHECK_EQ(l.scene.y, 0);
+    CHECK_EQ(l.scene.y, l.status.h);  // D-002: below the touch status bar
     CHECK_EQ(l.scene.w, 1080);
-    CHECK_EQ(l.scene.h, l.strip.y);
-    CHECK_EQ(l.scene_px_h, l.strip.y);
+    CHECK_EQ(l.scene.h, l.strip.y - l.status.h);
+    CHECK_EQ(l.scene_px_h, l.strip.y - l.status.h);
     // a landscape panel (no turn) keeps the letterbox: portrait layouts only on a portrait canvas
     const ScreenLayout flat = screen_layout(1920, 1080, 0, 1.0, true, true);
     CHECK(flat.scene.w > flat.scene.h);
@@ -3735,6 +3737,307 @@ TEST(dual_screen_scene_canvas_draws_into_its_own_screen_texture) {
     SDL_DestroyTexture(scene);
     SDL_DestroyRenderer(r);
     SDL_FreeSurface(surface);
+}
+
+// ------------------------------------------------- D-001 / D-002 / D-003: touch sheet, status bar, popup routing
+namespace {
+
+/// The kinds of the sheet's actions, as one string per button ("Vessel:Mode2", "MapTurn:-1,0").
+std::string sheet_action_name(const SheetAction& a) {
+    switch (a.kind) {
+        case SheetAction::None: return "None";
+        case SheetAction::Close: return "Close";
+        case SheetAction::Controls: return "Controls";
+        case SheetAction::Scenes: return "Scenes";
+        case SheetAction::Pick: return std::string("Pick:") + flight_scene_name(a.scene);
+        case SheetAction::Orbit: return "Orbit:" + std::to_string(int(a.orbit.kind));
+        case SheetAction::Vessel:
+            return "Vessel:" + std::to_string(int(a.vessel.kind)) + "/" + std::to_string(a.vessel.index) + (a.want_3d ? "3" : "w");
+        case SheetAction::Map: return "Map:" + std::to_string(int(a.map.kind));
+        case SheetAction::MapTurn: return "MapTurn:" + std::to_string(a.dx) + "," + std::to_string(a.dy);
+        case SheetAction::Camera: return "Camera:" + std::to_string(int(a.camera.kind)) + "/" + std::to_string(a.camera.index);
+        case SheetAction::Contracts: return "Contracts:" + std::to_string(int(a.contracts.kind));
+    }
+    return "?";
+}
+
+Box sheet_area_of(const ScreenLayout& l) {
+    const int top = l.status.y + l.status.h;
+    return Box{0, top, l.w, l.strip.y - top};
+}
+
+}  // namespace
+
+TEST(touch_layout_keeps_a_status_bar_above_the_portrait_scene) {
+    // D-002: 60 px across the top of the 1080x1920 touch canvas; the portrait scene fills the rest above the strip.
+    for (const int rot : {90, 270}) {
+        const ScreenLayout l = screen_layout(1920, 1080, rot, 1.0, true, true);
+        CHECK_EQ(l.status.y, 0);
+        CHECK_EQ(l.status.h, 60);
+        CHECK_EQ(l.status.w, 1080);
+        CHECK_EQ(l.scene.y, l.status.h);
+        CHECK_EQ(l.scene.y + l.scene.h, l.strip.y);
+        CHECK_EQ(l.scene_px_h, l.strip.y - l.status.h);
+    }
+    // Out of flight (landscape letterbox) and on the main screen: no bar.
+    CHECK_EQ(screen_layout(1920, 1080, 90, 1.0, true, false).status.h, 0);
+    CHECK_EQ(screen_layout(2520, 1680, 90, 1.0, false, true).status.h, 0);
+}
+
+TEST(touch_sheet_hits_every_button_through_both_rotations) {
+    // D-001: for every main-screen scene and both tabs, each button is >= 90 px, inside the sheet, apart from the
+    // others, and a finger on its centre (to the turned panel and back, rotation 90 and 270) gives its action.
+    const std::vector<FlightScene> main_scenes = scenes_except({FlightScene::Cockpit, FlightScene::MechJeb});
+    for (const int rot : {90, 270})
+        for (const FlightScene scene : main_scenes)
+            for (const TouchSheet::Tab tab : {TouchSheet::Tab::Controls, TouchSheet::Tab::Scenes}) {
+                const ScreenLayout l = screen_layout(1920, 1080, rot, 1.0, true, true);
+                SheetView v;
+                v.main_scene = scene, v.scenes = main_scenes;
+                v.cameras = {"Dock cam", "Hull cam", "Claw"}, v.camera = 1;
+                TouchSheet sheet;
+                CHECK(!sheet.is_open());
+                sheet.open(scene, 10);
+                CHECK(sheet.tab() == (TouchSheet::has_controls(scene) ? TouchSheet::Tab::Controls : TouchSheet::Tab::Scenes));
+                sheet.set_tab(tab);
+                const Box area = sheet_area_of(l);
+                sheet.layout(area, v);
+                const Box& p = sheet.panel();
+                CHECK(p.y >= area.y && p.y + p.h == area.y + area.h);  // on the strip, under the status bar
+                std::set<std::string> seen;
+                const auto& bs = sheet.buttons();
+                for (size_t i = 0; i < bs.size(); ++i) {
+                    const Box& r = bs[i].r;
+                    const std::string name = sheet_action_name(bs[i].action);
+                    if (r.w < 90 || r.h < 90) check::fail(__FILE__, __LINE__, "small sheet button " + name);
+                    CHECK(r.x >= p.x && r.y >= p.y && r.x + r.w <= p.x + p.w && r.y + r.h <= p.y + p.h);
+                    for (size_t j = i + 1; j < bs.size(); ++j) {
+                        const Box& o = bs[j].r;
+                        CHECK(r.x + r.w <= o.x || o.x + o.w <= r.x || r.y + r.h <= o.y || o.y + o.h <= r.y);
+                    }
+                    const Point2 panel = canvas_to_panel(r.x + r.w / 2.0, r.y + r.h / 2.0, 1920, 1080, rot);
+                    const auto [fx, fy] = finger_to_canvas(float(panel.first / 1920), float(panel.second / 1080), 1920, 1080, rot);
+                    const SheetAction a = sheet.hit(fx, fy);
+                    if (sheet_action_name(a) != name) check::fail(__FILE__, __LINE__, "finger missed " + name + ": " + sheet_action_name(a));
+                    seen.insert(name);
+                }
+                CHECK(seen.count("Controls") && seen.count("Scenes") && seen.count("Close"));
+                // A press above the sheet (on the dimmed cockpit) only closes it; the status bar is not the sheet's.
+                CHECK(sheet.hit(540, area.y + 2).kind == (p.y > area.y + 2 ? SheetAction::Close : sheet.hit(540, area.y + 2).kind));
+                CHECK(sheet.hit(540, 10).kind == SheetAction::Close);
+                if (tab == TouchSheet::Tab::Scenes) {
+                    for (FlightScene f : main_scenes) CHECK(seen.count(std::string("Pick:") + flight_scene_name(f)));
+                    continue;
+                }
+                auto want = [&](const std::string& n) {
+                    if (!seen.count(n)) check::fail(__FILE__, __LINE__, std::string(flight_scene_name(scene)) + " lacks " + n);
+                };
+                switch (scene) {
+                    case FlightScene::Vessel:
+                    case FlightScene::Instruments:
+                        for (int i = 0; i < VESSEL_MODES; ++i) want("Vessel:1/" + std::to_string(i) + "3");
+                        want("Vessel:2/03"), want("Vessel:2/0w");
+                        break;
+                    case FlightScene::Orbit: want("Orbit:1"), want("Orbit:2"); break;
+                    case FlightScene::Map:
+                        for (int k = MapHit::Follow; k <= MapHit::ZoomOut; ++k) want("Map:" + std::to_string(k));
+                        want("MapTurn:0,-1"), want("MapTurn:0,1"), want("MapTurn:-1,0"), want("MapTurn:1,0");
+                        break;
+                    case FlightScene::Cameras:
+                        want("Camera:1/0"), want("Camera:2/0");
+                        for (int i = 0; i < 3; ++i) want("Camera:3/" + std::to_string(i));
+                        break;
+                    case FlightScene::Contracts: want("Contracts:1"), want("Contracts:2"); break;
+                    default: CHECK(!sheet.notice().empty()); break;  // DOCKING, GLANCE: no controls, a notice
+                }
+            }
+    // The 3D switch is dim (no action) in REAL / WIRE; without cameras PREV / NEXT do nothing; idle closes it.
+    TouchSheet sheet;
+    const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true, true);
+    SheetView v;
+    v.main_scene = FlightScene::Vessel, v.vessel_3d_usable = false;
+    sheet.open(v.main_scene, 0);
+    sheet.layout(sheet_area_of(l), v);
+    for (const SheetButton& b : sheet.buttons())
+        if (b.action.kind == SheetAction::Vessel && b.action.vessel.kind == VesselHit::View)
+            CHECK(b.dim && sheet.hit(b.r.x + 5, b.r.y + 5).kind == SheetAction::None);
+    v.main_scene = FlightScene::Cameras;
+    sheet.layout(sheet_area_of(l), v);
+    CHECK(sheet.notice() == "NO CAMERAS ON THIS VESSEL");
+    for (const SheetButton& b : sheet.buttons())
+        if (b.action.kind == SheetAction::Camera) CHECK(sheet.hit(b.r.x + 5, b.r.y + 5).kind == SheetAction::None);
+    CHECK(!sheet.expired(SHEET_IDLE_SECONDS - 1));
+    sheet.touched(5);
+    CHECK(!sheet.expired(SHEET_IDLE_SECONDS + 1));
+    CHECK(sheet.expired(SHEET_IDLE_SECONDS + 6));
+}
+
+TEST(touch_sheet_paints_in_every_skin_overlay) {
+    // The sheet is painted on the strip's overlay (plain theme colours): every label inside its button, the
+    // cockpit above dimmed. KSPHMI_SHOTS writes dual_touch_sheet_SCENE.png.
+    const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true, true);
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, l.w, l.h, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* r = SDL_CreateSoftwareRenderer(surface);
+    {
+        Canvas c(r, l.w, l.h, false);
+        ControlStrip strip;
+        const auto main_scenes = scenes_except({FlightScene::Cockpit, FlightScene::MechJeb});
+        strip.layout(l.strip, l.picker, main_scenes);
+        for (const FlightScene scene : {FlightScene::Map, FlightScene::Vessel, FlightScene::Cameras, FlightScene::Docking}) {
+            SheetView v;
+            v.main_scene = scene, v.scenes = main_scenes, v.cameras = {"Dock cam", "Hull cam"}, v.camera = 0;
+            TouchSheet sheet;
+            sheet.open(scene, 0);
+            sheet.layout(sheet_area_of(l), v);
+            std::vector<std::pair<std::string, Rect>> texts;
+            c.on_text = [&](const std::string& t, const Rect& at) { texts.push_back({t, at}); };
+            paint_control_strip(c, strip, StripView{scene, FlightScene::Cockpit});
+            texts.clear();
+            paint_touch_sheet(c, sheet);
+            c.flush();
+            for (const SheetButton& b : sheet.buttons()) {
+                if (b.label.empty()) continue;
+                bool inside = false;
+                for (const auto& [t, at] : texts)
+                    inside = inside || (t == b.label && at.x >= b.r.x && at.right() <= b.r.x + b.r.w && at.y >= b.r.y &&
+                                        at.bottom() <= b.r.y + b.r.h);
+                if (!inside) check::fail(__FILE__, __LINE__, "label outside its button: " + b.label);
+            }
+            auto alpha = [&](int x, int y) { return static_cast<const uint32_t*>(surface->pixels)[y * (surface->pitch / 4) + x] >> 24; };
+            if (sheet.panel().y > 200) CHECK(alpha(540, 100) > 100);  // the cockpit above is dimmed
+            CHECK_EQ(alpha(540, sheet.panel().y + 2), 255u);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(surface, std::string(dir) + "/dual_touch_sheet_" + flight_scene_name(scene) + ".png"));
+        }
+    }
+    SDL_DestroyRenderer(r);
+    SDL_FreeSurface(surface);
+}
+
+TEST(touch_status_bar_shows_the_header_caution_and_link) {
+    // D-002: the same caution as the main screen's header (shared order, the skin's fuel input), LIVE / STALE and
+    // the SIMULATOR badge; D-003: the main screen's popup as one line, which a tap dismisses.
+    const double now = 1000;
+    Snapshot live = demo(1200);
+    live.received = now;
+    live.periapsis = 250000, live.eccentricity = .1;
+    for (auto& r : live.systems->resources) r.amount = r.capacity ? *r.capacity : 0;
+    TouchStatus t = touch_status(live, now, "classic", nullptr);
+    CHECK_EQ(t.link, std::string("LIVE"));
+    CHECK(t.link_level == Level::Normal);
+    CHECK(t.caution.empty() && t.notice.empty() && !t.vessel.empty());
+    Snapshot surf = live;
+    surf.periapsis = -50000;
+    t = touch_status(surf, now, "ksp1", nullptr);
+    CHECK_EQ(t.caution, std::string("PE SURFACE"));
+    CHECK(t.caution_red);
+    Snapshot atmo = live;
+    atmo.periapsis = 40000;
+    t = touch_status(atmo, now, "apollo", nullptr);
+    CHECK_EQ(t.caution, std::string("PE ATMO"));
+    CHECK(!t.caution_red);
+    // Several at once: the first of the order and the count of the others, as the header shows them.
+    Snapshot many = surf;
+    many.eccentricity = 1.2;
+    t = touch_status(many, now, "steampunk", nullptr);
+    CHECK_EQ(t.caution, std::string("PE SURFACE +1"));
+    // Stale: the lamp says STALE n s in amber, the caution NO DATA (first in the order).
+    Snapshot old = live;
+    old.received = now - 12;
+    t = touch_status(old, now, "ksp2", nullptr);
+    CHECK_EQ(t.link, std::string("STALE 12s"));
+    CHECK(t.link_level == Level::Warn);
+    CHECK(t.caution.rfind("NO DATA", 0) == 0);
+    Snapshot sim = live;
+    sim.source_label = "SIMULATOR";
+    CHECK_EQ(touch_status(sim, now, "classic", nullptr).source, std::string("SIMULATOR"));
+    // The fuel input follows the skin, as each header does: KSP1 / KSP2 judge the lowest native propellant.
+    Snapshot mono = live;
+    mono.systems->native_resources = true;
+    for (auto& r : mono.systems->resources)
+        if (r.name == "MonoPropellant") r.amount = r.capacity ? *r.capacity * .05 : 0;
+    CHECK_EQ(touch_status(mono, now, "ksp1", nullptr).caution, std::string("LOW FUEL"));
+    CHECK(touch_status(mono, now, "classic", nullptr).caution.empty());
+    CHECK(touch_status(mono, now, "ksp1", nullptr).key() != touch_status(mono, now, "classic", nullptr).key());
+    // The popup line and its tap; nothing else on the bar acts.
+    ContractEvent e;
+    e.seq = 1, e.kind = ContractEvent::Kind::Completed, e.contract = "Rescue Jebdorf Kerman from orbit of Kerbin.";
+    t = touch_status(live, now, "classic", &e);
+    CHECK(t.notice.rfind("CONTRACT COMPLETED", 0) == 0 && t.notice.find("Jebdorf") != std::string::npos && !t.notice_bad);
+    const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true, true);
+    CHECK(touch_status_tap(l.status, t, 1000, 30) == StatusTap::DismissNotice);
+    CHECK(touch_status_tap(l.status, t, 40, 30) == StatusTap::Nothing);
+    CHECK(touch_status_tap(l.status, touch_status(live, now, "classic", nullptr), 1000, 30) == StatusTap::Nothing);
+    CHECK(touch_status_tap(l.status, t, 1000, 300) == StatusTap::Nothing);
+    // Painted: every text inside the bar; KSPHMI_SHOTS writes dual_touch_status_STATE.png.
+    SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, l.w, l.h, 32, SDL_PIXELFORMAT_ARGB8888);
+    SDL_Renderer* r = SDL_CreateSoftwareRenderer(surface);
+    {
+        Canvas c(r, l.w, l.h, false);
+        const std::pair<const char*, TouchStatus> states[] = {
+            {"live", touch_status(live, now, "classic", nullptr)}, {"pe_surface", touch_status(many, now, "ksp1", nullptr)},
+            {"stale", touch_status(old, now, "classic", nullptr)}, {"sim_atmo", touch_status([&] { Snapshot s = atmo; s.source_label = "SIMULATOR"; return s; }(), now, "classic", nullptr)},
+            {"notice", touch_status(surf, now, "classic", &e)}};
+        for (const auto& [name, st] : states) {
+            std::map<std::string, Rect> texts;
+            c.on_text = [&](const std::string& s, const Rect& at) { texts[s] = at; };
+            c.set_blend(SDL_BLENDMODE_NONE);
+            c.fill_rect(0, 0, float(l.w), float(l.h), {0, 0, 0, 0});
+            c.set_blend(SDL_BLENDMODE_BLEND);
+            paint_touch_status(c, l.status, st);
+            c.flush();
+            for (const auto& [s, at] : texts)
+                if (at.x < 0 || at.right() > l.w || at.y < 0 || at.bottom() > l.status.h)
+                    check::fail(__FILE__, __LINE__, std::string(name) + ": outside the bar: " + s);
+            CHECK(texts.count(st.link));
+            if (!st.caution.empty()) CHECK(texts.count(st.caution));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+                SDL_Surface* bar = SDL_CreateRGBSurfaceWithFormat(0, l.w, l.status.h, 32, SDL_PIXELFORMAT_ARGB8888);
+                SDL_Rect src{0, 0, l.w, l.status.h};
+                SDL_SetSurfaceBlendMode(surface, SDL_BLENDMODE_NONE);
+                SDL_BlitSurface(surface, &src, bar, nullptr);
+                CHECK(save_png(bar, std::string(dir) + "/dual_touch_status_" + name + ".png"));
+                SDL_FreeSurface(bar);
+            }
+        }
+    }
+    SDL_DestroyRenderer(r);
+    SDL_FreeSurface(surface);
+}
+
+TEST(contract_popups_go_to_the_main_screen_only_in_dual_mode) {
+    // D-003: the touch screen's flight canvas (touch_panel) neither draws nor queues a popup, so no press on it is
+    // taken as a dismiss; the main screen and a single screen show it as before.
+    ContractEvent done;
+    done.seq = 1, done.kind = ContractEvent::Kind::Completed, done.contract = "Orbit the Mun.";
+    const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done});
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Snapshot snap = demo(0);
+        snap.contract_events = events;
+        snap.nav->throttle = 0;
+        PortraitTouch touch(skin);
+        touch.screen.display->set_flight_scene(FlightScene::Cockpit);
+        std::set<std::string> seen;
+        touch.screen.canvas->on_text = [&](const std::string& t, const Rect&) { seen.insert(t); };
+        touch.screen.display->draw(snap, 100);
+        const Canvas& tc = *touch.screen.canvas;
+        for (int y = 0; y < tc.h; y += 40)
+            for (int x = 0; x < tc.w; x += 40)
+                if (touch.screen.display->popup_hit(x, y)) check::fail(__FILE__, __LINE__, std::string(skin) + ": touch popup hit");
+        CHECK(!touch.screen.display->popup_busy() && touch.screen.display->popups().empty());
+        for (const std::string& t : seen) CHECK(t.find("COMPLETED") == std::string::npos);
+        // The main screen of two displays (not touch_panel) and a single screen: shown, and its line for the bar.
+        Screen main(1680, 1120, skin);
+        main.display->set_flight_scene(FlightScene::Instruments);
+        main.display->draw(snap, 100);
+        CHECK(main.display->popup_busy() && main.display->popups().shown() != nullptr);
+        const bool deck = std::string(skin) == "apollo" || std::string(skin) == "ksp1" || std::string(skin) == "ksp2";
+        const Rect pr = contract_popup_rect(*main.canvas, deck);
+        CHECK(main.display->popup_hit(pr.centerx(), pr.centery()));
+        snap.nav->throttle = .5;  // held during a burn: no line in the bar either
+        main.display->draw(snap, 101);
+        CHECK(main.display->popups().shown() == nullptr);
+    }
 }
 
 int main(int argc, char** argv) {
