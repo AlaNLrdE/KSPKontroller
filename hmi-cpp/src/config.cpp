@@ -256,6 +256,27 @@ void apply_toml(Config& c, const TomlValues& m) {
     c.display.monitor = to_string(m, "display.monitor", c.display.monitor);
     if (!valid_monitor(c.display.monitor))
         throw std::runtime_error("display.monitor must be \"auto\" or a display index such as \"1\"");
+    // Two displays (docs/hmi.rst "Two displays"): [display] dual, [display.touch] and [display.main].
+    c.display.dual.mode = to_string(m, "display.dual", c.display.dual.mode);
+    if (c.display.dual.mode != "auto" && c.display.dual.mode != "on" && c.display.dual.mode != "off")
+        throw std::runtime_error("display.dual must be \"auto\", \"on\" or \"off\"");
+    for (auto* screen : {&c.display.dual.touch, &c.display.dual.main}) {
+        const std::string t = screen == &c.display.dual.touch ? "display.touch." : "display.main.";
+        screen->connector = to_string(m, t + "connector", screen->connector);
+        screen->rotation = to_int(m, t + "rotation", screen->rotation);
+        if (!valid_rotation(screen->rotation)) throw std::runtime_error(t + "rotation must be 0, 90 or 270");
+        screen->scale = to_double(m, t + "scale", screen->scale);
+        if (!std::isfinite(screen->scale) || screen->scale < .25 || screen->scale > 1)
+            throw std::runtime_error(t + "scale must be between 0.25 and 1");
+        screen->idle_fps = to_int(m, t + "idle_fps", screen->idle_fps);
+        if (screen->idle_fps < 0 || screen->idle_fps > 120) throw std::runtime_error(t + "idle_fps must be 0-120");
+        screen->scenes = to_string(m, t + "scenes", screen->scenes);
+        std::vector<std::string> unknown;
+        parse_scene_list(screen->scenes, &unknown);
+        if (!unknown.empty()) throw std::runtime_error(t + "scenes: unknown scene '" + unknown.front() + "'");
+        screen->size = to_string(m, t + "size", screen->size);
+        if (!parse_size(screen->size)) throw std::runtime_error(t + "size must look like 1920x1080");
+    }
     const double day_hours = to_double(m, "format.day_hours", c.format.day_hours);
     if (!std::isfinite(day_hours) || day_hours <= 0 || std::floor(day_hours) != day_hours ||
         day_hours > std::numeric_limits<int>::max())

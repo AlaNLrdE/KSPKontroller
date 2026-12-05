@@ -14,6 +14,7 @@ set(KSPHMI_CORE_SOURCES
   src/config.cpp
   src/contracts.cpp
   src/discovery.cpp
+  src/dualscreen.cpp
   src/endpoint.cpp
   src/events.cpp
   src/fleet.cpp
@@ -61,6 +62,7 @@ set(KSPHMI_UI_SOURCES
   src/cockpit.cpp
   src/contractpopup.cpp
   src/contractscene.cpp
+  src/controlstrip.cpp
   src/glancescene.cpp
   src/descentview.cpp
   src/dockingscene.cpp

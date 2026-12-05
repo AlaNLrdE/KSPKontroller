@@ -11,6 +11,8 @@
 #include <cstdint>
 #include <utility>
 
+#include "vec.hpp"
+
 namespace ksphmi {
 
 /// SDL_TouchDeviceType without SDL: only Direct (a screen under the finger) drives the pointer. A macOS trackpad is
@@ -22,6 +24,20 @@ enum class PointerAct { None, Down, Move, Up };
 
 /// A finger's normalized position (0..1, clamped) -> window coordinates (0..w-1, 0..h-1).
 std::pair<int, int> finger_to_window(float nx, float ny, int w, int h);
+
+/// Valid screen rotations: 0, 90 or 270 degrees clockwise (two displays, docs/hmi.rst "Two displays").
+bool valid_rotation(int degrees);
+/// The canvas size for a panel of pw x ph pixels turned by `rotation` (portrait for 90 / 270).
+std::pair<int, int> rotated_size(int pw, int ph, int rotation);
+/// A point on the panel (pixels as the panel scans, landscape) -> the canvas (the picture as the viewer sees it).
+/// Rotation 90 turns the picture clockwise: its top-left corner shows at the panel's top-right corner. Continuous
+/// coordinates: panel (0, 0) is a corner, (pw, ph) the opposite one.
+Point2 panel_to_canvas(double x, double y, int pw, int ph, int rotation);
+/// The inverse of panel_to_canvas: a canvas point -> the panel.
+Point2 canvas_to_panel(double x, double y, int pw, int ph, int rotation);
+/// A finger on a rotated touch panel (normalized 0..1 over the panel, which is how evdev reports it) -> canvas
+/// pixels (0..cw-1, 0..ch-1 of the rotated canvas).
+std::pair<int, int> finger_to_canvas(float nx, float ny, int pw, int ph, int rotation);
 
 /// Follows one primary finger per touch screen session: the first finger down presses, its motion drags, its lift
 /// releases. Other fingers (a pinch's second one) do nothing here; SDL_MULTIGESTURE handles them.

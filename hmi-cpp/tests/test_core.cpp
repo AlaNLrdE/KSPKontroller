@@ -39,6 +39,7 @@
 #include "gameart.hpp"
 #include "sourceswitch.hpp"
 #include "touchinput.hpp"
+#include "dualscreen.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
 #include "keyboard.hpp"
@@ -4958,6 +4959,212 @@ TEST(touch_primary_finger_drives_the_pointer_once) {
     CHECK(t.finger(Ph::Up, 7, 3, TouchKind::Direct) == PointerAct::None);
     t.reset();  // focus lost: the next touch presses again
     CHECK(t.finger(Ph::Down, 7, 5, TouchKind::Direct) == PointerAct::Down);
+}
+
+// Two displays (docs/hmi.rst "Two displays"): the touch panel reports fingers in its own landscape pixels; the
+// picture is turned 90 or 270 degrees clockwise onto it, so the finger turns the same way back.
+TEST(touch_finger_on_a_panel_turned_90_degrees_maps_to_the_portrait_canvas) {
+    using P = std::pair<int, int>;
+    CHECK(rotated_size(1920, 1080, 90) == P(1080, 1920));
+    CHECK(rotated_size(1920, 1080, 270) == P(1080, 1920));
+    CHECK(rotated_size(1920, 1080, 0) == P(1920, 1080));
+    // 90: the canvas's top-left corner shows at the panel's top-right corner, its bottom-left at the top-left.
+    CHECK(finger_to_canvas(1.f, 0.f, 1920, 1080, 90) == P(0, 0));
+    CHECK(finger_to_canvas(0.f, 0.f, 1920, 1080, 90) == P(0, 1919));
+    CHECK(finger_to_canvas(1.f, 1.f, 1920, 1080, 90) == P(1079, 0));
+    CHECK(finger_to_canvas(0.f, 1.f, 1920, 1080, 90) == P(1079, 1919));
+    CHECK(finger_to_canvas(.5f, .5f, 1920, 1080, 90) == P(540, 960));
+    // A tap near the panel's left edge, a quarter down: the bottom of the portrait canvas, a quarter across.
+    CHECK(finger_to_canvas(.05f, .25f, 1920, 1080, 90) == P(270, 1824));
+    // Out of range and NaN are clamped like finger_to_window.
+    CHECK(finger_to_canvas(2.f, -1.f, 1920, 1080, 90) == P(0, 0));
+    CHECK(finger_to_canvas(std::nanf(""), 0.f, 1920, 1080, 90) == P(0, 1919));
+    // 0: the plain window mapping.
+    CHECK(finger_to_canvas(.5f, .25f, 1920, 1080, 0) == P(960, 270));
+}
+
+TEST(touch_finger_on_a_panel_turned_270_degrees_maps_to_the_portrait_canvas) {
+    using P = std::pair<int, int>;
+    // 270 (counter-clockwise): the canvas's top-left corner shows at the panel's bottom-left corner.
+    CHECK(finger_to_canvas(0.f, 1.f, 1920, 1080, 270) == P(0, 0));
+    CHECK(finger_to_canvas(0.f, 0.f, 1920, 1080, 270) == P(1079, 0));
+    CHECK(finger_to_canvas(1.f, 1.f, 1920, 1080, 270) == P(0, 1919));
+    CHECK(finger_to_canvas(1.f, 0.f, 1920, 1080, 270) == P(1079, 1919));
+    CHECK(finger_to_canvas(.05f, .25f, 1920, 1080, 270) == P(810, 96));
+    // Both mappings invert each other on every corner and an inner point, for both rotations.
+    for (int rot : {0, 90, 270}) {
+        for (const Point2 c : {Point2{0, 0}, Point2{1080, 0}, Point2{0, 1920}, Point2{333, 1234}}) {
+            const Point2 p = canvas_to_panel(c.first, c.second, 1920, 1080, rot);
+            const Point2 back = panel_to_canvas(p.first, p.second, 1920, 1080, rot);
+            if (rot == 0) continue;  // a landscape canvas: the portrait corners are off it
+            CHECK(std::fabs(back.first - c.first) < 1e-9 && std::fabs(back.second - c.second) < 1e-9);
+            CHECK(p.first >= 0 && p.first <= 1920 && p.second >= 0 && p.second <= 1080);
+        }
+    }
+    CHECK(valid_rotation(0) && valid_rotation(90) && valid_rotation(270));
+    CHECK(!valid_rotation(180) && !valid_rotation(45) && !valid_rotation(-90));
+}
+
+TEST(dual_screen_rotated_copy_lands_where_the_canvas_rectangle_is_on_the_panel) {
+    // SDL_RenderCopyEx turns the unrotated destination about its centre: that centre must be the canvas rectangle's
+    // centre on the panel, and the size stays the canvas rectangle's.
+    const RotatedRect full = panel_dest(Box{0, 0, 1080, 1920}, 1920, 1080, 90);
+    CHECK(full.x == 420 && full.y == -420 && full.w == 1080 && full.h == 1920);
+    // The strip (bottom 160 px of the portrait canvas) lands along the panel's left edge with 90, the right with 270.
+    const RotatedRect s90 = panel_dest(Box{0, 1760, 1080, 160}, 1920, 1080, 90);
+    CHECK(std::fabs(s90.x + s90.w / 2 - 80) < 1e-9 && std::fabs(s90.y + s90.h / 2 - 540) < 1e-9);
+    const RotatedRect s270 = panel_dest(Box{0, 1760, 1080, 160}, 1920, 1080, 270);
+    CHECK(std::fabs(s270.x + s270.w / 2 - 1840) < 1e-9 && std::fabs(s270.y + s270.h / 2 - 540) < 1e-9);
+    const RotatedRect s0 = panel_dest(Box{10, 20, 30, 40}, 1920, 1080, 0);
+    CHECK(s0.x == 10 && s0.y == 20 && s0.w == 30 && s0.h == 40);
+}
+
+TEST(dual_screen_layouts_fit_the_landscape_scene_and_the_strip) {
+    // The touch screen: 1080 x 1920 portrait, a 160 px strip at the bottom, the 16:9 scene centred above it.
+    const ScreenLayout t = screen_layout(1920, 1080, 90, 1.0, true);
+    CHECK(t.w == 1080 && t.h == 1920);
+    CHECK(t.strip == (Box{0, 1760, 1080, 160}));
+    CHECK(t.scene.w == 1080 && t.scene.h == 608 && t.scene.x == 0);
+    CHECK(t.scene.y + t.scene.h <= t.strip.y && t.scene.y == (1760 - 608) / 2);
+    CHECK(t.picker == (Box{0, 0, 1080, 1760}));
+    CHECK(t.scene_px_w == 1080 && t.scene_px_h == 608);
+    // The main screen: 1680 x 2520, no strip, the 3:2 scene centred; render scale 0.75 draws fewer pixels.
+    const ScreenLayout m = screen_layout(2520, 1680, 270, .75, false);
+    CHECK(m.w == 1680 && m.h == 2520 && m.strip.w == 0);
+    CHECK(m.scene == (Box{0, 700, 1680, 1120}));
+    CHECK(m.scene_px_w == 1260 && m.scene_px_h == 840);
+    // A landscape canvas (rotation 0, desktop window): the scene fills the height above the strip, centred across.
+    const ScreenLayout l = screen_layout(1600, 900, 0, 1.0, true);
+    CHECK(l.scene.y == 0 && l.scene.h == 900 - strip_height(1600, 900) && l.scene.x > 0);
+    CHECK(strip_height(1080, 1920) == 160 && strip_height(540, 960) == 150);
+}
+
+TEST(dual_screen_scene_lists_step_within_their_own_scenes) {
+    std::vector<std::string> unknown;
+    const auto touch = parse_scene_list(" MechJeb , cockpit,nope", &unknown);
+    CHECK(touch == (std::vector<FlightScene>{FlightScene::Cockpit, FlightScene::MechJeb}));
+    CHECK(unknown == std::vector<std::string>{"nope"});
+    const auto main = scenes_except(touch);
+    CHECK_EQ(int(main.size()), FLIGHT_SCENES - 2);
+    CHECK(!has_scene(main, FlightScene::Cockpit) && has_scene(main, FlightScene::Glance) && has_scene(main, FlightScene::Map));
+    CHECK(main.front() == FlightScene::Instruments && main[1] == FlightScene::Cameras && main[2] == FlightScene::Orbit);
+    CHECK(step_in(main, FlightScene::Cameras, 1) == FlightScene::Orbit);   // skips COCKPIT and MECHJEB
+    CHECK(step_in(main, FlightScene::Instruments, -1) == main.back());    // wraps
+    CHECK(step_in(main, FlightScene::Cockpit, 1) == FlightScene::Instruments);  // not listed: the first
+    CHECK(step_in(touch, FlightScene::MechJeb, 1) == FlightScene::Cockpit);
+    CHECK(first_scene(main, FlightScene::Orbit) == FlightScene::Orbit);
+    CHECK(first_scene(main, FlightScene::Cockpit) == FlightScene::Instruments);
+    CHECK(first_scene({}, FlightScene::Orbit) == FlightScene::Instruments);
+}
+
+TEST(dual_screen_control_strip_buttons_and_picker) {
+    const ScreenLayout t = screen_layout(1920, 1080, 90, 1.0, true);
+    const auto main = scenes_except({FlightScene::Cockpit, FlightScene::MechJeb});
+    ControlStrip strip;
+    strip.layout(t.strip, t.picker, main);
+    using B = ControlStrip::Button;
+    using A = ControlStrip::Action;
+    // Every button is at least 90 px both ways (about 12 mm on the 15.6 in panel), inside the strip, not overlapping.
+    for (int i = 0; i < ControlStrip::BUTTONS; ++i) {
+        const Box b = strip.button(static_cast<B>(i));
+        CHECK(b.w >= 90 && b.h >= 90);
+        CHECK(b.x >= 0 && b.x + b.w <= 1080 && b.y >= t.strip.y && b.y + b.h <= 1920);
+        if (i > 0) CHECK(strip.button(static_cast<B>(i - 1)).x + strip.button(static_cast<B>(i - 1)).w <= b.x);
+    }
+    auto at = [&](B b) {
+        const Box r = strip.button(b);
+        return strip.hit(r.x + r.w / 2, r.y + r.h / 2);
+    };
+    CHECK(at(B::Prev)->kind == A::Prev && at(B::Next)->kind == A::Next && at(B::Name)->kind == A::OpenPicker);
+    CHECK(at(B::Cockpit)->kind == A::Touch && at(B::Cockpit)->scene == FlightScene::Cockpit);
+    CHECK(at(B::MechJeb)->kind == A::Touch && at(B::MechJeb)->scene == FlightScene::MechJeb);
+    CHECK(!strip.hit(540, 800));                              // the scene: not the strip's
+    CHECK(strip.hit(2, t.strip.y + 2)->kind == A::None);       // the strip's margin: taken, does nothing
+    // The picker: one row per main scene, at least 90 px tall, just above the strip; a row picks, anything else closes.
+    strip.set_picker_open(true);
+    CHECK_EQ(int(strip.rows().size()), int(main.size()));
+    for (const Box& r : strip.rows()) CHECK(r.h >= 90 && r.y >= 0 && r.y + r.h <= t.strip.y);
+    CHECK(strip.rows().back().y + strip.rows().back().h == t.strip.y);
+    const Box orbit = strip.rows()[2];
+    const auto pick = strip.hit(orbit.x + 5, orbit.y + orbit.h / 2);
+    CHECK(pick->kind == A::Pick && pick->scene == FlightScene::Orbit);
+    CHECK(strip.hit(540, 10)->kind == A::ClosePicker);
+    CHECK(at(B::Prev)->kind == A::ClosePicker);  // the strip waits while the picker is open
+}
+
+TEST(dual_screen_display_for_a_connector_by_order_and_size) {
+    DrmConnector a{"card0", "HDMI-A-1", 35, true, {{1920, 1080}, {1280, 720}}};
+    DrmConnector b{"card0", "HDMI-A-2", 44, true, {{2520, 1680}, {2560, 1600}}};
+    DrmConnector wb{"card0", "Writeback-1", 61, false, {}};
+    DrmConnector other{"card1", "HDMI-A-1", 10, true, {{800, 480}}};
+    const auto order = connected_in_sdl_order({b, wb, other, a});
+    CHECK_EQ(int(order.size()), 2);
+    CHECK(order[0].name == "HDMI-A-1" && order[1].name == "HDMI-A-2");  // card0, by connector id
+    std::string why;
+    CHECK_EQ(pick_display("HDMI-A-1", order, {{1920, 1080}, {2520, 1680}}, &why), 0);
+    CHECK_EQ(pick_display("HDMI-A-2", order, {{1920, 1080}, {2520, 1680}}, &why), 1);
+    // SDL numbered them the other way round: the sizes decide.
+    CHECK_EQ(pick_display("HDMI-A-1", order, {{2520, 1680}, {1920, 1080}}, &why), 1);
+    CHECK(why == "preferred mode size");
+    CHECK_EQ(pick_display("HDMI-A-2", order, {{2520, 1680}, {1920, 1080}}, &why), 0);
+    // A plain index, a missing connector, one display only.
+    CHECK_EQ(pick_display("1", order, {{1920, 1080}, {2520, 1680}}), 1);
+    CHECK_EQ(pick_display("3", order, {{1920, 1080}, {2520, 1680}}), -1);
+    CHECK_EQ(pick_display("DSI-1", order, {{1920, 1080}, {2520, 1680}}), -1);
+    CHECK_EQ(pick_display("HDMI-A-2", {a}, {{1920, 1080}}), -1);
+}
+
+TEST(dual_screen_reads_drm_connectors_from_sysfs) {
+#if defined(__linux__)
+    const std::string dir = check::make_temp_dir("ksphmi-drm");
+    CHECK(!dir.empty());
+    namespace fs = std::filesystem;
+    auto connector = [&](const std::string& name, const char* status, const char* id, const char* modes) {
+        fs::create_directories(dir + "/" + name);
+        std::ofstream(dir + "/" + name + "/status") << status << "\n";
+        if (id) std::ofstream(dir + "/" + name + "/connector_id") << id << "\n";
+        std::ofstream(dir + "/" + name + "/modes") << modes;
+    };
+    connector("card0-HDMI-A-1", "connected", "35", "1920x1080\n1920x1080\n1280x720\n");
+    connector("card0-HDMI-A-2", "connected", "44", "2520x1680\n2560x1600\n");
+    connector("card0-Writeback-1", "unknown", "61", "");
+    fs::create_directories(dir + "/card0");
+    fs::create_directories(dir + "/renderD128");
+    const auto all = read_drm_connectors(dir);
+    CHECK_EQ(int(all.size()), 3);
+    const auto order = connected_in_sdl_order(all);
+    CHECK_EQ(int(order.size()), 2);
+    CHECK(order[0].name == "HDMI-A-1" && order[0].id == 35 && order[0].modes.size() == 3);
+    CHECK(order[1].modes.front() == (std::pair<int, int>{2520, 1680}));
+    fs::remove_all(dir);
+    CHECK(read_drm_connectors(dir).empty());  // no DRM: nothing
+#endif
+}
+
+TEST(dual_screen_settings_parse_and_reject_bad_values) {
+    Config cfg;
+    CHECK(cfg.display.dual.mode == "auto");
+    CHECK(cfg.display.dual.touch.connector == "HDMI-A-1" && cfg.display.dual.main.connector == "HDMI-A-2");
+    CHECK(cfg.display.dual.touch.rotation == 90 && cfg.display.dual.main.rotation == 90);
+    apply_toml(cfg, parse_toml("[display]\ndual = \"on\"\n[display.touch]\nrotation = 270\nscenes = \"cockpit\"\n"
+                               "[display.main]\nconnector = \"HDMI-A-1\"\nscale = 0.75\nidle_fps = 5\nsize = \"1280x800\"\n"));
+    CHECK(cfg.display.dual.mode == "on" && cfg.display.dual.touch.rotation == 270 && cfg.display.dual.touch.scenes == "cockpit");
+    CHECK(cfg.display.dual.main.connector == "HDMI-A-1" && cfg.display.dual.main.scale == .75);
+    CHECK(cfg.display.dual.main.idle_fps == 5 && cfg.display.dual.main.size == "1280x800");
+    for (const char* bad : {"[display]\ndual = \"yes\"", "[display.touch]\nrotation = 180", "[display.main]\nscale = 2",
+                            "[display.main]\nscale = 0.1", "[display.touch]\nscenes = \"cockpit,radar\"",
+                            "[display.touch]\nsize = \"big\"", "[display.touch]\nidle_fps = -1"}) {
+        Config c;
+        bool rejected = false;
+        try {
+            apply_toml(c, parse_toml(bad));
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        CHECK(rejected);
+    }
+    CHECK(parse_size("2520x1680") == (std::pair<int, int>{2520, 1680}));
+    CHECK(!parse_size("2520") && !parse_size("x1680") && !parse_size("-1x5") && !parse_size("1920x1080 "));
 }
 
 int main(int argc, char** argv) {
