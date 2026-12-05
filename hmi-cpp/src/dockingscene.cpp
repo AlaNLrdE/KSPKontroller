@@ -159,16 +159,18 @@ void paint_indicator(Canvas& c, CockpitPainter& p, const Rect& well, const Docki
            Anchor::Center, third - u);
 }
 
-/// A labelled value cell: caption above, value below.
+/// A labelled value cell: caption above, value below at `size` text units (S-023: HERO 6.4u for distance and closure,
+/// VALUE 3.4u for the rest of APPROACH, 4.0u for the alignment errors), shrunk only to fit the cell's width.
 void cell(Canvas& c, CockpitPainter& p, const Rect& r, const std::string& label, const std::string& value, Color ink,
-          bool art) {
+          bool art, float size = 3.4f) {
     const double u = c.u;
     if (art) {
         // S-019: on a data module the labels are its bright caption ink (#EBECE0), the values phosphor green.
         p.text(c, label, 1.5f, p.in_data_module() ? p.ink() : p.dim_ink(), r.x, r.y + 1.1 * u, Anchor::MidLeft, r.w);
         return;
     }
-    p.text(c, value, 2.5f, ink, r.x, r.y + 3.9 * u, Anchor::MidLeft, r.w);
+    const double top = r.y + 2.4 * u;  // below the caption
+    p.text(c, value, exact_units(size), ink, r.x, top + (r.bottom() - top) / 2, Anchor::MidLeft, r.w);
 }
 
 /// The cells of a frame: `n` cells in two columns below its title.
@@ -177,9 +179,15 @@ Rect module_of(const Rect& frame, double u) {
     return Rect::f(frame.x + .8 * u, frame.y + 3.2 * u, frame.w - 1.6 * u, frame.h - 4.0 * u);
 }
 
-Rect cell_at(const Rect& frame, double u, int i) {
-    const double x0 = frame.x + 1.6 * u, w = (frame.w - 3.2 * u) / 2, y0 = frame.y + 4.4 * u, h = 6.0 * u;
-    return Rect::f(x0 + (i % 2) * w, y0 + (i / 2) * h, w - u, 5.6 * u);
+// S-023: APPROACH's first row (DISTANCE, CLOSURE) is the hero row, 9u tall; the other rows 6u, the alignment
+// errors' rows 6.6u.
+constexpr double HERO_ROW = 9.0, ROW = 6.0, ERROR_ROW = 6.6;
+Rect cell_at(const Rect& frame, double u, int i, bool hero = false, double row = ROW) {
+    const double x0 = frame.x + 1.6 * u, w = (frame.w - 3.2 * u) / 2, y0 = frame.y + 4.4 * u;
+    const int r = i / 2;
+    const double y = y0 + (hero && r > 0 ? HERO_ROW + (r - 1) * row : r * row) * u;
+    const double h = (hero && r == 0 ? HERO_ROW : row) - .4;
+    return Rect::f(x0 + (i % 2) * w, y, w - u, h * u);
 }
 
 }  // namespace
@@ -218,10 +226,12 @@ DockingSceneLayout docking_scene_layout(const Canvas& c) {
     l.view = Rect::f(m, top, side, bottom - top);
     l.well = Rect::f(l.view.x + 1.2 * u, l.view.y + 4.0 * u, l.view.w - 2.4 * u, l.view.h - 5.2 * u);
     const double x = l.view.right() + gap, w = W - m - x;
-    l.ports = Rect::f(x, top, w, 22.0 * u);
-    l.approach = Rect::f(x, l.ports.bottom() + 1.4 * u, w, 23.0 * u);
-    l.alignment = Rect::f(x, l.approach.bottom() + 1.4 * u, w, 17.0 * u);
-    const double lamps_y = l.alignment.bottom() + 1.6 * u, lh = std::min(5.0 * u, bottom - lamps_y);
+    // S-023: PORTS in two lines, APPROACH with its hero row, ALIGNMENT ERRORS at 4.0u, then lamps 9.5u tall in the
+    // band the column used to leave empty.
+    l.ports = Rect::f(x, top, w, 14.0 * u);
+    l.approach = Rect::f(x, l.ports.bottom() + 1.4 * u, w, (4.4 + HERO_ROW + 2 * ROW + .6) * u);
+    l.alignment = Rect::f(x, l.approach.bottom() + 1.4 * u, w, (4.4 + 2 * ERROR_ROW + .6) * u);
+    const double lamps_y = l.alignment.bottom() + 1.6 * u, lh = std::min(9.5 * u, bottom - lamps_y);
     // R-032: the four "good" lamps side by side, then a 2u gap before the red TOO FAST lamp.
     const double lgap = .8 * u, warn_gap = 2.0 * u, lw = (w - 3 * lgap - warn_gap) / 5;
     for (size_t i = 0; i < l.lamps.size(); ++i)
@@ -247,7 +257,7 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     CockpitPainter& data = p.data_module(c, Rect(), false);
     // PORTS rows: caption x, value x.
     const double px = l.ports.x + 1.6 * u, vx = l.ports.x + 13.0 * u, vroom = l.ports.right() - 1.4 * u - vx;
-    const double rows[] = {l.ports.y + 6.0 * u, l.ports.y + 10.6 * u, l.ports.y + 15.2 * u};
+    const double rows[] = {l.ports.y + 6.0 * u, l.ports.y + 10.6 * u};
     if (art) {
         p.frame(c, l.view, "ALIGNMENT");
         c.rounded_rect(l.well, float(.6 * u), p.well());
@@ -255,12 +265,10 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         p.frame(c, l.approach, "APPROACH");
         p.frame(c, l.alignment, "ALIGNMENT ERRORS");
         for (const Rect* f : {&l.ports, &l.approach, &l.alignment}) p.data_module(c, module_of(*f, u), true);
-        static const char* const captions[] = {"OWN", "TARGET", "VESSEL"};
-        for (int i = 0; i < 3; ++i) data.text(c, captions[i], 1.5f, data.in_data_module() ? data.ink() : data.dim_ink(), px, rows[i], Anchor::MidLeft, vx - px - u);
-        data.text(c, "chosen in KSP: Control From Here, Set as Target", 1.4f, data.dim_ink(), px, l.ports.bottom() - 2.6 * u,
-                  Anchor::MidLeft, l.ports.w - 3.2 * u);
-        for (int i = 0; i < 6; ++i) cell(c, data, cell_at(l.approach, u, i), approach[i], "", data.ink(), true);
-        for (int i = 0; i < 4; ++i) cell(c, data, cell_at(l.alignment, u, i), alignment[i], "", data.ink(), true);
+        static const char* const captions[] = {"OWN", "TARGET"};
+        for (int i = 0; i < 2; ++i) data.text(c, captions[i], 1.5f, data.in_data_module() ? data.ink() : data.dim_ink(), px, rows[i], Anchor::MidLeft, vx - px - u);
+        for (int i = 0; i < 6; ++i) cell(c, data, cell_at(l.approach, u, i, true), approach[i], "", data.ink(), true);
+        for (int i = 0; i < 4; ++i) cell(c, data, cell_at(l.alignment, u, i, false, ERROR_ROW), alignment[i], "", data.ink(), true);
         for (size_t i = 0; i < l.lamps.size(); ++i) p.lamp(c, l.lamps[i], lamps[i], Lamp::Off, true);
         return;
     }
@@ -289,13 +297,18 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
             target += "  " + state_name(d->target_state);
             if (d->own_state != "docked") target_ink = k.warn;
         }
+        if (!d->target_vessel.empty() && d->target != Docking::Target::None && d->target != Docking::Target::Body)
+            target += "  (" + d->target_vessel + ")";  // the target vessel joins its port's line (two lines, S-023)
         data.text(c, target, 2.1f, target_ink, vx, rows[1], Anchor::MidLeft, vroom);
-        data.text(c, d->target_vessel.empty() ? "--" : d->target_vessel, 2.1f, d->target_vessel.empty() ? k.dim : k.value,
-               vx, rows[2], Anchor::MidLeft, vroom);
     }
+    if (!d || d->target == Docking::Target::None)  // how to choose them, only while nothing is chosen
+        data.text(c, "chosen in KSP: Control From Here, Set as Target", 1.4f, data.dim_ink(), px,
+                  l.ports.bottom() - 1.8 * u, Anchor::MidLeft, l.ports.w - 3.2 * u);
     // APPROACH and ALIGNMENT ERRORS.
     auto value = [&](const Rect& frame, int i, const std::string& text, Color ink) {
-        cell(c, data, cell_at(frame, u, i), "", text, ink, false);
+        const bool approach = &frame == &l.approach;
+        cell(c, data, approach ? cell_at(frame, u, i, true) : cell_at(frame, u, i, false, ERROR_ROW), "", text, ink,
+             false, approach ? (i < 2 ? 6.4f : 3.4f) : 4.0f);
     };
     if (sol) {
         value(l.approach, 0, docking_metres(sol->distance), k.value);
