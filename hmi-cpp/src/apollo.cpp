@@ -132,8 +132,21 @@ bool unit_word(const std::string& w) {
         if (w == unit) return true;
     return false;
 }
+// S-025 (owner Q6): Cinzel is for headings and labels of a few words; a sentence or a name (any lower-case letter,
+// or more than four words) is set entirely in Crimson Pro, in its own case, with a tight letter spacing.
+bool steam_sentence(const std::vector<std::string>& cs) {
+    int words = cs.empty() ? 0 : 1;
+    for (size_t i = 0; i < cs.size(); ++i) {
+        if (cs[i].size() == 1 && std::islower(static_cast<unsigned char>(cs[i][0]))) return true;
+        if (cs[i] == " " && i + 1 < cs.size() && cs[i + 1] != " ") ++words;
+    }
+    return words > 4;
+}
+constexpr float SENTENCE_TRACK = .02f;
+
 // Per character of `cs`: whether its word (between spaces) is a figure word in steampunk (no one else uses this).
 std::vector<bool> figure_chars(const std::vector<std::string>& cs) {
+    if (steam_sentence(cs)) return std::vector<bool>(cs.size(), true);
     std::vector<bool> out(cs.size(), false);
     for (size_t i = 0; i < cs.size();) {
         size_t j = i;
@@ -164,6 +177,7 @@ int spaced_width(Canvas& c, const std::string& s, float units, float track = TRA
     }
     int w = 0;
     for (size_t i = 0; i < cs.size(); ++i) w += c.text_width(figure[i] ? *fig : f, cs[i]);
+    if (brass && steam_sentence(cs)) track = std::min(track, SENTENCE_TRACK);
     return w + static_cast<int>(std::lround(track * f.height() * .6)) * std::max(0, int(cs.size()) - 1);
 }
 
@@ -173,6 +187,7 @@ Rect label(Canvas& c, const std::string& s, float units, double x, double y, Anc
     std::unique_ptr<TypefaceScope> face;
     if (brass) face = std::make_unique<TypefaceScope>(c, steam_font(true));
     Font& f = c.font(units);
+    if (brass && steam_sentence(chars(s))) track = std::min(track, SENTENCE_TRACK);
     const int tw = spaced_width(c, s, units, track), th = f.height();
     const int sp = static_cast<int>(std::lround(track * th * .6));
     int ix = static_cast<int>(x), iy = static_cast<int>(y);
@@ -2173,7 +2188,8 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
     }
     std::string hint = no_vessel ? "Launch or switch to a vessel to see its orbit"
                                  : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)";
-    label(c, upper(hint), fit(c, {upper(hint)}, 2.2f, c.w - 10 * u), cx, 67 * u, Anchor::MidTop);
+    const std::string shown = brass ? hint : upper(hint);  // S-025: steampunk sets a sentence in Crimson Pro, as written
+    label(c, shown, fit(c, {shown}, 2.2f, c.w - 10 * u), cx, 67 * u, Anchor::MidTop);
     if (!s.detail.empty()) {
         std::string detail = shown_address(s.detail, {d_.config().krpc.address}).substr(0, 110);
         c.text(detail, 2.4f, palette.DIM_INK, cx, 72 * u, Anchor::MidTop);
