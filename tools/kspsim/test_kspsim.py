@@ -1000,7 +1000,11 @@ class ShipReportTest(unittest.TestCase):
         self.assertEqual(sim.editor_mode, "actions")
         sim.set_editor_mode("construction")
         sim.board_controls(physics.Controls(rcs=False))
-        self.assertEqual(sim.editor_mode, "cargo")
+        self.assertEqual(sim.editor_mode, "crew")  # S-030: three pages, CREW & CARGO entered on CREW
+        sim.set_editor_mode("cargo")
+        sim.board_controls(physics.Controls(sas=True))
+        self.assertEqual(sim.editor_mode, "construction")  # never CREW <-> CARGO
+        sim.set_editor_mode("cargo")
         self.assertEqual(sim.game, before_game)
         self.assertEqual(vars(sim.vessel.controls), before_controls)
         sim.board_linked()
@@ -1066,7 +1070,7 @@ class ShipReportTest(unittest.TestCase):
                 self.assertEqual(sim.editor_mode, "actions")
                 conn.ksphmi.press("RCS")
                 conn.ksphmi.press("RCS")
-                self.assertEqual(sim.editor_mode, "cargo")
+                self.assertEqual(sim.editor_mode, "crew")  # S-030: CREW & CARGO is one page, entered on CREW
                 self.assertEqual(conn.ksphmi.revision(), rev + 4)  # every mode change is a new report
                 with self.assertRaises(Exception):
                     conn.ksphmi.press("STAGE")
@@ -1113,7 +1117,7 @@ class ShipReportTest(unittest.TestCase):
                 sim.set_scene("sph")
                 self.assertEqual(conn.ksphmi.revision(), rev + 4)
                 conn.ksphmi.press("SAS")  # the SPH ignores presses, like KSPSerialIO.Hmi
-                self.assertEqual(sim.editor_mode, "cargo")
+                self.assertEqual(sim.editor_mode, "crew")
                 sim.set_ship("")  # as without KSPSerialIO.Hmi.dll: the service is gone
                 with self.assertRaises(Exception):
                     conn.ksphmi.revision()

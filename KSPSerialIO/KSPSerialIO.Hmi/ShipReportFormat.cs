@@ -208,6 +208,23 @@ namespace KSPSerialIO.Hmi
     }
 
     /// <summary>Plain editor data, formatted without touching KSP objects.</summary>
+    /// <summary>
+    /// SAS / RCS editor navigation in the VAB (style review S-030): the HMI shows KSP's CREW and CARGO screens as one
+    /// CREW &amp; CARGO page, so a press steps over three pages, BUILD ("construction"), ACTIONS ("actions") and
+    /// CREW &amp; CARGO, and never between CREW and CARGO. The merged page opens KSP's CREW screen; either screen
+    /// counts as that page (the report sends both seats and inventories on every screen).
+    /// </summary>
+    public static class EditorPages
+    {
+        /// <summary>The editor mode a press opens from <paramref name="mode"/>: +1 (SAS) next, -1 (RCS) previous.</summary>
+        public static string Step(string mode, int direction)
+        {
+            int page = mode == "actions" ? 1 : mode == "crew" || mode == "cargo" ? 2 : 0;
+            int next = ((page + direction) % 3 + 3) % 3;
+            return next == 0 ? "construction" : next == 1 ? "actions" : "crew";
+        }
+    }
+
     public sealed class ShipFacts
     {
         /// <summary>Editor building: "vab" or "sph" (EditorDriver.editorFacility).</summary>

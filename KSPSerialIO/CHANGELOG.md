@@ -10,6 +10,12 @@
   `UpdateScreenBounds`) and restores the saved ones; `exclude` switches the pass off for the copy only (fallback, or
   forced); `off`. Config `CameraCloudSeamFix` in the Hmi PluginData config.xml; KSP.log `cameras: cloud seam fix:
   follow|exclude|off (reason)` once. Needs a game check in scaled mode (above ~160 km over Kerbin, daylight).
+  Editor SAS / RCS over three pages (style review S-030; the HMI merged KSP's CREW and CARGO editor screens into one
+  CREW & CARGO page in batch 3). In the VAB a board or HMI press now steps BUILD -> ACTIONS -> CREW (& CARGO) and
+  back, never CREW <-> CARGO: the merged page opens KSP's CREW screen, and from either CREW or CARGO SAS goes to
+  BUILD and RCS to ACTIONS. The step is `EditorPages.Step` (ShipReportFormat.cs, no game types, tested in
+  tools/plugin-shipreport-tests); kspsim mirrors it (`editor_step`). The ship report is unchanged (`editor=crew` or
+  `editor=cargo`, seats and inventories on every screen).
 * **0.19.32.0**: 20261204
   Game freezes and CAMERAS frame rate (user, 2026-12-04: "the game FREEZES a few seconds when I activate action group
   1 and when the first stage separates"; KSP.log `vessel view rev 3..8` at 4.2-6.5 s each, three per change; CAMERAS

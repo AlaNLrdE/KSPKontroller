@@ -148,6 +148,14 @@ internal static partial class Program
         f.SelectedGroup = "sas";
         Check(ShipReportCache.Publish(f) && ShipReportCache.Revision == previous + 1, "group change advances revision");
         ShipReportCache.Clear();
+        // S-030: SAS / RCS step BUILD -> ACTIONS -> CREW & CARGO; CREW and CARGO are one page, entered on CREW.
+        Check(EditorPages.Step("construction", 1) == "actions" && EditorPages.Step("actions", 1) == "crew" &&
+              EditorPages.Step("crew", 1) == "construction" && EditorPages.Step("cargo", 1) == "construction",
+              "SAS steps over three editor pages");
+        Check(EditorPages.Step("construction", -1) == "crew" && EditorPages.Step("crew", -1) == "actions" &&
+              EditorPages.Step("cargo", -1) == "actions" && EditorPages.Step("actions", -1) == "construction",
+              "RCS steps back over three editor pages");
+        Check(EditorPages.Step("", 1) == "actions", "an unreported screen counts as BUILD");
     }
 
     /// <summary>The VESSEL panel format against the fixtures the Pi parser and kspsim share.</summary>

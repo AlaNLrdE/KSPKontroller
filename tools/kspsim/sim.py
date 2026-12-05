@@ -14,6 +14,13 @@ log = logging.getLogger("kspsim")
 
 EDITOR_MODES = ("construction", "actions", "crew", "cargo")
 
+
+def editor_step(mode: str, direction: int) -> str:
+    """The editor mode a SAS (+1) / RCS (-1) press opens, as KSPSerialIO.Hmi's EditorPages.Step (style review S-030):
+    three pages BUILD / ACTIONS / CREW & CARGO; KSP's CREW and CARGO screens are one page, entered on CREW."""
+    page = {"actions": 1, "crew": 2, "cargo": 2}.get(mode, 0)
+    return ("construction", "actions", "crew")[(page + direction) % 3]
+
 SKINS = ("", "classic", "apollo", "steampunk", "ksp1", "ksp2")  # "" sends no skin field (as KSPSerialIO): the HMI's config decides
 SCENES = ("flight", "space_center", "vab", "sph", "mission_control", "astronaut_complex",
           "research", "administration", "tracking_station", "closed")  # closed = KSP not running: kRPC ports closed, no telemetry
@@ -391,7 +398,7 @@ class Simulator:
         with self.lock:
             if self.scene == "vab":
                 direction = 1 if button == "SAS" else -1
-                self.set_editor_mode(EDITOR_MODES[(EDITOR_MODES.index(self.editor_mode) + direction) % 4])
+                self.set_editor_mode(editor_step(self.editor_mode, direction))
 
     def set_editor_group(self, group: str) -> None:
         valid = ("stage", "gear", "lights", "brakes", "abort", "sas", "rcs") + tuple("custom%d" % n for n in range(1,11))
@@ -437,7 +444,7 @@ class Simulator:
                 if self._board_seeded:
                     for field, direction in (("rcs", -1), ("sas", 1)):
                         if getattr(c, field) != getattr(self._board_prev, field):
-                            self.set_editor_mode(EDITOR_MODES[(EDITOR_MODES.index(self.editor_mode) + direction) % 4])
+                            self.set_editor_mode(editor_step(self.editor_mode, direction))
                 self._board_seeded = True
                 self._board_prev = c
                 return
