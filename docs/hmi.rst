@@ -2870,8 +2870,28 @@ in ``~/dev/run/ksphmi``: ``env``, ``config.local.toml``, ``intro.env``, ``intro-
    ``~/ksphmi`` when present; the first install also reads the endpoint from the old ``~/ksphmi/env``), disables
    and removes a leftover ``ksphmi-cpp.service`` (the trial unit), installs ``~/.local/share/ksphmi/systemd/
    ksphmi.service`` into ``~/.config/systemd/user``, enables and restarts it;
-#. waits 8 s, requires ``active`` with ``NRestarts=0`` (``Restart=always`` hides a crash loop behind
-   ``active``) and prints the last 15 log lines.
+#. runs the smoke test (below); a FAIL stops the deploy there with a non-zero exit;
+#. applies the kiosk boot when it changed.
+
+Smoke test (``./ci smoke_hmi`` alone, the end of ``deploy_hmi`` and ``install_hmi``; ``tools/hmi_smoke.py``). It
+is read-only on the Pi apart from one ``SIGUSR1`` and runs every ``ssh`` under a timeout:
+
+#. watches the unit's journal since the new main process started (the system journal with
+   ``_SYSTEMD_USER_UNIT=ksphmi.service + USER_UNIT=ksphmi.service``, so systemd's own lines are included) for up
+   to 60 s, until the first frame plus 8 s past the start. FAIL when the unit is not active, systemd logged
+   ``Main process exited`` / ``code=killed`` / ``code=dumped`` / ``status=11/SEGV``, or ``NRestarts`` grew
+   (``Restart=always`` hides a crash loop behind ``active``);
+#. compares each connected ``/sys/class/drm/card*-HDMI-A-*`` connector's first (native) mode with the log: one
+   screen logs ``screen WxH (SDL KMSDRM ...)``; two displays log ``display touch|main: WxH rot R`` (the portrait
+   canvas: the mode turned for rot 90/270) after their panel's ``screen`` line. A different size, or a screen not
+   drawn through SDL KMSDRM, is a WARN with the expected and the actual size;
+#. requires ``first frame presented`` in that window (FAIL otherwise);
+#. sends ``SIGUSR1`` and requires ``$XDG_RUNTIME_DIR/ksphmi-shot.png`` (and ``ksphmi-shot-touch.png`` with two
+   displays) rewritten after the signal as complete PNGs (checked with ``python3`` at nice 15) of the canvas size
+   (WARN if not), and copies them with the facts and the journal to ``build/hmi-logs/smoke-DATE/``;
+#. prints ``==> Smoke: PASS|WARN|FAIL (...)``. On FAIL it prints the last 30 journal lines and how to go back
+   (``ln -f ~/.local/bin/ksphmi.prev ~/.local/bin/ksphmi`` and a restart, or ``dual = "off"`` in
+   ``config.local.toml`` with two displays) and exits 1; it never rolls back by itself.
 
 ``./ci install_hmi`` runs on the Pi itself (Linux/aarch64 only; user, 2026-11-19): it builds ``ksphmi`` and its
 test programs natively from that checkout into ``build/hmi-cpp-pi``, then takes the same lock and runs the same
@@ -3164,7 +3184,9 @@ Commands
 ``./ci test_hmi [--sim]``   Build and run ctest; ``--sim`` adds the run against ``tools/kspsim``
 ``./ci build_hmi_pi``       Cross-compile it for the Pi into ``build/hmi-cpp-pi`` (``./ci hmi_sysroot`` first)
 ``./ci deploy_hmi``         Cross-build, test the binaries on the Pi in ``~/.local/share/ksphmi.next``, install
-                            them (``~/.local/bin/ksphmi``), restart the ``ksphmi`` user service, print its log
+                            them (``~/.local/bin/ksphmi``), restart the ``ksphmi`` user service, smoke test
+``./ci smoke_hmi``          Smoke test of the running Pi HMI: no crash/restart, display sizes, first frame,
+                            USR1 screenshots into ``build/hmi-logs/smoke-DATE/`` (exit 1 on FAIL)
 ``./ci install_hmi``        On the Pi itself: native build from its checkout, then the same steps as
                             ``deploy_hmi`` with local commands
 ``./ci build_hmi_web``      The HMI as WebAssembly into ``build/hmi-cpp-web``, the page bundle into ``build/hmi-web``

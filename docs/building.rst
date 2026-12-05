@@ -220,7 +220,9 @@ test data) to ``~/.local/share/ksphmi.next`` and runs ``ksphmi_tests``, ``ksphmi
 ``ksphmi_intro_tests``, ``ksphmi_render_tests``, ``test_setup_kiosk.py`` and ``test_screenshots.py`` there. Only
 when all of them pass does it install: ``~/.local/bin/ksphmi`` is replaced by a rename, the previous binary stays
 as ``~/.local/bin/ksphmi.prev``, and the staged files (without the test programs) replace
-``~/.local/share/ksphmi``. Then it restarts the service. A failed test leaves the running HMI untouched and the
+``~/.local/share/ksphmi``. Then it restarts the service and runs the smoke test (``./ci smoke_hmi``, see
+:doc:`hmi`: no crash or systemd restart, display sizes, first frame, USR1 screenshots; a FAIL fails the deploy
+without rolling back). A failed test leaves the running HMI untouched and the
 new one in ``ksphmi.next`` for inspection. Without a cross compiler it prints a warning and falls back to an
 on-Pi CMake build in ``~/.cache/ksphmi-build``.
 
