@@ -42,6 +42,7 @@
 #include "orbitart.hpp"
 #include "navball.hpp"
 #include "scenes.hpp"
+#include "steampunk.hpp"
 #include "segments.hpp"
 #include "steamdials.hpp"
 #include "shipreport.hpp"
@@ -2251,6 +2252,130 @@ TEST(cockpit_renders_inside_its_groups_in_every_skin) {
         }
 }
 
+TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            const Canvas& c = *s.canvas;
+            const SceneIndicator si = scene_indicator(c, skin);
+            const Rect screen(0, 0, c.w, c.h);
+            CHECK(screen.contains(si.box));
+            // touch targets: square arrows at least 4.3u (about 9 mm on the Pi's 15" screen), never overlapping
+            for (const Rect& a : {si.prev, si.next}) CHECK(a.h >= 4.3 * c.u - 1 && a.w >= 4.3 * c.u - 1 && si.box.contains(a));
+            CHECK(!si.prev.collides(si.next));
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+            d.set_flight_scene(FlightScene::Instruments);
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            const std::string label = scene_indicator_label();
+            CHECK_EQ(label, "INSTRUMENTS 1/9");  // the scene's name and its position among the flight scenes
+            for (const auto& [t, r] : texts)
+                if (t != label && r.collides(si.box))
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": text under the scene indicator: " + t);
+            // The label is 3.2u (owner, 2026-12-05) and fits between the arrows in this skin's typeface and size.
+            // Apollo and Steampunk bake it into cached art, so paint it again here, in the skin's face, with the hook on.
+            std::optional<Rect> drawn;
+            int full = 0;
+            {
+                const std::string sk = skin;
+                TypefaceScope face(*s.canvas, sk == "apollo"      ? flight_deck_font()
+                                              : sk == "steampunk" ? steam_font(false)
+                                              : sk == "classic"   ? s.canvas->font_path()
+                                                                  : game_skin_font(sk == "ksp2"));
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    if (t == label) drawn = r;
+                };
+                paint_scene_indicator(*s.canvas, si, {Color{0, 0, 0}, Color{40, 40, 40}, Color{255, 255, 255}, Color{255, 255, 255}},
+                                      label);
+                s.canvas->on_text = nullptr;
+                full = s.canvas->text_width(s.canvas->font(SCENE_INDICATOR_UNITS), label);
+            }
+            CHECK(drawn.has_value());
+            if (drawn && (drawn->w < full - 1 || drawn->x < si.prev.right() + .3 * c.u || drawn->right() > si.next.x - .3 * c.u ||
+                          !si.box.contains(*drawn)))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(c.h) + ": label not 3.2u or not between the arrows");
+            CHECK(d.scene_step_hit(si.prev.centerx(), si.prev.centery()) == -1);
+            CHECK(d.scene_step_hit(si.next.centerx(), si.next.centery()) == 1);
+            CHECK(!d.scene_step_hit(si.box.centerx(), si.box.centery()));  // the name itself is not a button
+            // other scenes have their ribbon and take no indicator clicks
+            d.set_flight_scene(FlightScene::Cockpit);
+            d.draw(demo(30), 2);
+            CHECK(!d.scene_step_hit(si.prev.centerx(), si.prev.centery()));
+        }
+}
+
+TEST(stale_data_tags_each_panel_and_dims_values_in_every_skin) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen s(2520, 1680, skin);
+        Display& d = *s.display;
+        // the NavBall's maneuver marker (#418CFF) inside the NavBall panel, counted in pixels
+        auto maneuver_pixels = [&] {
+            const Rect nb = flight_layout(*s.canvas, std::string(skin) != "classic" && std::string(skin) != "steampunk").navball;
+            int n = 0;
+            for (int y = nb.y; y < nb.bottom(); ++y)
+                for (int x = nb.x; x < nb.right(); ++x) n += s.pixel(x, y) == 0x418CFF;
+            return n;
+        };
+        for (FlightScene scene : {FlightScene::Instruments, FlightScene::Orbit, FlightScene::Cockpit}) {
+            d.set_flight_scene(scene);
+            Snapshot snap = demo(30);
+            std::vector<Rect> tags;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (t.rfind("STALE ", 0) == 0) tags.push_back(r);
+            };
+            d.draw(snap, snap.received + 1);  // fresh: no tag
+            CHECK(tags.empty());
+            const int fresh_markers = scene == FlightScene::Instruments ? maneuver_pixels() : 0;
+            d.draw(snap, snap.received + 10);
+            s.canvas->on_text = nullptr;
+            CHECK(tags.size() >= 2);
+            CHECK(!s.canvas->stale_ink);  // never left set for the next caller
+            // 3.2u tags (owner, 2026-12-05)
+            const int tall = s.canvas->font(STALE_TAG_UNITS, true).height();
+            for (const Rect& r : tags)
+                if (r.h < tall - 1) check::fail(__FILE__, __LINE__, std::string(skin) + ": STALE tag smaller than 3.2u");
+            if (scene != FlightScene::Instruments) continue;
+            // INSTRUMENTS: every titled left-column panel gets its tag too (RESOURCES, STAGING, ...)
+            CHECK(d.left_panels().size() >= 2);
+            CHECK(tags.size() == 3 + d.left_panels().size());
+            for (const Rect& p : d.left_panels()) {
+                bool tagged = false;
+                for (const Rect& r : tags) tagged = tagged || p.contains(r);
+                if (!tagged) check::fail(__FILE__, __LINE__, std::string(skin) + ": left panel without a STALE tag");
+            }
+            // the NavBall markers dim with the values
+            CHECK(fresh_markers > 0);
+            CHECK_EQ(maneuver_pixels(), 0);
+        }
+        // Coming down: DESCENT's BURN / IMPACT chip keeps its place in the ORBIT title row, the tag steps left of it.
+        d.set_flight_scene(FlightScene::Instruments);
+        Snapshot down = demo_descent(3);
+        std::vector<Rect> tags, countdowns;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (t.rfind("STALE ", 0) == 0) tags.push_back(r);
+            if ((t.rfind("BURN ", 0) == 0 || t.rfind("IMPACT ", 0) == 0) && t.find(':') != std::string::npos) countdowns.push_back(r);
+        };
+        d.draw(down, down.received + 10);
+        s.canvas->on_text = nullptr;
+        CHECK(!tags.empty() && !countdowns.empty());
+        for (const Rect& t : tags)
+            for (const Rect& r : countdowns)
+                if (t.collides(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": STALE tag over the DESCENT countdown");
+        // KSPHMI_SHOTS: every flight scene with stale data, for review (SKIN_stale_SCENE.png, 2520x1680)
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_stale_descent.png"));
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                d.set_flight_scene(static_cast<FlightScene>(i));
+                Snapshot snap = demo(30);
+                d.draw(snap, snap.received + 10);
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_stale_" + flight_scene_name(static_cast<FlightScene>(i)) + ".png"));
+            }
+        }
+    }
+}
+
 TEST(cockpit_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
@@ -2506,8 +2631,10 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             std::set<std::string> seen;
+            std::vector<std::pair<std::string, Rect>> placed;
             s.canvas->on_text = [&](const std::string& t, const Rect& r) {
                 seen.insert(t);
+                placed.push_back({t, r});
                 if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
             };
             const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
@@ -2524,12 +2651,35 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
             if (s.display->last_impact_marker && s.display->last_vessel_marker)
                 CHECK(s.display->last_impact_marker->x > s.display->last_vessel_marker->x);
             CHECK(!s.display->last_descent_map);  // the panel has no room for the map
-            CHECK(lettered || (has("LANDING") && has("Midland Craters") && has("IMPACT T-")));
+            // the countdowns sit in the panel's title row as m:ss (review R-026), the model on the bottom line
+            auto clock_tag = [&](const std::string& head) {
+                for (const std::string& t : seen)
+                    if (t.rfind(head, 0) == 0 && t.find(':') != std::string::npos) return true;
+                return false;
+            };
+            CHECK(clock_tag("IMPACT ") && clock_tag("BURN "));
+            // ... and so do the plot's own labels: "T-1:05", never "T-1m 05s" (owner, 2026-12-05)
+            auto plot_mmss = [&](const Rect& plot) {
+                bool any = false;
+                for (const auto& [t, r] : placed) {
+                    if (!plot.contains(r)) continue;
+                    const size_t at = t.find("T-");
+                    if (at == std::string::npos) continue;
+                    any = true;
+                    if (t.find(':', at) == std::string::npos || t.find("m ", at) != std::string::npos ||
+                        (t.back() == 's' && std::isdigit(static_cast<unsigned char>(t[t.size() - 2]))))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": countdown not m:ss: " + t);
+                }
+                return any;
+            };
+            CHECK(lettered || plot_mmss(s.display->last_orbit_rect));
+            CHECK(lettered || (has("LANDING") && has("Midland Craters") && has("TERRAIN, NO DRAG")));
             s.display->set_flight_scene(FlightScene::Orbit);
-            seen.clear();
+            seen.clear(), placed.clear();
             s.display->draw(snap, monotonic());
             CHECK(s.display->last_descent_map && s.display->last_impact_marker);
             CHECK(lettered || (has("IMPACT IN") && has("SUICIDE BURN") && has("BURN TIME")));
+            CHECK(lettered || plot_mmss(orbit_scene_layout(*s.canvas).view));
             // The ground map (user, 2026-12-04): relief from the terrain tiles over the whole map, the impact's and
             // the ship's positions labelled as such, the site's slope, a scale bar, the waypoints, the biomes.
             CHECK(s.display->last_descent_terrain_cover == 100);

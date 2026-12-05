@@ -23,6 +23,12 @@
 #include "gauges.hpp"
 #include "log.hpp"
 #include "scenes.hpp"
+#include "vesselscene.hpp"
+#include "orbitscene.hpp"
+#include "mapscene.hpp"
+#include "dockingscene.hpp"
+#include "contractscene.hpp"
+#include "camerascene.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
@@ -182,6 +188,56 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
     l.vessel = Rect::f(right_x + right_w - vessel_w, top, vessel_w, row_h);
     l.navball = Rect::f(right_x, top + row_h + gap, right_w, bottom - top - row_h - gap);
     return l;
+}
+
+SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
+    const double u = c.u, W = c.w;
+    Rect box;
+    if (skin == "apollo") box = Rect::f(1.2 * u, 1.0 * u, W * .19 - 1.6 * u, 4.4 * u);  // the header's name plate
+    else if (skin == "ksp1" || skin == "ksp2") box = Rect::f(1.3 * u, 1.0 * u, std::min(W * .32 - 1.3 * u, 33 * u), 4.3 * u);
+    else if (skin == "steampunk") {
+        const FlightLayout l = flight_layout(c);  // the free band between the header and ORBIT / VESSEL
+        const double w = std::min(32 * u, double(l.vessel.right() - l.orbit.x));
+        box = Rect::f((l.orbit.x + l.vessel.right()) / 2 - w / 2, l.orbit.y - 5.4 * u, w, 4.4 * u);
+    } else box = Rect::f(W / 2 - 17 * u, 3.0 * u, 34 * u, 4.6 * u);  // classic: the header's free centre
+    SceneIndicator si;
+    si.box = box;
+    const double a = std::min(double(box.h), box.w / 4.0);
+    si.prev = Rect::f(box.x, box.y, a, box.h);
+    si.next = Rect::f(box.right() - a, box.y, a, box.h);
+    return si;
+}
+
+std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x, int y) {
+    auto in = [&](const Rect& r) {
+        const double m = .4 * u;
+        return r.w > 0 && x >= r.x - m && x < r.right() + m && y >= r.y - m && y < r.bottom() + m;
+    };
+    if (in(si.prev)) return -1;
+    if (in(si.next)) return 1;
+    return std::nullopt;
+}
+
+std::string scene_indicator_label() {
+    return std::string(ctl_legend(Ctl::TabInstruments)) +
+           fmt::str(" %d/%d", static_cast<int>(FlightScene::Instruments) + 1, FLIGHT_SCENES);
+}
+
+void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& st, const std::string& name) {
+    const double u = c.u;
+    c.rounded_rect(si.box, float(.6 * u), st.fill);
+    for (int side = 0; side < 2; ++side) {
+        const Rect face = (side ? si.next : si.prev).inflate(-.35 * u, -.35 * u);
+        c.rounded_rect(face, float(.45 * u), st.arrow_fill);
+        const double cx = face.centerx(), cy = face.centery(), hw = face.h * .22, hh = face.h * .28;
+        const float dir = side ? 1.0f : -1.0f;
+        c.polygon({{float(cx + dir * hw), float(cy)}, {float(cx - dir * hw), float(cy - hh)}, {float(cx - dir * hw), float(cy + hh)}},
+                  st.arrow_ink, false);
+    }
+    const double room = si.next.x - si.prev.right() - 1.2 * u;
+    float units = SCENE_INDICATOR_UNITS;
+    while (units > 2.6f && c.text_width(c.font(units), name) > room) units -= .05f;
+    c.text(name, units, st.ink, si.box.centerx(), si.box.centery(), Anchor::Center);
 }
 
 namespace {
@@ -842,7 +898,20 @@ void Display::source_badge(const std::string& label) {
     c_.text(label, 2.6f, Color{20, 14, 0, 255}, c_.w / 2.0, box.centery(), Anchor::Center);
 }
 
+namespace {
+/// Each skin's dim value colour for stale telemetry (review R-004).
+Color stale_ink_of(const std::string& skin) {
+    if (skin == "apollo") return Color{119, 143, 117};     // #778F75
+    if (skin == "steampunk") return Color{194, 172, 126};  // #C2AC7E
+    if (skin == "ksp1") return Color{182, 190, 193};       // #B6BEC1
+    if (skin == "ksp2") return Color{162, 172, 199};       // #A2ACC7
+    return Color{122, 140, 164};                           // classic #7A8CA4
+}
+}  // namespace
+
 void Display::draw_scene(const Snapshot& snap, double now) {
+    // Stale flight data (no sample for more than 3 s): every live value in the skin's dim value colour, the NavBall
+    // frozen with a dim boresight, and a STALE tag on each panel. Cached art is drawn on its own canvases: untouched.
     // A keyboard choice wins; then the simulator's context reply; otherwise the [display] setting, where "auto"
     // follows the game that answers (ksp1 for KSP 1 over kRPC, ksp2 for KSP2 Redux; user 2026-11-16). Each skin keeps
     // its own caches (built lazily, released with the Display), so switching back and forth costs nothing after
@@ -851,10 +920,97 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
     else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
     else set_skin(config_skin_, "config");
+    const bool old = snap.state == State::Flight && stale(snap, now);
+    struct Restore {
+        Canvas& c;
+        ~Restore() { c.stale_ink.reset(); }
+    } restore{c_};
+    // The NavBall keeps its state between frames: Display::animate() redraws it outside draw_scene().
+    navball_.stale = old ? std::optional<Color>(stale_ink_of(skin_)) : std::nullopt;
+    if (old) c_.stale_ink = stale_ink_of(skin_);
+    live_text_.clear();
+    if (old) c_.text_log = &live_text_;
+    try {
+        draw_skin(snap, now);
+    } catch (...) {
+        c_.text_log = nullptr;
+        throw;
+    }
+    c_.text_log = nullptr;
+    if (!old) return;
+    c_.stale_ink.reset();
+    stale_tags(snap, now);
+    c_.flush();
+}
+
+void Display::stale_tags(const Snapshot& snap, double now) {
+    const double u = c_.u;
+    std::vector<Rect> panels;
+    if (cockpit_shown_) {
+        const CockpitLayout l = cockpit_layout(c_);
+        panels = {l.attitude, l.staging, l.recovery, l.systems, l.groups, l.strip};
+    } else if (mechjeb_shown_) {
+        const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Ascent;
+        for (const auto& g : mechjeb_layout(c_, page, mechjeb_path_, mechjeb_input_ ? mechjeb_input_->sheet() : 0).groups)
+            panels.push_back(g.rect);
+    } else if (orbit_scene_shown_) {
+        const OrbitSceneLayout l = orbit_scene_layout(c_);
+        panels = {l.view, l.data};
+    } else if (map_shown_) {
+        const MapSceneLayout l = map_scene_layout(c_);
+        panels = {l.view, l.data};
+    } else if (vessel_scene_shown_) {
+        const VesselSceneLayout l = vessel_scene_layout(c_);
+        panels = {l.view, l.data};
+    } else if (docking_shown_) {
+        panels = {docking_scene_layout(c_).view};
+    } else if (contracts_shown_) {
+        const ContractsSceneLayout l = contracts_scene_layout(c_);
+        panels = {l.summary, l.list};
+    } else if (cameras_shown_) {
+        const CamerasSceneLayout l = cameras_scene_layout(c_);
+        panels = {l.view, l.side};
+    } else {
+        const FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2");
+        panels = {l.orbit, l.vessel, l.navball};
+        panels.insert(panels.end(), left_panels_.begin(), left_panels_.end());
+    }
+    const std::string tag = fmt::str("STALE %ds", static_cast<int>(now - snap.received));
+    Font& f = c_.font(STALE_TAG_UNITS, true);
+    const int w = c_.text_width(f, tag);
+    const double h = f.height() + .5 * u;
+    for (const Rect& r : panels) {
+        if (r.w <= 0) continue;
+        Rect box = Rect::f(r.right() - 1.0 * u - w - 1.4 * u, r.y + .4 * u, w + 1.4 * u, h);
+        if (skin_ == "steampunk") {
+            // Steampunk centres a title plaque on each frame's top edge (up to about 7u either side, 1.3u down): in a
+            // frame too narrow for the tag beside it (VESSEL, MAP CAMERA), the tag goes to the bottom right corner, or
+            // just below the plaque at the top right when live text is there (buttons there are art: tried last).
+            const Rect plaque = Rect::f(r.centerx() - 7 * u, r.y - 2 * u, 14 * u, 3.3 * u);
+            auto clear = [&](const Rect& b) {
+                if (b.collides(plaque)) return false;
+                for (const Rect& t : live_text_)
+                    if (b.collides(t)) return false;
+                return true;
+            };
+            const Rect below = box.move(0, int(1.4 * u)), corner = Rect::f(box.x, r.bottom() - .8 * u - h, box.w, box.h);
+            if (!clear(box)) box = clear(corner) ? corner : below;
+        }
+        if (descent_chip_.w > 0 && box.collides(descent_chip_))  // DESCENT's BURN / IMPACT chip keeps its place
+            box = Rect::f(descent_chip_.x - .8 * u - box.w, box.y, box.w, box.h);
+        c_.rounded_rect(box, float(.4 * u), Color{38, 26, 4});
+        c_.text(tag, STALE_TAG_UNITS, WARN, box.centerx(), box.centery(), Anchor::Center);
+    }
+}
+
+void Display::draw_skin(const Snapshot& snap, double now) {
     popup_rect_ = Rect();
+    left_panels_.clear();
+    descent_chip_ = Rect();
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
+    instruments_shown_ = snap.state == State::Flight && flight_scene_ == FlightScene::Instruments;
     contracts_shown_ = contracts_scene(snap);
     docking_shown_ = docking_scene(snap);
     vessel_scene_shown_ = vessel_scene(snap);
@@ -890,8 +1046,11 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     else if (vessel_scene_shown_) vessel_scene_classic(snap);
     else if (map_shown_) map_scene_classic(snap, now);
     else if (cameras_shown_) cameras_classic(snap, now);
-    else if (snap.state == State::Flight) flight(snap);
-    else if (tracking_shown(snap)) {
+    else if (snap.state == State::Flight) {
+        flight(snap);
+        paint_scene_indicator(c_, scene_indicator(c_, "classic"), {Color{26, 30, 34}, Color{48, 56, 66}, ACCENT, VALUE},
+                              scene_indicator_label());
+    } else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
         paint_tracking_station(c_, true, snap, painter, now, 12.0 * c_.u);
         paint_tracking_station(c_, false, snap, painter, now, 12.0 * c_.u);
@@ -939,6 +1098,11 @@ void Display::mechjeb(const Snapshot& s, double now) {
     const MechJebView view{mechjeb_input_, now};
     paint_mechjeb(c_, true, s, view, painter);
     paint_mechjeb(c_, false, s, view, painter);
+}
+
+std::optional<int> Display::scene_step_hit(int x, int y) const {
+    if (!instruments_shown_) return std::nullopt;
+    return scene_indicator_hit(scene_indicator(c_, skin_), c_.u, x, y);
 }
 
 std::optional<OrbitHit> Display::orbit_hit(int x, int y) const {
@@ -1065,7 +1229,11 @@ void Display::header(const Snapshot& snap, double now) {
     const double top = 1.5 * u;
     const int w = c_.w;
     if (snap.state == State::Flight) {
-        c_.text(snap.vessel.empty() ? "Unnamed vessel" : snap.vessel, 5.2, VALUE, 2.5 * u, top);
+        const std::string name = snap.vessel.empty() ? "Unnamed vessel" : snap.vessel;
+        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it.
+        const double room = flight_scene_ == FlightScene::Instruments ? scene_indicator(c_, "classic").box.x - 4.0 * u
+                                                                      : w - 30 * u;
+        c_.text(name, fit_units(c_, name, 5.2f, room, 3.0f), VALUE, 2.5 * u, top);
         c_.text(snap.body + "  \xC2\xB7  " + fmt::situation(snap.situation), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
         c_.text(fmt::clock(snap.ut, day_hours_), 3.4, LABEL, w - 2.5 * u, top + 5.0 * u, Anchor::TopRight);
     } else if (snap.state == State::NoVessel && snap.scene == "vab" && snap.ship) {
@@ -1120,11 +1288,11 @@ void Display::waiting(const Snapshot& snap, double now) {
             : sim     ? "This screen follows kspsim on this Pi (kRPC 50010): GAME / SIMULATOR on its page :8090"
                       : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)",
             3.4, LABEL, cx, cy + 13 * u, Anchor::MidTop);
-    if (!snap.detail.empty()) c_.text(clip_utf8(snap.detail, 110), 2.8, MUTED, cx, cy + 19 * u, Anchor::MidTop);
+    if (!snap.detail.empty()) c_.text(clip_utf8(shown_address(snap.detail, {config().krpc.address}), 110), 2.8, MUTED, cx, cy + 19 * u, Anchor::MidTop);
     // Where to find this display (SSH, deploys) and where it looks for the game.
     c_.text(std::string("KSP KONTROLLER HMI build ") + build_id(), 2.6, MUTED, cx, c_.h - 13.5 * u, Anchor::MidTop);
     c_.text(net_.line(), 3.4, VALUE, cx, c_.h - 9.5 * u, Anchor::MidTop);
-    c_.text(snap.server.empty() ? server_text_ : snap.server, 3.0, LABEL, cx, c_.h - 5 * u, Anchor::MidTop);
+    c_.text(shown_address(snap.server.empty() ? server_text_ : snap.server, {config().krpc.address}), 3.0, LABEL, cx, c_.h - 5 * u, Anchor::MidTop);
 }
 
 // ------------------------------------------------------------------------------------------- VAB ship report
@@ -1423,10 +1591,14 @@ void Display::flight(const Snapshot& s) {
         c_.text("PERIAPSIS: " + upper, 1.8, pe_color, x0 + u, y - .3 * u);
     }
     if (s.eva()) {  // a kerbal has no stages: its resources take the staging panel's place
-        resources(Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u), s);
+        const Rect res = Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u);
+        resources(res, s);
+        left_panel(res);
     } else {
-        resources(Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
-        staging(Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+        const Rect res = Rect::f(x0, 54 * u, left_w - x0, 25 * u), stages = Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u);
+        resources(res, s);
+        staging(stages, s);
+        left_panel(res), left_panel(stages);
     }
 
     const FlightLayout layout = flight_layout(c_);
@@ -1803,6 +1975,7 @@ void Display::orbit_line(const std::vector<Pt>& points, bool closed, float width
 }
 
 void Display::orbit(const Rect& rect, const Snapshot& s) {
+    last_orbit_rect = rect;
     const double u = c_.u;
     if (panel_titles) panel(c_, rect);
     last_descent = descent(s, descent_active_);
@@ -1810,9 +1983,8 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
     last_descent_map = false;
     const bool descending = last_descent && !orbit_system;
     if (panel_titles) c_.text(descending ? "DESCENT" : "ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
-    if (s.orbit_state && panel_titles)
-        c_.text(descending ? (last_descent->terrain ? "TERRAIN, NO DRAG" : "SEA LEVEL, NO DRAG") : "INERTIAL", 1.8, MUTED,
-                rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
+    if (s.orbit_state && panel_titles && !descending)  // coming down: BURN / IMPACT there, the model on the bottom line
+        c_.text("INERTIAL", 1.8, MUTED, rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
     // Escape trajectories are unbounded: contain every primitive, including off-screen vessel markers, without
     // covering the panel title, and always give the caller its clip back.
     const Rect previous_clip = c_.clip();
@@ -1833,6 +2005,37 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
         throw;
     }
     c_.set_clip(previous_clip);
+    if (descending) {
+        const Rect row = panel_titles ? Rect::f(rect.x, rect.y + 1.2 * u, rect.w - 1.8 * u, 3.4 * u) : descent_title;
+        if (row.w > 0) descent_title_chips(row, *last_descent);
+    }
+}
+
+void Display::descent_title_chips(const Rect& row, const Descent& d) {
+    const double u = c_.u;
+    const auto clock = [](double t) { return fmt::mmss(t); };
+    std::vector<std::pair<std::string, Color>> parts;
+    if (d.burn) {
+        if (!d.burn->possible) parts.push_back({"CANNOT STOP", BAD});
+        else if (d.burn->in && *d.burn->in < 0) parts.push_back({"BURN NOW", BAD});
+        else if (d.burn->in) parts.push_back({"BURN " + clock(*d.burn->in), MANEUVER});
+    }
+    if (std::isfinite(d.impact_in) && d.impact_in >= 0) parts.push_back({"IMPACT " + clock(d.impact_in), BAD});
+    if (parts.empty()) return;
+    const float units = descent_title_units;
+    Font& f = c_.font(units, true);
+    const double gap = 2.0 * u, pad = .8 * u;
+    double w = 2 * pad;
+    for (size_t i = 0; i < parts.size(); ++i) w += c_.text_width(f, parts[i].first) + (i ? gap : 0);
+    const double h = f.height() + .3 * u;
+    const Rect chip = Rect::f(row.right() - w, row.centery() - h / 2, w, h);
+    descent_chip_ = chip;
+    c_.rounded_rect(chip, float(.5 * u), Color{14, 16, 18});
+    double x = chip.right() - pad;
+    for (size_t i = parts.size(); i-- > 0;) {
+        const Rect r = c_.text(parts[i].first, units, parts[i].second, x, chip.centery(), Anchor::MidRight);
+        x = r.x - gap;
+    }
 }
 
 void Display::orbit_contents(const Rect& rect, const Snapshot& s) {

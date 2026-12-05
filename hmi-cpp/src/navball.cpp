@@ -297,6 +297,10 @@ void Navball::advance(const Quat& target) {
         shown_ = *hold, shown_at_ = now, animating_ = true;
         return;
     }
+    if (stale && shown_at_ >= 0) {  // frozen: no interpolation towards an old sample
+        shown_at_ = now, animating_ = false;
+        return;
+    }
     shown_ = shown_at_ < 0 ? target : smooth(shown_, target, now - shown_at_);
     shown_at_ = now;
     animating_ = angle_between(shown_, target) > 0.05;
@@ -456,14 +460,23 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
             double length = std::hypot(p.x, p.y);
             double x = p.x, y = p.y;
             if (length > limit) x = x * limit / length, y = y * limit / length;
-            if (!icons || !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r),
-                                       static_cast<float>(cy + y * r), static_cast<float>(2.2 * marker_size)))
-                symbol(c, kind, m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
+            // Stale telemetry: drawn glyphs in the dim colour, never the game's coloured icons.
+            if (stale || !icons ||
+                !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
+                             static_cast<float>(2.2 * marker_size)))
+                symbol(c, kind, stale ? *stale : m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
                        static_cast<float>(marker_size));
         }
     }
     // Fixed stock-style gold aircraft / boresight symbol with a dark outline and a centre dot.
-    if (!icons || !icons->draw(c, "navball.level", fx, fy, 9 * fu)) {
+    if (stale) {  // dim, drawn, never the game's gold icon
+        std::vector<Pt> wings = {{fx - 5 * fu, fy},         {fx - 2.3f * fu, fy}, {fx - .8f * fu, fy + 1.2f * fu},
+                                 {fx + .8f * fu, fy + 1.2f * fu}, {fx + 2.3f * fu, fy}, {fx + 5 * fu, fy}};
+        c.polyline(wings, false, std::max(3.0f, rnd(.75 * u)), {30, 32, 34});
+        c.polyline(wings, false, std::max(2.0f, rnd(.35 * u)), *stale);
+        c.circle(fx, fy, std::max(2.0f, .55f * fu), {30, 32, 34});
+        c.circle(fx, fy, std::max(1.0f, .3f * fu), *stale);
+    } else if (!icons || !icons->draw(c, "navball.level", fx, fy, 9 * fu)) {
         std::vector<Pt> wings = {{fx - 5 * fu, fy},         {fx - 2.3f * fu, fy}, {fx - .8f * fu, fy + 1.2f * fu},
                                  {fx + .8f * fu, fy + 1.2f * fu}, {fx + 2.3f * fu, fy}, {fx + 5 * fu, fy}};
         c.polyline(wings, false, std::max(3.0f, rnd(.75 * u)), {44, 30, 9});

@@ -168,7 +168,10 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const Rect header = Rect::f(.5 * u, .5 * u, w - u, 5.4 * u);
     if (art) {
         sliced(c, assets->panel, header, 1.5 * u);
-        text(c, "APOLLO FLIGHT DECK", 3.6f, INK, 2 * u, 3 * u, Anchor::MidLeft, w * .19 - 3 * u);
+        // INSTRUMENTS has no ribbon: the name plate carries the scene indicator (scene_indicator(), user-facing
+        // name INSTRUMENTS) instead of the skin's name.
+        paint_scene_indicator(c, scene_indicator(c, "apollo"), {Color{13, 16, 16}, Color{48, 52, 52}, WHITE, GREEN},
+                              scene_indicator_label());
         glass(c, Rect::f(w * .20, 1.3 * u, w * .23, 3.5 * u));
         glass(c, Rect::f(w * .44, 1.3 * u, w * .17, 3.5 * u));
         glass(c, Rect::f(w * .62, 1.3 * u, w * .16, 3.5 * u));
@@ -231,6 +234,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     const Rect res = Rect::f(1.4 * u, 34 * u, left - 1.4 * u, 22 * u);
     if (art) group(c, *assets, res, "RESOURCES");
+    else d_.left_panel(res);
     const char* names[] = {"LiquidFuel", "Oxidizer", "ElectricCharge", "MonoPropellant", "SolidFuel", "XenonGas"};
     const char* labels[] = {"LIQUID FUEL", "OXIDIZER", "ELECTRIC CHARGE", "MONOPROPELLANT", "SOLID FUEL", "XENON GAS"};
     // The four KSP 1 slots, then solid fuel and xenon when fitted; or the game's own names when the source sends
@@ -290,6 +294,10 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     history(c, art, hist, s);
     const Rect stages = Rect::f(1.4 * u, 82.6 * u, left - 1.4 * u, c.h - 84 * u);
+    if (!art) {
+        d_.left_panel(hist);
+        if (!s.eva()) d_.left_panel(stages);
+    }
     if (s.eva()) {
     } else if (art) {
         group(c, *assets, stages, "STAGING");
@@ -452,7 +460,10 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
         c.text(label, 1.8f, Color{9, 63, 25}, x + 1, y + 1, anchor);
         return c.text(label, 1.8f, color, x, y, anchor);
     };
-    d_.orbit(Rect::f(rect.x + 1.2 * u, rect.y, rect.w - 2.4 * u, rect.h - 2 * u), s);
+    {
+        const DescentTitleScope title(d_, Rect::f(rect.x, rect.y + .1 * u, rect.w - 2.2 * u, 3.4 * u));
+        d_.orbit(Rect::f(rect.x + 1.2 * u, rect.y, rect.w - 2.4 * u, rect.h - 2 * u), s);
+    }
     text(c, s.body, 2.2f, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.y + 6.5 * u, Anchor::MidRight,
          rect.w * .5);
     const std::string pe = "Pe " + fmt::distance(s.periapsis);
@@ -467,6 +478,35 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
          1.6f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.bottom() - 2.8 * u, Anchor::MidLeft, rect.w * .62);
     orbit_art_.glass(c, screen);
 }
+void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s) {
+    const double u = c.u;
+    struct Restore {
+        Display& d;
+        bool titles, crt;
+        std::function<Rect(const std::string&, float, Color, double, double, Anchor)> label;
+        std::function<void(double, double, double)> body;
+        ~Restore() {
+            d.panel_titles = titles;
+            d.orbit_crt = crt;
+            d.orbit_label = std::move(label);
+            d.orbit_body = std::move(body);
+        }
+    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body};
+    c.rounded_rect(view, float(.5 * u), Color{7, 10, 9});  // #070A09 CRT well
+    d_.panel_titles = false;
+    d_.orbit_crt = true;
+    d_.orbit_body = [&](double x, double y, double r) { scene_art_.body(c, s.body, x, y, r, true); };
+    d_.orbit_label = [&](const std::string& label, float units, Color color, double x, double y, Anchor anchor) {
+        if (label == s.body) return Rect();
+        const float size = std::max(1.8f, units);
+        c.text(label, size, Color{9, 63, 25}, x + 1, y + 1, anchor);
+        return c.text(label, size, color, x, y, anchor);
+    };
+    d_.orbit(view, s);
+    text(c, s.body, 2.4f, Color{105, 241, 142}, view.right() - 1.5 * u, view.y + 2.0 * u, Anchor::MidRight, view.w * .4);
+    scene_art_.glass(c, view);  // the scanline mask, baked once at the scene's size
+}
+
 void FlightDeck::history(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
     const double u = c.u;
     const Rect plot = Rect::f(rect.x + 4.5 * u, rect.y + 6 * u, rect.w - 10 * u, rect.h - 10 * u);

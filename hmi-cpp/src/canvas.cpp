@@ -519,6 +519,7 @@ int Canvas::text_width(Font& f, const std::string& s) {
 }
 
 Rect Canvas::text(const std::string& s, float size_units, Color c, double x, double y, Anchor anchor) {
+    c = ink(c);
     Font& f = font(size_units);
     int tw = text_width(f, s), th = f.height();
     int ix = static_cast<int>(x), iy = static_cast<int>(y);
@@ -560,6 +561,7 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
         previous = cp;
     }
     if (on_text) on_text(s, r);
+    if (text_log) text_log->push_back(r);
     return r;
 }
 

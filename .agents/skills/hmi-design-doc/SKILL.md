@@ -41,8 +41,16 @@ Never commit renders to the repo: they are large, and some states may carry game
 
 ## Privacy
 
-The waiting and no-vessel screens print "This display: <LAN IP> (<hostname>)" and there is no setting to hide
-it. Redact before sharing (`tools/redact_address.py`: picks the LARGEST text row in the bottom 12 %, because
+The waiting and no-vessel screens print "This display: <LAN IP> (<hostname>)". Since 3d12417 a build configured with
+`-DKSPHMI_HIDE_ADDRESSES=ON` draws "(address hidden)" instead (waiting / LINK SEARCH / no-vessel, boot splash; the
+splash's address is a fixed sample anyway). `tools/render_all.sh` (2026-12-05) builds that configuration itself into
+`$REPO/build/hmi-cpp-hidden-addresses` (render tests target only, about 2 min cold), renders the two screens from it
+as `01-waiting-hidden-address` / `02-no-vessel-hidden-address` per skin (no "note", so `redact_address.py` leaves them
+alone) and stops early if the checkout lacks the option: the main checkout only has it once the HMI P1 branch is
+merged; until then run with `REPO=<worktree>`. `REPO` and `OUT` are overridable; the tools find their folder from
+their own path, so a copied folder (`tools/ parts/ drafts/`) rebuilds a separate document without touching the
+reviewed one. Back up any tool you change as `<file>.bak` (the folder is outside git). The normal build's screens
+still need redacting before sharing (`tools/redact_address.py`: picks the LARGEST text row in the bottom 12 %, because
 Classic/Apollo/Steampunk put the build line above it and KSP1/KSP2 below; refills each row with that row's
 background, never with copied rows, which ghost the neighbouring line). Check the result on a contact sheet.
 

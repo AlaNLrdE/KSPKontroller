@@ -57,7 +57,10 @@ struct Paint {
           accent(r ? Color{66, 73, 155} : Color{47, 87, 100}) {}
     void text(const std::string& s, float size, Color ink, double x, double y, Anchor anchor, double room) {
         const int width = c.text_width(c.font(size), s);
-        const float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, width)));
+        float fitted = size * float(std::min(1.0, std::max(1.0, room) / std::max(1, width)));
+        // Glyph sizes are whole pixels: the proportional size can still overflow by a pixel or two, which used to
+        // end in "..." (KSP2's "COCKPIT PAN..."). Step down a little before shortening anything.
+        for (const float least = fitted * .85f; fitted > least && c.text_width(c.font(fitted), s) > room;) fitted -= .05f;
         Font& font = c.font(fitted);
         std::string value = s;
         if (c.text_width(font, value) > room) {
@@ -134,11 +137,46 @@ struct Paint {
         } else {
             const auto split = value.find_last_of(' ');
             if (redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
-                text(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, Anchor::Center, r.w - 1.2 * u);
+                number(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
                 text(value.substr(split + 1), 2.3f, CYAN, r.centerx(), r.bottom() - 1.2 * u, Anchor::Center, r.w - u);
             } else
-                text(value, 4.5f, ink, r.centerx(), r.y + (r.h + 3.1 * u) / 2, Anchor::Center, r.w - 1.2 * u);
+                number(value, 4.5f, ink, r.centerx(), r.y + (r.h + 3.1 * u) / 2, r.w - 1.2 * u);
         }
+    }
+    /// A live number in a fixed field, never shortened with "...": its size is set by the widest value the field
+    /// can show ("-9999.9" and the value's unit), so it holds still as digits change, floored at 2.8u; a value still
+    /// too wide shrinks to that floor, then loses its decimals, then puts its unit on a second line at 2.3u.
+    void number(const std::string& value, float size, Color ink, double cx, double cy, double room) {
+        std::string unit;
+        if (const auto sp = value.find_last_of(' '); sp != std::string::npos) {
+            const std::string tail = value.substr(sp + 1);
+            if (!tail.empty() && tail.find_first_of("0123456789") == std::string::npos) unit = tail;
+        }
+        const std::string widest = "-8888.8" + (unit.empty() ? std::string() : " " + unit);
+        const float floor_units = 2.8f;
+        auto width = [&](const std::string& t, float units) { return c.text_width(c.font(units), t); };
+        float units = size;
+        while (units > floor_units && width(widest, units) > room) units = std::max(floor_units, units - .05f);
+        std::string shown = value;
+        while (units > floor_units && width(shown, units) > room) units = std::max(floor_units, units - .05f);
+        if (width(shown, units) > room) {  // drop the decimals of every number in it
+            std::string whole;
+            for (size_t i = 0; i < shown.size(); ++i) {
+                if (shown[i] == '.' && i + 1 < shown.size() && std::isdigit(static_cast<unsigned char>(shown[i + 1]))) {
+                    while (i + 1 < shown.size() && std::isdigit(static_cast<unsigned char>(shown[i + 1]))) ++i;
+                    continue;
+                }
+                whole += shown[i];
+            }
+            shown = whole;
+        }
+        if (width(shown, units) > room && !unit.empty()) {
+            const std::string figures = shown.substr(0, shown.size() - unit.size() - 1);
+            c.text(figures, units, ink, cx, cy - 1.0 * u, Anchor::Center);
+            c.text(unit, 2.3f, ink, cx, cy + .45 * units * u + .4 * u, Anchor::Center);
+            return;
+        }
+        c.text(shown, units, ink, cx, cy, Anchor::Center);
     }
     void bar(const Rect& r, double fraction, Color ink) {
         c.rounded_rect(r, float(.25 * u), rail);
@@ -435,9 +473,15 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         p.box(r);
         return;
     }
-    p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
-           Anchor::MidLeft, c.w * .29);
     const bool flight = s.state == State::Flight;
+    if (flight && d_.flight_scene() == FlightScene::Instruments)  // no ribbon here: the scene indicator instead
+        paint_scene_indicator(c, scene_indicator(c, redux_ ? "ksp2" : "ksp1"),
+                              redux_ ? SceneIndicatorStyle{Color{20, 22, 44}, Color{62, 66, 156}, WHITE, WHITE}
+                                     : SceneIndicatorStyle{Color{24, 28, 30}, Color{70, 78, 84}, WHITE, WHITE},
+                              scene_indicator_label());
+    else
+        p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
+               Anchor::MidLeft, c.w * .29);
     const std::string title = flight ? s.vessel : s.ship ? s.ship->name : context(s);
     p.text(upper(title), 2.4f, redux_ ? WHITE : AMBER, c.w * .34, r.centery(), Anchor::MidLeft, c.w * .28);
     if (!redux_ && flight) {
@@ -494,6 +538,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     const double u = c.u, left = c.w * .48;
     const Rect metrics = Rect::f(1.1 * u, 7 * u, left - 1.1 * u, 22 * u);
     if (art && !redux_) p.group(metrics, "FLIGHT TELEMETRY");
+    if (!art && !redux_) d_.left_panel(metrics);  // KSP2's metric tiles have no title row
     const double start = redux_ ? 7 * u : 11.2 * u, step = redux_ ? 10.7 * u : 8.5 * u;
     const double width = (metrics.w - 1.6 * u - 4 * .7 * u) / 5;
     struct Metric {
@@ -510,7 +555,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                                                                 : p.green},
                            {"VERTICAL", fmt::speed(s.vertical_speed), p.green},
                            {"SURF SPEED", fmt::speed(s.surface_speed), p.green},
-                           {"INCLINATION", number(s.inclination, 2) + " deg", p.green},
+                           {"INCLINATION", number(s.inclination, 2) + "\xC2\xB0", p.green},
                            {"ECCENTRICITY", number(s.eccentricity, 3), p.green},
                            {"PERIOD", s.eccentricity >= 1 ? "--" : fmt::duration(s.period), p.green},
                            {"SEMI-MAJOR", fmt::distance(s.semi_major_axis), p.green}};
@@ -524,6 +569,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     const Rect res = Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
     if (art) p.group(res, "VESSEL RESOURCES");
+    else d_.left_panel(res);
     const auto available = visible_resources(s);
     const int count = std::max(1, int(available.size()));
     const double rh = (res.h - 4.7 * u) / count;
@@ -553,11 +599,15 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place
     // instead of an empty table.
-    if (s.game == "ksp2" || s.eva())
-        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u), s);
-    else {
-        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
-        staging(c, art, Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u), s);
+    if (s.game == "ksp2" || s.eva()) {
+        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u);
+        events(c, art, ev, s);
+        if (!art) d_.left_panel(ev);
+    } else {
+        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), stages = Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u);
+        events(c, art, ev, s);
+        staging(c, art, stages, s);
+        if (!art) d_.left_panel(ev), d_.left_panel(stages);
     }
     const auto layout = flight_layout(c, true);
     if (art) {
@@ -619,10 +669,10 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         if (s.nav) {
             const auto& n = *s.nav;
             if (i == 0) value = n.speed ? number(*n.speed, 1) + " m/s" : "--";
-            if (i == 1) value = number(n.pitch, 1) + " deg";
+            if (i == 1) value = number(n.pitch, 1) + "\xC2\xB0";
             if (i == 2) value = number(n.throttle * 100) + "%";
-            if (i == 3) value = number(n.heading, 1) + " deg";
-            if (i == 4) value = number(n.roll, 1) + " deg";
+            if (i == 3) value = number(n.heading, 1) + "\xC2\xB0";
+            if (i == 4) value = number(n.roll, 1) + "\xC2\xB0";
             if (i == 5) value = number(n.g_force, 2) + " g";
         }
         p.metric(r, labels[i], value, p.green, art);
@@ -677,6 +727,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
 void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     Paint p(c, redux_);
     OrbitScope scope(d_);
+    const DescentTitleScope title(d_, Rect::f(r.x, r.y + .7 * c.u, r.w - 1.2 * c.u, 3.4 * c.u));
     d_.panel_titles = false;
     d_.orbit_crt = false;
     // The map view's colours (KSP 1 captures, 2026-12-01): magenta target orbit and mark, encounter patches in warm
@@ -837,12 +888,13 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
                s.state == State::Connecting ? AMBER : p.green, left.centerx(), left.y + 29 * u, Anchor::Center,
                left.w - 3 * u);
         p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
-        p.text(s.detail, 2.0f, p.muted, outer.centerx(), 81 * u, Anchor::Center, outer.w - 6 * u);
+        p.text(shown_address(s.detail, {d_.config().krpc.address}), 2.0f, p.muted, outer.centerx(), 81 * u, Anchor::Center, outer.w - 6 * u);
         p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, 94 * u, Anchor::Center, c.w - 5 * u);
         p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, 98 * u, Anchor::Center,
                c.w - 5 * u);
     }
-    const std::string endpoint = s.server.empty() ? d_.config().krpc.address : s.server;
+    const std::string endpoint =
+        shown_address(s.server.empty() ? d_.config().krpc.address : s.server, {d_.config().krpc.address});
     const char* labels[] = {"STATUS", "GAME PC", "SOURCE"};
     const std::string values[] = {s.state == State::Connecting ? "SEARCHING" : "CONNECTED", endpoint,
                                   upper(d_.config().source)};

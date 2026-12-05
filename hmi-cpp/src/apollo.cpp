@@ -645,6 +645,15 @@ public:
     }
 };
 
+/// Apollo's ORBIT DATA column: lettering on the charcoal module (#0D1010) the art pass lays inside its frame.
+class CrtDataPainter : public InstrumentCockpitPainter {
+public:
+    Color ink() const override { return Color{235, 236, 224}; }      // #EBECE0, 16:1 on the module
+    Color dim_ink() const override { return Color{150, 162, 148}; }  // section captions
+    Color value_ink() const override { return Color{155, 242, 139}; }  // #9BF28B phosphor green
+    Color plan_ink() const override { return Color{246, 190, 62}; }    // #F6BE3E amber
+};
+
 }  // namespace
 
 // ============================================================================================ skin
@@ -764,10 +773,24 @@ void ApolloSkin::mechjeb(Canvas& c, bool art, const Snapshot& s, double now) {
 }
 
 void ApolloSkin::orbit_scene(Canvas& c, bool art, const Snapshot& s) {
-    InstrumentCockpitPainter painter;
+    const double u = c.u;
+    InstrumentCockpitPainter plate;
+    CrtDataPainter crt;
+    // Apollo: the data column's lettering is drawn live on a charcoal module laid by the art pass.
+    CockpitPainter& painter = flight_deck_ && !art ? static_cast<CockpitPainter&>(crt) : plate;
     paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) {
-        orbit_view(c, Rect::f(r.x + c.u, r.y + 4.0 * c.u, r.w - 2 * c.u, r.h - 5.0 * c.u), s);
+        const Rect inner = flight_deck_ ? Rect::f(r.x + 1.5 * u, r.y + 4.0 * u, r.w - 3 * u, r.h - 5.5 * u)
+                                        : Rect::f(r.x + u, r.y + 4.0 * u, r.w - 2 * u, r.h - 5.0 * u);
+        // Apollo's ORBIT is green phosphor CRT everywhere (the INSTRUMENTS panel and this scene); Steampunk paints
+        // its planet materials.
+        if (flight_deck_) flight_deck_->orbit_scene_view(c, inner, s);
+        else orbit_view(c, inner, s);
     });
+    if (art && flight_deck_) {
+        const OrbitSceneLayout l = orbit_scene_layout(c);
+        c.rounded_rect(Rect::f(l.data.x + .8 * u, l.data.y + 4.0 * u, l.data.w - 1.6 * u, l.side.y - 1.0 * u - (l.data.y + 4.0 * u)),
+                       float(.6 * u), Color{13, 16, 16});
+    }
 }
 
 void ApolloSkin::contracts(Canvas& c, bool art, const Snapshot& s, double now) {
@@ -1028,6 +1051,9 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
         return;
     }
     const double u = c.u;
+    if (art)  // steampunk: the scene indicator in the band above ORBIT / VESSEL (cached with the panel)
+        paint_scene_indicator(c, scene_indicator(c, "steampunk"),
+                              {palette.WELL, palette.BEZEL, palette.INK, palette.INK}, scene_indicator_label());
     const double top = 8 * u, bottom = c.h - 2.5 * u;
     const double left_w = c.w * 0.44;
     const double x0 = 2.5 * u;
@@ -1063,12 +1089,18 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
                  : periapsis_level(s) == Level::Warn ? theme::WARN  // in the atmosphere
                                                      : theme::VALUE,
                  nullptr, nullptr, &dials[i]);
-        resources(c, art, Rect::f(x0, 46 * u, left_w - x0, 18 * u), s);
+        const Rect res = Rect::f(x0, 46 * u, left_w - x0, 18 * u);
+        resources(c, art, res, s);
+        if (!art) d_.left_panel(res);
         if (s.eva()) {  // a kerbal has no stages: the history takes the staging panel's place
-            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u), s);
+            const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u);
+            history(c, art, hist, s);
+            if (!art) d_.left_panel(hist);
         } else {
-            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), s);
-            staging(c, art, Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u), s);
+            const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), stages = Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u);
+            history(c, art, hist, s);
+            staging(c, art, stages, s);
+            if (!art) d_.left_panel(hist), d_.left_panel(stages);
         }
     } else {
         const bool hyperbolic = s.eccentricity >= 1;
@@ -1125,6 +1157,8 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
               .08f);
         return;
     }
+    // 2.6u here: at 3.4u the chip would cover the centred ORBIT plaque of this narrower panel.
+    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - 2.2 * u, 2.0 * u), 2.6f);
     orbit_view(c, orbit_well, s);
 }
 
@@ -1914,12 +1948,12 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
                                  : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)";
     label(c, upper(hint), fit(c, {upper(hint)}, 2.2f, c.w - 10 * u), cx, 67 * u, Anchor::MidTop);
     if (!s.detail.empty()) {
-        std::string detail = s.detail.substr(0, 110);
+        std::string detail = shown_address(s.detail, {d_.config().krpc.address}).substr(0, 110);
         c.text(detail, 2.4f, palette.DIM_INK, cx, 72 * u, Anchor::MidTop);
     }
     c.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 2.2f, palette.DIM_INK, cx, c.h - 13 * u, Anchor::MidTop);
     c.text(net_.line(), 2.8f, palette.INK, cx, c.h - 9.5 * u, Anchor::MidTop);
-    c.text(s.server.empty() ? server_text_ : s.server, 2.4f, palette.DIM_INK, cx, c.h - 5 * u, Anchor::MidTop);
+    c.text(shown_address(s.server.empty() ? server_text_ : s.server, {d_.config().krpc.address}), 2.4f, palette.DIM_INK, cx, c.h - 5 * u, Anchor::MidTop);
 }
 
 }  // namespace ksphmi

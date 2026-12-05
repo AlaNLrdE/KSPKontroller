@@ -38,6 +38,29 @@ struct FlightLayout {
 };
 FlightLayout flight_layout(const Canvas& c, bool flight_deck = false);
 
+/// INSTRUMENTS has no scene ribbon: a discreet "<  INSTRUMENTS 1/9  >" indicator lets touch and mouse users step to the
+/// previous / next flight scene (the same step as Ctrl+- / Ctrl++). Each skin places it where its INSTRUMENTS layout
+/// has room (Classic: header centre; Apollo: the header's name plate; Steampunk: above ORBIT / VESSEL; KSP1 / KSP2:
+/// the header's left label), and each arrow is a square touch target as tall as the indicator (at least 4.3u, about
+/// 9 mm on the Pi's 15" screen).
+constexpr float SCENE_INDICATOR_UNITS = 3.2f;
+/// The amber "STALE 10s" tag on each panel while telemetry is stale (owner, 2026-12-05: 3.2u, about 16.5 arcmin at 1 m).
+constexpr float STALE_TAG_UNITS = 3.2f;
+struct SceneIndicator {
+    Rect box, prev, next;
+};
+SceneIndicator scene_indicator(const Canvas& c, const std::string& skin);
+/// -1 (previous scene) or +1 (next scene) for a click on an arrow, with a 0.4u margin around each arrow.
+std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x, int y);
+struct SceneIndicatorStyle {
+    Color fill, arrow_fill, arrow_ink, ink;
+};
+/// The indicator's text: the scene's name and its position among the flight scenes, "INSTRUMENTS 1/9".
+std::string scene_indicator_label();
+/// Draws the indicator: opaque rounded rects, two convex triangles and the label, 3.2u (owner, 2026-12-05), between
+/// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).
+void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& style, const std::string& name);
+
 /// Colours of the VESSEL schematic and legend, per skin.
 struct VesselStyle {
     Color background, outline, empty, fuel, heat_outline, text;
@@ -173,6 +196,12 @@ public:
     bool orbit_scene_shown() const { return orbit_scene_shown_; }
     /// The ORBIT scene's tab or button under canvas pixel (x, y) of the last frame, if the scene was shown.
     std::optional<OrbitHit> orbit_hit(int x, int y) const;
+    /// INSTRUMENTS' left-column panels that have a title row (RESOURCES, STAGING, ...): each skin reports them from its
+    /// live pass every frame, and stale data puts a STALE tag on each, as on ORBIT / VESSEL / NAVBALL.
+    void left_panel(const Rect& r) { left_panels_.push_back(r); }
+    const std::vector<Rect>& left_panels() const { return left_panels_; }
+    /// INSTRUMENTS' scene indicator: -1 / +1 for a click on its previous / next arrow (scene_indicator()).
+    std::optional<int> scene_step_hit(int x, int y) const;
     /// Classic skin's ORBIT scene.
     void orbit_scene_classic(const Snapshot& s);
 
@@ -318,9 +347,16 @@ public:
     bool orbit_side = false, orbit_system = false;
     /// The full-screen ORBIT scene: larger labels, times on the tick marks and the full rendezvous block.
     bool orbit_detail = false;
+    /// Where the panel's title row is (its right end and vertical centre), set by a skin around orbit() when the
+    /// title is its own art: while coming down, "BURN 1:05" and "IMPACT 2:25" go there, right-aligned, on a dark
+    /// chip, at `descent_title_units` (3.4u in the panel, 4.5u in the ORBIT scene). Classic computes its own.
+    Rect descent_title;
+    float descent_title_units = 3.4f;
     /// The DESCENT view (descent.hpp) of the last ORBIT drawing: set while the vessel comes down, which replaces the
     /// orbit drawing (not the SYSTEM zoom) in the panel and the ORBIT scene; the scene's data column lists it.
     std::optional<Descent> last_descent;
+    /// The rect of the last ORBIT drawing, panel or scene (tests).
+    Rect last_orbit_rect;
     /// Where the DESCENT view put the vessel, the impact cross and the burn mark (tests).
     std::optional<Pt> last_impact_marker, last_burn_marker;
     /// The DESCENT view drew its ground map (the ORBIT scene, with a located report).
@@ -364,6 +400,7 @@ private:
     void orbit_contents(const Rect& rect, const Snapshot& s);
     bool descent_active_ = false;
     void descent_view(const Rect& rect, const Snapshot& s, const Descent& d);
+    void descent_title_chips(const Rect& row, const Descent& d);
     void descent_profile(const Rect& area, const Snapshot& s, const Descent& d, bool readouts);
     void descent_map(const Rect& area, const Snapshot& s, const Descent& d);
     /// The ground map around the path, rebuilt only when its window, size, body look or colour mode change.
@@ -414,6 +451,9 @@ private:
     void orbit_line(const std::vector<Pt>& points, bool closed, float width, Color color);
     void draw_screen(const Snapshot& snap, double now);
     void draw_scene(const Snapshot& snap, double now);
+    void draw_skin(const Snapshot& snap, double now);
+    /// Stale flight data: an amber "STALE 10s" tag at the top right of each panel title of the shown scene.
+    void stale_tags(const Snapshot& snap, double now);
     /// Snapshot::source_label ("SIMULATOR") as a badge at the top centre, over every skin and scene, so the Pi
     /// screen never passes the simulator off as the game (sourceswitch.hpp).
     void source_badge(const std::string& label);
@@ -487,6 +527,12 @@ private:
     const MechJebInput* mechjeb_input_ = nullptr;
     bool mechjeb_shown_ = false;
     bool orbit_scene_shown_ = false;
+    bool instruments_shown_ = false;
+    std::vector<Rect> left_panels_;
+    /// Text drawn by the live pass of a stale frame (Canvas::text_log), so a tag can avoid it (Steampunk).
+    std::vector<Rect> live_text_;
+    /// The DESCENT countdown chip of the last frame (descent_title_chips): a STALE tag steps left of it.
+    Rect descent_chip_;
     bool contracts_shown_ = false;
     bool docking_shown_ = false;
     bool vessel_scene_shown_ = false;
@@ -511,6 +557,20 @@ private:
     std::unique_ptr<ApolloSkin> apollo_;
     std::unique_ptr<ApolloSkin> steampunk_;
     std::unique_ptr<GameSkin> ksp1_, ksp2_;
+};
+
+/// Sets Display::descent_title (and its text size) for one ORBIT drawing and puts the previous values back.
+struct DescentTitleScope {
+    Display& d;
+    Rect previous;
+    float units;
+    DescentTitleScope(Display& display, const Rect& row, float size = 3.4f)
+        : d(display), previous(display.descent_title), units(display.descent_title_units) {
+        d.descent_title = row, d.descent_title_units = size;
+    }
+    ~DescentTitleScope() { d.descent_title = previous, d.descent_title_units = units; }
+    DescentTitleScope(const DescentTitleScope&) = delete;
+    DescentTitleScope& operator=(const DescentTitleScope&) = delete;
 };
 
 }  // namespace ksphmi

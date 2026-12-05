@@ -5,6 +5,7 @@
 // the clip changes. With a GPU renderer edges get a one-pixel alpha feather (cheap anti-aliasing); the software
 // renderer (fbdev, off-screen frames) skips it to save CPU.
 #pragma once
+#include <optional>
 
 #include <tuple>
 
@@ -158,6 +159,16 @@ public:
     Rect text(const std::string& s, float size_units, Color c, double x, double y, Anchor a = Anchor::TopLeft);
     /// Called with every text rectangle (layout tests).
     std::function<void(const std::string&, const Rect&)> on_text;
+    /// When set, every text rectangle drawn is appended (Display: where stale tags may go without covering text).
+    std::vector<Rect>* text_log = nullptr;
+    /// Stale telemetry (Display, live pass only): text and lit segment digits are drawn in this dim value colour
+    /// instead of their own, except warm warning colours (amber and red keep their meaning).
+    std::optional<Color> stale_ink;
+    Color ink(Color c) const {
+        if (!stale_ink || int(c.r) + c.g + c.b < 240) return c;  // dark lettering on light plates stays readable
+        const bool warning = c.r >= 200 && c.b <= 130 && c.g <= 205;  // amber, orange, red
+        return warning ? c : Color{stale_ink->r, stale_ink->g, stale_ink->b, c.a};
+    }
 
 private:
     void begin(SDL_Texture* texture, int vertices, int indices);

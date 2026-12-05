@@ -354,6 +354,11 @@ cache refreshes on a background worker every 15 seconds. Drawing reads only the 
 showing a lookup message, so slow DNS cannot stall waiting-screen animation or SDL events. Destruction
 signals the worker without waiting for a system DNS lookup; its shared state survives until the lookup ends.
 
+A build configured with ``-DKSPHMI_HIDE_ADDRESSES=ON`` (default ``OFF``) draws no IP address or host name on
+any screen: the waiting / LINK SEARCH screens of every skin, their kRPC server line and connection detail, and
+the boot splash read "(address hidden)" instead, so screenshots, streams and photos of the display can be
+shared. Logs keep the addresses. ``shown_address()`` in ``netinfo.hpp`` is the one place that decides.
+
 ``kill -USR1 <pid>`` makes a running HMI save its next frame, read back from the screen's own renderer
 (GPU included), to ``$XDG_RUNTIME_DIR/ksphmi-shot.png`` (``/tmp`` without it) and log ``live screenshot:``.
 ``--screenshot`` renders off-screen in software, which can differ from what the Pi's GPU shows.

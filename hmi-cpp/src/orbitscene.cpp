@@ -67,6 +67,7 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
             ~Detail() { d.orbit_detail = false; }
         } detail{d};
         d.orbit_detail = true;
+        const DescentTitleScope title(d, Rect::f(l.view.x, l.view.y + 1.1 * u, l.view.w - 1.5 * u, 3.6 * u), 4.5f);
         draw_orbit(l.view);
     }
 
@@ -87,7 +88,7 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
         p.text(c, value, 1.9f, ink, value_x, y, Anchor::MidLeft, room);
         y += 2.7 * u;
     };
-    const Color value = theme::VALUE, plan = theme::MANEUVER;
+    const Color value = p.value_ink(), plan = p.plan_ink();
     // Coming down: the DESCENT readouts first (the orbit's own rows follow while there is room).
     if (const auto& dv = d.last_descent; dv && !d.orbit_system) {
         // Status colours darkened on a light painted panel (dark lettering), as the Tracking Station does.

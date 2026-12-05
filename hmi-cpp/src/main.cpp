@@ -905,6 +905,13 @@ int run(int argc, char** argv) {
                             if (press.scene) set_scene(*press.scene);
                             last = nullptr;
                         }
+                        if (const auto step = right ? std::nullopt : display->scene_step_hit(x, y)) {
+                            const FlightScene next = step_scene(scene, *step);
+                            log::info(LOG, std::string("click: scene indicator ") + flight_scene_name(next));
+                            set_scene(next);
+                            last = nullptr;
+                            continue;
+                        }
                         if (const auto oh = right ? std::nullopt : display->orbit_hit(x, y)) {
                             if (oh->kind == OrbitHit::Tab) {
                                 log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh->index)));
