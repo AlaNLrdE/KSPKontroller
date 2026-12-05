@@ -44,7 +44,7 @@ float rnd(double v) { return static_cast<float>(py_round(v)); }
 std::string amount_text(double v) { return fmt::str(std::fabs(v) >= 100 ? "%.0f" : "%.1f", v); }
 
 // Text sizes (units) below each dial: label, amount and the gap between them.
-constexpr float GAUGE_LABEL = 1.9f, GAUGE_AMOUNT = VALUE_FLOOR, GAUGE_GAP = .3f;  // R-006: amounts are values
+constexpr float GAUGE_LABEL = 2.2f, GAUGE_AMOUNT = VALUE_FLOOR, GAUGE_GAP = .3f;  // R-006: amounts are values
 
 // Ring between two radii and two fractions of the dial, as convex quads (Canvas::polygon wants convex shapes).
 void dial_sector(Canvas& c, double cx, double cy, double r_out, double r_in, double f0, double f1, Color color,
@@ -59,7 +59,7 @@ void dial_sector(Canvas& c, double cx, double cy, double r_out, double r_in, dou
 }
 
 constexpr int GAUGE_LIVE = 0, GAUGE_UNKNOWN = 1, GAUGE_ABSENT = 2;  // dial face states (index of the face colours)
-constexpr Color NEEDLE_RED{222, 36, 28}, DIGITS{236, 236, 226};    // dial needle, light digits of the windows
+constexpr Color DIGITS{236, 236, 226};  // light digits of the windows
 
 Color mix(Color a, Color b, double t) {
     return Color{uint8_t(std::lround(a.r + (b.r - a.r) * t)), uint8_t(std::lround(a.g + (b.g - a.g) * t)),
@@ -1792,22 +1792,23 @@ SDL_Texture* Display::gauge_face(int radius, int state, const std::string& name)
             f.clear(PANEL);
             const double c = side, r = 2.0 * radius;
             const bool live = state == GAUGE_LIVE;
-            // chrome: an outer ring lit from above, a reversed bevel inside it, a dark seat, then the face
-            gradient_disc(f, c, c, r, {{0, 250}, {.38, 196}, {.52, 92}, {.70, 128}, {1, 205}});
-            f.ring(float(c), float(c), float(r), std::max(1.0f, rnd(.012 * r)), Color{40, 44, 50});
-            gradient_disc(f, c, c, std::round(.88 * r), {{0, 70}, {.5, 150}, {1, 240}});
-            f.circle(float(c), float(c), float(std::round(.83 * r)), Color{26, 28, 32});
+            // Style review S-012: a dark face (#0B1017) in a dark metal bezel, so the brightest thing in the gauge is
+            // the data (white needle, the % in the level colour), not the chrome. Same footprint as before.
+            gradient_disc(f, c, c, r, {{0, 112}, {.38, 88}, {.52, 46}, {.70, 58}, {1, 92}});
+            f.ring(float(c), float(c), float(r), std::max(1.0f, rnd(.012 * r)), Color{30, 34, 40});
+            gradient_disc(f, c, c, std::round(.88 * r), {{0, 34}, {.5, 64}, {1, 100}});
+            f.circle(float(c), float(c), float(std::round(.83 * r)), Color{8, 10, 14});
             f.arc(float(c), float(c), float(.95 * r), 100 * PI / 180, 160 * PI / 180, std::max(2.0f, rnd(.03 * r)),
-                  Color{255, 255, 255});
-            static const Color RIM[3] = {{176, 178, 182}, {116, 120, 126}, {58, 62, 68}};
-            static const Color MID[3] = {{250, 250, 247}, {164, 168, 174}, {88, 92, 98}};
+                  Color{150, 158, 168});
+            static const Color RIM[3] = {{22, 30, 42}, {18, 24, 32}, {16, 20, 26}};
+            static const Color MID[3] = {{11, 16, 23}, {12, 16, 22}, {12, 15, 20}};
             const Color rim = RIM[state], mid = MID[state];
             int fr = static_cast<int>(std::lround(gauges::FACE * r));
             for (int i = fr; i > 0; i -= std::max(1, fr / 48)) {
                 double t = std::pow(std::clamp((fr - i) / (.45 * fr), 0.0, 1.0), .7);  // darker towards the rim
                 f.circle(float(c), float(c), float(i), mix(rim, mid, t));
             }
-            const Color ink = live ? Color{18, 18, 20} : state == GAUGE_UNKNOWN ? Color{70, 74, 80} : Color{48, 52, 58};
+            const Color ink = live ? LABEL : state == GAUGE_UNKNOWN ? Color{84, 96, 114} : Color{58, 66, 80};
             auto [px, py] = gauges::pivot(c, c, r);
             if (live) {
                 dial_sector(f, px, py, gauges::ZONE_OUT * r, gauges::ZONE_IN * r, 0, gauges::BAD_BELOW,
@@ -1831,12 +1832,7 @@ SDL_Texture* Display::gauge_face(int radius, int state, const std::string& name)
                 auto p = gauges::point(px, py, gauges::LETTERS * r, fraction);
                 face_text(f, s, .40 * r, ink, p.first, p.second);
             }
-            gauge_icon(f, name, c, c - .13 * r, .34 * r, live ? ink : rim, mid);
-            int ww = static_cast<int>(std::lround(gauges::WINDOW_W * r));
-            int wh = static_cast<int>(std::lround((gauges::WINDOW_BOTTOM - gauges::WINDOW_TOP) * r));
-            Rect window(static_cast<int>(c) - ww / 2, static_cast<int>(std::lround(c + gauges::WINDOW_TOP * r)), ww, wh);
-            f.rounded_rect(window.inflate(std::round(.05 * r), std::round(.05 * r)), rnd(.06 * r), Color{120, 124, 130});
-            f.rounded_rect(window, rnd(.04 * r), Color{8, 8, 10});
+            gauge_icon(f, name, c, c - .13 * r, .34 * r, ink, mid);  // no window box: the % sits on the dark face
             f.flush();
         }
         SDL_RenderPresent(renderer);
@@ -1874,7 +1870,7 @@ void Display::gauge(const Resource& resource, const std::string& label, double c
         digits = color == GOOD ? DIGITS : color;
         std::vector<Pt> needle;
         for (auto [x, y] : gauges::needle(px, py, r, *fraction)) needle.push_back({float(x), float(y)});
-        c_.polygon(needle, NEEDLE_RED);
+        c_.polygon(needle, Color{232, 238, 245});  // S-012: white needle #E8EEF5 on the dark face
         window = fmt::str("%lld%%", py_round(100 * *fraction));
         amount = amount_text(*resource.amount) + " / " + amount_text(*resource.capacity);
         reference = amount_text(*resource.capacity) + " / " + amount_text(*resource.capacity);
@@ -1893,8 +1889,15 @@ void Display::gauge(const Resource& resource, const std::string& label, double c
     c_.circle(hx, hy, hub, Color{20, 21, 24});
     c_.circle(hx, hy, .78f * hub, Color{58, 60, 66});
     c_.circle(hx - .22f * hub, hy - .22f * hub, .22f * hub, Color{92, 95, 102});
-    c_.text(window, static_cast<float>(.34 * r / u), digits, cx,
-            cy + (gauges::WINDOW_TOP + gauges::WINDOW_BOTTOM) / 2 * r, Anchor::Center);
+    // S-012: the % at up to 3.4u inside the face, in the level colour (no black box).
+    {
+        float units = 3.4f;
+        const double room = gauges::WINDOW_W * r * 1.15;
+        while (units > 1.0f && c_.text_width(c_.font(units), window) > room) units -= .1f;
+        units = std::min(units, float(.62 * r / u));
+        c_.text(window, units, digits == DIGITS ? VALUE : digits, cx,
+                cy + (gauges::WINDOW_TOP + gauges::WINDOW_BOTTOM) / 2 * r, Anchor::Center);
+    }
     double top = cy + gauges::BELOW_CENTRE * r;
     c_.text(label, label_units, fraction ? LABEL : MUTED, cx, top, Anchor::MidTop);
     int width = c_.text_width(c_.font(GAUGE_AMOUNT), reference);
