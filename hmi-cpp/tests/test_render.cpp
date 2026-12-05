@@ -2573,6 +2573,55 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
         }
 }
 
+Rect l_bar(const Canvas& c) { return mechjeb_layout(c, MjPage::Ascent, -1).bar; }
+
+TEST(mechjeb_engaged_autopilot_chip_fits_the_page_bar) {
+    // R-031: a white lit chip "AUTOPILOT ENGAGED  ·  ASCENT" (3u) replaces the version string while a module flies.
+    const Snapshot base = demo(30);
+    CHECK(base.mechjeb && base.mechjeb->ok());
+    auto r = std::make_shared<MechJebReport>(*base.mechjeb);
+    for (const char* k : {"ascent.enabled", "node.enabled", "landing.enabled", "rendezvous.enabled", "docking.enabled",
+                          "spaceplane.enabled", "airplane.enabled"})
+        r->values[k] = "0";
+    r->values["translatron.mode"] = "0", r->values["smartass.target"] = "0", r->values["node.count"] = "2";
+    CHECK(mj_autopilot_chip(*r).empty());  // planned nodes alone fly nothing
+    r->values["ascent.enabled"] = "1";
+    CHECK(mj_autopilot_chip(*r) == "AUTOPILOT ENGAGED  \xC2\xB7  ASCENT" && mj_module_flying(0, *r) && !mj_module_flying(1, *r));
+    r->values["smartass.target"] = "6";
+    const std::string both = mj_autopilot_chip(*r);
+    CHECK(both == "AUTOPILOT ENGAGED  \xC2\xB7  ASCENT + SMART A.S.S.");
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : {std::pair<int, int>{1280, 800}, {1920, 1080}, {2520, 1680}}) {
+            Screen s(size.first, size.second, skin);
+            MechJebInput input;
+            input.set_page(MjPage::Ascent);
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::MechJeb);
+            s.display->set_mechjeb_input(&input);
+            Snapshot sn = base;
+            sn.mechjeb = r;
+            std::map<std::string, Rect> where;
+            s.canvas->on_text = [&](const std::string& t, const Rect& tr) { where[t] = tr; };
+            s.display->draw(sn, 1);
+            auto one = std::make_shared<MechJebReport>(*r);
+            one->values["smartass.target"] = "0";
+            Snapshot sn1 = base;
+            sn1.mechjeb = one;
+            s.display->draw(sn1, 2);
+            const std::string ascent = mj_autopilot_chip(*one);
+            if (!lettered && (!where.count(ascent) || !l_bar(*s.canvas).contains(where[ascent])))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(size.first) + ": no ASCENT chip on the bar");
+            const MechJebLayout l = mechjeb_layout(*s.canvas, MjPage::Ascent, mechjeb_path(sn));
+            if (!lettered) {
+                CHECK(where.count(both) && l.bar.contains(where[both]));
+                for (const Rect& item : {where[both]})
+                    if (!l.bar.contains(item)) check::fail(__FILE__, __LINE__, std::string(skin) + ": chip off the bar");
+                for (const auto& [t, tr] : where)
+                    if (t.rfind("MECHJEB 2.", 0) == 0 || t.rfind("MECHJEB v", 0) == 0) check::fail(__FILE__, __LINE__, "version string shown: " + t);
+            }
+        }
+}
+
 TEST(mechjeb_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;

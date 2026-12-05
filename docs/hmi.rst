@@ -567,6 +567,11 @@ Docking, Translatron, Spaceplane, Smart A.S.S. last. Phase 2 was implemented on 
 the MechJeb screen"; plugin 0.19.8.6): every menu tile opens its page, described under *Phase 2 pages* below. It has
 not been tried in the game yet.
 
+**Engaged autopilot** (R-031, owner 2026-12-05). While a module flies the ship (``mj_module_flying``: engaged,
+MANEUVER PLANNER's planned nodes never count) a white lit chip ``AUTOPILOT ENGAGED  ·  ASCENT`` (3u, several modules
+joined with ``+``) replaces the version string on the page bar, that module's menu row gets a 0.8u green bar at its
+left and its running dot grows to a 1.6u ring. Option buttons keep their green fill.
+
 **Menu beside the module** (user, 2026-12-03: "replace the three left rectangles with a menu like MechJeb's to pick
 ASCENT GUIDANCE or DOCKING, and show the chosen one's options where the middle and right rectangles are"). The
 scene is no longer a grid of tiles with pages behind it: the left third is a MODULES group with the nine modules

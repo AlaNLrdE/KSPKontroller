@@ -507,6 +507,19 @@ std::optional<MjControl> mechjeb_hit(const MechJebLayout& l, bool keypad_open, c
     return std::nullopt;
 }
 
+bool mj_module_flying(int i, const MechJebReport& r) {
+    return i != 1 && mj_module_engaged(i, r).value_or(false);
+}
+
+std::string mj_autopilot_chip(const MechJebReport& r) {
+    static const char* const names[MJ_MODULE_COUNT] = {"ASCENT",     "", "NODE",       "LANDING",     "RENDEZVOUS",
+                                                       "DOCKING",    "TRANSLATRON",    "SPACEPLANE", "SMART A.S.S."};
+    std::string list;
+    for (int i = 0; i < MJ_MODULE_COUNT; ++i)
+        if (mj_module_flying(i, r)) list += (list.empty() ? "" : " + ") + std::string(names[i]);
+    return list.empty() ? "" : "AUTOPILOT ENGAGED  \xC2\xB7  " + list;
+}
+
 int mechjeb_path(const Snapshot& s) {
     if (!s.mechjeb || !s.mechjeb->ok()) return -1;
     const std::optional<double> p = s.mechjeb->number("ascent.path");
@@ -537,7 +550,19 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
     else if (s.mechjeb->status == MechJebReport::Status::NoCore) state = "NO MECHJEB CORE ON THIS VESSEL", tone = Lamp::Amber;
     else if (s.mechjeb->status == MechJebReport::Status::Error) state = "MECHJEB ERROR: " + upper(s.mechjeb->error), tone = Lamp::Red;
     else state = "MECHJEB " + s.mechjeb->version, tone = Lamp::Green;
-    if (!art)
+    // R-031: while an autopilot flies the ship, a white lit chip replaces the version string.
+    const std::string chip = mj ? mj_autopilot_chip(*mj) : "";
+    if (!art && !chip.empty()) {
+        // As wide as the bar allows right of PAGE n/m (or of the page title when the module has one sheet).
+        double left = l.bar.x + l.bar.w * .385;
+        for (const MjItem& item : l.items)
+            if (item.ctl.kind == MjControl::Sheet) left = item.face.right() + 1.0 * u;
+        const double room = l.bar.right() - .4 * u - left, h = l.bar.h - .6 * u;
+        const double w = std::min(room, p.measure(c, chip, MJ_CHIP_UNITS) + 3.0 * u);
+        const Rect face = Rect::f(l.bar.right() - .4 * u - w, l.bar.centery() - h / 2, w, h);
+        c.rounded_rect(face, float(.4 * u), p.lamp_color(Lamp::White));
+        p.text(c, chip, MJ_CHIP_UNITS, p.lit_ink(), face.centerx(), face.centery(), Anchor::Center, w - 2.0 * u);
+    } else if (!art)
         p.text(c, state, 1.6f, tone == Lamp::Off ? p.key_ink() : p.lamp_color(tone), l.bar.right() - 1.2 * u,
                l.bar.centery(), Anchor::MidRight, l.bar.w * .45);
 
@@ -566,6 +591,13 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 const float dx = float(item.face.x + 1.6 * u), dy = float(item.face.centery()), dr = float(.6 * u);
                 if (art) {
                     c.ring(dx, dy, dr, float(.15 * u), p.dim_ink());
+                } else if (mj && mj_module_flying(k.index, *mj)) {
+                    // R-031: the flying module's row gets a 0.8u green bar at its left and a 1.6u running ring.
+                    const Color green = p.lamp_color(Lamp::Green);
+                    c.fill_rect(float(item.face.x), float(item.face.y), float(.8 * u), float(item.face.h), green);
+                    const float rx = float(item.face.x + 1.8 * u), rr = float(.8 * u);
+                    c.circle(rx, dy, rr, green);
+                    c.ring(rx, dy, rr, float(.18 * u), shown ? p.lit_ink() : p.dim_ink());
                 } else if (mj && mj_module_engaged(k.index, *mj).value_or(false)) {
                     c.circle(dx, dy, dr, p.lamp_color(Lamp::Green));
                     c.ring(dx, dy, dr, float(.15 * u), shown ? p.lit_ink() : p.dim_ink());
