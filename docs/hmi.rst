@@ -1867,8 +1867,8 @@ kerbal has. What it cannot have is not drawn at all, never as a placeholder (``-
 * **Resources** are what the kerbal carries, by the game's own names (``Systems::native_resources``, read from
   ``Resources.Names`` again every 5 s because picking up a jetpack changes them): the jetpack's EVA Propellant, or
   ``No propellant carried`` (classic) without one. The four KSP 1 slots it never has are not shown.
-* **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2), the resources (classic) or the flight history (Apollo,
-  Steampunk) take its height. The art caches key on EVA, so the static art switches with the vessel.
+* **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2, Apollo, Steampunk) or the resources (classic) take its
+  height. The art caches key on EVA, so the static art switches with the vessel.
 * **On the ground** (``on_ground()``: landed, splashed or pre-launch, for a kerbal and for any vessel alike) the
   "orbit" is the ballistic arc of the planet's rotation, so the PE SURF / PE ATMO cautions, the classic periapsis
   note and the APOAPSIS / PERIAPSIS / ATMOSPHERE / SURFACE events are dropped. The orbit tiles and ORBIT still show
@@ -2359,6 +2359,11 @@ sample: apsides and node from kRPC's own times, atmosphere/surface crossings fro
 conic (the period for closed orbits, ``mu`` for open ones), SOI and approach from their UT. A periapsis under the
 surface is not listed: SURFACE comes first. Events within max(2 s, 1 %, warp/4) of each other (a node on an
 apsis) keep their listing order instead of swapping rows between samples.
+Apollo and Steampunk show the same list (R-017, owner 2026-12-05, extending the 2026-12-01 decision) in place of
+their FLIGHT HISTORY: Apollo's glass well letters the names in the panel's legend face and the countdown in
+seven-segment digits (``H:MM:SS``, ``D:HH:MM`` with a ``D:H:M`` tag past 999 hours; windows and ghost segments are
+cached art), Steampunk the names in Cinzel and the ``T-`` times in 3.1u Crimson Pro. Details appear where they fit
+whole at 2.2u.
 
 **STAGING / READ ONLY** (user, 2026-12-01) is split in two. The left half details the stage that burns now:
 delta-v, burn time, TWR (amber under 1 on the active stage), Isp, thrust and full > empty mass, from kRPC's

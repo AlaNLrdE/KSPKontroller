@@ -25,12 +25,8 @@ class FlightDeck {
 
    private:
     void orbit(Canvas& c, const Rect& rect, const Snapshot& s);
-    void history(Canvas& c, bool art, const Rect& rect, const Snapshot& s);
-    struct Sample {
-        double ut, altitude, speed;
-    };
-    std::vector<Sample> history_;
-    std::string vessel_;
+    /// NEXT EVENTS (R-017): names in the legend lettering, seven-segment T- countdowns.
+    void events(Canvas& c, bool art, const Rect& rect, const Snapshot& s);
     Display& d_;
     OrbitArt orbit_art_;
     OrbitArt scene_art_;  ///< the ORBIT scene's phosphor planet, kept apart from the panel's (no rebuild per switch)

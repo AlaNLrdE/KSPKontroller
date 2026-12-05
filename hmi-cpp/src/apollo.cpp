@@ -22,6 +22,7 @@
 #include "orbitart.hpp"
 #include "contractscene.hpp"
 #include "dockingscene.hpp"
+#include "events.hpp"
 #include "orbitscene.hpp"
 #include "scenes.hpp"
 #include "segments.hpp"
@@ -1092,13 +1093,13 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
         const Rect res = Rect::f(x0, 46 * u, left_w - x0, 18 * u);
         resources(c, art, res, s);
         if (!art) d_.left_panel(res);
-        if (s.eva()) {  // a kerbal has no stages: the history takes the staging panel's place
+        if (s.eva()) {  // a kerbal has no stages: NEXT EVENTS takes the staging panel's place
             const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u);
-            history(c, art, hist, s);
+            events(c, art, hist, s);
             if (!art) d_.left_panel(hist);
         } else {
             const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), stages = Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u);
-            history(c, art, hist, s);
+            events(c, art, hist, s);
             staging(c, art, stages, s);
             if (!art) d_.left_panel(hist), d_.left_panel(stages);
         }
@@ -1347,47 +1348,44 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     }
 }
 
-void ApolloSkin::history(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
-    const double u = c.u;
-    const Rect plot = Rect::f(rect.x + 4 * u, rect.y + 4 * u, rect.w - 6 * u, rect.h - 7 * u);
+// NEXT EVENTS (R-017, owner 2026-12-05, extending the 2026-12-01 KSP skins' decision): what happens next and when,
+// from flight_events() like the KSP skins, in place of the altitude / speed history. Steampunk letters the event
+// names in Cinzel (the plates' engraving) and the T- times in Crimson Pro figures, 3.1u; rails are cached art.
+void ApolloSkin::events(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
+    const double u = c.u, top = rect.y + 3.4 * u, row = 3.4 * u;
+    const int rows = std::max(1, int((rect.bottom() - 1.0 * u - top) / row));
     if (art) {
-        frame(c, rect, "FLIGHT HISTORY");
-        for (int i = 0; i <= 4; ++i) {
-            const float y = float(plot.y + i * plot.h / 4.0);
-            c.line({float(plot.x), y}, {float(plot.right()), y}, 1, Color{53, 49, 39});
+        frame(c, rect, "NEXT EVENTS");
+        for (int i = 1; i < rows; ++i) {
+            const float y = float(top + i * row);
+            c.line({float(rect.x + 1.5 * u), y}, {float(rect.right() - 1.5 * u), y}, 1, Color{53, 49, 39});
         }
-        label(c, "ALTITUDE / SPEED   ·   LAST 180 S", 1.15f, rect.centerx(), rect.bottom() - 1.5 * u, Anchor::Center,
+        return;
+    }
+    const std::vector<FlightEvent> list = flight_events(s);
+    if (list.empty()) {
+        label(c, "NO UPCOMING EVENTS", 2.4f, rect.centerx(), top + (rows / 2 + .5) * row, Anchor::Center,
               palette.DIM_INK, false);
         return;
     }
-    if (!std::isfinite(s.ut) || !std::isfinite(s.altitude) || !std::isfinite(s.orbital_speed)) return;
-    const std::string vessel_key = s.vessel + "@" + s.body;
-    if (history_vessel_ != vessel_key) history_.clear(), history_vessel_ = vessel_key;
-    if (!history_.empty() && s.ut < history_.back().ut) history_.clear();
-    if (history_.empty() || s.ut > history_.back().ut + .2)
-        history_.push_back({s.ut, std::max(0.0, s.altitude), std::max(0.0, s.orbital_speed)});
-    while (history_.size() > 1 && (history_.front().ut < s.ut - 180 || history_.size() > 900))
-        history_.erase(history_.begin());
-    if (history_.size() < 2) {
-        c.text("COLLECTING FLIGHT DATA", 1.65f, palette.DIM_INK, plot.centerx(), plot.centery(), Anchor::Center);
-        return;
+    const double name_x = rect.x + 1.8 * u, name_w = rect.w * .34, time_x = rect.x + rect.w * .62,
+                 detail_x = time_x + 1.6 * u;
+    for (int i = 0; i < rows && i < int(list.size()); ++i) {
+        const FlightEvent& ev = list[size_t(i)];
+        const double y = top + (i + .5) * row;
+        const Color ink = ev.warning ? (ev.label == "SURFACE" ? theme::BAD : theme::WARN)
+                          : ev.planned ? theme::CYAN : palette.INK;
+        const std::string name = ev.planned ? ev.label + " (PLAN)" : ev.label;
+        label(c, name, fit(c, {name}, 2.4f, name_w), name_x, y, Anchor::MidLeft, ink, false);
+        const std::string t = "T- " + fmt::duration(ev.seconds, day_hours_);
+        float units = 3.1f;
+        const double room = time_x - (name_x + name_w + u);
+        units *= float(std::min(1.0, room / std::max(1, c.text_width(c.font(units), t))));
+        c.text(t, units, palette.INK, time_x, y, Anchor::MidRight);
+        // The detail only where it fits whole at 2.2u (the owner's floor for value text).
+        if (!ev.detail.empty() && c.text_width(c.font(2.2f), ev.detail) <= rect.right() - 1.5 * u - detail_x)
+            c.text(ev.detail, 2.2f, palette.DIM_INK, detail_x, y, Anchor::MidLeft);
     }
-    double altitude = 1, speed = 1;
-    for (const auto& sample : history_)
-        altitude = std::max(altitude, sample.altitude), speed = std::max(speed, sample.speed);
-    c.text(fmt::distance(altitude), 1.4f, seg::AMBER, plot.x, plot.y - 1.1 * u, Anchor::MidLeft);
-    c.text(fmt::speed(speed), 1.4f, Color{123, 197, 212}, plot.right(), plot.y - 1.1 * u, Anchor::MidRight);
-    const Rect previous = c.clip();
-    c.set_clip(previous.clip(plot));
-    for (int series = 0; series < 2; ++series) {
-        std::vector<Pt> points;
-        for (const auto& sample : history_)
-            points.push_back(
-                {float(plot.right() - (s.ut - sample.ut) / 180 * plot.w),
-                 float(plot.bottom() - (series ? sample.speed / speed : sample.altitude / altitude) * plot.h)});
-        c.polyline(points, false, float(.18 * u), series ? Color{123, 197, 212} : seg::AMBER);
-    }
-    c.set_clip(previous);
 }
 
 void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {

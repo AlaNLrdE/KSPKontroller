@@ -37,6 +37,8 @@
 #include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
+#include "events.hpp"
+#include "fmt.hpp"
 #include "png.hpp"
 #include "redux_source.hpp"
 #include "orbitart.hpp"
@@ -1940,26 +1942,28 @@ TEST(steampunk_typefaces_do_not_leak_into_other_skins) {
     }
 }
 
-TEST(instrument_history_waits_for_samples_and_resets_for_a_new_vessel_or_time_rewind) {
-    for (const char* skin : {"steampunk", "apollo"}) {
-    Screen s(1260, 840, skin);
-    Snapshot snap = demo(600);
-    bool collecting = false;
-    s.canvas->on_text = [&](const std::string& text, const Rect&) {
-        if (text == "COLLECTING FLIGHT DATA") collecting = true;
-    };
-    auto draw = [&] { collecting = false; s.display->draw(snap, 0); return collecting; };
-    CHECK(draw());
-    CHECK(draw());  // repainting the same UT must not invent a second sample
-    snap.ut += 1;
-    CHECK(!draw());
-    snap.ut -= 5;
-    CHECK(draw());
-    snap.ut += 1;
-    CHECK(!draw());
-    snap.vessel = "Another vessel";
-    CHECK(draw());
-    }
+TEST(apollo_and_steampunk_list_next_events_instead_of_the_flight_history) {
+    // R-017 (owner, 2026-12-05): the lower-left panel lists flight_events() like the KSP skins, from the first frame.
+    for (const char* skin : {"steampunk", "apollo"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            const Snapshot snap = demo(600);
+            const std::vector<FlightEvent> list = flight_events(snap);
+            CHECK(!list.empty());
+            std::set<std::string> seen;
+            std::string joined;
+            s.canvas->on_text = [&](const std::string& text, const Rect& r) {
+                seen.insert(text);
+                joined += text;
+                if (!Rect(0, 0, size.first, size.second).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + text);
+            };
+            s.display->draw(snap, 0);
+            CHECK(!seen.count("COLLECTING FLIGHT DATA"));
+            if (std::string(skin) == "apollo")
+                CHECK(seen.count(list[0].planned ? list[0].label + " (PLAN)" : list[0].label));
+            else  // Cinzel names are lettered one character at a time; the Crimson Pro time is one text
+                CHECK(seen.count("T- " + fmt::duration(list[0].seconds, 6)));
+        }
 }
 
 TEST(body_material_catalog_is_distinct_cached_by_body_and_monochrome_only_for_crt) {
