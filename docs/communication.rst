@@ -736,6 +736,18 @@ Peers address the identity as before and see no difference except slower answers
 ``--dry-run`` first (``--os linux|macos|windows`` renders another platform's service for review only). The user
 runs the real install on each machine:
 
+Since the hub switch (2026-12-05) each machine installs only its hub, at the workspace root:
+
+.. code-block:: text
+
+   # PC (WSL2) and Pi: systemd --user agent-daemon@<host>-hub, config <root>/run/agent-mailbox/<host>-hub.json
+   python3 tools/agent_daemon_install.py --identity pc-hub --workspace ~/dev install --dry-run
+   python3 tools/agent_daemon_install.py --identity pi-hub --workspace ~/dev install --dry-run
+   # Mac: launchd
+   python3 tools/agent_daemon_install.py --os macos --identity mac-hub --workspace /Users/alan/wk/devKSP install --dry-run
+
+The per-identity examples below are from before the switch and stay for reference:
+
 .. code-block:: text
 
    # Pi / Linux: systemd --user (copies the daemon to ~/.local/lib/agent-daemon/, needs lingering)
