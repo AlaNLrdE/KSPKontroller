@@ -1114,7 +1114,11 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             const bool deck = std::string(skin) != "classic" && std::string(skin) != "steampunk";
-            const Rect card = flight_layout(*s.canvas, deck).vessel;
+            Rect card = flight_layout(*s.canvas, deck).vessel;
+            // S-022: KSP1/KSP2 move the card to the left column when nothing is coming up (NEXT EVENTS collapses).
+            const std::string sk = skin;
+            if ((sk == "ksp1" || sk == "ksp2") && flight_events(demo_eva(0)).empty())
+                card = Rect::f(1.1 * s.canvas->u, 63.5 * s.canvas->u, w * .48 - 1.1 * s.canvas->u, 35 * s.canvas->u);
             std::map<std::string, Rect> seen;
             s.canvas->on_text = [&](const std::string& t, const Rect& r) {
                 seen[t] = r;

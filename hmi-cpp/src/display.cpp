@@ -658,10 +658,11 @@ void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle
                     style.background);
     double y = by + badge + 1.4 * u;
     const std::string name = upper_text(s.vessel.empty() ? "Kerbal" : s.vessel);
-    y = c_.text(name, fit_units(c_, name, 2.6f, room), style.text, cx, y, Anchor::MidTop).bottom() + .6 * u;
+    // S-022: the name at CRITICAL 4.6u, the trait 2.6u, the level 2.2u (each only shrinks to fit the card).
+    y = c_.text(name, fit_units(c_, name, 4.6f, room), style.text, cx, y, Anchor::MidTop).bottom() + .6 * u;
     if (s.kerbal && !s.kerbal->trait.empty()) {
         const std::string trait = upper_text(s.kerbal->trait);
-        y = c_.text(trait, fit_units(c_, trait, 2.0f, room), style.fuel, cx, y, Anchor::MidTop).bottom() + .9 * u;
+        y = c_.text(trait, fit_units(c_, trait, 2.6f, room), style.fuel, cx, y, Anchor::MidTop).bottom() + .9 * u;
     }
     if (s.kerbal && s.kerbal->level) {  // five diamonds, the level's lit (KSP's stars)
         const int level = std::clamp(*s.kerbal->level, 0, 5);
@@ -673,7 +674,7 @@ void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle
             c_.polyline(diamond, true, std::max(1.0f, float(.12 * u)), style.outline);
         }
         y += 2 * d + .5 * u;
-        c_.text(fmt::str("LEVEL %d", level), 1.4, style.text, cx, y, Anchor::MidTop);
+        c_.text(fmt::str("LEVEL %d", level), VALUE_FLOOR, style.text, cx, y, Anchor::MidTop);
     }
 }
 

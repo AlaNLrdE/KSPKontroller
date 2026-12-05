@@ -298,6 +298,8 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
     gpu::destroy(t);
 }
 Rect ball_rect(const Canvas& c, const Rect& r) { return Rect(r.x, r.y, r.w, r.h - int(5 * c.u)); }
+/// S-022: a kerbal on EVA with no upcoming event: its card moves to the left column under a collapsed NEXT EVENTS.
+bool eva_card_left(const Snapshot& s) { return s.eva() && flight_events(s).empty(); }
 std::string context(const Snapshot& s) {
     if (s.state == State::Flight) return upper(s.body) + " / " + upper(fmt::situation(s.situation));
     if (s.state == State::NoVessel && s.ship) return "VAB / " + editor_mode_label(s.ship->editor_mode);
@@ -414,7 +416,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
         std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + std::to_string(int(s.state)) + ":" + s.scene;
     if (s.state == State::Flight) {
         key += ":" + s.game;  // KSP 2 has no staging panel
-        if (s.eva()) key += ":eva";  // nor a kerbal on EVA, which has no throttle, node or SAS either
+        if (s.eva()) key += eva_card_left(s) ? ":eva-left" : ":eva";  // nor a kerbal on EVA (no throttle, node, SAS)
         for (const auto& item : visible_resources(s)) key += ":" + item.first;
     }
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
@@ -652,7 +654,20 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place
     // instead of an empty table.
-    if (s.game == "ksp2" || s.eva()) {
+    // S-022: a kerbal on EVA with nothing coming up: NEXT EVENTS collapses to its title and one line, the KERBAL card
+    // takes the freed left column and ORBIT the whole right-column row.
+    const bool kerbal_left = eva_card_left(s);
+    if (kerbal_left) {
+        const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 11 * u);
+        const Rect card = Rect::f(1.1 * u, 63.5 * u, left - 1.1 * u, 35 * u);
+        events(c, art, ev, s);
+        if (art) p.group(card, "KERBAL");
+        else {
+            d_.left_panel(ev), d_.left_panel(card);
+            const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
+            d_.vessel_contents(Rect::f(card.x + u, card.y + 5 * u, card.w - 2 * u, card.h - 6 * u), s, style);
+        }
+    } else if (s.game == "ksp2" || s.eva()) {
         const Rect ev = Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u);
         events(c, art, ev, s);
         if (!art) d_.left_panel(ev);
@@ -663,10 +678,16 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         if (!art) d_.left_panel(ev), d_.left_panel(stages);
     }
     const auto layout = flight_layout(c, true);
+    // S-022: with the KERBAL card on the left, ORBIT spans the ORBIT | VESSEL row.
+    const Rect orbit_rect = kerbal_left ? Rect(layout.orbit.x, layout.orbit.y, layout.vessel.right() - layout.orbit.x,
+                                                std::max(layout.orbit.h, layout.vessel.h))
+                                        : layout.orbit;
     if (art) {
-        p.group(layout.orbit, "ORBIT");
-        p.group(layout.vessel, s.eva() ? "KERBAL" : "VESSEL");
+        p.group(orbit_rect, "ORBIT");
+        if (!kerbal_left) p.group(layout.vessel, s.eva() ? "KERBAL" : "VESSEL");
         p.group(layout.navball, "NAVBALL");
+    } else if (kerbal_left) {
+        orbit(c, orbit_rect, s);
     } else {
         orbit(c, layout.orbit, s);
         const Rect inside =
