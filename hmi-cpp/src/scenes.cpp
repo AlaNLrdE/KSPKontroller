@@ -2,6 +2,7 @@
 
 #include <cctype>
 
+#include "model.hpp"
 #include "net.hpp"
 
 namespace ksphmi {
@@ -91,5 +92,48 @@ Context read_context_reply(const std::string& address, int port) {
 }
 
 std::string read_context(const std::string& address, int port) { return read_context_reply(address, port).scene; }
+
+std::string go_request(uint32_t nonce, const std::string& target, bool confirm) {
+    return "KSPHMI/1 GO " + std::to_string(nonce) + " " + target + (confirm ? " confirm" : "");
+}
+
+std::optional<GoReply> parse_go_reply(const std::string& reply, uint32_t nonce) {
+    const std::string head = "KSPHMI/1 GO " + std::to_string(nonce) + " ";
+    if (reply.size() > 200 || reply.compare(0, head.size(), head) != 0) return std::nullopt;
+    const std::string rest = reply.substr(head.size());
+    const size_t space = rest.find(' ');
+    GoReply r;
+    r.status = rest.substr(0, space);
+    if (space != std::string::npos) r.reason = rest.substr(space + 1);
+    auto word = [](const std::string& s, bool allow_empty) {
+        if (s.empty()) return allow_empty;
+        for (char c : s)
+            if (!((c >= 'a' && c <= 'z') || c == '_')) return false;
+        return true;
+    };
+    if (!word(r.status, false) || !word(r.reason, space == std::string::npos)) return std::nullopt;
+    return r;
+}
+
+std::optional<GoReply> send_go(const std::string& address, int port, uint32_t nonce, const std::string& target,
+                               bool confirm, double timeout) {
+    auto addr = net::resolve_ipv4(address, port);
+    if (!addr) return std::nullopt;
+    net::Fd sock(net::open_socket(SOCK_DGRAM));
+    if (!sock) return std::nullopt;
+    if (net::connect_to(sock.get(), *addr) != 0) return std::nullopt;
+    const std::string request = go_request(nonce, target, confirm);
+    if (net::send_some(sock.get(), request.data(), request.size()) < 0) return std::nullopt;
+    const double deadline = monotonic() + timeout;
+    for (;;) {
+        const double left = deadline - monotonic();
+        if (left <= 0) return std::nullopt;
+        net::set_timeout(sock.get(), left);
+        char buf[256];
+        const long n = net::recv_some(sock.get(), buf, sizeof buf);
+        if (n <= 0) return std::nullopt;
+        if (auto r = parse_go_reply(std::string(buf, static_cast<size_t>(n)), nonce)) return r;
+    }
+}
 
 }  // namespace ksphmi

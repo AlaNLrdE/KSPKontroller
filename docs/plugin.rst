@@ -48,6 +48,11 @@ Settings (``config.xml``)
    * - ``PerfLog``
      - int
      - ``1`` logs the plugin's cost per frame every 10 s (see below). Default 0 when the key is missing.
+   * - ``HmiSceneCommands``
+     - int
+     - ``1`` lets the Pi HMI's touch screen open Space Center buildings and go back to the Space Center
+       (``KSPHMI/1 GO`` on UDP 50002, :doc:`hmi` "Facility commands", 0.19.34.0). Default 0 (the shipped file and a
+       missing key): the HMI's facility keys answer "off" and the game is not touched.
    * - ``SASTol``
      - double
      - Obsolete since 0.19.3. It is still read so existing files load, but SAS is no longer switched off while steering.

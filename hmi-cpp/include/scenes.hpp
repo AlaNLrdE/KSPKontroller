@@ -3,6 +3,8 @@
 #pragma once
 
 #include <array>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -40,6 +42,19 @@ std::string parse_context(const std::string& reply);
 /// One bounded request (0.15 s). An older plugin or a blocked UDP port leaves the generic waiting view.
 Context read_context_reply(const std::string& address, int port = 50002);
 std::string read_context(const std::string& address, int port = 50002);
+
+/// The facility command (KSPSerialIO 0.19.34.0, docs/hmi.rst "Facility commands"), on the same port: request
+/// "KSPHMI/1 GO <nonce> <target>[ confirm]", one reply "KSPHMI/1 GO <nonce> <status>[ <reason>]" echoing the nonce.
+std::string go_request(uint32_t nonce, const std::string& target, bool confirm);
+/// The reply's status and reason, or nullopt for anything but a well-formed reply to `nonce`.
+struct GoReply {
+    std::string status, reason;
+};
+std::optional<GoReply> parse_go_reply(const std::string& reply, uint32_t nonce);
+/// Send one request and wait up to `timeout` seconds for the reply to its nonce (other datagrams are skipped);
+/// nullopt when none came (older plugin, port blocked, a read-only web session, the game not answering).
+std::optional<GoReply> send_go(const std::string& address, int port, uint32_t nonce, const std::string& target,
+                               bool confirm, double timeout = 0.6);
 
 /// Only private, link-local or loopback IPv4 peers may redirect the HMI (Python ipaddress.is_private rules).
 bool is_local(const std::string& address);

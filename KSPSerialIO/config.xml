@@ -16,4 +16,5 @@
   <int name="WheelSteerEnable">2</int>
   <int name="WheelThrottleEnable">2</int>
   <double name="SASTol">0.1</double>
+  <int name="HmiSceneCommands">0</int>
 </config>

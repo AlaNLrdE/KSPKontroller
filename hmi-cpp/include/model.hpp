@@ -146,6 +146,13 @@ struct MechJebReply {
     std::string reply;
 };
 
+/// KSPSerialIO's reply to the last facility command (Command::GoFacility, UDP 50002 "KSPHMI/1 GO"): status ok,
+/// disabled, invalid, refused, busy, unsaved, failed, or no_reply (nothing came back); `seq` grows with every reply.
+struct FacilityReply {
+    uint32_t seq = 0;
+    std::string target, status, reason;
+};
+
 // ------------------------------------------------------------------------------------------- orbit view
 struct Axes {
     Vec3 x{1, 0, 0}, y{0, 0, 1};
@@ -456,6 +463,7 @@ struct Snapshot {
     std::optional<Docking> docking;
     std::string docking_problem;
     std::optional<MechJebReply> mechjeb_reply;
+    std::optional<FacilityReply> facility_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
     /// Connecting after this source had a game link (R-007): the header says LINK LOST in red rather than SEARCHING
     /// in amber. Set by Source::publish; a fresh source (start-up, a switch to the simulator) starts searching.

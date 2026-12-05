@@ -773,6 +773,44 @@ TEST(scene_context_carries_an_optional_skin) {
         CHECK_EQ(parse_context_reply(reply).skin, "");
 }
 
+TEST(facility_command_request_and_reply_text) {
+    CHECK_EQ(go_request(17, "vab", false), "KSPHMI/1 GO 17 vab");
+    CHECK_EQ(go_request(4294967295u, "space_center", true), "KSPHMI/1 GO 4294967295 space_center confirm");
+    auto r = parse_go_reply("KSPHMI/1 GO 17 busy locked", 17);
+    CHECK(r && r->status == "busy" && r->reason == "locked");
+    r = parse_go_reply("KSPHMI/1 GO 17 ok", 17);
+    CHECK(r && r->status == "ok" && r->reason.empty());
+    for (const char* bad : {"KSPHMI/1 GO 18 ok", "KSPHMI/1 GO 17 ", "KSPHMI/1 GO 17 OK", "KSPHMI/1 GO 17 ok ",
+                            "KSPHMI/1 GO 17 ok two words", "KSPHMI/1 vab", "KSPHMI/1 GO 170 ok"})
+        CHECK(!parse_go_reply(bad, 17));
+}
+
+TEST(facility_command_waits_for_the_reply_to_its_own_nonce) {
+    // A loopback stand-in for KSPSerialIO's port: first a stale reply (another nonce), then the right one.
+    net::Fd server(net::open_socket(SOCK_DGRAM));
+    auto any = net::resolve_ipv4("127.0.0.1", 0);
+    CHECK(server && any && ::bind(server.get(), reinterpret_cast<const sockaddr*>(&*any), sizeof *any) == 0);
+    sockaddr_in bound{};
+    CHECK(net::local_address(server.get(), bound));
+    const int port = ntohs(bound.sin_port);
+    std::string asked;
+    std::thread game([&] {
+        net::set_timeout(server.get(), 2.0);
+        char buf[256];
+        sockaddr_in peer{};
+        const long n = net::recv_from(server.get(), buf, sizeof buf, &peer);
+        if (n <= 0) return;
+        asked.assign(buf, size_t(n));
+        for (const char* reply : {"KSPHMI/1 GO 6 ok", "KSPHMI/1 GO 7 unsaved"})
+            net::send_to(server.get(), reply, std::strlen(reply), peer);
+    });
+    const auto r = send_go("127.0.0.1", port, 7, "space_center", false, 1.5);
+    game.join();
+    CHECK_EQ(asked, "KSPHMI/1 GO 7 space_center");
+    CHECK(r && r->status == "unsaved");
+    CHECK(!send_go("127.0.0.1", port, 8, "vab", false, .2));  // nobody answers: nullopt, never a hang
+}
+
 TEST(discovery_accepts_only_local_peers) {
     for (const char* a : {"127.0.0.1", "192.168.100.10", "10.0.0.5", "172.16.1.1", "169.254.3.4"}) CHECK(is_local(a));
     for (const char* a : {"8.8.8.8", "1.1.1.1", "not-an-ip", "192.168.1", "192.168.001.1", "1.2.3.4.5", "256.1.1.1"})
