@@ -110,6 +110,23 @@ class KioskTest(unittest.TestCase):
         self.assertIn('Restart=always', hmi)
         self.assertIn('StartLimitIntervalSec=0', hmi)
 
+    def test_the_hmi_has_top_priority_and_the_web_bridge_the_next(self):
+        """User, 2026-12-05: on the Pi ksphmi comes first, ksphmi-web second, all background work after them. Only
+        what a user unit may do without root: no negative Nice=, no OOMScoreAdjust= below the manager's."""
+        def settings(name):
+            text = (SCRIPT.parent / name).read_text()
+            return dict(l.split('=', 1) for l in text.splitlines() if l and not l.startswith(('#', '[')))
+        hmi, web = settings('ksphmi.service'), settings('ksphmi-web.service')
+        self.assertEqual((hmi['CPUWeight'], hmi['IOWeight']), ('1000', '1000'))
+        self.assertNotIn('Nice', hmi)  # 0: negative needs CAP_SYS_NICE
+        self.assertNotIn('OOMScoreAdjust', hmi)  # the lowest a user unit can keep
+        self.assertLess(int(web['CPUWeight']), int(hmi['CPUWeight']))
+        self.assertLess(int(web['IOWeight']), int(hmi['IOWeight']))
+        self.assertGreater(int(web['CPUWeight']), 100)  # above the default (and the background units' 20)
+        self.assertGreater(int(web['OOMScoreAdjust']), 0)
+        self.assertLess(int(web['OOMScoreAdjust']), 500)  # killed before the HMI, after the background units
+        self.assertTrue(0 <= int(web['Nice']) < 10)
+
 
     @unittest.skipIf(os.name == 'nt' or not shutil.which('sh'), 'POSIX sh and AF_UNIX sockets only')
     def test_intro_script_plays_holds_the_last_frame_and_quits_on_request(self):

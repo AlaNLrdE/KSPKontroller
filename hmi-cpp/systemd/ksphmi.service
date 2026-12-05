@@ -28,6 +28,14 @@ WorkingDirectory=%h/.local/share/ksphmi
 ExecStart=%h/.local/bin/ksphmi
 Restart=always
 RestartSec=3
+# Top priority on the Pi (user, 2026-12-05): everything else yields to the HMI. A user unit cannot raise itself
+# (negative Nice= needs CAP_SYS_NICE, a lower OOMScoreAdjust= needs root), so the HMI stays at nice 0 and the
+# manager's OOM score, the background units (agents, mailbox, kspsim) take Nice=10..15, CPUWeight=20, idle I/O and
+# OOMScoreAdjust=500. The weights below act only when the user manager has the controller delegated (cpu: yes on
+# Raspberry Pi OS bookworm/trixie, `cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/
+# cgroup.controllers`; io usually not); without it systemd ignores them, harmless. Default weight is 100.
+CPUWeight=1000
+IOWeight=1000
 
 [Install]
 WantedBy=default.target

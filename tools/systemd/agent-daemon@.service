@@ -16,7 +16,14 @@ Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/python3 %h/.local/lib/agent-daemon/agent_daemon.py --config %h/dev/ksp1/KSPKontroller/build/agent-mailbox/%i.json run
 Restart=on-failure
 RestartSec=30
-Nice=10
+# Background work: yields to ksphmi.service and ksphmi-web.service (user, 2026-12-05). All of this works in a user
+# unit without root: a higher nice, the idle I/O class, a higher OOM score; the weights act only where the user
+# manager has the cpu/io controller delegated, else systemd ignores them.
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+IOWeight=20
+OOMScoreAdjust=500
 
 [Install]
 WantedBy=default.target

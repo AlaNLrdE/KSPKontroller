@@ -21,6 +21,14 @@ WorkingDirectory=%h/dev/run/mailbox
 ExecStart=/usr/bin/python3 %h/.local/lib/agent-mailbox/agent_mailbox.py --config %h/dev/run/mailbox/server.json serve --bind 0.0.0.0 --port 50380 --journal %h/dev/run/mailbox/shared.jsonl --artifacts %h/dev/run/mailbox/evidence
 Restart=on-failure
 RestartSec=5
+# Background work: yields to ksphmi.service and ksphmi-web.service (user, 2026-12-05). All of this works in a user
+# unit without root: a higher nice, the idle I/O class, a higher OOM score; the weights act only where the user
+# manager has the cpu/io controller delegated, else systemd ignores them.
+Nice=10
+IOSchedulingClass=idle
+CPUWeight=20
+IOWeight=20
+OOMScoreAdjust=500
 
 [Install]
 WantedBy=default.target

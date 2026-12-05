@@ -64,6 +64,33 @@ description: How to reach, deploy, diagnose and change the Raspberry Pi 4 flight
    `kRPC:` lines: mod version vs `tools/requirements.txt`, server settings, firewall rule.
 3. You cannot see the monitor. Say so, and ask the user what the screen shows after any display change.
 
+## Priority on the Pi: ksphmi first (user, 2026-12-05)
+
+ksphmi and its services have the highest priority on the Pi; everything else yields. Only what a systemd *user*
+unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `OOMScoreAdjust=` needs root):
+
+| Unit | Nice | CPUWeight / IOWeight | I/O class | OOMScoreAdjust |
+|---|---|---|---|---|
+| `ksphmi.service` | 0 | 1000 / 1000 | default | manager's (lowest possible) |
+| `ksphmi-web.service` | 5 | 200 / 200 | default | 200 |
+| `agent-mailbox.service` | 10 | 20 / 20 | idle | 500 |
+| `agent-daemon@.service` (and the Claude runs it starts) | 15 | 20 / 20 | idle | 500 |
+| `kspsim-web.service` | 15 | 20 / 20 | idle | 500 |
+
+- Default weight is 100. `CPUWeight=`/`IOWeight=` act only when the user manager has the cpu/io controller
+  delegated: `cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers`
+  (bookworm/trixie: cpu yes, io usually not); without it systemd ignores them, harmless. Nice, the idle I/O class
+  and the OOM score always work. `ksphmi-splash.service` (system unit) only runs until the HMI's first frame.
+- `./ci deploy_hmi` / `install_hmi` run the Pi's tests (and any build on the Pi) at nice 15 + `ionice -c 3`
+  (`HMI_PI_YIELD` in `ci`), so a deploy never starves a running ksphmi. Never build on the Pi while ksphmi is in
+  use; heavy work waits or moves to the PC.
+- Units take effect only once reinstalled on the Pi: `./ci deploy_hmi`, `./ci deploy_hmi_web` and
+  `./ci deploy_sim_web` copy theirs, reload and restart; `python3 tools/agent_daemon_install.py --identity pi-hub
+  ...` rewrites the daemon's template; `agent-mailbox.service` is copied by hand to `~/.config/systemd/user/`. Then
+  `systemctl --user daemon-reload` and restart the daemon and mailbox (pi-hub, with INFO to all).
+- Check: `systemctl --user show ksphmi -p CPUWeight,IOWeight,Nice,OOMScoreAdjust` (same for the other units),
+  `ps -eo pid,ni,cmd | grep -E 'ksphmi|agent_|kspsim'`, `ionice -p <pid>`, `cat /proc/<pid>/oom_score_adj`.
+
 ## Display facts (learned the hard way, 2026-11-14)
 
 - SDL's `kmsdrm` driver (tried through Debian's pygame) needs Mesa EGL/GLES (Lite lacks them: "EGL not

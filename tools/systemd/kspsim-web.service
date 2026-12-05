@@ -19,6 +19,14 @@ ExecStartPre=/bin/mkdir -p %h/dev/run/kspsim
 ExecStart=/usr/bin/python3 -m kspsim --no-board --headless --status-period 60 --address 0.0.0.0 --rpc-port 50010 --stream-port 50011 --context-port 50012 --web-port 8090 --scenario orbit --pi-source-file %h/dev/run/ksphmi/source.toml
 Restart=always
 RestartSec=3
+# Background work: yields to ksphmi.service and ksphmi-web.service (user, 2026-12-05). All of this works in a user
+# unit without root: a higher nice, the idle I/O class, a higher OOM score; the weights act only where the user
+# manager has the cpu/io controller delegated, else systemd ignores them.
+Nice=15
+IOSchedulingClass=idle
+CPUWeight=20
+IOWeight=20
+OOMScoreAdjust=500
 
 [Install]
 WantedBy=default.target

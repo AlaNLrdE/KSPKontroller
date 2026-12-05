@@ -5,6 +5,7 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -378,7 +379,8 @@ hmi_kiosk() { record kiosk; }
         tests = ['ksphmi_tests', 'ksphmi_render_tests']
         for name in ['ksphmi'] + tests:
             code = 1 if name == failing_test else 0
-            (build / name).write_text('#!/bin/sh\necho ran %s >> "$HOME/ran"\nexit %d\n' % (name, code), newline='\n')
+            (build / name).write_text('#!/bin/sh\necho ran %s >> "$HOME/ran"\n(nice || true) >> "$HOME/niceness" 2>/dev/null\n'
+                                      'exit %d\n' % (name, code), newline='\n')
         bin_dir.mkdir()
         (bin_dir / 'python3').write_text('#!/bin/sh\necho "python3 $*" >> "$HOME/ran"\n', newline='\n')
         (bin_dir / 'python3').chmod(0o755)  # macOS/Linux skip a non-executable file on PATH (Git Bash does not)
@@ -391,6 +393,8 @@ hmi_kiosk() { record kiosk; }
         script = stubs + ci_functions('hmi_pack_sources', 'hmi_ship_cross', 'hmi_test_and_install') + 'hmi_ship_cross\n'
         env = dict(os.environ, FAKE_HOME=home.as_posix(), FAKE_BIN=bin_dir.as_posix(), HMI_DIR=hmi.as_posix(),
                    HMI_PI_BUILD=build.as_posix(), HMI_PI_TESTS=' '.join(tests), HMI_HOST='fake-pi',
+                   HMI_PI_YIELD=re.search(r"^HMI_PI_YIELD='(.*)'$", (ROOT / 'ci').read_text(encoding='utf-8'),
+                                          re.M).group(1),
                    TRACE=(root / 'trace').as_posix())
         return run_bash(script, env), home / '.local'
 
@@ -408,6 +412,15 @@ hmi_kiosk() { record kiosk; }
         self.assertTrue((pi / 'share/ksphmi/systemd/file.txt').is_file())
         self.assertFalse((pi / 'share/ksphmi.next').exists())
         self.assertFalse((pi / 'share/ksphmi.old').exists())
+
+    @unittest.skipUnless(shutil.which('renice') and sys.platform.startswith('linux'), 'Linux renice')
+    def test_pi_tests_yield_to_the_running_hmi(self):
+        # ksphmi has top priority on the Pi (user, 2026-12-05): the deploy's tests run at nice 15 (and idle I/O).
+        result, pi = self.ship()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        levels = (pi.parent / 'niceness').read_text().split()
+        self.assertEqual(len(levels), 2)
+        self.assertTrue(all(int(level) >= 15 for level in levels), levels)
 
     def test_failed_pi_test_leaves_the_running_hmi_untouched(self):
         result, pi = self.ship(failing_test='ksphmi_render_tests')
