@@ -864,6 +864,14 @@ the cockpit layout render test): update them.
   it goes through the hook. Capture: `--demo-descent --skin S --flight-scene orbit --size 1260x840 --seconds 3`.
 - `TerrainPoller` tests need a temp cache dir; on the Pi the cache is `~/.cache/ksphmi/terrain` (or
   `$KSPHMI_TERRAIN_CACHE`). Measure the tile cost in the game from KSP.log (`terrain tile ... us per cell`).
+- `--screenshot` always draws off-screen with SDL's software renderer. To capture what the GPU renderer (Metal on
+  macOS) really drew, run the full-screen HMI with `XDG_RUNTIME_DIR=DIR` and `kill -USR1 <pid>`: the next frame goes
+  to `DIR/ksphmi-shot.png` (log line `live screenshot:`). Compare it with a `--screenshot --size WxH` render to tell
+  renderer differences from drawing differences (2026-12-04: the Tracking sweep was translucent in both on the Mac).
+- clang (macOS, iOS) rejects int -> double narrowing in braced initializers (`Point2{rect.x, y}`,
+  `-Wc++11-narrowing`); GCC (PC, Pi, cross builds) only warns, so a PC-built commit can break the Mac build.
+  Write `double(rect.x)`. From the Mac, reach the Pi as `ssh ksphmi` (its alias sets the Pi's user), never the
+  bare `kspKontrollerPi.local`, which logs in with the Mac's user and is refused.
 
 ## HMI in the browser (2026-12-04, docs/hmi.rst "HMI in the browser")
 
