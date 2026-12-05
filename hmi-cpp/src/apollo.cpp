@@ -1279,7 +1279,7 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
     const double u = c.u;
     if (art)  // steampunk: the scene indicator in the band above ORBIT / VESSEL (cached with the panel)
         paint_scene_indicator(c, scene_indicator(c, "steampunk"),
-                              {palette.WELL, palette.BEZEL, palette.INK, palette.INK}, scene_indicator_label());
+                              {palette.WELL, palette.BEZEL, palette.INK, palette.INK}, scene_indicator_label(c));
     const double top = 8 * u, bottom = c.h - 2.5 * u;
     const double left_w = c.w * 0.44;
     const double x0 = 2.5 * u;

@@ -1080,7 +1080,9 @@ int run(int argc, char** argv) {
                     s.overlay_dirty = true;
                 }
                 s.canvas->set_target(nullptr);
-                // The touch screen: scene content only, without header and ribbon (its control strip navigates).
+                // Its own scenes only on the ribbon and INSTRUMENTS' counter; the touch screen without header / ribbon.
+                s.canvas->scene_mask = 0;
+                for (FlightScene f : s.scenes) s.canvas->scene_mask |= 1u << static_cast<int>(f);
                 s.canvas->touch_panel = s.role == Screen::Role::Touch;
             }
             s.display = std::make_unique<Display>(cfg, *s.canvas);

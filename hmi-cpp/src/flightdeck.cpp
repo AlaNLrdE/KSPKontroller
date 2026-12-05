@@ -189,7 +189,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         // INSTRUMENTS has no ribbon: the name plate carries the scene indicator (scene_indicator(), user-facing
         // name INSTRUMENTS) instead of the skin's name.
         paint_scene_indicator(c, scene_indicator(c, "apollo"), {Color{13, 16, 16}, Color{48, 52, 52}, WHITE, GREEN},
-                              scene_indicator_label());
+                              scene_indicator_label(c));
         glass(c, Rect::f(w * .20, 1.3 * u, w * .23, 3.5 * u));
         glass(c, Rect::f(w * .44, 1.3 * u, w * .17, 3.5 * u));
         glass(c, Rect::f(w * .62, 1.3 * u, w * .16, 3.5 * u));

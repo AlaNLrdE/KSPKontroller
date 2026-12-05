@@ -523,7 +523,7 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         paint_scene_indicator(c, scene_indicator(c, redux_ ? "ksp2" : "ksp1"),
                               redux_ ? SceneIndicatorStyle{Color{20, 22, 44}, Color{62, 66, 156}, WHITE, WHITE}
                                      : SceneIndicatorStyle{Color{24, 28, 30}, Color{70, 78, 84}, WHITE, WHITE},
-                              scene_indicator_label());
+                              scene_indicator_label(c));
     else if (waiting)
         p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
                Anchor::MidLeft, c.w * .31);

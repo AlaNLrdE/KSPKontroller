@@ -2832,12 +2832,53 @@ TEST(ribbon_tab_hits_reach_the_empty_band_above_the_ribbon) {
         }
 }
 
+TEST(main_screen_ribbon_and_counter_list_only_its_own_scenes) {
+    // Two displays: the main screen's ribbon, its tab clicks and INSTRUMENTS' counter know only the main screen's
+    // scenes (every one but COCKPIT and MECHJEB by default); one screen keeps all ten.
+    uint32_t mask = 0;
+    for (FlightScene f : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) mask |= 1u << static_cast<int>(f);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : {std::pair<int, int>{1680, 1120}, {2520, 1680}}) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/10");
+            s.canvas->scene_mask = mask;
+            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/8");
+            const RibbonLayout r = ribbon_layout(*s.canvas);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const bool listed = (mask >> i) & 1u;
+                CHECK_EQ(r.tabs[size_t(i)].w > 0, listed);
+                if (listed) CHECK(r.ribbon.contains(r.tabs[size_t(i)]));
+                for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!r.tabs[size_t(i)].collides(r.tabs[size_t(j)]));
+            }
+            for (FlightScene shown : {FlightScene::Orbit, FlightScene::Map, FlightScene::Glance}) {
+                d.set_flight_scene(shown);
+                d.draw(demo(30), 2);
+                const auto hits = ribbon_tab_hits(*s.canvas, skin);
+                for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                    if (!((mask >> i) & 1u)) {
+                        CHECK(hits[size_t(i)].w == 0);
+                        continue;
+                    }
+                    const auto tab = d.ribbon_tab_hit(hits[size_t(i)].centerx(), hits[size_t(i)].centery());
+                    CHECK(tab && *tab == static_cast<FlightScene>(i));
+                }
+                // nowhere along the ribbon does a press reach COCKPIT or MECHJEB
+                for (int x = 0; x < s.canvas->w; x += 4) {
+                    const auto tab = d.ribbon_tab_hit(x, r.ribbon.centery());
+                    CHECK(!tab || (*tab != FlightScene::Cockpit && *tab != FlightScene::MechJeb));
+                }
+            }
+        }
+}
+
 TEST(touch_screen_scenes_draw_no_header_and_no_ribbon) {
     // Two displays: on the touch screen COCKPIT and MECHJEB are scene content only; the control strip navigates,
     // so no tab can be pressed (a tab would switch a scene the touch screen does not own).
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         Screen s(1080, 608, skin);
         s.canvas->touch_panel = true;
+        s.canvas->scene_mask = (1u << static_cast<int>(FlightScene::Cockpit)) | (1u << static_cast<int>(FlightScene::MechJeb));
         Display& d = *s.display;
         CockpitInput cockpit;
         MechJebInput mechjeb;
@@ -2922,7 +2963,7 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
             d.set_flight_scene(FlightScene::Instruments);
             d.draw(demo(30), 2);
             s.canvas->on_text = nullptr;
-            const std::string label = scene_indicator_label();
+            const std::string label = scene_indicator_label(*s.canvas);
             CHECK_EQ(label, "INSTRUMENTS 1/10");  // the scene's name and its position among the flight scenes
             for (const auto& [t, r] : texts)
                 if (t != label && r.collides(si.box))

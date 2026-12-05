@@ -89,11 +89,16 @@ RibbonLayout ribbon_layout(const Canvas& c) {
     r.ribbon = Rect::f(m, 11.4 * u, W - 2 * m, 4.4 * u);
     // The touch screen of two displays has no ribbon (its control strip navigates): no tabs to draw or press.
     if (c.touch_panel) return r;
+    // A tab per scene this screen shows (Canvas::scene_mask: the main screen of two displays lists its own only).
+    int n = 0;
+    for (int i = 0; i < FLIGHT_SCENES; ++i) n += shows_scene(c, static_cast<FlightScene>(i));
+    if (n == 0) return r;
     const double gap = u, th = 3.6 * u, ty = r.ribbon.y + .4 * u;
     // Tabs as wide as the ribbon allows between its "< CTRL -" / "CTRL + >" captions, at most 17u each.
-    const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (FLIGHT_SCENES - 1) * gap) / FLIGHT_SCENES);
-    const double x0 = W / 2 - (FLIGHT_SCENES * tw + (FLIGHT_SCENES - 1) * gap) / 2;
-    for (int i = 0; i < FLIGHT_SCENES; ++i) r.tabs[size_t(i)] = Rect::f(x0 + i * (tw + gap), ty, tw, th);
+    const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (n - 1) * gap) / n);
+    const double x0 = W / 2 - (n * tw + (n - 1) * gap) / 2;
+    for (int i = 0, k = 0; i < FLIGHT_SCENES; ++i)
+        if (shows_scene(c, static_cast<FlightScene>(i))) r.tabs[size_t(i)] = Rect::f(x0 + k++ * (tw + gap), ty, tw, th);
     return r;
 }
 

@@ -57,8 +57,9 @@ std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x
 struct SceneIndicatorStyle {
     Color fill, arrow_fill, arrow_ink, ink;
 };
-/// The indicator's text: the scene's name and its position among the flight scenes, "INSTRUMENTS 1/10" (GLANCE made ten, S-031).
-std::string scene_indicator_label();
+/// The indicator's text: the scene's name and its position among the flight scenes the screen shows (Canvas::
+/// scene_mask), "INSTRUMENTS 1/10" on one screen (GLANCE made ten, S-031), "1/8" on the main screen of two displays.
+std::string scene_indicator_label(const Canvas& c);
 /// Draws the indicator: opaque rounded rects, two convex triangles and the label, 3.2u (owner, 2026-12-05), between
 /// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& style, const std::string& name);

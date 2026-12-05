@@ -269,9 +269,14 @@ Rect instrument_face(const std::vector<InstrumentButton>& buttons, Ctl ctl) {
     return Rect();
 }
 
-std::string scene_indicator_label() {
-    return std::string(ctl_legend(Ctl::TabInstruments)) +
-           fmt::str(" %d/%d", static_cast<int>(FlightScene::Instruments) + 1, FLIGHT_SCENES);
+std::string scene_indicator_label(const Canvas& c) {
+    int n = 0, at = 0;
+    for (int i = 0; i < FLIGHT_SCENES; ++i) {
+        if (!shows_scene(c, static_cast<FlightScene>(i))) continue;
+        ++n;
+        if (static_cast<FlightScene>(i) == FlightScene::Instruments) at = n;
+    }
+    return std::string(ctl_legend(Ctl::TabInstruments)) + fmt::str(" %d/%d", std::max(1, at), std::max(1, n));
 }
 
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& st, const std::string& name) {
@@ -1119,7 +1124,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     else if (snap.state == State::Flight) {
         flight(snap);
         paint_scene_indicator(c_, scene_indicator(c_, "classic"), {Color{26, 30, 34}, Color{48, 56, 66}, ACCENT, VALUE},
-                              scene_indicator_label());
+                              scene_indicator_label(c_));
     } else if (tracking_shown(snap)) {
         ClassicCockpitPainter painter;
         paint_tracking_station(c_, true, snap, painter, now, 12.0 * c_.u);
