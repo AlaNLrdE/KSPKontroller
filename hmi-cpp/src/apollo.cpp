@@ -883,7 +883,8 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         k.screen = CAMERAS_SCENE;
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
-        if (s.eva()) k.scene = "eva";  // no staging, throttle, node or SAS art for a kerbal
+        // no staging, throttle, node or SAS art for a kerbal; S-022: its card on the left under a collapsed NEXT EVENTS
+        if (s.eva()) k.scene = eva_card_left(s) ? "eva-left" : "eva";
         else std::tie(k.stage_rows, k.stage_active) = stage_rows(s);
         const auto resource_names = hmi_resource_names(s);
         k.resource_names = resource_names;
@@ -1313,10 +1314,19 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
                  : periapsis_level(s) == Level::Warn ? theme::WARN  // in the atmosphere
                                                      : theme::VALUE,
                  nullptr, nullptr, &dials[i]);
-        const Rect res = Rect::f(x0, 46 * u, left_w - x0, 18 * u);
+        // S-022: a kerbal on EVA with nothing coming up: RESOURCES fits its one bar, NEXT EVENTS collapses to its
+        // title and one line, and the KERBAL card takes the freed space below it (ORBIT takes the card's place).
+        const bool kerbal_left = eva_card_left(s);
+        const Rect res = Rect::f(x0, 46 * u, left_w - x0, kerbal_left ? 10 * u : 18 * u);
         resources(c, art, res, s);
         if (!art) d_.left_panel(res);
-        if (s.eva()) {  // a kerbal has no stages: NEXT EVENTS takes the staging panel's place
+        if (kerbal_left) {
+            const Rect hist = Rect::f(x0, 57.6 * u, left_w - x0, 8 * u);
+            const Rect card = Rect::f(x0, 67.2 * u, left_w - x0, bottom - 67.2 * u);
+            events(c, art, hist, s);
+            vessel(c, art, card, s);
+            if (!art) d_.left_panel(hist), d_.left_panel(card);
+        } else if (s.eva()) {  // a kerbal has no stages: NEXT EVENTS takes the staging panel's place
             const Rect hist = Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u);
             events(c, art, hist, s);
             if (!art) d_.left_panel(hist);
@@ -1371,10 +1381,12 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
             staging(c, art, Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
         }
     }
-    const FlightLayout layout = flight_layout(c);
+    FlightLayout layout = flight_layout(c);
+    const bool card_moved = brass && eva_card_left(s);  // S-022: ORBIT spans the ORBIT | KERBAL row
+    if (card_moved) layout.orbit.w = layout.vessel.right() - layout.orbit.x;
     const Rect& orbit = layout.orbit;
     Rect orbit_well = bezel(c, orbit, "ORBIT", art);
-    vessel(c, art, layout.vessel, s);
+    if (!card_moved) vessel(c, art, layout.vessel, s);
     navball(c, art, layout.navball, s);
     if (art) {
         label(c, "INERTIAL", 1.3f, orbit.right() - 2.6 * u, orbit.y + 1.3 * u, Anchor::MidRight, palette.DIM_INK, true,

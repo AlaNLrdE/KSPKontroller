@@ -1115,10 +1115,14 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
             Screen s(w, h, skin);
             const bool deck = std::string(skin) != "classic" && std::string(skin) != "steampunk";
             Rect card = flight_layout(*s.canvas, deck).vessel;
-            // S-022: KSP1/KSP2 move the card to the left column when nothing is coming up (NEXT EVENTS collapses).
+            // S-022: every skin with NEXT EVENTS moves the card to the left column when nothing is coming up (the list
+            // collapses to one line); Classic has no such list.
             const std::string sk = skin;
-            if ((sk == "ksp1" || sk == "ksp2") && flight_events(demo_eva(0)).empty())
-                card = Rect::f(1.1 * s.canvas->u, 63.5 * s.canvas->u, w * .48 - 1.1 * s.canvas->u, 35 * s.canvas->u);
+            const double u = s.canvas->u;
+            CHECK(eva_card_left(demo_eva(0)));
+            if (sk == "ksp1" || sk == "ksp2") card = Rect::f(1.1 * u, 63.5 * u, w * .48 - 1.1 * u, 35 * u);
+            if (sk == "apollo") card = Rect::f(1.4 * u, 69 * u, w * .5 - 2.9 * u, h - 70 * u);
+            if (sk == "steampunk") card = Rect::f(2.5 * u, 67.2 * u, w * .44 - 2.5 * u, h - 67.2 * u);
             std::map<std::string, Rect> seen;
             s.canvas->on_text = [&](const std::string& t, const Rect& r) {
                 seen[t] = r;

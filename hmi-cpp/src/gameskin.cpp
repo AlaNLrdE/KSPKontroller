@@ -298,8 +298,6 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
     gpu::destroy(t);
 }
 Rect ball_rect(const Canvas& c, const Rect& r) { return Rect(r.x, r.y, r.w, r.h - int(5 * c.u)); }
-/// S-022: a kerbal on EVA with no upcoming event: its card moves to the left column under a collapsed NEXT EVENTS.
-bool eva_card_left(const Snapshot& s) { return s.eva() && flight_events(s).empty(); }
 std::string context(const Snapshot& s) {
     if (s.state == State::Flight) return upper(s.body) + " / " + upper(fmt::situation(s.situation));
     if (s.state == State::NoVessel && s.ship) return "VAB / " + editor_mode_label(s.ship->editor_mode);

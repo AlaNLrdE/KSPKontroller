@@ -120,4 +120,6 @@ std::vector<FlightEvent> flight_events(const Snapshot& s) {
     return sorted;
 }
 
+bool eva_card_left(const Snapshot& s) { return s.eva() && flight_events(s).empty(); }
+
 }  // namespace ksphmi
