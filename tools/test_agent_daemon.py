@@ -748,6 +748,22 @@ class ForeignRepoTest(unittest.TestCase):
                 daemon.TOOLS, daemon.WORK = old
 
 
+class PiPriorityTest(unittest.TestCase):
+    """User, 2026-12-05: on the Pi ksphmi and its services come first; the agents, the mailbox server and the
+    simulator yield (settings a user unit may take without root)."""
+
+    def test_background_units_yield_to_the_hmi(self):
+        for name in ('agent-daemon@.service', 'agent-mailbox.service', 'kspsim-web.service'):
+            text = (Path(__file__).resolve().parent / 'systemd' / name).read_text(encoding='utf-8')
+            unit = dict(l.split('=', 1) for l in text.splitlines() if l and not l.startswith(('#', '[')))
+            with self.subTest(name):
+                self.assertTrue(10 <= int(unit['Nice']) <= 15)
+                self.assertEqual(unit['IOSchedulingClass'], 'idle')
+                self.assertLessEqual(int(unit['CPUWeight']), 20)
+                self.assertLessEqual(int(unit['IOWeight']), 20)
+                self.assertGreaterEqual(int(unit['OOMScoreAdjust']), 500)
+
+
 class InstallerTest(unittest.TestCase):
     def dry(self, system, action='install', identity='pc-claude', repo=None, tools=None, extra=()):
         out = []

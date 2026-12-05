@@ -214,6 +214,11 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
   50380 (mailbox) are taken. Deploy with `./ci deploy_hmi_web` / `./ci deploy_sim_web` (interactive only, same
   pi-deploy lock + INFO). Cockpit audio stays OFF on the Pi (config.local.toml); the Pi has no keyboard: the game
   PC's numpad is the remote (check KSP's settings.cfg before giving any numpad key a job: "." is NAVBALL_TOGGLE).
+- **ksphmi has top priority on the Pi** (user, 2026-12-05): `ksphmi.service` first, then `ksphmi-web.service`;
+  everything else (agent daemons and Claude runs, mailbox server, kspsim, deploy tests) runs at lower priority and
+  yields (unit settings: raspberry-pi-hmi skill). Never build on the Pi: builds are cross-compiled on the PC
+  (`./ci deploy_hmi`); `./ci install_hmi` and the on-Pi fallback only while nobody flies (they run at nice 15, idle
+  I/O). While ksphmi is in flight use, heavy work on the Pi waits or moves to the PC.
 - Game art reaches the HMI only at RUNTIME from the user's own install (planet colour/normal maps, relief, EVE
   clouds, map/NavBall icons, vessel meshes/textures), cached on the Pi/Mac disks; repo fixtures, tests and the
   demo are synthetic. Never commit game-derived images or meshes.

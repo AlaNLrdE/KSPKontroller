@@ -847,6 +847,10 @@ HMI_CROSS_DEBS="g++-13-aarch64-linux-gnu gcc-13-aarch64-linux-gnu cpp-13-aarch64
   libgcc-13-dev-arm64-cross libstdc++6-arm64-cross libgcc-s1-arm64-cross"
 # The test programs the Pi runs before a cross-built ksphmi replaces the running one (ctest's C++ tests).
 HMI_PI_TESTS="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_audio_tests ksphmi_render_tests"
+# ksphmi has top priority on the Pi (user, 2026-12-05): the tests and builds a deploy runs there take nice 15 and the
+# idle I/O class (no root needed), so they never starve a running HMI. Put first in a remote script: it lowers that
+# shell, and with it every program the script starts.
+HMI_PI_YIELD='renice -n 15 -p $$ >/dev/null 2>&1 || true; ionice -c 3 -p $$ >/dev/null 2>&1 || true'
 
 hmi_ssh_client() {
   local client=ssh
@@ -1419,11 +1423,12 @@ build_hmi_pi_native() {
   local start=$SECONDS gen=()
   if command -v ninja >/dev/null 2>&1; then gen=(-G Ninja); fi
   log "Building the HMI and its tests natively (Release) in build/hmi-cpp-pi"
+  # nice 15 + idle I/O: a running ksphmi keeps the CPU (HMI_PI_YIELD)
   # shellcheck disable=SC2086
-  cmake -S "$HMI_DIR" -B "$HMI_PI_BUILD" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Release -DKSPHMI_TEST_SOURCE_DIR=. \
+  nice -n 15 ionice -c 3 cmake -S "$HMI_DIR" -B "$HMI_PI_BUILD" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Release -DKSPHMI_TEST_SOURCE_DIR=. \
     >/dev/null
   # shellcheck disable=SC2086
-  cmake --build "$HMI_PI_BUILD" -j"$(nproc 2>/dev/null || echo 4)" --target ksphmi $HMI_PI_TESTS
+  nice -n 15 ionice -c 3 cmake --build "$HMI_PI_BUILD" -j"$(nproc 2>/dev/null || echo 4)" --target ksphmi $HMI_PI_TESTS
   log "Native build done in $((SECONDS - start)) s: build/hmi-cpp-pi"
 }
 
@@ -1449,7 +1454,7 @@ hmi_ship_cross() {
 # service keeps its binary until hmi_install_service restarts it; a failed test leaves the installed HMI untouched.
 hmi_test_and_install() {
   log "Running the tests on $HMI_HOST"
-  hmi_ssh "set -e; cd ~/.local/share/ksphmi.next
+  hmi_ssh "set -e; $HMI_PI_YIELD; cd ~/.local/share/ksphmi.next
     for t in $HMI_PI_TESTS; do echo \"==> \$t\"; ./build/\$t; done
     if command -v python3 >/dev/null; then
       echo '==> test_setup_kiosk.py'; python3 -B tests/test_setup_kiosk.py
@@ -1484,7 +1489,7 @@ hmi_copy_sources() {
 hmi_build_on_pi() {
   # The running service keeps its binary until hmi_install_service restarts it: a failed build or test leaves it.
   log "Building on $HMI_HOST (CMake Release, -j4) in ~/.cache/ksphmi-build"
-  hmi_ssh "set -e
+  hmi_ssh "set -e; $HMI_PI_YIELD
     cmake -S ~/.local/share/ksphmi.next -B ~/.cache/ksphmi-build -DCMAKE_BUILD_TYPE=Release \
       -DKSPHMI_TEST_SOURCE_DIR=. >/dev/null
     cmake --build ~/.cache/ksphmi-build -j4 --target ksphmi $HMI_PI_TESTS
