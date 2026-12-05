@@ -1255,6 +1255,7 @@ void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s
     d_.orbit_crt = false;
     d_.orbit_label = [&c, &s](const std::string& t, float units, Color color, double x, double y, Anchor a) {
         if (t == s.body) return Rect();
+        if (brass && (color == theme::MUTED || color == theme::LABEL)) color = palette.DIM_INK;  // S-003: grey 2.5:1 -> 8.8:1
         // R-006: value labels (distances, T- times) arrive at VALUE_FLOOR and keep it, drawn plain like the tiles'
         // readouts ("132.3 km") so they take exactly the room Display::pin_value measured; captions stay engraved.
         if (units >= VALUE_FLOOR) return c.text(t, units, color, x, y, a);

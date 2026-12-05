@@ -20,6 +20,7 @@
 #include "log.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
+#include "theme.hpp"
 #include "resource_ui.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
@@ -755,6 +756,7 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_.body(c, s.body, x, y, radius, false); };
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {
         if (value == s.body) return Rect();
+        if (ink == theme::MUTED) ink = Color{124, 134, 160};  // S-003: #7C86A0 caption, 5.1:1 on KSP2's well, 4.7:1 on KSP1's
         return c.text(value, std::min(VALUE_FLOOR, size), ink, x, y, a);  // R-006: values arrive at the floor
     };
     d_.orbit(Rect::f(r.x + .5 * c.u, r.y, r.w - c.u, r.h - 1.0 * c.u), s);
