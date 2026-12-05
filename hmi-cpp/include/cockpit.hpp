@@ -36,6 +36,21 @@ inline void set_touch_portrait(Canvas& c) {
     c.u = c.w / TOUCH_PORTRAIT_WIDTH_U;
 }
 
+/// The main screen's portrait canvas is this many units wide: 1u = 1680 / 107 = 15.7 px, 2.11 mm on the 16 in
+/// BOE panel (0.134 mm a pixel), the unit of the text-size census, so the type ramp keeps its physical sizes there.
+constexpr double MAIN_PORTRAIT_WIDTH_U = 107;
+/// The main screen's flight scenes with a portrait layout (the others stay letterboxed landscape layouts).
+inline bool has_main_portrait_layout(FlightScene s) {
+    return s == FlightScene::Instruments || s == FlightScene::Glance || s == FlightScene::Orbit;
+}
+/// Make `c` the main screen's portrait canvas: main_portrait, and u from its width (MAIN_PORTRAIT_WIDTH_U).
+inline void set_main_portrait(Canvas& c) {
+    c.main_portrait = true;
+    c.u = c.w / MAIN_PORTRAIT_WIDTH_U;
+}
+/// The main screen's portrait layouts apply: a main_portrait canvas taller than wide.
+inline bool main_portrait(const Canvas& c) { return c.main_portrait && c.h > c.w; }
+
 /// The scene ribbon below the header (cockpit panel and MechJeb scenes): a tab per FlightScene.
 struct RibbonLayout {
     Rect ribbon;

@@ -1,4 +1,5 @@
 #include "flightdeck.hpp"
+#include "cockpit.hpp"
 #include "gputextures.hpp"
 #include "apollo.hpp"
 #include "config.hpp"
@@ -182,23 +183,30 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         assets = std::make_unique<Art>(c);
         sliced(c, assets->panel, Rect(0, 0, c.w, c.h), 2 * u);
     }
-    // Slim continuous flight-deck header.
-    const Rect header = Rect::f(.5 * u, .5 * u, w - u, 5.4 * u);
+    // Slim continuous flight-deck header. On the main screen's portrait canvas (two displays) it takes two rows: the
+    // scene indicator, vessel and body / situation windows, then the clock window and the four lamps.
+    const bool tall = main_portrait(c);
+    const InstrumentsPortrait P = instruments_portrait(c, true);
+    const Rect header = Rect::f(.5 * u, .5 * u, w - u, tall ? 11.0 * u : 5.4 * u);
+    const Rect vessel_glass = tall ? Rect::f(35 * u, 1.3 * u, 36 * u, 3.5 * u) : Rect::f(w * .20, 1.3 * u, w * .23, 3.5 * u);
+    const Rect body_glass = tall ? Rect::f(72 * u, 1.3 * u, w - 73.2 * u, 3.5 * u) : Rect::f(w * .44, 1.3 * u, w * .17, 3.5 * u);
+    const Rect clock_glass = tall ? Rect::f(1.2 * u, 6.8 * u, 33 * u, 3.5 * u) : Rect::f(w * .62, 1.3 * u, w * .16, 3.5 * u);
     if (art) {
         sliced(c, assets->panel, header, 1.5 * u);
         // INSTRUMENTS has no ribbon: the name plate carries the scene indicator (scene_indicator(), user-facing
         // name INSTRUMENTS) instead of the skin's name.
         paint_scene_indicator(c, scene_indicator(c, "apollo"), {Color{13, 16, 16}, Color{48, 52, 52}, WHITE, GREEN},
                               scene_indicator_label(c));
-        glass(c, Rect::f(w * .20, 1.3 * u, w * .23, 3.5 * u));
-        glass(c, Rect::f(w * .44, 1.3 * u, w * .17, 3.5 * u));
-        glass(c, Rect::f(w * .62, 1.3 * u, w * .16, 3.5 * u));
+        glass(c, vessel_glass);
+        glass(c, body_glass);
+        glass(c, clock_glass);
     } else {
-        text(c, capitals(s.vessel), 2.6f, GREEN, w * .315, 3 * u, Anchor::Center, w * .23 - 2 * u);
-        text(c, capitals(s.body + " / " + fmt::situation(s.situation)), 2.4f, GREEN, w * .525, 3 * u, Anchor::Center,
-             w * .17 - 2 * u);
-        text(c, fmt::clock(s.ut, d_.config().format.day_hours), 2.4f, GREEN, w * .70, 3 * u, Anchor::Center,
-             w * .16 - 2 * u);
+        text(c, capitals(s.vessel), 2.6f, GREEN, vessel_glass.centerx(), vessel_glass.centery() + .05 * u, Anchor::Center,
+             vessel_glass.w - 2 * u);
+        text(c, capitals(s.body + " / " + fmt::situation(s.situation)), 2.4f, GREEN, body_glass.centerx(),
+             body_glass.centery() + .05 * u, Anchor::Center, body_glass.w - 2 * u);
+        text(c, fmt::clock(s.ut, d_.config().format.day_hours), 2.4f, GREEN, clock_glass.centerx(),
+             clock_glass.centery() + .05 * u, Anchor::Center, clock_glass.w - 2 * u);
     }
     // The fourth lamp shows the top caution of the shared order (cautions.hpp), red for PE SURF, with the count of
     // the other active ones ("NO DATA +3"); unlit it reads CAUTION. The deck is drawn only in flight, so NO LINK
@@ -212,7 +220,8 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, top != Caution::None};
     for (int i = 0; i < 4; ++i) {
         if ((i == 1 || i == 2) && s.eva()) continue;  // a kerbal on EVA has no SAS or RCS
-        const Rect r = Rect::f(w * .79 + i * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
+        const double lx = tall ? 36 * u : w * .79, lw = tall ? (w - 37.2 * u) / 4 : w * .205 / 4;
+        const Rect r = Rect::f(lx + i * lw, tall ? 6.7 * u : 1.2 * u, lw - .55 * u, 3.7 * u);
         annunciator(c, r, i == 3 && !art ? caution.c_str() : lamps[i], art, art ? false : lit[i],
                     i < 3 ? GREEN : caution_red(top, flags.link_lost) ? RED : AMBER);
         if (!art && on_lamp && i < 3) on_lamp(lamps[i], lit[i] ? &GREEN : nullptr);
@@ -221,7 +230,8 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         for (Caution k : CAUTION_ORDER)
             on_lamp(caution_legend(k, flags.link_lost),
                     flags.active(k) ? caution_red(k, flags.link_lost) ? &RED : &AMBER : nullptr);
-    const double gap = .8 * u, tw = (left - 1.4 * u - 4 * gap) / 5, th = 12.4 * u;
+    const double gap = .8 * u, tw = ((tall ? P.telemetry.right() : left) - 1.4 * u - 4 * gap) / 5;
+    const double th = tall ? (P.telemetry.h - gap) / 2 : 12.4 * u, ty = tall ? P.telemetry.y : 7 * u;
     struct Metric {
         const char* label;
         std::string digits, unit;
@@ -239,8 +249,8 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         {"PERIOD", s.eccentricity >= 1 ? "--" : fmt::duration(s.period, d_.config().format.day_hours), ""},
         {"SEMI-MAJOR", distance_km(s.semi_major_axis).first, distance_km(s.semi_major_axis).second}};
     for (int i = 0; i < 10; ++i) {
-        const Rect r = Rect::f(1.4 * u + (i % 5) * (tw + gap), 7 * u + (i / 5) * (th + gap), tw, th);
-        const Rect read = Rect::f(r.x + .8 * u, r.y + 6 * u, r.w - 1.6 * u, 5 * u);
+        const Rect r = Rect::f(1.4 * u + (i % 5) * (tw + gap), ty + (i / 5) * (th + gap), tw, th);
+        const Rect read = Rect::f(r.x + .8 * u, tall ? r.bottom() - 5.6 * u : r.y + 6 * u, r.w - 1.6 * u, 5 * u);
         if (art) {
             sliced(c, assets->module, r, 1.7 * u);
             text(c, metrics[i].label, 3.0f, WHITE, r.centerx(), r.y + 2.6 * u, Anchor::Center, r.w - 2 * u);
@@ -253,7 +263,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
             if (d_.on_tile_end) d_.on_tile_end(r);
         }
     }
-    const Rect res = Rect::f(1.4 * u, 34 * u, left - 1.4 * u, 22 * u);
+    const Rect res = tall ? P.resources : Rect::f(1.4 * u, 34 * u, left - 1.4 * u, 22 * u);
     if (art) group(c, *assets, res, "RESOURCES");
     else d_.left_panel(res);
     const char* names[] = {"LiquidFuel", "Oxidizer", "ElectricCharge", "MonoPropellant", "SolidFuel", "XenonGas"};
@@ -314,15 +324,19 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     // coming up it collapses to its title and one line, the KERBAL card takes the freed space below it and ORBIT
     // the whole ORBIT | KERBAL row.
     const bool kerbal_left = eva_card_left(s);
-    const Rect hist = Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u,
-                              kerbal_left ? 11 * u : s.eva() ? c.h - 58.7 * u : 24 * u);
-    const Rect card = Rect::f(1.4 * u, hist.bottom() + 1.3 * u, left - 1.4 * u, c.h - 1.4 * u - hist.bottom() - 1.3 * u);
+    const Rect hist = tall ? (kerbal_left ? Rect::f(P.events.x, P.events.y, P.events.w, 11 * u)
+                              : s.eva()   ? span(P.events, P.staging)
+                                          : P.events)
+                           : Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u,
+                                     kerbal_left ? 11 * u : s.eva() ? c.h - 58.7 * u : 24 * u);
+    const Rect card = tall ? span(Rect::f(hist.x, hist.bottom() + 1.3 * u, hist.w, u), P.staging)
+                           : Rect::f(1.4 * u, hist.bottom() + 1.3 * u, left - 1.4 * u, c.h - 1.4 * u - hist.bottom() - 1.3 * u);
     if (art) {
         group(c, *assets, hist, "NEXT EVENTS");
         glass(c, Rect::f(hist.x + 1.5 * u, hist.y + 4 * u, hist.w - 3 * u, hist.h - 5.2 * u));
     }
     events(c, art, hist, s);
-    const Rect stages = Rect::f(1.4 * u, 82.6 * u, left - 1.4 * u, c.h - 84 * u);
+    const Rect stages = tall ? P.staging : Rect::f(1.4 * u, 82.6 * u, left - 1.4 * u, c.h - 84 * u);
     if (!art) {
         d_.left_panel(hist);
         if (!s.eva()) d_.left_panel(stages);
@@ -350,7 +364,8 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     auto layout = flight_layout(c, true);
     if (kerbal_left) {  // S-022: ORBIT spans the row, the card moved to the left column
-        layout.orbit.w = layout.vessel.right() - layout.orbit.x;
+        layout.orbit = tall ? span(layout.orbit, layout.vessel) : Rect(layout.orbit.x, layout.orbit.y,
+                                                                         layout.vessel.right() - layout.orbit.x, layout.orbit.h);
         layout.vessel = card;
         if (!art) d_.left_panel(card);
     }
@@ -377,7 +392,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         for (int i = 0; i < 4 && !s.eva(); ++i) {
             auto r = resource(s, names[i]);
             const auto f = r ? r->fraction() : std::nullopt;
-            const double y = v.y + (7 + i * 5.5) * u;
+            const double y = v.y + 7 * u + i * std::min(5.5 * u, (v.h - 9.6 * u) / 3);  // closer in a short well
             text(c, labels[i], 1.45f, WHITE, v.x + v.w * .52, y, Anchor::MidLeft, v.w * .43);
             const Rect bar = Rect::f(v.x + v.w * .52, y + 1.1 * u, v.w * .41, 1.5 * u);
             c.rounded_rect(bar, 2, Color{42, 48, 43});

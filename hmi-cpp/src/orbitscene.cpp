@@ -24,6 +24,19 @@ OrbitSceneLayout orbit_scene_layout(const Canvas& c) {
     const double u = c.u, W = c.w, H = c.h, m = 2.5 * u, top = 16.5 * u, bottom = H - 2.0 * u;
     OrbitSceneLayout l;
     l.ribbon = ribbon_layout(c);
+    if (main_portrait(c)) {
+        // The main screen's portrait canvas (two displays): the view across the width, taller than in landscape,
+        // and ORBIT DATA below it in two columns with SIDE VIEW / SYSTEM along its foot.
+        const double ptop = l.ribbon.ribbon.bottom() + 1.6 * u, data_h = 46.0 * u;
+        l.view = Rect::f(m, ptop, W - 2 * m, bottom - ptop - 1.8 * u - data_h);
+        l.data = Rect::f(m, l.view.bottom() + 1.8 * u, W - 2 * m, bottom - l.view.bottom() - 1.8 * u);
+        const double bw = (l.data.w - 3.6 * u) / 2, by = l.data.bottom() - 9.6 * u;
+        l.side = Rect::f(l.data.x + 1.2 * u, by, bw, 5.6 * u);
+        l.system = Rect::f(l.side.right() + 1.2 * u, by, bw, 5.6 * u);
+        l.side_key = Rect::f(l.side.centerx() - 3.2 * u, l.side.bottom() + .7 * u, 6.4 * u, 2.2 * u);
+        l.system_key = Rect::f(l.system.centerx() - 3.2 * u, l.system.bottom() + .7 * u, 6.4 * u, 2.2 * u);
+        return l;
+    }
     const double data_w = std::max(40.0 * u, W * .27);
     l.view = Rect::f(m, top, W - 2 * m - 1.8 * u - data_w, bottom - top);
     l.data = Rect::f(l.view.right() + 1.8 * u, top, data_w, bottom - top);
@@ -70,22 +83,34 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
         draw_orbit(l.view);
     }
 
-    // The data column: sections of label / value rows, stopping above the buttons.
-    const double x = l.data.x + 1.6 * u, value_x = l.data.x + l.data.w * .42, room = l.data.right() - 1.2 * u - value_x;
+    // The data column: sections of label / value rows, stopping above the buttons. On the main screen's portrait
+    // canvas the wide panel holds two such columns: the rows continue at the top of the second one.
+    const bool two = main_portrait(c);
+    const double col_w = two ? (l.data.w - 1.2 * u) / 2 : l.data.w;
+    double x = l.data.x + 1.6 * u, value_x = l.data.x + col_w * .42, room = l.data.x + col_w - 1.2 * u - value_x;
     const double limit = l.side.y - 1.2 * u;
     double y = l.data.y + 6.4 * u;
+    DataColumns columns{x, value_x, value_x + room};
+    bool second = false;
+    auto make_room = [&](double need) {  // true when `need` more fits (moving to the second column if there is one)
+        if (y + need <= limit) return true;
+        if (!two || second) return false;
+        second = true;
+        x += col_w, value_x += col_w, y = l.data.y + 6.4 * u;
+        columns = DataColumns{x, value_x, value_x + room};
+        return true;
+    };
     auto section = [&](const std::string& title) {
-        if (y + 2.6 * u > limit) return false;
+        if (!make_room(two ? 5.3 * u : 2.6 * u)) return false;  // portrait: a title never ends a column
         y += .6 * u;
-        p.text(c, title, 1.6f, p.dim_ink(), x, y, Anchor::MidLeft, l.data.w - 3 * u);
+        p.text(c, title, 1.6f, p.dim_ink(), x, y, Anchor::MidLeft, col_w - 3 * u);
         y += 2.6 * u;
         return true;
     };
     // S-006: label | number on the decimal point + unit | countdown right-aligned.
-    const DataColumns columns{x, value_x, value_x + room};
     const Color value = p.value_ink(), plan = p.plan_ink();
     auto row = [&](const std::string& label, const std::string& text, Color ink, const std::string& when = "") {
-        if (y + 2.2 * u > limit) return;
+        if (!make_room(2.2 * u)) return;
         data_label(c, p, columns, y, label);
         data_value(c, p, columns, y, text, ink, when, ink == value ? p.ink() : ink);
         y += 2.7 * u;
@@ -172,7 +197,7 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
     if (!s.satellites.empty() && section(s.body == "Kerbol" ? "PLANETS" : "MOONS")) {
         std::string names;
         for (const SystemBody& b : s.satellites) names += (names.empty() ? "" : "  ") + b.name;
-        p.text(c, names, 1.75f, value, x, y, Anchor::MidLeft, l.data.w - 3 * u);
+        p.text(c, names, 1.75f, value, x, y, Anchor::MidLeft, col_w - 3 * u);
         y += 2.7 * u;
     }
     const std::vector<FlightEvent> events = flight_events(s);

@@ -1,5 +1,7 @@
 #include "contractpopup.hpp"
 
+#include "cockpit.hpp"
+
 #include <algorithm>
 #include <cmath>
 #include <string>
@@ -76,7 +78,14 @@ bool contract_popups_held(const Snapshot& s) {
     return n.node_time && std::isfinite(*n.node_time) && *n.node_time >= 0 && *n.node_time < CONTRACT_POPUP_NODE_SECONDS;
 }
 
-Rect contract_popup_rect(const Canvas& c, bool flight_deck) { return flight_layout(c, flight_deck).vessel; }
+Rect contract_popup_rect(const Canvas& c, bool flight_deck) {
+    const Rect v = flight_layout(c, flight_deck).vessel;
+    if (!main_portrait(c)) return v;
+    // The main screen's portrait VESSEL is wide and short: the popup keeps the landscape panel's height (34u), over
+    // VESSEL and the foot of ORBIT above it.
+    const int h = std::max(v.h, int(34 * c.u));
+    return Rect(v.x, v.bottom() - h, v.w, h);
+}
 
 std::vector<std::string> contract_popup_lines(Canvas& c, CockpitPainter& p, const std::string& text, float units,
                                               double room, size_t max_lines) {

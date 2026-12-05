@@ -5696,3 +5696,258 @@ TEST(countdowns_read_as_clocks_in_every_skin) {
             }
         }
 }
+
+// -------------------------------------------------------------------------------------------- main screen portrait
+namespace {
+
+/// The main screen's portrait canvas (two displays): the 2520x1680 BOE turned 90 degrees, INSTRUMENTS / GLANCE's
+/// portrait layouts (set_main_portrait) and the main screen's scenes (all but COCKPIT and MECHJEB).
+struct PortraitMain {
+    ScreenLayout layout;
+    Screen screen;
+    explicit PortraitMain(const std::string& skin, int rotation = 90)
+        : layout(screen_layout(2520, 1680, rotation, 1.0, false, true)), screen(layout.scene_px_w, layout.scene_px_h, skin) {
+        set_main_portrait(*screen.canvas);
+        uint32_t mask = 0;
+        for (FlightScene f : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) mask |= 1u << static_cast<int>(f);
+        screen.canvas->scene_mask = mask;
+    }
+    /// A pointer at scene pixel (x, y): to the panel through the rotation and back (main.cpp Screen::to_scene).
+    std::pair<int, int> tap(double x, double y, int rotation) const {
+        const double cx = layout.scene.x + (x + .5) * layout.scene.w / layout.scene_px_w;
+        const double cy = layout.scene.y + (y + .5) * layout.scene.h / layout.scene_px_h;
+        const Point2 p = canvas_to_panel(cx, cy, 2520, 1680, rotation);
+        const auto [fx, fy] = finger_to_canvas(float(p.first / 2520), float(p.second / 1680), 2520, 1680, rotation);
+        return {int((fx - layout.scene.x) * layout.scene_px_w / layout.scene.w),
+                int((fy - layout.scene.y) * layout.scene_px_h / layout.scene.h)};
+    }
+};
+
+bool deck_skin(const std::string& skin) { return skin != "classic" && skin != "steampunk"; }
+
+/// Each string's smallest drawn height in units (on_text boxes) over a draw of `scene`.
+std::map<std::string, double> text_heights(Screen& s, FlightScene scene, const Snapshot& snap) {
+    std::map<std::string, double> out;
+    s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+        const double h = r.h / s.canvas->u;
+        auto it = out.find(t);
+        if (it == out.end() || h < it->second) out[t] = h;
+    };
+    s.display->set_flight_scene(scene);
+    s.display->draw(snap, 2);
+    s.canvas->on_text = nullptr;
+    return out;
+}
+
+}  // namespace
+
+TEST(main_portrait_layouts_fill_the_main_screen) {
+    const ScreenLayout l = screen_layout(2520, 1680, 90, 1.0, false, true);
+    CHECK_EQ(l.scene.x, 0);
+    CHECK_EQ(l.scene.y, 0);
+    CHECK_EQ(l.scene.w, 1680);
+    CHECK_EQ(l.scene.h, 2520);
+    PortraitMain m("classic");
+    CHECK(main_portrait(*m.screen.canvas));
+    CHECK(std::fabs(m.screen.canvas->u - 1680.0 / MAIN_PORTRAIT_WIDTH_U) < 1e-9);
+    CHECK(has_main_portrait_layout(FlightScene::Instruments) && has_main_portrait_layout(FlightScene::Glance));
+    CHECK(has_main_portrait_layout(FlightScene::Orbit) && !has_main_portrait_layout(FlightScene::Cameras));
+    // the landscape canvas (one screen, or the main screen's other scenes) keeps its layouts
+    Screen flat(2520, 1680);
+    CHECK(!main_portrait(*flat.canvas));
+    flat.canvas->main_portrait = true;
+    CHECK(!main_portrait(*flat.canvas));  // only taller than wide
+}
+
+TEST(main_portrait_instruments_panels_tile_the_canvas_and_grow_the_navball) {
+    for (const bool deck : {false, true}) {
+        PortraitMain m(deck ? "ksp1" : "classic");
+        const Canvas& c = *m.screen.canvas;
+        const InstrumentsPortrait p = instruments_portrait(c, deck);
+        const Rect screen(0, 0, c.w, c.h);
+        const Rect panels[] = {p.telemetry, p.navball, p.orbit, p.vessel, p.resources, p.events, p.staging};
+        for (const Rect& r : panels) {
+            CHECK(screen.contains(r));
+            CHECK(r.w > 20 * c.u && r.h > 15 * c.u);
+        }
+        for (size_t i = 0; i < std::size(panels); ++i)
+            for (size_t j = i + 1; j < std::size(panels); ++j) CHECK(!panels[i].collides(panels[j]));
+        CHECK(c.h - p.staging.bottom() <= 2 * c.u);  // the panels fill the height
+        CHECK(c.h - p.vessel.bottom() <= 2 * c.u);
+        const FlightLayout f = flight_layout(c, deck);
+        CHECK(f.orbit == p.orbit && f.vessel == p.vessel && f.navball == p.navball);
+        // R-013's popup docks over VESSEL, as tall as the landscape panel (over the foot of ORBIT)
+        const Rect pop = contract_popup_rect(c, deck);
+        CHECK(screen.contains(pop) && pop.contains(p.vessel) && pop.h >= 34 * c.u - 1);
+        // the NavBall's globe and the ORBIT panel are larger (physical size: both canvases' unit) than in landscape
+        Screen flat(2520, 1680);
+        const FlightLayout l = flight_layout(*flat.canvas, deck);
+        // Classic / Steampunk: the classic and plain globes; Apollo / KSP1 / KSP2: the plain and flight-deck ones
+        for (const auto& [classic, flight_deck] : {std::pair<bool, bool>{!deck, false}, {false, deck}}) {
+            const double tall = Navball::globe_geometry(c, f.navball, classic, flight_deck).r / c.u;
+            const double wide = Navball::globe_geometry(*flat.canvas, l.navball, classic, flight_deck).r / flat.canvas->u;
+            if (tall < wide * 1.08) check::fail(__FILE__, __LINE__, "the portrait globe is not larger: " + std::to_string(tall) + " vs " + std::to_string(wide));
+        }
+        CHECK(std::min(f.orbit.w, f.orbit.h) / c.u > std::min(l.orbit.w, l.orbit.h) / flat.canvas->u * 1.1);
+    }
+}
+
+TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin) {
+    Snapshot ksp2_game = demo(30);
+    ksp2_game.game = "ksp2";
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        const double u = s.canvas->u;
+        const InstrumentsPortrait p = instruments_portrait(*s.canvas, deck_skin(sk));
+        // INSTRUMENTS' text lies in the header or in one panel; GLANCE's below its ribbon in one of its modules
+        const Rect left = span(p.resources, p.staging), right = span(p.orbit, p.vessel);
+        Screen flat(2520, 1680, skin);
+        flat.canvas->scene_mask = s.canvas->scene_mask;
+        for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit}) {
+            std::vector<Rect> zones;
+            if (scene == FlightScene::Instruments) zones = {p.band, p.telemetry, p.navball, left, right};
+            else if (scene == FlightScene::Orbit) {
+                const OrbitSceneLayout o = orbit_scene_layout(*s.canvas);
+                zones = {o.ribbon.ribbon, o.view, o.data};
+            } else {
+                const GlanceSceneLayout g = glance_scene_layout(*s.canvas);
+                zones = {g.ribbon.ribbon, g.caution, g.event, g.height, g.apsis[0], g.apsis[1], g.apsis[2], g.throttle,
+                         g.resource, g.sas};
+            }
+            for (const Snapshot& snap : {demo(30), demo_eva(0), demo_eva(30), ksp2_game}) {
+                const std::string who = sk + " " + flight_scene_name(scene) + (snap.eva() ? " eva" : "") + " " + snap.game;
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    if (!Rect(0, 0, s.canvas->w, s.canvas->h).contains(r))
+                        check::fail(__FILE__, __LINE__, who + ": text outside the canvas: " + t);
+                    if (r.bottom() <= 12.0 * u) return;  // the header
+                    bool inside = false;
+                    for (const Rect& z : zones) inside = inside || z.inflate(2, 2).contains(r);
+                    if (!inside)
+                        check::fail(__FILE__, __LINE__, who + ": text outside its panel: " + t + " at " + std::to_string(r.x) +
+                                                            "," + std::to_string(r.y));
+                };
+                s.display->set_flight_scene(scene);
+                s.display->draw(snap, 2);
+                s.canvas->on_text = nullptr;
+                // nothing lettered smaller (in units, one physical size) than the landscape layout letters it
+                const auto tall = text_heights(s, scene, snap), wide = text_heights(flat, scene, snap);
+                for (const auto& [t, h] : tall) {
+                    if (t.size() < 3) continue;  // Steampunk / Apollo letter tracked labels one glyph at a time
+                    const auto it = wide.find(t);
+                    if (it != wide.end() && h < it->second * .9 - .05)
+                        check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + t + " " + std::to_string(h) +
+                                                            "u vs " + std::to_string(it->second) + "u");
+                }
+            }
+        }
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Glance, FlightScene::Orbit}) {
+                s.display->set_flight_scene(scene);
+                s.display->draw(demo(30), 2);
+                s.canvas->flush();
+                save_png(s.surface, std::string(dir) + "/" + sk + "_main_portrait_" + flight_scene_name(scene) + ".png");
+            }
+        }
+    }
+}
+
+TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_every_skin) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const Rect nav = flight_layout(*s.canvas, deck_skin(sk)).navball;
+        d.set_flight_scene(FlightScene::Instruments);
+        d.draw(demo(30), 2);
+        const auto buttons = instrument_buttons(*s.canvas, sk, false);
+        CHECK(buttons.size() >= 10);
+        for (size_t i = 0; i < buttons.size(); ++i) {
+            CHECK(nav.contains(buttons[i].face));
+            for (size_t j = i + 1; j < buttons.size(); ++j) CHECK(!buttons[i].hit.collides(buttons[j].hit));
+        }
+        const SceneIndicator si = scene_indicator(*s.canvas, sk);
+        CHECK(Rect(0, 0, s.canvas->w, s.canvas->h).contains(si.box));
+        CHECK(si.box.w >= 30 * s.canvas->u);
+        for (const int rotation : {90, 270}) {
+            for (const auto& b : buttons)
+                for (const auto& [px, py] : {std::pair<double, double>{b.face.centerx(), b.face.centery()},
+                                             {b.face.x + 2.0, b.face.y + 2.0}, {b.face.right() - 3.0, b.face.bottom() - 3.0}}) {
+                    const auto [x, y] = m.tap(px, py, rotation);
+                    const auto hit = d.instruments_hit(x, y);
+                    if (!hit || *hit != b.ctl) check::fail(__FILE__, __LINE__, sk + ": a click missed " + ctl_legend(b.ctl));
+                }
+            for (const auto& [arrow, step] : {std::pair<Rect, int>{si.prev, -1}, {si.next, 1}}) {
+                const auto [x, y] = m.tap(arrow.centerx(), arrow.centery(), rotation);
+                const auto hit = d.scene_step_hit(x, y);
+                CHECK(hit && *hit == step);
+            }
+        }
+        d.set_flight_scene(FlightScene::Glance);
+        d.draw(demo(30), 2);
+        CHECK(d.glance_shown());
+        const RibbonLayout r = ribbon_layout(*s.canvas);
+        const auto hits = ribbon_tab_hits(*s.canvas, sk);
+        int tabs = 0;
+        for (int i = 0; i < FLIGHT_SCENES; ++i) {
+            const FlightScene f = static_cast<FlightScene>(i);
+            const bool listed = f != FlightScene::Cockpit && f != FlightScene::MechJeb;
+            CHECK_EQ(r.tabs[size_t(i)].w > 0, listed);
+            if (!listed) continue;
+            ++tabs;
+            CHECK(r.ribbon.contains(r.tabs[size_t(i)]));
+            CHECK(hits[size_t(i)].y >= 11.5 * s.canvas->u);  // below the two-row headers
+            for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!hits[size_t(i)].collides(hits[size_t(j)]));
+            for (const int rotation : {90, 270}) {
+                const Rect& t = r.tabs[size_t(i)];
+                const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+                const auto tab = d.ribbon_tab_hit(x, y);
+                if (!tab || *tab != f) check::fail(__FILE__, __LINE__, sk + ": a click missed the tab " + flight_scene_name(f));
+            }
+        }
+        CHECK_EQ(tabs, 8);
+        // GLANCE's modules sit below the ribbon, inside the canvas, without overlaps
+        const GlanceSceneLayout g = glance_scene_layout(*s.canvas);
+        const Rect mods[] = {g.caution, g.event, g.height, g.apsis[0], g.apsis[1], g.apsis[2], g.throttle, g.resource, g.sas};
+        for (size_t i = 0; i < std::size(mods); ++i) {
+            CHECK(mods[i].y > r.ribbon.bottom());
+            CHECK(Rect(0, 0, s.canvas->w, s.canvas->h).contains(mods[i]));
+            for (size_t j = i + 1; j < std::size(mods); ++j) CHECK(!mods[i].collides(mods[j]));
+        }
+    }
+}
+
+TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const OrbitSceneLayout l = orbit_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        for (const Rect& r : {l.view, l.data, l.side, l.system, l.side_key, l.system_key}) CHECK(screen.contains(r));
+        CHECK(l.view.y > l.ribbon.ribbon.bottom() && !l.view.collides(l.data));
+        CHECK(l.data.contains(l.side) && l.data.contains(l.system) && !l.side.collides(l.system));
+        CHECK(s.canvas->h - l.data.bottom() <= 2 * s.canvas->u + 1);
+        // the view is larger (in units) than the landscape scene's
+        Screen flat(2520, 1680, skin);
+        const OrbitSceneLayout w = orbit_scene_layout(*flat.canvas);
+        CHECK(std::min(l.view.w, l.view.h) / s.canvas->u > std::min(w.view.w, w.view.h) / flat.canvas->u);
+        d.set_flight_scene(FlightScene::Orbit);
+        d.draw(demo(30), 2);
+        CHECK(d.orbit_scene_shown());
+        for (const int rotation : {90, 270}) {
+            for (const auto& [r, kind] : {std::pair<Rect, OrbitHit::Kind>{l.side, OrbitHit::Side}, {l.system, OrbitHit::System}}) {
+                const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
+                const auto hit = d.orbit_hit(x, y);
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed an ORBIT button");
+            }
+            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
+            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
+            const auto tab = d.ribbon_tab_hit(x, y);
+            CHECK(tab && *tab == FlightScene::Glance);
+        }
+    }
+}

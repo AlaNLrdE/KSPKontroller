@@ -47,7 +47,37 @@ std::string signed_speed(double v) { return std::isfinite(v) ? fmt::str("%+.1f m
 
 }  // namespace
 
+namespace {
+
+/// The main screen's portrait canvas (two displays): the caution band, then NEXT EVENT and ALTITUDE / VERTICAL each
+/// across the width, then the three apsis modules and THROTTLE / LOWEST RESOURCE / SAS in rows of three; the rows
+/// share the height below the two-row ribbon in proportion to their landscape heights.
+GlanceSceneLayout glance_portrait(const Canvas& c) {
+    const double u = c.u, W = c.w, m = 2.5 * u, gap = 1.6 * u;
+    GlanceSceneLayout l;
+    l.ribbon = ribbon_layout(c);
+    const double top = l.ribbon.ribbon.bottom() + 1.6 * u, bottom = c.h - 2.0 * u, w = W - 2 * m;
+    constexpr double CAUTION = 9, EVENT = 29, HEIGHT = 29, APSIS = 19, LAST = 19;
+    l.caution = Rect::f(m, top, w, CAUTION * u);  // the band keeps its height: the values take the room
+    const double grow = std::max(1.0, (bottom - top - 4 * gap - CAUTION * u) / ((EVENT + HEIGHT + APSIS + LAST) * u));
+    double y = l.caution.bottom() + gap;
+    l.event = Rect::f(m, y, w, EVENT * grow * u);
+    y = l.event.bottom() + gap;
+    l.height = Rect::f(m, y, w, HEIGHT * grow * u);
+    y = l.height.bottom() + gap;
+    const double cw = (w - 2 * gap) / 3, row3_h = APSIS * grow * u;
+    for (int i = 0; i < 3; ++i) l.apsis[i] = Rect::f(m + i * (cw + gap), y, cw, row3_h);
+    y += row3_h + gap;
+    l.throttle = Rect::f(m, y, cw, bottom - y);
+    l.resource = Rect::f(m + cw + gap, y, cw, bottom - y);
+    l.sas = Rect::f(m + 2 * (cw + gap), y, cw, bottom - y);
+    return l;
+}
+
+}  // namespace
+
 GlanceSceneLayout glance_scene_layout(const Canvas& c) {
+    if (main_portrait(c)) return glance_portrait(c);
     const double u = c.u, W = c.w, H = c.h, m = 2.5 * u, top = 16.5 * u, bottom = H - 2.0 * u, gap = 1.6 * u;
     GlanceSceneLayout l;
     l.ribbon = ribbon_layout(c);
@@ -75,6 +105,8 @@ std::optional<GlanceHit> glance_scene_hit(const GlanceSceneLayout& l, int x, int
 void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, double now) {
     const GlanceSceneLayout l = glance_scene_layout(c);
     const double u = c.u;
+    // The main screen's portrait modules are taller and as wide as the canvas: the big values grow with them.
+    const float grow = main_portrait(c) ? 1.3f : 1.0f;
     paint_ribbon(c, art, FlightScene::Glance, p);
     const Rect frames[] = {l.event, l.height, l.apsis[0], l.apsis[1], l.apsis[2], l.throttle, l.resource, l.sas};
     static const char* const titles[] = {"NEXT EVENT", "", "APOAPSIS", "PERIAPSIS",
@@ -118,7 +150,7 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             const Color ink = ev.warning ? (ev.label == "SURFACE" ? k.bad : k.warn) : ev.planned ? data.plan_ink() : k.text;
             data.text(c, ev.planned ? ev.label + " (PLAN)" : ev.label, exact_units(4.6f), ink, m.x + 1.2 * u,
                       m.y + 3.6 * u, Anchor::MidLeft, m.w - 2.4 * u);
-            big(c, data, "T-" + fmt::mmss(ev.seconds), 9.0f, ev.warning ? ink : k.value, m.x + 1.2 * u,
+            big(c, data, "T-" + fmt::mmss(ev.seconds), 9.0f * grow, ev.warning ? ink : k.value, m.x + 1.2 * u,
                 m.y + m.h * .52, Anchor::MidLeft, m.w - 2.4 * u);
             data.text(c, ev.detail, exact_units(3.4f), k.dim, m.x + 1.2 * u, m.bottom() - 2.6 * u, Anchor::MidLeft,
                       m.w - 2.4 * u);
@@ -130,11 +162,11 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
         const Rect m = module_of(l.height, u);
         const double half = m.h / 2;
         data.text(c, "ALTITUDE", exact_units(2.2f), k.dim, m.x + 1.2 * u, m.y + 1.6 * u, Anchor::MidLeft, m.w);
-        big(c, data, fmt::distance(s.altitude), 6.4f, k.value, m.right() - 1.2 * u, m.y + half * .58, Anchor::MidRight,
+        big(c, data, fmt::distance(s.altitude), 6.4f * grow, k.value, m.right() - 1.2 * u, m.y + half * .58, Anchor::MidRight,
             m.w - 2.4 * u);
         data.text(c, "VERTICAL", exact_units(2.2f), k.dim, m.x + 1.2 * u, m.y + half + 1.6 * u, Anchor::MidLeft, m.w);
         const Color vs = std::isfinite(s.vertical_speed) && s.vertical_speed < 0 && s.altitude < 10000 ? k.warn : k.value;
-        big(c, data, signed_speed(s.vertical_speed), 6.4f, vs, m.right() - 1.2 * u, m.y + half * 1.58,
+        big(c, data, signed_speed(s.vertical_speed), 6.4f * grow, vs, m.right() - 1.2 * u, m.y + half * 1.58,
             Anchor::MidRight, m.w - 2.4 * u);
     }
 
@@ -155,7 +187,7 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
                                stage_dv ? k.value : k.dim};
         for (int i = 0; i < 3; ++i) {
             const Rect m = module_of(l.apsis[i], u);
-            big(c, data, values[i], 4.6f, inks[i], m.x + 1.2 * u, m.y + m.h * .36, Anchor::MidLeft, m.w - 2.4 * u);
+            big(c, data, values[i], 4.6f * grow, inks[i], m.x + 1.2 * u, m.y + m.h * .36, Anchor::MidLeft, m.w - 2.4 * u);
             if (!whens[i].empty())
                 data.text(c, whens[i], exact_units(3.4f), k.dim, m.x + 1.2 * u, m.y + m.h * .78, Anchor::MidLeft,
                           m.w - 2.4 * u);
@@ -170,7 +202,7 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             const Rect bar = Rect::f(m.x + 1.2 * u, m.y + m.h * .62, m.w - 2.4 * u, 2.6 * u);
             c.rounded_rect(bar, float(.4 * u), Color{30, 34, 38});
             if (t > 0) c.rounded_rect(Rect::f(bar.x, bar.y, std::max(1.0, bar.w * t), bar.h), float(.4 * u), theme::GOOD);
-            big(c, data, fmt::str("%.0f %%", t * 100), 4.6f, k.value, m.x + 1.2 * u, m.y + m.h * .3, Anchor::MidLeft,
+            big(c, data, fmt::str("%.0f %%", t * 100), 4.6f * grow, k.value, m.x + 1.2 * u, m.y + m.h * .3, Anchor::MidLeft,
                 m.w - 2.4 * u);
         } else {
             data.text(c, "--", exact_units(4.6f), k.dim, m.x + 1.2 * u, m.y + m.h * .3, Anchor::MidLeft);
@@ -192,7 +224,7 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             data.text(c, hmi_resource_label(lowest->name), exact_units(2.6f), k.text, m.x + 1.2 * u, m.y + 2.2 * u,
                       Anchor::MidLeft, m.w - 2.4 * u);
             const std::string tag = resource_tag(f);
-            big(c, data, fmt::str("%.0f %%", *f * 100) + (tag.empty() ? "" : "  " + tag), 4.6f, ink, m.x + 1.2 * u,
+            big(c, data, fmt::str("%.0f %%", *f * 100) + (tag.empty() ? "" : "  " + tag), 4.6f * grow, ink, m.x + 1.2 * u,
                 m.y + m.h * .62, Anchor::MidLeft, m.w - 2.4 * u);
         } else {
             data.text(c, "--", exact_units(4.6f), k.dim, m.x + 1.2 * u, m.y + m.h * .5, Anchor::MidLeft);
@@ -208,7 +240,7 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             if (s.nav->sas && mode == "OFF") mode = "ON";
             if (s.nav->sas) {  // the lit chip, its legend at CRITICAL size (a lamp letters at most ~2u)
                 p.lamp(c, m, "", Lamp::Green, false);
-                big(c, p, mode, 4.6f, p.face_ink(Lamp::Green), m.centerx(), m.centery(), Anchor::Center, m.w - 2 * u);
+                big(c, p, mode, 4.6f * grow, p.face_ink(Lamp::Green), m.centerx(), m.centery(), Anchor::Center, m.w - 2 * u);
             }
             else p.text(c, "SAS OFF", exact_units(3.4f), p.dim_ink(), m.centerx(), m.centery(), Anchor::Center);
         }

@@ -171,7 +171,33 @@ double shown_body_radius(double true_px, double periapsis_px, double u) {
     return std::max({2.0, true_px, floor});
 }
 
+InstrumentsPortrait instruments_portrait(const Canvas& c, bool flight_deck) {
+    const double u = c.u, W = c.w, H = c.h, gap = 1.0 * u;
+    // Below the header: Classic's rule sits at 11u, Steampunk's plates end at 6.3u with its indicator band below them,
+    // and Apollo / KSP1 / KSP2 letter their header in two rows on the narrow canvas (portrait_header()).
+    const double m = flight_deck ? 1.4 * u : 2.0 * u, top = 12.4 * u, bottom = H - 1.4 * u;
+    const double tiles = (flight_deck ? 22.0 : 24.0) * u, ball = (flight_deck ? 61.0 : 57.0) * u;
+    InstrumentsPortrait p;
+    p.band = Rect::f(m, 6.6 * u, W - 2 * m, top - 7.2 * u);
+    p.telemetry = Rect::f(m, top, W - 2 * m, tiles);
+    p.navball = Rect::f(m, p.telemetry.bottom() + gap, W - 2 * m, ball);
+    const double y = p.navball.bottom() + gap, h = bottom - y;
+    const double right_w = 41.5 * u, right_x = W - m - right_w, left_w = right_x - gap - m;
+    // ORBIT takes 62 % of the right column; the left column's panels share their height 35 / 33 / 32.
+    p.orbit = Rect::f(right_x, y, right_w, h * .62 - gap / 2);
+    p.vessel = Rect::f(right_x, p.orbit.bottom() + gap, right_w, bottom - p.orbit.bottom() - gap);
+    const double free = h - 2 * gap;
+    p.resources = Rect::f(m, y, left_w, free * .35);
+    p.events = Rect::f(m, p.resources.bottom() + gap, left_w, free * .33);
+    p.staging = Rect::f(m, p.events.bottom() + gap, left_w, bottom - p.events.bottom() - gap);
+    return p;
+}
+
 FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
+    if (main_portrait(c)) {
+        const InstrumentsPortrait p = instruments_portrait(c, flight_deck);
+        return FlightLayout{p.orbit, p.vessel, p.navball};
+    }
     if (flight_deck) {
         const double u = c.u, gap = .9 * u, x = c.w * .5, width = c.w - x - 1.4 * u;
         const double vessel = width * .43;
@@ -194,9 +220,13 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
 SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
     const double u = c.u, W = c.w;
     Rect box;
-    if (skin == "apollo") box = Rect::f(1.2 * u, 1.0 * u, W * .19 - 1.6 * u, 4.4 * u);  // the header's name plate
+    if (skin == "apollo" && main_portrait(c)) box = Rect::f(1.2 * u, 1.0 * u, 33 * u, 4.4 * u);  // row 1, left
+    else if (skin == "apollo") box = Rect::f(1.2 * u, 1.0 * u, W * .19 - 1.6 * u, 4.4 * u);  // the header's name plate
     else if (skin == "ksp1" || skin == "ksp2") box = Rect::f(1.3 * u, 1.0 * u, std::min(W * .32 - 1.3 * u, 33 * u), 4.3 * u);
-    else if (skin == "steampunk") {
+    else if (skin == "steampunk" && main_portrait(c)) {  // portrait: centred in the band above the tiles
+        const Rect band = instruments_portrait(c, false).band;
+        box = Rect::f(band.centerx() - 17 * u, band.centery() - 2.2 * u, 34 * u, 4.4 * u);
+    } else if (skin == "steampunk") {
         const FlightLayout l = flight_layout(c);  // the free band between the header and ORBIT / VESSEL
         const double w = std::min(32 * u, double(l.vessel.right() - l.orbit.x));
         box = Rect::f((l.orbit.x + l.vessel.right()) / 2 - w / 2, l.orbit.y - 5.4 * u, w, 4.4 * u);
@@ -1683,6 +1713,13 @@ void Display::flight(const Snapshot& s) {
     const double metric_gap = .8 * u;
     const double col_w = (left_w - x0 - metric_gap) / 2;
 
+    // The main screen's portrait canvas (two displays): instruments_portrait()'s panels, the tiles in four columns.
+    const bool portrait = main_portrait(c_);
+    const InstrumentsPortrait P = instruments_portrait(c_, false);
+    const double pw = (P.telemetry.w - 3 * metric_gap) / 4, ph = (P.telemetry.h - 2 * metric_gap) / 3;
+    auto cell = [&](int i) {
+        return Rect::f(P.telemetry.x + (i % 4) * (pw + metric_gap), P.telemetry.y + (i / 4) * (ph + metric_gap), pw, ph);
+    };
     // Compact Ap / Pe row keeps the countdowns in the label line.
     const double big_h = 7 * u;
     const Level pe_level = periapsis_level(s);  // like the cautions: no periapsis colour on the ground
@@ -1690,12 +1727,12 @@ void Display::flight(const Snapshot& s) {
     // only caution (amber) or warning (red), with the shared periapsis_level().
     Color pe_color = pe_level == Level::Bad ? BAD : pe_level == Level::Warn ? WARN : VALUE;
     bool hyperbolic = s.eccentricity >= 1;
-    tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), VALUE,
+    tile(portrait ? cell(0) : Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), VALUE,
          hyperbolic ? "" : fmt::countdown(s.time_to_apoapsis), GOOD);
     std::string pe_note = s.on_ground()              ? ""
                           : s.periapsis < 0                ? "below the surface"
                           : s.periapsis < s.atmosphere_depth ? "inside the atmosphere" : "";
-    tile(Rect::f(x0 + col_w + metric_gap, top, col_w, big_h), "PERIAPSIS", fmt::distance(s.periapsis), pe_color,
+    tile(portrait ? cell(1) : Rect::f(x0 + col_w + metric_gap, top, col_w, big_h), "PERIAPSIS", fmt::distance(s.periapsis), pe_color,
          fmt::countdown(s.time_to_periapsis), ACCENT);
     // R-008: vertical speed is amber only while falling toward the ground, the condition that opens DESCENT
     // (descent() with the same hysteresis the ORBIT panel uses); a normal half-orbit's negative rate stays white.
@@ -1717,19 +1754,41 @@ void Display::flight(const Snapshot& s) {
         {"PERIOD", hyperbolic ? "--" : fmt::duration(s.period, day_hours_), VALUE, "SEMI-MAJOR AXIS",
          fmt::distance(s.semi_major_axis), VALUE},
     };
-    double y = top + big_h + metric_gap;
-    const double row_h = 7 * u;
-    for (const Row& row : rows) {
-        tile(Rect::f(x0, y, col_w, row_h), row.la, row.va, row.ca);
-        tile(Rect::f(x0 + col_w + metric_gap, y, col_w, row_h), row.lb, row.vb, row.cb);
-        y += row_h + metric_gap;
+    if (portrait) {
+        // Four columns: APOAPSIS PERIAPSIS ALTITUDE VERTICAL SPEED, then the speeds and shape, then PERIOD and
+        // SEMI-MAJOR AXIS with the periapsis note in the free half of the last row.
+        int k = 2;
+        for (const Row& row : rows) {
+            tile(cell(k), row.la, row.va, row.ca);
+            tile(cell(k + 1), row.lb, row.vb, row.cb);
+            k += 2;
+        }
+        const Rect note = cell(10);
+        if (!pe_note.empty())
+            c_.text("PERIAPSIS: " + upper_text(pe_note), VALUE_FLOOR, pe_color, note.x + u, note.centery(), Anchor::MidLeft);
+    } else {
+        double y = top + big_h + metric_gap;
+        const double row_h = 7 * u;
+        for (const Row& row : rows) {
+            tile(Rect::f(x0, y, col_w, row_h), row.la, row.va, row.ca);
+            tile(Rect::f(x0 + col_w + metric_gap, y, col_w, row_h), row.lb, row.vb, row.cb);
+            y += row_h + metric_gap;
+        }
+        if (!pe_note.empty()) c_.text("PERIAPSIS: " + upper_text(pe_note), 1.8, pe_color, x0 + u, y - .3 * u);
     }
-    if (!pe_note.empty()) {
-        std::string upper = pe_note;
-        for (char& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
-        c_.text("PERIAPSIS: " + upper, 1.8, pe_color, x0 + u, y - .3 * u);
-    }
-    if (s.eva()) {  // a kerbal has no stages: its resources take the staging panel's place
+    if (portrait) {
+        // Classic has no NEXT EVENTS: RESOURCES and STAGING share the left column (a kerbal's resources fill it).
+        const Rect column = span(P.resources, P.staging);
+        const double res_h = s.eva() ? column.h : (column.h - 1.6 * u) * .45;
+        const Rect res = Rect::f(column.x, column.y, column.w, res_h);
+        resources(res, s);
+        left_panel(res);
+        if (!s.eva()) {
+            const Rect stages = Rect::f(column.x, res.bottom() + 1.6 * u, column.w, column.bottom() - res.bottom() - 1.6 * u);
+            staging(stages, s);
+            left_panel(stages);
+        }
+    } else if (s.eva()) {  // a kerbal has no stages: its resources take the staging panel's place
         const Rect res = Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u);
         resources(res, s);
         left_panel(res);
