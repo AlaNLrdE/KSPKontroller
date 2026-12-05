@@ -1150,22 +1150,25 @@ TEST(the_games_body_look_replaces_the_illustration) {
     OrbitArt::set_looks(nullptr);
 }
 
-// KSPHMI_SHOTS=DIR: INSTRUMENTS with fresh data and several cautions at once, in every skin, to review which one
-// the single caution window (Apollo, Steampunk, KSP1/KSP2 status button, Classic header word) shows.
-// a: PE SURF + LOW FUEL + ESCAPE (an impact on a hyperbolic arc); b: LOW FUEL + ESCAPE, periapsis above the air.
+// KSPHMI_SHOTS=DIR: INSTRUMENTS with several cautions at once, in every skin, to review which one the single
+// caution window shows (Apollo lamp, Steampunk jewel, KSP1/KSP2 status button, Classic header word), the "+N" count
+// of the others and the value colours (PERIAPSIS, resource readouts; MonoPropellant 5 % = red, fuel 18 % = amber).
+// a: PE SURF + LOW FUEL + ESCAPE (an impact on a hyperbolic arc); b: LOW FUEL + ESCAPE, periapsis above the air;
+// c: a stale sample, NO DATA + PE ATMO + LOW FUEL + ESCAPE.
 TEST(caution_order_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         Screen s(2520, 1680, skin);
-        for (const char* state : {"a", "b"}) {
+        for (const char* state : {"a", "b", "c"}) {
             Snapshot snap = demo(1200);
             snap.eccentricity = 1.2;
-            snap.periapsis = state[0] == 'a' ? -50000 : 250000;
+            snap.periapsis = state[0] == 'a' ? -50000 : state[0] == 'b' ? 250000 : 40000;
             for (auto& r : snap.systems->resources)
                 if (r.name == "LiquidFuel" || r.name == "Oxidizer") r.amount = *r.capacity * .18;
+                else if (r.name == "MonoPropellant") r.amount = *r.capacity * .05;
             const double now = monotonic();
-            snap.received = now;
+            snap.received = state[0] == 'c' ? now - 10 : now;
             s.display->draw(snap, now);
             CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_caution_order_" + state + ".png"));
         }
