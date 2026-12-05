@@ -505,17 +505,35 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         p.box(r);
         return;
     }
+    // S-010: the same four header slots as every skin. A: the scene indicator on INSTRUMENTS, else the vessel (ship,
+    // building) name 3.4u; B: body / situation 2.6u (on INSTRUMENTS the vessel name leads it); C: KSP 1's altitude
+    // odometer in flight, else the game clock 2.6u; D: the status button. The product label only while waiting.
     const bool flight = s.state == State::Flight;
-    if (flight && d_.flight_scene() == FlightScene::Instruments)  // no ribbon here: the scene indicator instead
+    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments;
+    const bool waiting = !flight && !s.ship && !find_view(s.scene);
+    const Color name_ink = redux_ ? WHITE : AMBER;
+    const std::string title = flight ? s.vessel : s.ship ? s.ship->name : find_view(s.scene) ? find_view(s.scene)->title : "";
+    if (instruments)  // no ribbon here: the scene indicator instead
         paint_scene_indicator(c, scene_indicator(c, redux_ ? "ksp2" : "ksp1"),
                               redux_ ? SceneIndicatorStyle{Color{20, 22, 44}, Color{62, 66, 156}, WHITE, WHITE}
                                      : SceneIndicatorStyle{Color{24, 28, 30}, Color{70, 78, 84}, WHITE, WHITE},
                               scene_indicator_label());
-    else
+    else if (waiting)
         p.text(redux_ ? "KSP KONTROLLER / REDUX" : "KSP KONTROLLER / STOCK", 2.8f, WHITE, r.x + u, r.centery(),
-               Anchor::MidLeft, c.w * .29);
-    const std::string title = flight ? s.vessel : s.ship ? s.ship->name : context(s);
-    p.text(upper(title), 2.4f, redux_ ? WHITE : AMBER, c.w * .34, r.centery(), Anchor::MidLeft, c.w * .28);
+               Anchor::MidLeft, c.w * .31);
+    else
+        p.text(upper(title), 3.4f, name_ink, r.x + u, r.centery(), Anchor::MidLeft, c.w * .31);
+    const std::string where = flight     ? upper(s.body) + " \xC2\xB7 " + upper(fmt::situation(s.situation))
+                              : s.ship   ? "VAB \xC2\xB7 " + editor_mode_label(s.ship->editor_mode)
+                              : !waiting ? std::string("FACILITY")
+                              : s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
+    if (instruments) {
+        const std::string name = upper(title);
+        const double room = c.w * .29, name_w = std::min(room * .55, double(c.text_width(c.font(2.6f), name)));
+        p.text(name, 2.6f, name_ink, c.w * .34, r.centery(), Anchor::MidLeft, name_w);
+        p.text(where, 2.6f, p.muted, c.w * .34 + name_w + 1.5 * u, r.centery(), Anchor::MidLeft, room - name_w - 1.5 * u);
+    } else
+        p.text(where, 2.6f, p.muted, c.w * .34, r.centery(), Anchor::MidLeft, c.w * .29);
     if (!redux_ && flight) {
         const Rect odo = Rect::f(c.w * .64, 1.1 * u, c.w * .20, 4.1 * u);
         p.box(odo, true);
@@ -532,12 +550,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
                    {95, 107, 112});
         }
         p.text(reading.unit, 2.2f, AMBER, odo.right() - u, odo.centery(), Anchor::Center, 1.7 * u);
-    } else
-        p.text(flight               ? upper(s.body)
-               : s.ship             ? "EDITOR"
-               : find_view(s.scene) ? "FACILITY"
-                                    : "NO TELEMETRY",
-               1.75f, p.muted, c.w * .66, r.centery(), Anchor::MidLeft, c.w * .18);
+    } else if (std::isfinite(s.ut) && s.ut > 0 && !waiting)
+        p.text(fmt::clock(s.ut, d_.config().format.day_hours), 2.6f, WHITE, c.w * .845, r.centery(), Anchor::MidRight,
+               c.w * .2);
     // The shared caution order (cautions.hpp) in this skin's words, PE SURFACE red, with the count of the other
     // active cautions. LOW FUEL here is the lowest of KSP's native propellants (or LiquidFuel).
     const auto* fuel = resource(s, "LiquidFuel");
