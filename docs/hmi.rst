@@ -2283,7 +2283,8 @@ The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portr
   **control strip** along the bottom: ``<`` / ``>`` step the main screen's scene, its name opens a picker of
   every main-screen scene (one row each, just above the strip), and COCKPIT / MECHJEB pick the touch screen's own
   scene. Buttons are at least 90 px (about 12 mm); while the picker is open any press outside a row closes it.
-  While playing this panel is the only way to operate the Pi.
+  While playing this panel is the only way to operate the Pi. In flight the scene name opens the **MAIN SCREEN
+  sheet** (D-001) and a **status bar** runs along the top (D-002); see *Touch sheet and status bar* below.
 * **Main screen**, board HDMI1 = ``HDMI-A-2``: the BOE 2520x1680 (3:2, no touch), turned 90 degrees to a
   1680x2520 canvas. Every other flight scene (INSTRUMENTS, CAMERAS, ORBIT, DOCKING, VESSEL, CONTRACTS, MAP VIEW,
   GLANCE, DESCENT, EVA) and the facility / editor screens. The keyboard (Ctrl+"+" / Ctrl+"-") and the numpad
@@ -2295,7 +2296,7 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   ribbon (``Canvas::touch_panel``): the control strip is the navigation, so no tab there can switch a scene the
   touch screen does not own. In flight COCKPIT and MECHJEB use **portrait layouts** that fill the 1080x1760
   canvas above the strip (``cockpit_layout`` / ``mechjeb_layout`` when ``touch_panel`` and taller than wide), with
-  their own unit: the canvas is 92u wide (1u = 11.7 px, about 2.1 mm on the 15.6in panel, as on the main screen),
+  their own unit (since D-002 the canvas is 1080x1700, between the 60 px status bar and the strip): the canvas is 92u wide (1u = 11.7 px, about 2.1 mm on the 15.6in panel, as on the main screen),
   so the type ramp and the census floor read the same. COCKPIT: ATTITUDE CONTROL across the width, STAGING &
   ABORT beside RECOVERY, SYSTEMS beside ACTION GROUPS, then THROTTLE · TIME WARP · VIEW in two rows; vertical
   sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB: the page bar
@@ -2308,6 +2309,52 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   1680x1120, centred). Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
   ``<`` / ``>`` / picker list only the main screen's own scenes (``Canvas::scene_mask``); one screen keeps all ten.
   A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
+
+**Touch sheet and status bar** (D-001, D-002, D-003 of the dual-display review, 2026-12-05; ``touchsheet.hpp``,
+``touchstatus.hpp``). Both are painted on the strip's overlay and only on the touch screen of two displays; one
+screen is unchanged.
+
+* **MAIN SCREEN sheet** (D-001). The main screen has no touch, so the controls its scenes draw are offered here.
+  Tapping the scene name on the strip opens (or closes) a sheet sitting on the strip: a title
+  (``MAIN SCREEN · MAP VIEW``), the tabs **CONTROLS** / **SCENES** and **CLOSE**, then large buttons (>= 100 px
+  tall) for the main screen's current scene. The SCENES tab is the picker (one row per main-screen scene; a pick
+  closes the sheet). CONTROLS per scene: VESSEL and INSTRUMENTS: REAL / WIRE / FUEL / HEAT / STATE and 3D MODEL /
+  WIREFRAME (dimmed in REAL / WIRE or without a 3D view); ORBIT: SIDE VIEW / SYSTEM; MAP VIEW: FOLLOW GAME / FREE,
+  FOCUS (vessel, body, target), RESET VIEW, ZOOM OUT / ZOOM IN and an arrow pad that replaces the drag (each press
+  turns the camera as a drag of a twelfth of the view, 15 degrees, through ``MapControl::drag``); CAMERAS: PREV /
+  NEXT and one row per camera (``n/N name``, up to six around the selected one; "NO CAMERAS ON THIS VESSEL"
+  without); CONTRACTS: PREV PAGE / NEXT PAGE. DOCKING and GLANCE have no controls: the sheet opens on SCENES.
+  Lit buttons repeat the state (mode, view, camera). Every button carries the main scene's own hit (``MapHit``,
+  ``OrbitHit``, ``VesselHit``, ``CamerasHit``, ``ContractsHit``; ``ContractsHit::PrevPage`` is the sheet's only
+  addition) and ``main.cpp`` hands it to the same handler a click on the main screen uses (``orbit_action``,
+  ``vessel_action``, ``map_action``, ``cameras_action``, ``contracts_action``), which go on through ``apply_keys``
+  like Ctrl+0..9. The sheet is modal but brief: the cockpit above it is dimmed and a press there only closes it
+  (never a cockpit command), COCKPIT / MECHJEB on the strip close it, ``<`` / ``>`` keep it open for the new scene,
+  and it closes by itself after 10 s untouched or when flight ends. Log: ``click: strip sheet open``,
+  ``click: sheet map``, ``touch sheet closed (idle or out of flight)``. ``--touch-sheet controls|scenes`` starts
+  with it open (screenshots).
+* **Status bar** (D-002). The touch screen's flight scenes draw no skin header, so a 60 px bar
+  (``status_bar_height``: h / 32) across the top of the portrait canvas carries its state; COCKPIT and MECHJEB
+  fill the 1080x1700 between bar and strip (every button still >= 90 px). Left to right: the link lamp (LIVE
+  green, ``STALE 12s`` amber, SEARCHING / LINK LOST) with the SIMULATOR badge (moved here from the scene's centre
+  badge), the top caution of the shared order in long words (``PE SURFACE`` on a red band with a square, the others
+  amber with a triangle, ``+N`` for the hidden ones, ``NO CAUTION`` dark) computed from the same inputs as the main
+  header in the current skin (``caution_fuel``: KSP1 / KSP2 judge the lowest native propellant), then the vessel
+  and its situation. The overlay is repainted only when the bar's text changes. Out of flight (landscape
+  letterbox) there is no bar.
+* **Popups** (D-003). In dual mode the touch screen's Display neither queues nor draws contract popups
+  (``Display::contract_popup`` returns on a ``touch_panel`` canvas), so no press on a control is taken as a
+  dismiss; the main screen shows them as before (held during burns, R-013). While the main screen shows one, the
+  status bar's right slot shows it as one line (``CONTRACT COMPLETED · Rescue ...``,
+  ``ContractPopups::shown``); a tap on that line dismisses it on both screens; a tap elsewhere on the bar does
+  nothing. The SIMULATOR badge is the only other overlay and lives in the bar.
+
+Tests (``ksphmi_render_tests``): ``touch_layout_keeps_a_status_bar_above_the_portrait_scene``,
+``touch_sheet_hits_every_button_through_both_rotations`` (every main scene, both tabs, rotation 90 and 270, each
+button >= 90 px, its action from a finger on its centre), ``touch_sheet_paints_in_every_skin_overlay``,
+``touch_status_bar_shows_the_header_caution_and_link`` (LIVE, PE SURFACE +1, PE ATMO, STALE / NO DATA, SIMULATOR,
+the skin's fuel input, the notice and its tap) and ``contract_popups_go_to_the_main_screen_only_in_dual_mode``
+(five skins). ``KSPHMI_SHOTS`` saves ``dual_touch_sheet_*.png`` and ``dual_touch_status_*.png``.
 
 Settings (``hmi-cpp/config.toml``; override in ``~/dev/run/ksphmi/config.local.toml``)::
 
@@ -2371,7 +2418,7 @@ above the census floor, every MechJeb page and sheet, five skins); and
 ``tests/test_screenshots.py`` (both portrait frames from the CLI with an empty ``XDG_CACHE_HOME``).
 
 **Cost and open points.** Phase 1 draws fewer pixels than one 2520x1680 screen (1680x1120 + 1080x608 scenes; the
-touch screen's portrait scenes draw 1080x1760),
+touch screen's portrait scenes draw 1080x1700 below the 60 px status bar),
 plus one full-panel textured copy per screen and frame and one strip overlay copy; each window waits for its own
 page flip, so two windows at 60 Hz still allow the 30 fps loop. The touch screen redraws at ``idle_fps`` while
 nobody touches it (an interaction, a held cockpit control, a popup or MechJeb activity draws every tick). Every
