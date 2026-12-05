@@ -164,6 +164,15 @@ public:
     Font& font_px(int px, bool bold = false);
     int text_width(Font& f, const std::string& s);
     Rect text(const std::string& s, float size_units, Color c, double x, double y, Anchor a = Anchor::TopLeft);
+    /// While alive, text() returns where it would draw and draws nothing (sizes text drawn through a skin hook).
+    struct Measure {
+        Canvas& c;
+        bool was;
+        explicit Measure(Canvas& canvas) : c(canvas), was(canvas.measuring_) { c.measuring_ = true; }
+        ~Measure() { c.measuring_ = was; }
+        Measure(const Measure&) = delete;
+        Measure& operator=(const Measure&) = delete;
+    };
     /// Called with every text rectangle (layout tests).
     std::function<void(const std::string&, const Rect&)> on_text;
     /// When set, every text rectangle drawn is appended (Display: where stale tags may go without covering text).
@@ -192,6 +201,7 @@ private:
     SDL_Texture* batch_texture_ = nullptr;
     bool batch_opaque_ = true;
     SDL_BlendMode blend_ = SDL_BLENDMODE_BLEND;
+    bool measuring_ = false;
     std::vector<SDL_Vertex> vertices_;
     std::vector<int> indices_;
     std::map<std::tuple<std::string, int, bool>, std::unique_ptr<Font>> fonts_;

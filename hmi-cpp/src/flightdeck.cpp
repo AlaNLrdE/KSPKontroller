@@ -467,15 +467,18 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
         bool titles, crt;
         std::function<Rect(const std::string&, float, Color, double, double, Anchor)> label;
         std::function<void(double, double, double)> body;
+        Color well;
         ~Restore() {
+            d.orbit_well = well;
             d.panel_titles = titles;
             d.orbit_crt = crt;
             d.orbit_label = std::move(label);
             d.orbit_body = std::move(body);
         }
-    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body};
+    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body, d_.orbit_well};
     const Rect screen = Rect::f(rect.x + 1.5 * u, rect.y + 4.5 * u, rect.w - 3 * u, rect.h - 6 * u);
     c.rounded_rect(screen, float(.5 * u), Color{0, 8, 3});
+    d_.orbit_well = Color{0, 8, 3};  // the CRT screen: pin label plates
     d_.panel_titles = false;
     d_.orbit_crt = true;
     d_.orbit_body = [&](double x, double y, double r) { orbit_art_.body(c, s.body, x, y, r, true); };
@@ -511,14 +514,17 @@ void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s
         bool titles, crt;
         std::function<Rect(const std::string&, float, Color, double, double, Anchor)> label;
         std::function<void(double, double, double)> body;
+        Color well;
         ~Restore() {
+            d.orbit_well = well;
             d.panel_titles = titles;
             d.orbit_crt = crt;
             d.orbit_label = std::move(label);
             d.orbit_body = std::move(body);
         }
-    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body};
+    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body, d_.orbit_well};
     c.rounded_rect(view, float(.5 * u), Color{7, 10, 9});  // #070A09 CRT well
+    d_.orbit_well = Color{7, 10, 9};
     d_.panel_titles = false;
     d_.orbit_crt = true;
     d_.orbit_body = [&](double x, double y, double r) { scene_art_.body(c, s.body, x, y, r, true); };

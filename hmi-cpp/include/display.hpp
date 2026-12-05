@@ -15,6 +15,7 @@
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "labelplace.hpp"
 #include "dockingscene.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
@@ -347,6 +348,8 @@ public:
     std::function<void(double, double, double)> orbit_body;
     /// Scoped green CRT palette for the entire ORBIT projection, including its maneuver and marker primitives.
     bool orbit_crt = false;
+    /// The colour of the well ORBIT is drawn in: its pin labels sit on opaque plates of it (skins set theirs).
+    Color orbit_well = theme::PANEL;
     Color orbit_ink(Color original) const;
     ApolloSkin* apollo() { return apollo_.get(); }
     ApolloSkin* steampunk() { return steampunk_.get(); }
@@ -442,17 +445,27 @@ private:
     void inertial_orbit(const Rect& rect, const Snapshot& s);
     int apsis_label_width();
     /// KSP's map pin: a label box with a point at `p`. `dir` 0: box above, point down; 1: box right, point left;
-    /// 2: box left, point right. Returns the box.
-    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir);
+    /// 2: box left, point right. Returns the box. `hollow` (a planned orbit's pins): a 0.25u outline in `fill`
+    /// around the well colour, the legend in `fill`; otherwise solid with a white legend.
+    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bool hollow = false);
     /// The active vessel's map icon for its kRPC type, centred on `p`.
     void vessel_icon(Pt p, const std::string& type);
-    /// A value (and an optional second line) beside a pin box, on the side away from x = `away_from`.
+    /// A value (and an optional second line) beside a pin box: queued, placed by place_orbit_tags() once every
+    /// pin is drawn (first free of right, left, above, below), on an opaque plate of the well colour.
     void pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink);
+    struct OrbitTag {
+        Rect anchor;
+        std::string top, bottom;
+        Color ink;
+        float units = 0;  ///< size of the first line, 0: the pin value size
+    };
+    std::vector<OrbitTag> orbit_tags_;
+    void place_orbit_tags();
     std::map<std::string, std::unique_ptr<OrbitArt>> satellite_art_;
     /// The current orbit is only a few pixels across (system zoom): its markers would pile up, only the icon stays.
     bool orbit_tiny_ = false;
     /// Pins and labels already placed in this ORBIT frame: a new label takes the first free side of its anchor.
-    std::vector<Rect> orbit_labels_;
+    LabelPlacer orbit_labels_;
     bool label_free(const Rect& r) const;
     /// Side view: a point on the far side of the body, hidden behind its disc (its markers are not drawn).
     bool behind_body(const OrbitState& state, const Vec3& v, double radius) const;
