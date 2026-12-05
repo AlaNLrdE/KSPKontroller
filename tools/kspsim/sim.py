@@ -7,7 +7,7 @@ import subprocess
 import threading
 import time
 
-from . import physics, ships
+from . import facility, physics, ships
 from .mechjeb import MechJebSim
 
 log = logging.getLogger("kspsim")
@@ -56,6 +56,13 @@ class Simulator:
         self.ship_revision = 1
         self.editor_mode = "construction"
         self.editor_group = "custom1"
+        # The HMI's facility command (facility.py): on unless the control page turns it off (as HmiSceneCommands = 0 in
+        # the plugin's config.xml); the launch site's vessel selection dialog open over the Space Center; an editor
+        # craft with unsaved changes (the first SPACE CENTER press then answers "unsaved").
+        self.facility_commands = True
+        self.launch_dialog = False
+        self.editor_unsaved = False
+        self._facility_last: tuple[object, int, str] | None = None
         # MechJeb behind KSPHMIFlight.MechJeb* (the HMI's MechJeb scene): the shared fixture's values, Set validation
         # and engage/disengage/timed launch actions (tools/kspsim/mechjeb.py).
         self.mechjeb = MechJebSim()
@@ -299,11 +306,57 @@ class Simulator:
                 raise ValueError("unknown value(s): " + ", ".join(sorted(unknown)))
             self.manual_values.update(values)
 
+    def facility_command(self, text: str, peer: object = None) -> str | None:
+        """Answer one ``KSPHMI/1 GO`` datagram as KSPSerialIO's HmiContext does (None: no reply at all) and carry the
+        action out on the simulated scene: a building opens its scene (the launch pad / runway only their vessel
+        selection dialog), SPACE CENTER leaves a dialog, the editor or the Tracking Station."""
+        go = facility.parse(text)
+        if go is None:
+            return None
+        scene = None
+        with self.lock:
+            last = self._facility_last
+            if last is not None and last[1] == go.nonce:  # as the plugin: the nonce alone (new socket, same request)
+                return last[2]
+            status, reason, scene = self._facility_act(go)
+            answer = facility.reply(go.nonce, status, reason)
+            self._facility_last = (peer, go.nonce, answer)
+        if scene:
+            self.set_scene(scene)
+        log.info("facility command %s%s: %s", go.target, " (confirm)" if go.confirm else "", answer)
+        return answer
+
+    def _facility_act(self, go: facility.Request) -> tuple[str, str, str | None]:
+        """(status, reason, the scene to switch to or None), under the lock."""
+        if not self.facility_commands:
+            return "disabled", "", None
+        if not go.known:
+            return "invalid", "", None
+        action, reason = facility.plan(self.scene, self.launch_dialog, go.target)
+        if action == "Refuse":
+            return "refused", reason, None
+        if action == "Here":
+            return "ok", "here", None
+        if action == "OpenBuilding":
+            if go.target in ("launchpad", "runway"):
+                self.launch_dialog = True
+                return "ok", "", None
+            return "ok", "", go.target
+        if action == "CloseLaunchDialog":
+            self.launch_dialog = False
+            return "ok", "", None
+        if action == "LeaveEditor" and self.editor_unsaved and not go.confirm:
+            return "unsaved", "", None
+        self.editor_unsaved = False
+        return "ok", "", "space_center"
+
     def set_scene(self, scene: str) -> None:
         assert scene in SCENES
         with self.lock:
             self.scene = scene
             self._board_seeded = False
+            if scene != "space_center":
+                self.launch_dialog = False
         for f in self.listeners:
             f(scene)
         log.info("scene %s", scene)

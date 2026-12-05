@@ -55,6 +55,9 @@ documentation.
 
 ### D-001 Main-screen scene controls have no touch equivalent
 
+**Status: implemented** (agent/dual-p1, 2026-12-05): MAIN SCREEN sheet from the strip's scene name (CONTROLS / SCENES / CLOSE), shared hit handlers in `main.cpp`, MAP arrow pad instead of the drag pad (no pinch on the sheet), closes after 10 s idle. `touchsheet.hpp`; docs/hmi.rst "Touch sheet and status bar".
+
+
 - **Scene / state**: in flight; main screen on MAP VIEW, ORBIT, VESSEL, CAMERAS, CONTRACTS, or INSTRUMENTS (its
   VESSEL panel).
 - **Screen**: MAIN.
@@ -91,6 +94,9 @@ documentation.
 
 ### D-002 The touch screen has no caution or link-state lamp
 
+**Status: implemented** (agent/dual-p1, 2026-12-05): 60 px touch status bar: link lamp (LIVE / STALE n s / SIMULATOR), the header's caution in long words, vessel and situation. `touchstatus.hpp`.
+
+
 - **Scene / state**: every flight state, on the touch screen.
 - **Screen**: TOUCH.
 - **Problem**: `bare_flight()` removes the whole skin header on the touch screen. The header was the only place for
@@ -115,6 +121,9 @@ documentation.
 - **Covered by**: none.
 
 ### D-003 The contract popup on the touch screen covers cockpit controls and swallows taps
+
+**Status: implemented** (agent/dual-p1, 2026-12-05): the touch screen never queues or draws contract popups; the main screen keeps them, and the status bar repeats the current one as a line whose tap dismisses it.
+
 
 - **Scene / state**: in flight, after a contract completes, fails or a requirement is met, with the throttle at 0
   and no node within 60 s. Captured with kspsim `--scenario contracts`.

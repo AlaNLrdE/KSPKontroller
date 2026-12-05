@@ -546,6 +546,10 @@ private:
     std::atomic<bool> contracts_{false};  ///< the CONTRACTS scene is shown: follow() polls the contracts faster
     ContractsPoller contracts_poller_;
     std::optional<MechJebReply> mechjeb_reply_;  ///< the plugin's last MechJeb reply (input_mutex_)
+    std::optional<FacilityReply> facility_reply_;  ///< KSPSerialIO's last facility command reply (input_mutex_)
+    uint32_t go_nonce_ = 0;  ///< the last facility command's nonce (telemetry thread; random start, see go_one)
+    /// One facility command over UDP 50002 (not kRPC): its reply goes into the next snapshot.
+    void go_one(const Command& cmd);
     Held sent_;                      ///< held keys last sent (telemetry thread)
     double nudged_at_ = -1;          ///< last NudgeThrottle, -1 while no throttle key is held
     std::string held_problem_;       ///< last held-key error logged
@@ -583,6 +587,11 @@ Snapshot demo_descent(double ut = 0);
 
 /// A ship on an 80 x 250 km Kerbin orbit, time accelerated by `speed`. No game or network needed.
 /// `eva`: the kerbal of demo_eva() instead.
+/// A facility scene of the game without the game (`--demo-scene`, the render tests): the context `scene` (space_center,
+/// vab, sph, tracking_station, mission_control, ...), the career program of demo_tracking() and, in the VAB / SPH, a
+/// small craft on editor page `editor_mode`.
+Snapshot demo_facility(const std::string& scene, const std::string& editor_mode = "construction");
+
 class DemoSource : public Source {
 public:
     explicit DemoSource(double speed = 20.0, double rate_hz = 10.0, double periapsis = 80000.0,
@@ -592,12 +601,20 @@ public:
     bool eva = false;
     bool tracking = false;  ///< demo_tracking() instead
     bool descent = false;   ///< demo_descent() instead
+    /// demo_facility(facility) instead when not empty; the touch screen's facility keys then move it as the game
+    /// would (a craft with unsaved changes in the editor: the first SPACE CENTER answers "unsaved").
+    std::string facility;
+    void command(const Command& c) override;
 
 protected:
     void run() override;
 
 private:
     double speed_, period_s_, a_, e_;
+    std::mutex demo_mutex_;  ///< facility, demo_editor_, demo_unsaved_, demo_reply_ (commands come from the display)
+    std::string demo_editor_ = "construction";
+    bool demo_unsaved_ = true;
+    std::optional<FacilityReply> demo_reply_;
 };
 
 }  // namespace ksphmi

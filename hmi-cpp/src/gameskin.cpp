@@ -12,6 +12,7 @@
 
 #include "audio.hpp"
 #include "cockpit.hpp"
+#include "facilitytouch.hpp"
 #include "mechjebpage.hpp"
 #include "config.hpp"
 #include "display.hpp"
@@ -421,6 +422,7 @@ void GameSkin::draw(const Snapshot& s, double now) {
     }
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
     if (d_.cockpit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cockpit";
+    if (touch_panel_shown(c, s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + touch_panel_key(s);
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
     if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
     if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
@@ -458,6 +460,11 @@ void GameSkin::draw(const Snapshot& s, double now) {
 }
 void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     if (art) c.clear(Paint(c, redux_).bg);
+    if (touch_panel_shown(c, s)) {  // the touch screen outside flight (facilitytouch.hpp)
+        GameCockpitPainter painter(c, redux_);
+        paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now}, painter);
+        return;
+    }
     if (!bare_flight(c, s)) header(c, art, s, now);
     if (d_.cockpit_scene(s)) {
         GameCockpitPainter painter(c, redux_);
@@ -568,15 +575,7 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
                tall ? r2.centery() : r.centery(), tall ? Anchor::MidLeft : Anchor::MidRight, tall ? 40 * u : c.w * .2);
     // The shared caution order (cautions.hpp) in this skin's words, PE SURFACE red, with the count of the other
     // active cautions. LOW FUEL here is the lowest of KSP's native propellants (or LiquidFuel).
-    const auto* fuel = resource(s, "LiquidFuel");
-    auto ff = fuel ? fuel->fraction() : std::nullopt;
-    if (s.systems && s.systems->native_resources)
-        for (const auto& r : s.systems->resources) {
-            if (r.name == "ElectricCharge") continue;
-            const auto fraction = r.fraction();
-            if (fraction && (!ff || *fraction < *ff)) ff = fraction;
-        }
-    const CautionFlags flags = caution_flags(s, now, ff);
+    const CautionFlags flags = caution_flags(s, now, caution_fuel(s, true));
     const Caution top = top_caution(flags);
     // The shared link vocabulary (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, LIVE green in flight,
     // CONNECTED green outside flight.

@@ -33,6 +33,10 @@ struct CautionFlags {
 /// The fraction of the first resource with this name, if the vessel has it and both amounts are known.
 std::optional<double> resource_fraction(const Snapshot& s, const char* name);
 
+/// The fuel fraction a skin's LOW FUEL judges: LiquidFuel, or with `lowest_native` (the KSP1 / KSP2 skins) the lowest
+/// of KSP's native propellants when the report lists them (ElectricCharge aside).
+std::optional<double> caution_fuel(const Snapshot& s, bool lowest_native);
+
 /// The shared inputs; `fuel` is the skin's fuel fraction (LiquidFuel, or KSP's lowest native resource).
 /// Periapsis cautions are off on the ground: a ballistic arc there means nothing.
 CautionFlags caution_flags(const Snapshot& s, double now, std::optional<double> fuel);

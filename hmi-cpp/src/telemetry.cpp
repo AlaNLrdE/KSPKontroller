@@ -7,6 +7,7 @@
 #include <fstream>
 #include <functional>
 #include <map>
+#include <random>
 #include <set>
 #include <sstream>
 #include <thread>
@@ -1310,6 +1311,7 @@ std::string send_command(Client& c, const Command& cmd, uint64_t vessel, const s
         }
         case Command::MechJebSet:
         case Command::MechJebAction: return name + ": " + send_mechjeb(c, cmd);
+        case Command::GoFacility: return name + " ignored (UDP 50002, not kRPC)";
         case Command::ToggleMap: {  // kRPC: Map enters the map view, any other mode only leaves it
             const uint64_t camera = object(c, sc("get_Camera"));
             const bool map = get_int(c, sc("Camera_get_Mode", {obj(camera)})) == CAMERA_MAP;
@@ -2408,6 +2410,10 @@ void KrpcSource::publish(Snapshot snap) {
         if (snap.state == State::NoVessel && snap.scene.empty()) snap.scene = ctx.scene;
     }
     snap.skin = context_skin_;
+    {
+        std::lock_guard<std::mutex> lock(input_mutex_);
+        snap.facility_reply = facility_reply_;
+    }
     if (snap.state != State::Connecting) snap.game = "ksp1";  // kRPC answered: KSP 1 (skin auto picks ksp1)
     Source::publish(std::move(snap));
 }
@@ -2424,6 +2430,7 @@ void KrpcSource::command(const Command& c) {
 }
 
 void KrpcSource::send_one(Client& conn, const Command& cmd, uint64_t vessel, const std::string& scene, uint64_t control) {
+    if (cmd.kind == Command::GoFacility) return go_one(cmd);
     if (cmd.kind == Command::MechJebSet || cmd.kind == Command::MechJebAction) {
         if (vessel) send_mechjeb_one(conn, cmd);
         else log::info(LOG, "key " + command_name(cmd) + " ignored in scene '" + scene + "'");
@@ -2440,6 +2447,26 @@ void KrpcSource::send_one(Client& conn, const Command& cmd, uint64_t vessel, con
     } catch (const pb::DecodeError& e) {
         log::warning(LOG, "key " + command_name(cmd) + " not applied: " + short_error(e));
     }
+}
+
+void KrpcSource::go_one(const Command& cmd) {
+    // Nonces start at a random value each run: the plugin answers a repeated nonce with its last reply and does
+    // nothing, so a restarted HMI must not reuse the previous run's numbers.
+    if (go_nonce_ == 0) go_nonce_ = std::random_device{}() | 1u;
+    const uint32_t nonce = ++go_nonce_;
+    const double start = monotonic();
+    const auto r = send_go(target(), options_.context_port, nonce, cmd.key, cmd.value != 0);
+    FacilityReply reply;
+    reply.target = cmd.key;
+    reply.status = r ? r->status : "no_reply";
+    reply.reason = r ? r->reason : "";
+    log::info(LOG, fmt::str("facility: %s -> %s%s%s (queued %.0f ms, UDP %.0f ms)", command_name(cmd).c_str(),
+                            reply.status.c_str(), reply.reason.empty() ? "" : " ", reply.reason.c_str(),
+                            cmd.queued > 0 ? (start - cmd.queued) * 1000 : 0.0, (monotonic() - start) * 1000));
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    reply.seq = facility_reply_ ? facility_reply_->seq + 1 : 1;
+    facility_reply_ = reply;
+    context_at_ = 0;  // ask for the scene again at the next publish: it may have changed
 }
 
 void KrpcSource::send_mechjeb_one(Client& conn, const Command& cmd) {
@@ -3291,10 +3318,80 @@ Snapshot demo_tracking(double ut) {
     return s;
 }
 
+Snapshot demo_facility(const std::string& scene, const std::string& editor_mode) {
+    Snapshot s = demo_tracking(0);
+    s.scene = scene;
+    if (scene == "vab" || scene == "sph") {
+        s.fleet = nullptr;
+        auto r = std::make_shared<ShipReport>();
+        r->revision = 1;
+        r->facility = scene;
+        r->name = scene == "sph" ? "Aeris 3A" : "Kerbal X";
+        r->situation = "kerbin_asl";
+        r->mass = scene == "sph" ? 11.2 : 18.4, r->dry = scene == "sph" ? 7.9 : 6.1;
+        r->cost = scene == "sph" ? 16200 : 23400, r->funds = 41200;
+        r->parts = scene == "sph" ? 27 : 42, r->crew = 1, r->seats = 3, r->engines = scene == "sph" ? 1 : 5;
+        r->has_editor = true;
+        r->editor_mode = editor_mode;
+        StageReport st;
+        st.stage = 1, st.delta_v = 1890, st.delta_v_vac = 2010, st.twr = 1.41, st.burn = 71;
+        r->stages.push_back(st);
+        st.stage = 0, st.delta_v = 1210, st.delta_v_vac = 1340, st.twr = .62, st.burn = 52;
+        r->stages.push_back(st);
+        s.ship = r;
+    }
+    return s;
+}
+
+void DemoSource::command(const Command& c) {
+    if (c.kind != Command::GoFacility && !(c.kind == Command::ToggleSas || c.kind == Command::ToggleRcs)) {
+        return Source::command(c);
+    }
+    std::lock_guard<std::mutex> lock(demo_mutex_);
+    if (facility.empty()) return Source::command(c);
+    if (c.kind != Command::GoFacility) {  // the VAB's page step (KSPHMI.Press), as EditorPages.Step
+        if (facility != "vab") return;
+        const int page = demo_editor_ == "actions" ? 1 : demo_editor_ == "crew" || demo_editor_ == "cargo" ? 2 : 0;
+        const int next = (page + (c.kind == Command::ToggleSas ? 1 : 2)) % 3;
+        demo_editor_ = next == 0 ? "construction" : next == 1 ? "actions" : "crew";
+        return;
+    }
+    // The decision table of KSPSerialIO's HmiSceneCommand.Plan, enough for the demo.
+    static const std::set<std::string> dialogs{"mission_control", "astronaut_complex", "research", "administration"};
+    FacilityReply r;
+    r.target = c.key;
+    r.status = "ok";
+    if (c.key == facility) {
+        r.reason = "here";
+    } else if (facility == "space_center") {
+        if (c.key != "launchpad" && c.key != "runway") facility = c.key, demo_unsaved_ = true;
+    } else if (c.key != "space_center") {
+        r.status = "refused", r.reason = dialogs.count(facility) ? "facility_open" : "scene";
+    } else if ((facility == "vab" || facility == "sph") && demo_unsaved_ && !c.value) {
+        r.status = "unsaved";
+    } else {
+        facility = "space_center";
+    }
+    r.seq = demo_reply_ ? demo_reply_->seq + 1 : 1;
+    demo_reply_ = r;
+    log::info(LOG, "demo facility: " + command_name(c) + " -> " + r.status + (r.reason.empty() ? "" : " " + r.reason));
+}
+
 void DemoSource::run() {
     double start = monotonic();
     ContractWatcher contracts;
     while (!stopping()) {
+        {
+            std::unique_lock<std::mutex> lock(demo_mutex_);
+            if (!facility.empty()) {
+                Snapshot s = demo_facility(facility, demo_editor_);
+                s.facility_reply = demo_reply_;
+                lock.unlock();
+                publish(std::move(s));
+                wait(period_s_);
+                continue;
+            }
+        }
         if (tracking) {
             publish(demo_tracking(monotonic() - start));
             wait(period_s_);

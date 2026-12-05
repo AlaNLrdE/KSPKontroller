@@ -229,6 +229,13 @@ Already served before: KSPHMI (editor report, ``Press``), the rest of KSPHMIFlig
 throttle and keyboard axes), the SpaceCenter flight subset, maneuver nodes, Mun encounters and the UDP 50002
 scene context. Not modelled: a Sun above Kerbin (Kerbin is the root body), real terrain or art.
 
+**Facility commands** (plugin 0.19.34.0, :doc:`hmi` "Facility commands"): the context port also answers the touch
+screen's ``KSPHMI/1 GO <nonce> <target>[ confirm]`` as KSPSerialIO does (``tools/kspsim/facility.py``, the same
+fixture as the plugin's tests) and moves the simulated scene: a building opens its scene, LAUNCH PAD / RUNWAY only set
+``launch_dialog``, SPACE CENTER leaves a dialog, the editor or the Tracking Station. ``Simulator.facility_commands``
+(off = the plugin's ``HmiSceneCommands`` 0) and ``editor_unsaved`` (the first SPACE CENTER from the editor answers
+``unsaved``) model the plugin's guards.
+
 **Body looks from the HMI's own art** (2026-12-04; the procedural 64 x 32 noise maps before it looked like a blocky
 noise planet on the Pi). ``tools/kspsim/bodies.py`` unwraps each body's bundled illustration
 (``hmi-cpp/assets/bodies/<key>.bmp``, our own generated art) into an equirectangular map: the front hemisphere as

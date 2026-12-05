@@ -25,6 +25,17 @@ std::optional<double> resource_fraction(const Snapshot& s, const char* name) {
     return std::nullopt;
 }
 
+std::optional<double> caution_fuel(const Snapshot& s, bool lowest_native) {
+    auto ff = resource_fraction(s, "LiquidFuel");
+    if (lowest_native && s.systems && s.systems->native_resources)
+        for (const auto& r : s.systems->resources) {
+            if (r.name == "ElectricCharge") continue;
+            const auto fraction = r.fraction();
+            if (fraction && (!ff || *fraction < *ff)) ff = fraction;
+        }
+    return ff;
+}
+
 CautionFlags caution_flags(const Snapshot& s, double now, std::optional<double> fuel) {
     CautionFlags f;
     const bool flight = s.state == State::Flight, orbit = flight && !s.on_ground();

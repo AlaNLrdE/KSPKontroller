@@ -42,7 +42,7 @@ public:
     std::function<void(const std::string&, const Color*)> on_lamp;
 
 private:
-    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE, GLANCE_SCENE };
+    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE, GLANCE_SCENE, TOUCH_PANEL };
     struct Key {
         int w = 0, h = 0, screen = -1;
         std::string scene;
@@ -75,6 +75,8 @@ private:
     void waiting(Canvas& c, bool art, const Snapshot& s, double now, bool no_vessel);
     /// The cockpit panel scene below the header, with this skin's lamps, frames and segment windows.
     void cockpit(Canvas& c, bool art, const Snapshot& s, double now);
+    /// The touch screen outside flight (facilitytouch.hpp).
+    void touch_panel(Canvas& c, bool art, const Snapshot& s, double now);
     /// The MechJeb scene below the header, with the cockpit panel's materials of this skin.
     void mechjeb(Canvas& c, bool art, const Snapshot& s, double now);
     void orbit_scene(Canvas& c, bool art, const Snapshot& s);

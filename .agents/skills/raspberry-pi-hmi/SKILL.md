@@ -251,7 +251,7 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   SDL_GetRendererOutputSize answers the selected render target's size: a SIZE_CHANGED re-layout measured the scene
   texture (1080x608) and logged `screen 1080x608` / `608x1080`; always measure with `window_output_size`.
 - Touch screen (2026-12-05, phase 3): flight scenes there draw no header / ribbon (`Canvas::touch_panel`); COCKPIT and
-  MECHJEB in flight get portrait layouts filling 1080x1760 (`cockpit_layout_portrait`, `mechjeb_layout_portrait`)
+  MECHJEB in flight get portrait layouts filling 1080x1700 (below the status bar) (`cockpit_layout_portrait`, `mechjeb_layout_portrait`)
   with u = width / 92 (`set_touch_portrait`); main.cpp rebuilds the touch view on flight/non-flight changes (logs
   `display touch: portrait layout`). Main screen: ribbon + "INSTRUMENTS 1/8" from `Canvas::scene_mask`. Skin art
   canvases must copy u and the role (`Canvas::same_screen_as`) or the cached art is laid out with h/100.
@@ -266,6 +266,22 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   Tests `main_portrait_*` compare every string's height with the landscape draw (strings under 3 characters are
   skipped: Steampunk/Apollo letter one glyph per call). test_screenshots.py's dual check expects
   both screens in portrait from the top.
+- Touch sheet + status bar (D-001..D-003, 2026-12-05; `touchsheet.hpp`, `touchstatus.hpp`, docs/hmi.rst "Touch
+  sheet and status bar"): the strip's scene name opens the MAIN SCREEN sheet (CONTROLS / SCENES / CLOSE) whose buttons
+  carry the main scenes' own hits into the shared `*_action` lambdas in main.cpp (never duplicate a scene's click
+  logic: add the hit kind and route it there). A 60 px status bar (`ScreenLayout::status`) sits above the portrait
+  COCKPIT / MECHJEB (now 1080x1700): link lamp, the header's caution, vessel or the main screen's contract popup line.
+  Contract popups never draw or queue on a `touch_panel` canvas. Logs: `click: strip sheet open`, `click: sheet ...`.
+  Render the sheet with `--touch-sheet controls|scenes`; a caution state with `--demo-descent` (PE SURFACE).
+- Touch screen outside flight (2026-12-05, docs/hmi.rst "Facility commands"): no control strip (it and its picker
+  exist only in flight); `facilitytouch.hpp` panel over the whole 1080x1920 canvas in every skin (KSC keys, editor
+  pages + craft, or a status), no header and no popup. Keys -> `Command::GoFacility` -> `KrpcSource::go_one` ->
+  UDP 50002 `KSPHMI/1 GO <nonce> <target>[ confirm]`; plugin acts only with `HmiSceneCommands` = 1 in its config.xml
+  (an answer `disabled` shows FACILITY KEYS ARE OFF). Editor pages reuse the board's SAS / RCS step (KSPHMI.Press).
+  Without the game: `ksphmi --demo --dual --demo-scene space_center|vab|... [--demo-editor actions|crew]`; the
+  run's PNG needs `LD_LIBRARY_PATH` / `KSPHMI_FONT` from `hmi_env` (build/hmi-cpp-deps) when SDL2 is not installed.
+  A new skin screen kind must be keyed in ApolloSkin::key_for / GameSkin::draw or the cached art of the last
+  screen stays under it. Render tests compare on_text output with spaces removed (letter-spaced skins draw glyph runs).
 - Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
   (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
 

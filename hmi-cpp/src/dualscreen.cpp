@@ -24,6 +24,11 @@ int strip_height(int w, int h) {
     return std::min(std::max(150, h / 12), std::max(1, h / 4));
 }
 
+int status_bar_height(int w, int h) {
+    (void)w;
+    return std::max(48, h / 32);
+}
+
 ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool strip, bool portrait_scene) {
     ScreenLayout l;
     std::tie(l.w, l.h) = rotated_size(pw, ph, rotation);
@@ -35,8 +40,15 @@ ScreenLayout screen_layout(int pw, int ph, int rotation, double scale, bool stri
     const double aspect = double(std::max(pw, ph)) / std::max(1, std::min(pw, ph));
     int sw = l.w, sh = int(std::lround(l.w / aspect));
     if (sh > avail) sh = avail, sw = std::min(l.w, int(std::lround(avail * aspect)));
-    if (portrait_scene && l.h > l.w) sw = l.w, sh = avail;  // a portrait layout fills everything above the strip
     l.scene = {(l.w - sw) / 2, (avail - sh) / 2, sw, sh};
+    if (portrait_scene && l.h > l.w) {
+        // A portrait layout fills everything above the strip; on the touch screen (with a strip) below the status
+        // bar (D-002: the caution and the link lamp the header carried).
+        const int bar = strip ? std::min(status_bar_height(l.w, l.h), avail / 4) : 0;
+        if (bar > 0) l.status = {0, 0, l.w, bar};
+        l.scene = {0, bar, l.w, avail - bar};
+        sw = l.w, sh = avail - bar;
+    }
     l.picker = {0, 0, l.w, avail};
     const double s = std::clamp(scale, 0.05, 1.0);
     l.scene_px_w = std::max(1, int(std::lround(sw * s)));
