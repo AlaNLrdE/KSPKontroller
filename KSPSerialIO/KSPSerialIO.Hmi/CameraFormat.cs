@@ -144,22 +144,38 @@ namespace KSPSerialIO.Hmi
             return Message('F', payload);
         }
 
-        /// <summary>RGBA32 pixels with the bottom row first (Unity's read-back order) as RGB565 little-endian, top row
-        /// first.</summary>
-        public static byte[] Rgb565(byte[] rgba, int w, int h)
+        /// <summary>4-byte pixels with the bottom row first (Unity's read-back order), R G B A (or B G R A with `bgra`), as
+        /// RGB565 little-endian (red in the top 5 bits), top row first.</summary>
+        public static byte[] Rgb565(byte[] rgba, int w, int h, bool bgra = false)
         {
             var out565 = new byte[w * h * 2];
+            int ri = bgra ? 2 : 0, bi = bgra ? 0 : 2;
             for (int y = 0; y < h; ++y)
             {
                 int src = (h - 1 - y) * w * 4, dst = y * w * 2;
                 for (int x = 0; x < w; ++x, src += 4, dst += 2)
                 {
-                    int v = ((rgba[src] & 0xf8) << 8) | ((rgba[src + 1] & 0xfc) << 3) | (rgba[src + 2] >> 3);
+                    int v = ((rgba[src + ri] & 0xf8) << 8) | ((rgba[src + 1] & 0xfc) << 3) | (rgba[src + bi] >> 3);
                     out565[dst] = (byte)v;
                     out565[dst + 1] = (byte)(v >> 8);
                 }
             }
             return out565;
+        }
+
+        /// <summary>Mean R, G, B (0-255) of RGB565 little-endian pixels, every 7th one (the perf line: a picture that is
+        /// all blue / black shows here).</summary>
+        public static int[] MeanRgb(byte[] rgb565)
+        {
+            long r = 0, g = 0, b = 0, n = 0;
+            for (int i = 0; i + 1 < rgb565.Length; i += 14, ++n)
+            {
+                int v = rgb565[i] | (rgb565[i + 1] << 8);
+                r += ((v >> 11) & 31) * 255 / 31;
+                g += ((v >> 5) & 63) * 255 / 63;
+                b += (v & 31) * 255 / 31;
+            }
+            return n == 0 ? new[] { 0, 0, 0 } : new[] { (int)(r / n), (int)(g / n), (int)(b / n) };
         }
 
         /// <summary>A zlib stream (RFC 1950) of `data` at the fastest level; stored blocks when this Mono has no

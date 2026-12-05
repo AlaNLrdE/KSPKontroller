@@ -5385,8 +5385,9 @@ TEST(camera_stream_v1_parses_the_shared_fixture) {
     CHECK(std::fabs(list->cameras[2].fov - 60) < 1e-9);
     CHECK_EQ(camera_kind_label("rpm"), "RPM CAMERA");
     std::istringstream rest(text.substr(frame));
-    std::string head, status;
+    std::string head, hex, status;
     std::getline(rest, head);
+    std::getline(rest, hex);
     std::getline(rest, status);
     const auto h = parse_camera_frame_header(head);
     CHECK(h.has_value());
@@ -5394,6 +5395,16 @@ TEST(camera_stream_v1_parses_the_shared_fixture) {
         CHECK_EQ(h->id, "4100200300:dock:0");
         CHECK(h->seq == 7 && h->w == 4 && h->h == 2 && !h->zlib && h->age_ms == 12 && h->bytes == 16);
         CHECK(std::fabs(h->render_ms - 1.25) < 1e-9);
+        // The pixels: the plugin's Rgb565 of a colour bar (red, green, blue, yellow / white, grey, black, cyan), decoded
+        // here exactly as the Pi does: a red / blue swap or a byte-order slip shows as the wrong colours.
+        CHECK(hex.rfind("hex ", 0) == 0 && hex.size() == 4 + 32);
+        std::string bytes;
+        for (size_t i = 4; i + 1 < hex.size(); i += 2) bytes += char(std::stoi(hex.substr(i, 2), nullptr, 16));
+        std::vector<uint32_t> px;
+        CHECK(decode_camera_pixels(*h, bytes, px));
+        const std::vector<uint32_t> bar = {0xffff0000u, 0xff00ff00u, 0xff0000ffu, 0xffffff00u,
+                                           0xffffffffu, 0xff848284u, 0xff000000u, 0xff00ffffu};
+        CHECK(px == bar);
     }
     const auto st = parse_camera_status(status);
     CHECK(st && st->state == "paused" && st->reason == "not in flight");
@@ -5543,6 +5554,45 @@ TEST(tcp_camera_feed_streams_from_the_channel_and_stops_when_hidden) {
         while (monotonic() < end && !got_stop) std::this_thread::sleep_for(std::chrono::milliseconds(20));
         CHECK(got_stop);
     }
+    server.join();
+    net::close_socket(lfd);
+}
+
+TEST(tcp_camera_feed_backs_off_when_the_plugin_closes_at_once) {
+    // 0.19.26.0's plugin kept one client and closed the other: the Pi and the Mac reconnected every 3 s and kicked each
+    // other out. A connection that ends at once (or "too many camera clients") now backs off, doubling.
+    net::socket_t lfd = net::open_socket(SOCK_STREAM);
+    sockaddr_in a{};
+    a.sin_family = AF_INET;
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    bind(lfd, reinterpret_cast<sockaddr*>(&a), sizeof a);
+    listen(lfd, 8);
+    socklen_t len = sizeof a;
+    getsockname(lfd, reinterpret_cast<sockaddr*>(&a), &len);
+    std::atomic<int> accepts{0};
+    std::atomic<bool> done{false};
+    std::thread server([&] {
+        while (!done) {
+            if (net::wait(lfd, false, 50) <= 0) continue;
+            net::socket_t c = ::accept(lfd, nullptr, nullptr);
+            if (c < 0) continue;
+            ++accepts;
+            const std::string no = camera_message('S', "v1 status paused reason=too%20many%20camera%20clients%20(4)");
+            net::send_some(c, no.data(), no.size());
+            net::close_socket(c);
+        }
+    });
+    CameraFeedOptions o;
+    o.port = ntohs(a.sin_port), o.retry_seconds = 0.1, o.max_retry_seconds = 0.8;
+    {
+        TcpCameraFeed feed([] { return std::string("127.0.0.1"); }, o);
+        feed.set_active(true);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2500));
+        // Without back-off: one try every 0.1 s (~25). With it: 0.1, 0.2, 0.4, 0.8, 0.8 ... (~6).
+        CHECK(accepts >= 3 && accepts <= 9);
+        CHECK(feed.latest()->problem.find("too many camera clients") != std::string::npos);
+    }
+    done = true;
     server.join();
     net::close_socket(lfd);
 }

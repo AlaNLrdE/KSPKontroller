@@ -13,33 +13,65 @@ using Debug = UnityEngine.Debug;
 namespace KSPSerialIO.Hmi
 {
     /// <summary>
-    /// The camera channel's socket side (TCP CameraFormat.Port, docs/plugin.rst "Camera channel"): one listener thread,
-    /// one client at a time (a new connection replaces the old one), a reader thread per client for its request lines
-    /// and a sender thread that writes the newest list, status and frame. Unity is never touched here: the streamer
-    /// (main thread) reads Request and hands over finished messages. Frames are never queued: a frame waits in one
-    /// slot until the previous one is written, and the streamer renders no new frame while one waits (FrameBusy), so
-    /// a slow link lowers the frame rate instead of adding latency.
+    /// The camera channel's socket side (TCP CameraFormat.Port, docs/plugin.rst "Camera channel"): one listener thread
+    /// and up to MaxClients clients at once (0.19.28.0: the Pi and the Mac HMI kicked each other out every 3 s when a new
+    /// connection replaced the old one). Each client has a reader thread for its request lines, its own request (camera,
+    /// rate, size) and a sender thread that writes the newest list, status and frame for it. Unity is never touched
+    /// here: the streamer (main thread) reads Requests() and hands over finished messages. Frames are never queued: a
+    /// frame waits in one slot per client until the previous one is written, and a busy client simply misses frames, so
+    /// a slow link lowers its own frame rate instead of adding latency or slowing the others.
     /// </summary>
     public static class CameraServer
     {
         private const string Tag = "KSPSerialIO[HMI] ";
+        public const int MaxClients = 4;
         private static readonly object Gate = new object();
         private static Thread listener;
-        private static TcpClient client;
-        private static int generation;
-        private static CameraFormat.Request request;
-        private static byte[] listMessage, statusMessage, frameMessage;
+        private static readonly List<Client> clients = new List<Client>();
         private static string lastList, lastStatus;
         private static long bytesSent;
 
-        /// <summary>A client is connected.</summary>
-        public static bool HasClient { get { lock (Gate) return client != null; } }
+        private sealed class Client
+        {
+            public TcpClient Tcp;
+            public string Peer;
+            public CameraFormat.Request Request;
+            public byte[] List, Status, Frame;
+            public bool Gone;
+        }
 
-        /// <summary>The client's last request (null: none yet, or it disconnected).</summary>
-        public static CameraFormat.Request Request { get { lock (Gate) return request; } }
+        /// <summary>The frame key of a request: clients with the same key share frames.</summary>
+        public static string Key(CameraFormat.Request r)
+        {
+            return r.Id + "|" + r.Width + "x" + r.Height + "|" + (r.Zlib ? "z" : "raw");
+        }
 
-        /// <summary>A frame is waiting to be written.</summary>
-        public static bool FrameBusy { get { lock (Gate) return frameMessage != null; } }
+        /// <summary>At least one client is connected.</summary>
+        public static bool HasClient { get { lock (Gate) return clients.Count > 0; } }
+
+        /// <summary>The streaming requests of every client, one per frame key (the highest rate asked for that key).</summary>
+        public static List<CameraFormat.Request> Requests()
+        {
+            var byKey = new Dictionary<string, CameraFormat.Request>();
+            lock (Gate)
+                foreach (Client c in clients)
+                {
+                    CameraFormat.Request r = c.Request;
+                    if (r == null || r.Stop) continue;
+                    CameraFormat.Request had;
+                    if (!byKey.TryGetValue(Key(r), out had) || had.Fps < r.Fps) byKey[Key(r)] = r;
+                }
+            return new List<CameraFormat.Request>(byKey.Values);
+        }
+
+        /// <summary>Some client asking for `key` has room for a frame.</summary>
+        public static bool WantsFrame(string key)
+        {
+            lock (Gate)
+                foreach (Client c in clients)
+                    if (c.Request != null && !c.Request.Stop && c.Frame == null && Key(c.Request) == key) return true;
+            return false;
+        }
 
         public static long BytesSent { get { lock (Gate) return bytesSent; } }
 
@@ -54,14 +86,15 @@ namespace KSPSerialIO.Hmi
             }
         }
 
-        /// <summary>The camera list; written when it differs from the last one sent (and to every new client).</summary>
+        /// <summary>The camera list; written to every client when it differs from the last one (and to each new client).</summary>
         public static void SendList(string text)
         {
             lock (Gate)
             {
                 if (text == lastList) return;
                 lastList = text;
-                listMessage = CameraFormat.Message('L', text);
+                byte[] m = CameraFormat.Message('L', text);
+                foreach (Client c in clients) c.List = m;
                 Monitor.PulseAll(Gate);
             }
         }
@@ -72,18 +105,19 @@ namespace KSPSerialIO.Hmi
             {
                 if (text == lastStatus) return;
                 lastStatus = text;
-                statusMessage = CameraFormat.Message('S', text);
+                byte[] m = CameraFormat.Message('S', text);
+                foreach (Client c in clients) c.Status = m;
                 Monitor.PulseAll(Gate);
             }
         }
 
-        /// <summary>A finished frame message (any thread). Dropped when no client is connected.</summary>
-        public static void SendFrame(byte[] message)
+        /// <summary>A finished frame message for `key` (any thread): to every client of that key with room for it.</summary>
+        public static void SendFrame(string key, byte[] message)
         {
             lock (Gate)
             {
-                if (client == null) return;
-                frameMessage = message;
+                foreach (Client c in clients)
+                    if (c.Request != null && !c.Request.Stop && c.Frame == null && Key(c.Request) == key) c.Frame = message;
                 Monitor.PulseAll(Gate);
             }
         }
@@ -95,7 +129,7 @@ namespace KSPSerialIO.Hmi
             {
                 server = new TcpListener(IPAddress.Any, CameraFormat.Port);
                 server.Start();
-                Debug.Log(Tag + "cameras: listening on TCP " + CameraFormat.Port);
+                Debug.Log(Tag + "cameras: listening on TCP " + CameraFormat.Port + " (up to " + MaxClients + " clients)");
             }
             catch (Exception e)
             {
@@ -104,55 +138,69 @@ namespace KSPSerialIO.Hmi
             }
             while (true)
             {
-                TcpClient c;
-                try { c = server.AcceptTcpClient(); }
+                TcpClient tcp;
+                try { tcp = server.AcceptTcpClient(); }
                 catch (Exception e)
                 {
                     Debug.LogWarning(Tag + "cameras: accept failed: " + e.Message);
                     Thread.Sleep(1000);
                     continue;
                 }
-                c.NoDelay = true;
-                c.SendTimeout = 5000;
-                int mine;
+                tcp.NoDelay = true;
+                tcp.SendTimeout = 5000;
+                var c = new Client { Tcp = tcp, Peer = Convert.ToString(tcp.Client.RemoteEndPoint) };
+                int count;
                 lock (Gate)
                 {
-                    if (client != null) client.Close();
-                    client = c;
-                    mine = ++generation;
-                    request = null;
-                    frameMessage = null;
-                    listMessage = lastList != null ? CameraFormat.Message('L', lastList) : null;
-                    statusMessage = lastStatus != null ? CameraFormat.Message('S', lastStatus) : null;
-                    Monitor.PulseAll(Gate);
+                    count = clients.Count;
+                    if (count < MaxClients)
+                    {
+                        c.List = lastList != null ? CameraFormat.Message('L', lastList) : null;
+                        c.Status = lastStatus != null ? CameraFormat.Message('S', lastStatus) : null;
+                        clients.Add(c);
+                    }
                 }
-                Debug.Log(Tag + "cameras: client " + c.Client.RemoteEndPoint);
-                new Thread(() => Read(c, mine)) { IsBackground = true, Name = "KSPHMI cameras read" }.Start();
-                new Thread(() => Write(c, mine)) { IsBackground = true, Name = "KSPHMI cameras send" }.Start();
+                if (count >= MaxClients)
+                {
+                    // Refused politely: the HMI shows the reason and backs off instead of reconnecting at once.
+                    try
+                    {
+                        byte[] no = CameraFormat.Message('S', CameraFormat.Status("paused", "too many camera clients (" + MaxClients + ")"));
+                        tcp.GetStream().Write(no, 0, no.Length);
+                    }
+                    catch (Exception) { }
+                    tcp.Close();
+                    Debug.Log(Tag + "cameras: client " + c.Peer + " refused: " + MaxClients + " already connected");
+                    continue;
+                }
+                Debug.Log(Tag + "cameras: client " + c.Peer + " (" + (count + 1) + " connected)");
+                new Thread(() => Read(c)) { IsBackground = true, Name = "KSPHMI cameras read" }.Start();
+                new Thread(() => Write(c)) { IsBackground = true, Name = "KSPHMI cameras send" }.Start();
             }
         }
 
-        private static void Drop(TcpClient c, int mine, string why)
+        private static void Drop(Client c, string why)
         {
+            int left;
             lock (Gate)
             {
-                if (generation != mine) return;
-                client = null;
-                request = null;
-                frameMessage = null;
+                if (c.Gone) return;
+                c.Gone = true;
+                clients.Remove(c);
+                left = clients.Count;
                 Monitor.PulseAll(Gate);
             }
-            try { c.Close(); } catch (Exception) { }
-            Debug.Log(Tag + "cameras: client gone (" + why + ")");
+            try { c.Tcp.Close(); } catch (Exception) { }
+            Debug.Log(Tag + "cameras: client " + c.Peer + " gone (" + why + "), " + left + " left");
         }
 
-        private static void Read(TcpClient c, int mine)
+        private static void Read(Client c)
         {
             var line = new StringBuilder();
             var buffer = new byte[512];
             try
             {
-                NetworkStream s = c.GetStream();
+                NetworkStream s = c.Tcp.GetStream();
                 while (true)
                 {
                     int n = s.Read(buffer, 0, buffer.Length);
@@ -170,43 +218,43 @@ namespace KSPSerialIO.Hmi
                         if (r == null) continue;
                         lock (Gate)
                         {
-                            if (generation != mine) return;
-                            request = r;
+                            if (c.Gone) return;
+                            c.Request = r;
+                            c.Frame = null;  // a frame of the previous camera is not worth sending any more
                         }
                     }
                 }
-                Drop(c, mine, "closed");
+                Drop(c, "closed");
             }
             catch (Exception e)
             {
-                Drop(c, mine, e.Message);
+                Drop(c, e.Message);
             }
         }
 
-        private static void Write(TcpClient c, int mine)
+        private static void Write(Client c)
         {
             try
             {
-                NetworkStream s = c.GetStream();
+                NetworkStream s = c.Tcp.GetStream();
                 while (true)
                 {
                     byte[] list, status, frame;
                     lock (Gate)
                     {
-                        while (generation == mine && client != null && listMessage == null && statusMessage == null && frameMessage == null)
-                            Monitor.Wait(Gate);
-                        if (generation != mine || client == null) return;
-                        list = listMessage;
-                        status = statusMessage;
-                        frame = frameMessage;
-                        listMessage = statusMessage = null;
+                        while (!c.Gone && c.List == null && c.Status == null && c.Frame == null) Monitor.Wait(Gate);
+                        if (c.Gone) return;
+                        list = c.List;
+                        status = c.Status;
+                        frame = c.Frame;
+                        c.List = c.Status = null;
                     }
                     if (list != null) s.Write(list, 0, list.Length);
                     if (status != null) s.Write(status, 0, status.Length);
                     if (frame != null) s.Write(frame, 0, frame.Length);
                     lock (Gate)
                     {
-                        if (frame != null && frameMessage == frame) frameMessage = null;
+                        if (frame != null && c.Frame == frame) c.Frame = null;
                         bytesSent += (list != null ? list.Length : 0) + (status != null ? status.Length : 0) +
                                      (frame != null ? frame.Length : 0);
                     }
@@ -214,27 +262,32 @@ namespace KSPSerialIO.Hmi
             }
             catch (Exception e)
             {
-                Drop(c, mine, e.Message);
+                Drop(c, e.Message);
             }
         }
     }
 
     /// <summary>
     /// The vessel's cameras for the HMI's CAMERAS scene (docs/hmi.rst "CAMERAS scene"): RasterPropMonitor's
-    /// JSIExternalCameraSelector cameras, HullcamVDS cameras, docking ports and claws. While a client asks for a camera
-    /// (and only then) it renders that one camera, at the asked size and rate, into a RenderTexture with copies of
-    /// KSP's flight cameras (galaxy, scaled space, local scene: RPM's FlyingCamera recipe), reads it back with
-    /// AsyncGPUReadback, and a pool thread turns it into RGB565 (+ zlib) for CameraServer. Each render draws the scene
-    /// again, which costs game frame time: one camera at a time, low resolution, a few frames a second, measured in the
-    /// "cameras perf" log line (render time on Unity's thread, and the game's frame time with and without a render).
+    /// JSIExternalCameraSelector cameras, HullcamVDS cameras, docking ports and claws. While clients ask for cameras
+    /// (and only then) it renders them, one render per game frame at most and at most MaxRendersPerSecond in all (the
+    /// asked cameras take turns), into a RenderTexture with private copies of KSP's flight cameras: the galaxy skybox,
+    /// scaled space (at ScaledSpace.LocalToScaledSpace of the part camera's position) and the local scene, all with the
+    /// part camera's rotation and field of view and reset view / projection matrices, composited in that order over a
+    /// cleared target. AsyncGPUReadback brings it back; a pool thread turns it into RGB565 (+ zlib) for CameraServer.
+    /// The copies are disabled cameras on their own untagged GameObjects (never Camera.main, the MainCamera tag,
+    /// FlightCamera, InternalCamera or input), rendered by hand with shadows off, destroyed when no client streams and
+    /// when the flight scene closes. Cost in the "cameras perf" log line.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     public class CameraStreamer : MonoBehaviour
     {
         private const string Tag = "KSPSerialIO[HMI] ";
         private const int HiddenLayers = (1 << 16) | (1 << 20);  // IVA / kerbal layers, as RPM's FlyingCamera hides them
+        private const float MaxRendersPerSecond = 15;            // every client and camera together
         private static readonly string[] SourceNames =
             { "GalaxyCamera", "Camera ScaledSpace", "Camera VE Underlay", "Camera VE Overlay", "Camera 01", "Camera 00", "FXCamera" };
+        private const int Galaxy = 0, Scaled = 1, Far = 4, Near = 5;
 
         private class Source
         {
@@ -249,18 +302,21 @@ namespace KSPSerialIO.Hmi
 
         private RenderTexture target;
         private Camera[] copies;
+        private Camera[] originals;
         private bool farSkipped;
         private float renderAt = -10;
+        private readonly Dictionary<string, float> keyRenderAt = new Dictionary<string, float>();
         private bool readbackPending;
         private int seq;
-        private string lastProblem;
+        private string lastProblem, lastSetup;
 
         // perf, logged once a minute while streaming
         private float perfSince;
         private int perfFrames, perfRenderFrames, perfOtherFrames;
         private double perfRenderMs, perfRenderMax, perfReadbackMs, perfEncodeMs, perfGameRender, perfGameOther;
         private long perfBytes, perfBytesSent;
-        private bool renderedThisFrame;
+        private bool renderedThisFrame, perfSync;
+        private int[] perfMean;  // the last frame's mean R, G, B (pool thread, perfLock): tells a colour mix-up from the log
         private readonly object perfLock = new object();  // the pool thread adds encode time and size
 
         public void Awake()
@@ -282,6 +338,7 @@ namespace KSPSerialIO.Hmi
                 foreach (Camera c in copies)
                     if (c != null) Destroy(c.gameObject);
             copies = null;
+            originals = null;
             if (target != null)
             {
                 target.Release();
@@ -412,16 +469,34 @@ namespace KSPSerialIO.Hmi
             return true;
         }
 
-        private static Camera Find(string name)
+        /// <summary>KSP's flight cameras by name, disabled ones too (Camera.allCameras lists only enabled ones: in IVA
+        /// "Camera 00" is off and the first build said "Camera 00 missing"). Never our own copies.</summary>
+        private static Camera[] FindOriginals()
         {
-            foreach (Camera c in Camera.allCameras)
-                if (c.name == name) return c;
-            return null;
+            var found = new Camera[SourceNames.Length];
+            foreach (Camera c in Resources.FindObjectsOfTypeAll<Camera>())
+            {
+                if (c == null || !c.gameObject.scene.IsValid() || c.name.StartsWith("KSPHMI", StringComparison.Ordinal)) continue;
+                int i = Array.IndexOf(SourceNames, c.name);
+                if (i >= 0 && found[i] == null) found[i] = c;
+            }
+            return found;
+        }
+
+        /// <summary>Whether `t`'s bytes come back blue first (B8G8R8A8_*), by its graphics format's name.</summary>
+        private static bool Bgra(RenderTexture t)
+        {
+            return t.graphicsFormat.ToString().StartsWith("B8G8R8A8", StringComparison.Ordinal);
         }
 
         private bool EnsureCopies(int w, int h)
         {
-            if (target != null && (target.width != w || target.height != h)) Release();
+            if (target != null && (target.width != w || target.height != h))
+            {
+                target.Release();
+                Destroy(target);
+                target = null;
+            }
             if (target == null)
             {
                 target = new RenderTexture(w, h, 24, RenderTextureFormat.ARGB32) { name = "KSPHMI camera" };
@@ -434,7 +509,7 @@ namespace KSPSerialIO.Hmi
             if (copies != null)
             {
                 bool lost = false;
-                foreach (Camera c in copies) lost |= c == null;
+                for (int i = 0; i < copies.Length; ++i) lost |= (originals[i] != null) != (copies[i] != null);  // a flight camera destroyed (Unity null) or a copy lost
                 if (!lost) return true;
                 Release();
                 return EnsureCopies(w, h);
@@ -442,30 +517,46 @@ namespace KSPSerialIO.Hmi
             // KSP 1.9+ on Direct3D draws the local scene with Camera 00 alone (RPM skips Camera 01 there too).
             farSkipped = SystemInfo.graphicsDeviceVersion.StartsWith("Direct3D", StringComparison.Ordinal) &&
                          Versioning.fetch != null && (Versioning.fetch.versionMajor > 1 || Versioning.fetch.versionMinor >= 9);
+            originals = FindOriginals();
             copies = new Camera[SourceNames.Length];
-            int made = 0;
+            var made = new List<string>();
             for (int i = 0; i < SourceNames.Length; ++i)
             {
-                if (i == 4 && farSkipped) continue;
-                Camera source = Find(SourceNames[i]);
-                if (source == null) continue;
+                Camera source = originals[i];
+                if (source == null || (i == Far && farSkipped))
+                {
+                    originals[i] = null;
+                    continue;
+                }
                 var go = new GameObject("KSPHMI camera " + SourceNames[i]);
                 Camera c = go.AddComponent<Camera>();
+                c.enabled = false;  // never rendered by Unity, never Camera.main, never an input / raycast camera
                 c.CopyFrom(source);
-                c.cullingMask &= ~HiddenLayers;
+                go.tag = "Untagged";
                 c.enabled = false;
-                c.targetTexture = target;
-                c.aspect = (float)w / h;
+                c.eventMask = 0;
+                c.cullingMask &= ~HiddenLayers;
+                c.allowMSAA = false;  // HDR and the rendering path stay the flight camera's (Deferred, TUFX need them)
+                c.ResetWorldToCameraMatrix();  // CopyFrom copies a custom view / projection (scatterer, Deferred):
+                c.ResetProjectionMatrix();     // left on, the copy would look where the flight camera looks
                 copies[i] = c;
-                ++made;
+                made.Add(SourceNames[i]);
             }
-            if (!farSkipped && copies[4] != null && copies[5] != null) copies[5].nearClipPlane = copies[4].farClipPlane;
-            if (made == 0 || copies[5] == null)
+            if (!farSkipped && copies[Far] != null && copies[Near] != null) copies[Near].nearClipPlane = copies[Far].farClipPlane;
+            if (copies[Near] == null)
             {
                 Problem("no flight camera to copy (Camera 00 missing)");
                 Release();
                 return false;
             }
+            Camera near = copies[Near];
+            string setup = string.Join(", ", made.ToArray()) + (farSkipped ? " (Camera 01 skipped: Direct3D, KSP 1.9+)" : "") +
+                           (SystemInfo.supportsAsyncGPUReadback ? ", async read-back" : ", ReadPixels read-back") +
+                           "; target " + target.graphicsFormat + (Bgra(target) ? " (BGRA)" : "") + ", colour space " +
+                           QualitySettings.activeColorSpace + ", Camera 00 " + near.renderingPath + (near.allowHDR ? " HDR" : " LDR") +
+                           " clear " + near.clearFlags + ", " + SystemInfo.graphicsDeviceVersion;
+            if (setup != lastSetup) Debug.Log(Tag + "cameras: rendering with " + setup);
+            lastSetup = setup;
             return true;
         }
 
@@ -484,7 +575,7 @@ namespace KSPSerialIO.Hmi
             renderedThisFrame = false;
             if (!CameraServer.HasClient)
             {
-                if (target != null) Release();
+                if (target != null || copies != null) Release();
                 listAt = -10;
                 return;
             }
@@ -503,95 +594,142 @@ namespace KSPSerialIO.Hmi
 
         public void LateUpdate()
         {
-            CameraFormat.Request r = CameraServer.Request;
-            if (r == null || r.Stop)
+            List<CameraFormat.Request> asked = CameraServer.Requests();
+            if (asked.Count == 0)
             {
-                if (target != null) Release();
-                if (r != null) CameraServer.SendStatus(CameraFormat.Status("idle", ""));
-                Perf(false);
-                return;
-            }
-            Source s = sources.Find(x => x.Entry.Id == r.Id);
-            if (s == null)
-            {
-                Problem(sources.Count == 0 ? "no cameras on this vessel" : "unknown camera");
+                if (target != null || copies != null) Release();
+                if (CameraServer.HasClient) CameraServer.SendStatus(CameraFormat.Status("idle", ""));
+                Perf();
                 return;
             }
             float now = Time.realtimeSinceStartup;
-            if (readbackPending || CameraServer.FrameBusy || now - renderAt < 1f / r.Fps - 0.004f) return;
+            if (readbackPending || now - renderAt < 1f / MaxRendersPerSecond - 0.004f) return;
+            // The asked cameras take turns: the due one rendered longest ago, if a client of it has room for a frame.
+            CameraFormat.Request pick = null;
+            Source source = null;
+            float oldest = float.MaxValue;
+            bool unknown = false;
+            foreach (CameraFormat.Request r in asked)
+            {
+                Source s = sources.Find(x => x.Entry.Id == r.Id);
+                if (s == null)
+                {
+                    unknown = true;
+                    continue;
+                }
+                string key = CameraServer.Key(r);
+                float at;
+                if (!keyRenderAt.TryGetValue(key, out at)) at = -10;
+                if (now - at < 1f / r.Fps - 0.004f || at >= oldest || !CameraServer.WantsFrame(key)) continue;
+                pick = r;
+                source = s;
+                oldest = at;
+            }
+            if (pick == null)
+            {
+                if (unknown) Problem(sources.Count == 0 ? "no cameras on this vessel" : "unknown camera");
+                return;
+            }
             Vector3 pos;
             Quaternion rot;
-            if (!Pose(s, out pos, out rot))
+            if (!Pose(source, out pos, out rot))
             {
                 Problem("camera transform not found");
                 return;
             }
-            if (!EnsureCopies(r.Width, r.Height)) return;
+            if (!EnsureCopies(pick.Width, pick.Height)) return;
             lastProblem = null;
             CameraServer.SendStatus(CameraFormat.Status("streaming", ""));
             var watch = Stopwatch.StartNew();
-            for (int i = 0; i < copies.Length; ++i)
+            RenderTexture previous = RenderTexture.active;
+            RenderTexture.active = target;
+            GL.Clear(true, true, Color.black);  // never the GPU's leftovers where nothing draws
+            RenderTexture.active = previous;
+            float shadows = QualitySettings.shadowDistance;
+            QualitySettings.shadowDistance = 0;  // no shadow maps for the small picture (restored before KSP renders)
+            try
             {
-                Camera c = copies[i];
-                if (c == null) continue;
-                c.transform.rotation = rot;
-                if (i == 1) c.transform.position = ScaledSpace.LocalToScaledSpace(pos);
-                else if (i >= 4) c.transform.position = pos;  // galaxy and the VE layers: rotation only, like RPM
-                c.fieldOfView = s.Entry.Fov;
-                c.Render();
+                Vector3 scaledPos = ScaledSpace.LocalToScaledSpace(pos);
+                for (int i = 0; i < copies.Length; ++i)
+                {
+                    Camera c = copies[i];
+                    if (c == null) continue;
+                    c.targetTexture = target;
+                    c.aspect = (float)pick.Width / pick.Height;
+                    c.fieldOfView = source.Entry.Fov;
+                    c.ResetWorldToCameraMatrix();
+                    c.ResetProjectionMatrix();
+                    c.transform.rotation = rot;
+                    if (i == Galaxy) c.transform.position = originals[i] != null ? originals[i].transform.position : Vector3.zero;
+                    else if (i < Far) c.transform.position = scaledPos;  // scaled space and EVE's scaled layers
+                    else c.transform.position = pos;
+                    c.Render();
+                }
+            }
+            finally
+            {
+                QualitySettings.shadowDistance = shadows;
             }
             double renderMs = watch.Elapsed.TotalMilliseconds;
             renderAt = now;
+            keyRenderAt[CameraServer.Key(pick)] = now;
             renderedThisFrame = true;
             perfRenderMs += renderMs;
             perfRenderMax = Math.Max(perfRenderMax, renderMs);
             ++perfFrames;
-            string id = s.Entry.Id;
-            int w = r.Width, h = r.Height, frame = ++seq;
-            bool zlib = r.Zlib;
-            var asked = Stopwatch.StartNew();
+            string id = source.Entry.Id, key2 = CameraServer.Key(pick);
+            int w = pick.Width, h = pick.Height, frame = ++seq;
+            bool zlib = pick.Zlib;
+            var asked2 = Stopwatch.StartNew();
             if (SystemInfo.supportsAsyncGPUReadback)
             {
                 readbackPending = true;
-                AsyncGPUReadback.Request(target, 0, TextureFormat.RGBA32, req =>
+                // The target's own layout, no conversion on the GPU: BGRA or RGBA by its graphics format, swapped by
+                // Rgb565 on the pool thread (a blue / black picture is what a red / blue mix-up looks like).
+                bool bgra = Bgra(target);
+                AsyncGPUReadback.Request(target, 0, req =>
                 {
                     readbackPending = false;
-                    perfReadbackMs += asked.Elapsed.TotalMilliseconds;
+                    perfReadbackMs += asked2.Elapsed.TotalMilliseconds;
                     if (req.hasError) return;
-                    Encode(req.GetData<byte>().ToArray(), id, frame, w, h, zlib, renderMs, asked);
+                    Encode(req.GetData<byte>().ToArray(), bgra, key2, id, frame, w, h, zlib, renderMs, asked2);
                 });
             }
             else
             {
-                RenderTexture previous = RenderTexture.active;
+                perfSync = true;
+                previous = RenderTexture.active;
                 RenderTexture.active = target;
                 var read = new Texture2D(w, h, TextureFormat.RGBA32, false);
                 read.ReadPixels(new UnityEngine.Rect(0, 0, w, h), 0, 0, false);
                 RenderTexture.active = previous;
                 byte[] raw = read.GetRawTextureData();
                 Destroy(read);
-                perfReadbackMs += asked.Elapsed.TotalMilliseconds;
-                Encode(raw, id, frame, w, h, zlib, renderMs, asked);
+                perfReadbackMs += asked2.Elapsed.TotalMilliseconds;
+                Encode(raw, false, key2, id, frame, w, h, zlib, renderMs, asked2);
             }
-            Perf(true);
+            Perf();
         }
 
-        private void Encode(byte[] rgba, string id, int frame, int w, int h, bool zlib, double renderMs, Stopwatch since)
+        /// <summary>RGB565 (+ zlib) on a pool thread, never on Unity's thread.</summary>
+        private void Encode(byte[] rgba, bool bgra, string key, string id, int frame, int w, int h, bool zlib, double renderMs, Stopwatch since)
         {
             WaitCallback job = _ =>
             {
                 try
                 {
                     var watch = Stopwatch.StartNew();
-                    byte[] pixels = CameraFormat.Rgb565(rgba, w, h);
+                    byte[] pixels = CameraFormat.Rgb565(rgba, w, h, bgra);
+                    int[] mean = CameraFormat.MeanRgb(pixels);
                     if (zlib) pixels = CameraFormat.Zlib(pixels);
                     lock (perfLock)
                     {
+                        perfMean = mean;
                         perfEncodeMs += watch.Elapsed.TotalMilliseconds;
                         perfBytes += pixels.Length;
                     }
-                    CameraServer.SendFrame(CameraFormat.Frame(id, frame, w, h, zlib, renderMs,
-                                                              (int)since.Elapsed.TotalMilliseconds, pixels));
+                    CameraServer.SendFrame(key, CameraFormat.Frame(id, frame, w, h, zlib, renderMs,
+                                                                   (int)since.Elapsed.TotalMilliseconds, pixels));
                 }
                 catch (Exception e)
                 {
@@ -601,32 +739,36 @@ namespace KSPSerialIO.Hmi
             if (!ThreadPool.QueueUserWorkItem(job)) job(null);
         }
 
-        /// <summary>Once a minute while streaming: frames, render cost on Unity's thread, read-back wait, encoding, size,
-        /// and the game's mean frame time for frames with and without a camera render.</summary>
-        private void Perf(bool streaming)
+        /// <summary>Once a minute while streaming: frames, render cost on Unity's thread (CPU side of Camera.Render),
+        /// read-back latency (frames until the GPU hands the picture back: waiting, not work), encoding on the pool thread,
+        /// size, and the game's mean frame time for frames with and without a camera render (the whole cost, GPU
+        /// included).</summary>
+        private void Perf()
         {
             float now = Time.realtimeSinceStartup;
             if (now - perfSince < 60) return;
             if (perfFrames > 0)
-            lock (perfLock)
-            {
-                long sent = CameraServer.BytesSent;
-                double seconds = now - perfSince;
-                Debug.Log(Tag + string.Format(System.Globalization.CultureInfo.InvariantCulture,
-                    "cameras perf: {0} frames in {1:F0} s ({2:F1} fps), render {3:F2} ms (max {4:F2}), read-back {5:F1} ms, " +
-                    "encode {6:F1} ms, {7:F0} KB per frame, {8:F0} KB/s sent; game frame {9:F2} ms with a render, " +
-                    "{10:F2} ms without ({11} / {12} frames)",
-                    perfFrames, seconds, perfFrames / seconds, perfRenderMs / perfFrames, perfRenderMax,
-                    perfReadbackMs / perfFrames, perfEncodeMs / perfFrames, perfBytes / 1024.0 / perfFrames,
-                    (sent - perfBytesSent) / 1024.0 / seconds,
-                    perfRenderFrames > 0 ? perfGameRender / perfRenderFrames : 0, perfOtherFrames > 0 ? perfGameOther / perfOtherFrames : 0,
-                    perfRenderFrames, perfOtherFrames));
-                perfBytesSent = sent;
-            }
+                lock (perfLock)
+                {
+                    long sent = CameraServer.BytesSent;
+                    double seconds = now - perfSince;
+                    Debug.Log(Tag + string.Format(System.Globalization.CultureInfo.InvariantCulture,
+                        "cameras perf: {0} frames in {1:F0} s ({2:F1} fps), render {3:F2} ms (max {4:F2}), read-back latency " +
+                        "{5:F1} ms ({13}), encode {6:F1} ms (pool thread), {7:F0} KB per frame, {8:F0} KB/s sent; game frame " +
+                        "{9:F2} ms with a render, {10:F2} ms without ({11} / {12} frames); mean colour of the last frame {14}",
+                        perfFrames, seconds, perfFrames / seconds, perfRenderMs / perfFrames, perfRenderMax,
+                        perfReadbackMs / perfFrames, perfEncodeMs / perfFrames, perfBytes / 1024.0 / perfFrames,
+                        (sent - perfBytesSent) / 1024.0 / seconds,
+                        perfRenderFrames > 0 ? perfGameRender / perfRenderFrames : 0, perfOtherFrames > 0 ? perfGameOther / perfOtherFrames : 0,
+                        perfRenderFrames, perfOtherFrames, perfSync ? "ReadPixels" : "async",
+                        perfMean == null ? "--" : "R " + perfMean[0] + " G " + perfMean[1] + " B " + perfMean[2]));
+                    perfBytesSent = sent;
+                }
             perfSince = now;
             perfFrames = perfRenderFrames = perfOtherFrames = 0;
-            perfRenderMs = perfRenderMax = perfReadbackMs = perfEncodeMs = perfGameRender = perfGameOther = 0;
+            perfRenderMs = perfRenderMax = perfReadbackMs = perfGameRender = perfGameOther = 0;
             lock (perfLock) perfBytes = 0;
+            lock (perfLock) perfEncodeMs = 0;
         }
     }
 }

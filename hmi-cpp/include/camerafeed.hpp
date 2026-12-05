@@ -130,6 +130,7 @@ struct CameraFeedOptions {
     int port = CAMERA_PORT;
     int fps = 8, width = 640, height = 360;
     double retry_seconds = 3, connect_timeout = 3;
+    double max_retry_seconds = 30;  ///< failed connections back off, doubling up to this (never a tight reconnect loop)
 };
 
 /// The plugin's channel on its own thread. `host` names the game PC (the kRPC source's address), "" while unknown;
@@ -145,7 +146,8 @@ public:
 
 private:
     void run();
-    void session(const std::string& host);
+    /// One connection; true when it was healthy (a list and frames, or long enough), which resets the back-off.
+    bool session(const std::string& host);
     bool wait(double seconds);  ///< sleep, ended early by stop or a change of `active`; true when stopping
     void publish(const std::function<void(CameraFeedState&)>& change);
     std::function<std::string()> host_;

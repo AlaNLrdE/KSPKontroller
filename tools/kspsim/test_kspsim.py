@@ -1335,6 +1335,7 @@ class CameraChannelTest(unittest.TestCase):
             fixture = f.read().replace("\r\n", "\n")
         text = (cameras.list_text("Kerbal X", cameras.SAMPLE)
                 + cameras.frame_header("4100200300:dock:0", 7, 4, 2, False, 1.25, 12, 16) + "\n"
+                + "hex " + cameras.colour_bar_hex() + "\n"
                 + cameras.status("paused", "not in flight") + "\n")
         self.assertEqual(text, fixture)
         r = cameras.parse_request("v1 want id=4100200300%3Adock%3A0 fps=60 w=5000 h=7 z=0")
@@ -1380,6 +1381,13 @@ class CameraChannelTest(unittest.TestCase):
             self.assertEqual(int(words["bytes"]), len(pixels))
             self.assertEqual(len(zlib.decompress(pixels)), 160 * 90 * 2)
             c.close()
+            # Two HMIs at once (the Pi and the Mac): both get the list.
+            a = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+            b = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+            for s in (a, b):
+                head = s.recv(7)
+                self.assertEqual(head[:3], b"KCL")
+                s.close()
         finally:
             server.stop()
 

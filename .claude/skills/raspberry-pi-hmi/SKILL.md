@@ -832,6 +832,13 @@ the cockpit layout render test): update them.
   (other agents' kspsim may hold 50000/50004): `python -m kspsim --headless --no-board --address 127.0.0.1 --rpc-port
   50120 --stream-port 50121 --camera-port 50124` and a `--config` TOML with `[krpc]` those ports, `discovery = false`
   and `[cameras] port = 50124`. A `timeout`-wrapped kspsim keeps its ports until it exits: pick new ports per run.
+- Live lessons (0.19.28.0): two HMIs (Pi + Mac) on a one-client server kick each other out every 3 s (KSP.log
+  `cameras: client` alternating): serve several. `Camera.CopyFrom` copies custom view / projection matrices (scatterer,
+  Deferred): reset them or the copy's background follows the flight camera. `Camera.allCameras` lists only enabled
+  cameras (Camera 00 is off in IVA): find by name among `Resources.FindObjectsOfTypeAll<Camera>()` in a valid scene.
+  A new RenderTexture is not cleared: clear it, or uncovered pixels show GPU leftovers. Colour mix-ups: the perf line's
+  mean colour and the setup line's target format; the fixture's colour bar pins the RGB565 path end to end.
+  Live Pi screenshot (read only): `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat $XDG_RUNTIME_DIR/ksphmi-shot.png'`.
 - Measured offline (two real KSP screenshots scaled): RGB565 640x360 = 450 KB, zlib-1 83-157 KB (CPython deflate
   2.5-4.7 ms, inflate 1.1-1.6 ms); 480x270 48-94 KB. The plugin's game-frame cost is not measured yet.
 ## DOCKING scene (2026-12-04, docs/hmi.rst "DOCKING scene")
