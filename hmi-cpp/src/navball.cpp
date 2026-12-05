@@ -1,4 +1,5 @@
 #include "navball.hpp"
+#include "gputextures.hpp"
 
 #include <chrono>
 #include <cmath>
@@ -103,8 +104,8 @@ Navball::Navball() {
 }
 
 Navball::~Navball() {
-    if (label_atlas_) SDL_DestroyTexture(label_atlas_);
-    if (lighting_) SDL_DestroyTexture(lighting_);
+    if (label_atlas_) gpu::destroy(label_atlas_);
+    if (lighting_) gpu::destroy(lighting_);
 }
 
 void Navball::build_labels(Canvas& c) {
@@ -112,7 +113,7 @@ void Navball::build_labels(Canvas& c) {
     // hemisphere's colour, composed once into one atlas.
     int px = std::max(8, static_cast<int>(2.3 * c.u));
     if (label_atlas_ && label_px_ == px && renderer_ == c.renderer() && label_font_ == c.font_path()) return;
-    if (label_atlas_) SDL_DestroyTexture(label_atlas_);
+    if (label_atlas_) gpu::destroy(label_atlas_);
     label_atlas_ = nullptr;
     sprites_.clear();
     renderer_ = c.renderer();
@@ -162,7 +163,7 @@ void Navball::build_labels(Canvas& c) {
         SDL_FreeSurface(items[i].surface);
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "1");
-    label_atlas_ = SDL_CreateTextureFromSurface(c.renderer(), atlas);
+    label_atlas_ = gpu::from_surface(c.renderer(), atlas);
     SDL_FreeSurface(atlas);
     if (label_atlas_) {
         SDL_SetTextureBlendMode(label_atlas_, SDL_BLENDMODE_BLEND);
@@ -174,7 +175,7 @@ void Navball::build_lighting(Canvas& c, int size, double radius) {
     // Fixed screen-space light: sphere normals give volume while the attitude rotates underneath. Computed once
     // per size (shade and highlight merged into one straight-alpha layer), never in the frame loop.
     if (lighting_ && lighting_size_ == size && lighting_radius_ == radius && renderer_ == c.renderer()) return;
-    if (lighting_) SDL_DestroyTexture(lighting_);
+    if (lighting_) gpu::destroy(lighting_);
     lighting_size_ = size;
     lighting_radius_ = radius;
     std::vector<uint32_t> pixels(static_cast<size_t>(size) * size, 0);
@@ -197,7 +198,7 @@ void Navball::build_lighting(Canvas& c, int size, double radius) {
             pixels[static_cast<size_t>(iy) * size + ix] = alpha << 24 | ch(230) << 16 | ch(242) << 8 | ch(255);
         }
     }
-    lighting_ = SDL_CreateTexture(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
+    lighting_ = gpu::create(c.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
     if (!lighting_) return;
     SDL_UpdateTexture(lighting_, nullptr, pixels.data(), size * 4);
     SDL_SetTextureBlendMode(lighting_, SDL_BLENDMODE_BLEND);
@@ -455,17 +456,21 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
             double length = std::hypot(p.x, p.y);
             double x = p.x, y = p.y;
             if (length > limit) x = x * limit / length, y = y * limit / length;
-            symbol(c, kind, m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
-                   static_cast<float>(marker_size));
+            if (!icons || !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r),
+                                       static_cast<float>(cy + y * r), static_cast<float>(2.2 * marker_size)))
+                symbol(c, kind, m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
+                       static_cast<float>(marker_size));
         }
     }
     // Fixed stock-style gold aircraft / boresight symbol with a dark outline and a centre dot.
-    std::vector<Pt> wings = {{fx - 5 * fu, fy},         {fx - 2.3f * fu, fy}, {fx - .8f * fu, fy + 1.2f * fu},
-                             {fx + .8f * fu, fy + 1.2f * fu}, {fx + 2.3f * fu, fy}, {fx + 5 * fu, fy}};
-    c.polyline(wings, false, std::max(3.0f, rnd(.75 * u)), {44, 30, 9});
-    c.polyline(wings, false, std::max(2.0f, rnd(.35 * u)), GOLD);
-    c.circle(fx, fy, std::max(2.0f, .55f * fu), {44, 30, 9});
-    c.circle(fx, fy, std::max(1.0f, .3f * fu), GOLD);
+    if (!icons || !icons->draw(c, "navball.level", fx, fy, 9 * fu)) {
+        std::vector<Pt> wings = {{fx - 5 * fu, fy},         {fx - 2.3f * fu, fy}, {fx - .8f * fu, fy + 1.2f * fu},
+                                 {fx + .8f * fu, fy + 1.2f * fu}, {fx + 2.3f * fu, fy}, {fx + 5 * fu, fy}};
+        c.polyline(wings, false, std::max(3.0f, rnd(.75 * u)), {44, 30, 9});
+        c.polyline(wings, false, std::max(2.0f, rnd(.35 * u)), GOLD);
+        c.circle(fx, fy, std::max(2.0f, .55f * fu), {44, 30, 9});
+        c.circle(fx, fy, std::max(1.0f, .3f * fu), GOLD);
+    }
     if (!chrome) return;
 
     // Speed mode and heading displays, plus the stock RCS/SAS status lamps.
@@ -474,15 +479,18 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
     c.text(title_case(n.speed_mode), 1.8, GREEN, cx, box.y + .4 * u, Anchor::MidTop);
     c.text(n.speed ? fmt::speed(*n.speed) : "-- m/s", 2.8, GREEN, cx, box.y + 2.4 * u, Anchor::MidTop);
     const Color off{108, 118, 121};
-    c.text("RCS", 2.4, n.rcs ? GREEN : off, cx - 14 * u, box.centery(), Anchor::Center);
-    c.text("SAS", 2.4, n.sas ? GREEN : off, cx + 14 * u, box.centery(), Anchor::Center);
+    if (!n.eva) {  // a kerbal on EVA has neither
+        c.text("RCS", 2.4, n.rcs ? GREEN : off, cx - 14 * u, box.centery(), Anchor::Center);
+        c.text("SAS", 2.4, n.sas ? GREEN : off, cx + 14 * u, box.centery(), Anchor::Center);
+    }
     // Just under the rim, so it keeps clear of the SAS mode row below at every screen size.
     c.text(fmt::str("HDG %03lld\xC2\xB0", pymod(py_round(n.heading), 360)), 2.8, GREEN, cx, cy + r + .9 * u,
            Anchor::MidTop);
 
-    // Throttle and G-force arcs, placed like the stock navball bezel.
+    // Throttle and G-force arcs, placed like the stock navball bezel (a kerbal on EVA has no throttle).
     Color g_color = n.g_force < 5 ? GREEN : n.g_force < 10 ? Color{255, 186, 72} : Color{255, 92, 92};
     for (int side : {-1, 1}) {
+        if (side == -1 && n.eva) continue;
         double value = side == -1 ? n.throttle : n.g_force, maximum = side == -1 ? 1 : 15;
         const char* label = side == -1 ? "THR" : "G";
         Color color = side == -1 ? WHITE : g_color;
@@ -528,12 +536,14 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         c.polyline(std::vector<Pt>(arc.end() - count - 1, arc.end()), false, std::max(2.0f, rnd(.4 * u)), GREEN);
         c.text(fmt::speed(remaining), 2, GREEN, cx + r + 7 * u, cy - r - 3 * u, Anchor::Center);
     }
-    // SAS mode gadgets: read-only indicators following the game's selected mode.
+    // SAS mode gadgets: read-only indicators following the game's selected mode. A kerbal on EVA has no SAS and
+    // cannot plan maneuvers: neither the gadgets nor "NO MANEUVER NODE" are shown.
+    if (n.eva && !n.node_remaining && !n.node_dv) return;
     const auto& modes = sas_modes();
     double y = rect.bottom() - 8.5 * u, gap = .4 * u;
     double width = std::min(6.1 * u, (rect.w - 4 * u - 9 * gap) / 10);
     double start = rect.centerx() - (10 * width + 9 * gap) / 2;
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < 10 && !n.eva; ++i) {
         Rect button = Rect::f(start + i * (width + gap), y, width, 2.7 * u);
         bool active = n.sas && n.sas_mode == modes[i].first;
         c.rounded_rect(button, std::max(1.0f, rnd(.3 * u)), active ? Color{62, 91, 63} : Color{37, 46, 54});

@@ -6,6 +6,8 @@
     ./ci sim --headless          no window, status lines in the console
     ./ci sim --sas normal        start with SAS on in that mode (the vessel slews to it)
     ./ci sim --redux-orbit       also answer KSP 2 Redux's KSP2ORB1 orbit report on UDP 50003 (no KSP2HMI snapshot)
+    ./ci sim --no-cameras        no camera channel on TCP 50004 (the CAMERAS scene then says NO CAMERA LINK)
+    ./ci sim --scenario mun_transfer --web-port 8090   an HMI scenario (scenarios.py) and the web control page
 """
 from __future__ import annotations
 
@@ -17,14 +19,15 @@ import sys
 import threading
 import time
 
-from . import physics, ships
+from . import physics, scenarios, ships
 from .arduino import BoardLink
 from .krpcserver import KrpcServer
 from .sim import SCENES, Simulator
 
 
-LOG_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-                        "build", "kspsim.log")
+# KSPSIM_LOG moves it (the Pi's kspsim-web.service: ~/dev/run/kspsim/kspsim.log)
+LOG_FILE = os.environ.get("KSPSIM_LOG") or os.path.join(
+    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "build", "kspsim.log")
 
 
 def setup_logging() -> str:
@@ -79,8 +82,19 @@ def main(argv=None) -> int:
     ap.add_argument("--address", default="0.0.0.0", help="kRPC listen address (default all interfaces)")
     ap.add_argument("--rpc-port", type=int, default=50000)
     ap.add_argument("--stream-port", type=int, default=50001)
+    ap.add_argument("--context-port", type=int, default=50002,
+                    help="UDP scene context port (the HMI asks on 50002; the Pi's kspsim-web.service uses 50012 "
+                         "behind ksphmi-web's ?game=sim)")
+    ap.add_argument("--web-port", type=int, default=0, help="serve the web control page on this port (0 = off)")
+    ap.add_argument("--web-host", default="0.0.0.0", help="web control page listen address")
+    ap.add_argument("--hmi-url", default="https://{host}:8443/?game=sim",
+                    help="the web HMI link on the control page ({host} = the host the page was opened with)")
+    ap.add_argument("--pi-source-file", default="",
+                    help="the Pi screen's GAME / SIMULATOR control file (ksphmi's source.toml): the web page gets a "
+                         "switch for it (kspsim-web.service; default off)")
     ap.add_argument("--refresh", type=float, default=0.2, help="seconds between VesselData packets (plugin default)")
-    ap.add_argument("--scenario", default="orbit", choices=physics.SCENARIOS)
+    ap.add_argument("--scenario", default="orbit", choices=scenarios.names(),
+                    help="start in this scenario (scenarios.py; the web control page switches them at runtime)")
     ap.add_argument("--warp", type=float, default=1.0)
     ap.add_argument("--node", metavar="DV[,SECONDS]",
                     help="start with a prograde maneuver node of DV m/s, SECONDS (default 300) ahead: the HMI's "
@@ -98,14 +112,27 @@ def main(argv=None) -> int:
                     help="ignore the board's throttle axis (engine off unless the window's slider says otherwise)")
     ap.add_argument("--redux-orbit", action="store_true",
                     help="answer KSP2ORB1 (KSP 2 Redux orbit report v1) on UDP 50003 from the simulated orbit")
+    ap.add_argument("--camera-port", type=int, default=50004, help="camera channel TCP port (default 50004)")
+    ap.add_argument("--no-cameras", action="store_true",
+                    help="do not serve the camera channel (synthetic CAMERAS frames on TCP 50004)")
+    ap.add_argument("--docking", action="store_true",
+                    help="target a docking port on 'Demo Station' approaching the vessel's own port (the HMI's "
+                         "DOCKING scene; tools/kspsim/docking.py)")
     ap.add_argument("--headless", action="store_true", help="no window; print the status every 2 s")
     ap.add_argument("--seconds", type=float, default=0, help="with --headless: quit after this long (0 = never)")
+    ap.add_argument("--status-period", type=float, default=2.0,
+                    help="with --headless: seconds between status lines on stdout (the service: 60)")
     args = ap.parse_args(argv)
     log_path = setup_logging()
     logging.getLogger("kspsim").info("kspsim started: %s (log %s)", " ".join(sys.argv[1:] if argv is None else argv), log_path)
 
-    sim = Simulator(args.scenario, args.warp)
+    sim = Simulator("orbit", args.warp)
     sim.board_throttle = not args.no_board_throttle
+    server = None if args.no_krpc else KrpcServer(sim, args.address, args.rpc_port, args.stream_port,
+                                                   context_port=args.context_port)
+    sim.server = server
+    scenarios.apply(sim, args.scenario)
+    sim.warp = args.warp
     if args.skin:
         sim.set_skin(args.skin)
     if args.ship:
@@ -114,21 +141,36 @@ def main(argv=None) -> int:
     if args.node:
         dv, _, seconds = args.node.partition(",")
         sim.set_node(float(dv), float(seconds or 300))
+    if args.docking:
+        sim.docking_since = sim.ut
     if args.sas:
         sim.set_game(sas=True)
         sim.sas_mode = sas_names.index(args.sas) + 1
-    server = None if args.no_krpc else KrpcServer(sim, args.address, args.rpc_port, args.stream_port)
     board = None if args.no_board else BoardLink(sim, args.port, args.refresh)
     redux = None
     if args.redux_orbit:
         from .redux import ReduxOrbitServer
         redux = ReduxOrbitServer(sim, args.address)
         redux.start()
+    cameras = None
+    if not args.no_krpc and not args.no_cameras:
+        from .cameras import CameraServer
+        cameras = CameraServer(args.address, args.camera_port)
+        try:
+            cameras.start()
+        except OSError as e:
+            logging.getLogger("kspsim").warning("camera channel not served: %s", e)
+            cameras = None
     if server:
         sim.listeners.append(lambda scene: server.stop() if scene == "closed" else server.start())
         server.start()
     if args.scene:
         sim.set_scene(args.scene)
+    web = None
+    if args.web_port:
+        from .webcontrol import WebControl
+        web = WebControl(sim, server, args.web_host, args.web_port, args.hmi_url, args.pi_source_file)
+        web.start()
     sim.start()
     if board:
         board.start()
@@ -137,7 +179,7 @@ def main(argv=None) -> int:
         if args.headless:
             end = time.monotonic() + args.seconds if args.seconds else float("inf")
             while time.monotonic() < end:
-                time.sleep(min(2.0, max(0.0, end - time.monotonic())))
+                time.sleep(min(max(0.1, args.status_period), max(0.0, end - time.monotonic())))
                 with sim.lock:
                     v = sim.vessel
                     el = v.elements()
@@ -155,12 +197,16 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        if web:
+            web.stop()
         if board:
             board.stop()
         if server:
             server.stop()
         if redux:
             redux.stop()
+        if cameras:
+            cameras.stop()
         sim.stop()
     return 0
 

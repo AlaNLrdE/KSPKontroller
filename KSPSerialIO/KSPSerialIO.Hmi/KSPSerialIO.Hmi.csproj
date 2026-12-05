@@ -67,6 +67,18 @@
       <HintPath>$(KSPManaged)\UnityEngine.CoreModule.dll</HintPath>
       <Private>False</Private>
     </Reference>
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(KSPManaged)\UnityEngine.UI.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(KSPManaged)\UnityEngine.UIModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(KSPManaged)\UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>False</Private>
+    </Reference>
     <Reference Include="KSPSerialIO">
       <HintPath>..\KSPSerialIO\bin\$(Configuration)\KSPSerialIO.dll</HintPath>
       <Private>False</Private>
@@ -80,13 +92,37 @@
     <Compile Include="ShipReportFormat.cs" />
     <Compile Include="EditorShipReport.cs" />
     <Compile Include="EditorDetails.cs" />
+    <Compile Include="DescentReport.cs" />
+    <Compile Include="TerrainFormat.cs" />
+    <Compile Include="TerrainTiles.cs" />
+    <Compile Include="ContractsFormat.cs" />
+    <Compile Include="ContractsReport.cs" />
+    <Compile Include="MapViewFormat.cs" />
+    <Compile Include="MapViewReport.cs" />
     <Compile Include="HmiService.cs" />
     <Compile Include="HmiFlightService.cs" />
+    <Compile Include="NumpadRemoteKeys.cs" />
+    <Compile Include="BodyLookFormat.cs" />
+    <Compile Include="BodyLooks.cs" />
+    <Compile Include="BodyReliefs.cs" />
+    <Compile Include="CloudFormat.cs" />
+    <Compile Include="BodyClouds.cs" />
+    <Compile Include="HmiBodiesService.cs" />
+    <Compile Include="GameArtFormat.cs" />
+    <Compile Include="GameArt.cs" />
     <Compile Include="VesselViewFormat.cs" />
+    <Compile Include="VesselWireFormat.cs" />
+    <Compile Include="VesselViewBuild.cs" />
+    <Compile Include="VesselModelFormat.cs" />
+    <Compile Include="VesselModelSimplify.cs" />
+    <Compile Include="VesselModelExport.cs" />
     <Compile Include="MechJebFormat.cs" />
     <Compile Include="VesselViewReport.cs" />
     <Compile Include="MechJebMembers.cs" />
     <Compile Include="MechJebBridge.cs" />
+    <Compile Include="MechJebObjects.cs" />
+    <Compile Include="CameraFormat.cs" />
+    <Compile Include="CameraStream.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Target Name="CheckKspReferences" BeforeTargets="ResolveAssemblyReferences">

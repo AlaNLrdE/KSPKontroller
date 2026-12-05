@@ -1,4 +1,5 @@
 #include "canvas.hpp"
+#include "gputextures.hpp"
 
 #include <cmath>
 #include <cstdlib>
@@ -58,6 +59,10 @@ std::string find_font() {
                           "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
                           "/System/Library/Fonts/Supplemental/Arial Bold.ttf"})
         if (file_exists(p)) return p;
+#if defined(__EMSCRIPTEN__)
+    // The web bundle preloads FreeSansBold at its Linux path when the build had it (./ci build_hmi_web), else this.
+    if (file_exists("/app/assets/fonts/RobotoCondensed-SemiBold.ttf")) return "/app/assets/fonts/RobotoCondensed-SemiBold.ttf";
+#endif
 #if defined(_WIN32)
     // MSYS2 ships no FreeSans: Windows' own Arial Bold (./ci points KSPHMI_FONT at FreeSansBold when it has one).
     for (const char* p : {"C:/Windows/Fonts/arialbd.ttf", "C:/Windows/Fonts/segoeuib.ttf"})
@@ -76,7 +81,7 @@ Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) :
     height_ = TTF_FontHeight(font_);
     // Room for ~160 glyphs; non-power-of-two textures are fine on the Pi's V3D and in software.
     atlas_w_ = atlas_h_ = std::min(4096, static_cast<int>(std::ceil(10.6 * height_)) + 4);
-    atlas_ = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, atlas_w_, atlas_h_);
+    atlas_ = gpu::create(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, atlas_w_, atlas_h_);
     if (!atlas_) throw std::runtime_error(std::string("cannot create the glyph atlas: ") + SDL_GetError());
     SDL_SetTextureBlendMode(atlas_, SDL_BLENDMODE_BLEND);
     SDL_SetTextureScaleMode(atlas_, SDL_ScaleModeNearest);
@@ -88,7 +93,7 @@ Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) :
 }
 
 Font::~Font() {
-    if (atlas_) SDL_DestroyTexture(atlas_);
+    if (atlas_) gpu::destroy(atlas_);
     if (font_) TTF_CloseFont(font_);
 }
 
@@ -148,11 +153,15 @@ void Canvas::flush() {
     if (!indices_.empty()) {
         // SDL's software rasteriser blends each triangle through a temporary surface: opaque untextured
         // batches (everything drawn without anti-aliasing) are written directly instead.
+        // Untextured geometry takes the renderer's draw blend mode, captured when SDL queues the call: set it for
+        // every batch. Assuming BLEND was still set let a NONE left behind by a render-target clear (VESSEL 3D,
+        // MAP VIEW sphere caches) turn every later translucent shape opaque on the GPU renderers (the Pi,
+        // 2026-12-04: a solid Tracking Station sweep); the software path happened to reset it on its next opaque batch.
         bool direct = !aa_ && !batch_texture_ && batch_opaque_;
-        if (direct) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawBlendMode(renderer_, direct ? SDL_BLENDMODE_NONE : blend_);
         SDL_RenderGeometry(renderer_, batch_texture_, vertices_.data(), static_cast<int>(vertices_.size()),
                            indices_.data(), static_cast<int>(indices_.size()));
-        if (direct) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        if (direct) SDL_SetRenderDrawBlendMode(renderer_, blend_);
     }
     vertices_.clear();
     indices_.clear();
@@ -204,6 +213,13 @@ void Canvas::set_clip(const Rect& r) {
     }
 }
 
+void Canvas::set_blend(SDL_BlendMode mode) {
+    if (mode == blend_) return;
+    flush();
+    blend_ = mode;
+    SDL_SetRenderDrawBlendMode(renderer_, blend_);
+}
+
 void Canvas::set_target(SDL_Texture* texture) {
     flush();
     SDL_SetRenderTarget(renderer_, texture);
@@ -229,10 +245,10 @@ void Canvas::fill_rect(float x, float y, float rw, float rh, Color c) {
     if (!aa_) {  // software renderer: SDL_FillRect / blended fill, far faster than rasterising two triangles
         flush();
         SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
-        if (c.a == 255) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawBlendMode(renderer_, c.a == 255 ? SDL_BLENDMODE_NONE : blend_);
         SDL_FRect r{x, y, rw, rh};
         SDL_RenderFillRectF(renderer_, &r);
-        if (c.a == 255) SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_BLEND);
+        SDL_SetRenderDrawBlendMode(renderer_, blend_);
         return;
     }
     begin(nullptr, 4, 6);
@@ -280,6 +296,18 @@ void Canvas::polygon(const std::vector<Pt>& p, Color c, bool feather) {
         tri(first + i, first + j, ring + j);
         tri(first + i, ring + j, ring + i);
     }
+}
+
+void Canvas::gradient_polygon(const std::vector<Pt>& p, const std::vector<Color>& colors) {
+    if (p.size() < 3 || colors.size() != p.size()) return;
+    float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
+    for (const Pt& q : p) x0 = std::min(x0, q.x), y0 = std::min(y0, q.y), x1 = std::max(x1, q.x), y1 = std::max(y1, q.y);
+    if (outside(x0, y0, x1, y1)) return;
+    const int n = static_cast<int>(p.size());
+    begin(nullptr, n, (n - 2) * 3);
+    const int first = static_cast<int>(vertices_.size());
+    for (int i = 0; i < n; ++i) vertex(p[size_t(i)].x, p[size_t(i)].y, colors[size_t(i)]);
+    for (int i = 1; i + 1 < n; ++i) tri(first, first + i, first + i + 1);
 }
 
 void Canvas::rounded_rect(const Rect& r, float radius, Color c) {

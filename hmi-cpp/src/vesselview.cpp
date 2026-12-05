@@ -181,4 +181,27 @@ std::vector<Point2> clip_below(const std::vector<Point2>& polygon, double level)
     return out.size() >= 3 ? out : std::vector<Point2>{};
 }
 
+std::vector<Point2> clip_between_x(const std::vector<Point2>& polygon, double left, double right) {
+    // Sutherland-Hodgman against x >= left, then x <= right
+    auto clip = [](const std::vector<Point2>& in, double edge, bool keep_above) {
+        std::vector<Point2> out;
+        const size_t n = in.size();
+        for (size_t i = 0; i < n; ++i) {
+            const Point2& a = in[i];
+            const Point2& b = in[(i + 1) % n];
+            const bool ain = keep_above ? a.first >= edge : a.first <= edge;
+            const bool bin = keep_above ? b.first >= edge : b.first <= edge;
+            if (ain) out.push_back(a);
+            if (ain != bin) {
+                const double f = (edge - a.first) / (b.first - a.first);
+                out.push_back({edge, a.second + f * (b.second - a.second)});
+            }
+        }
+        return out;
+    };
+    if (polygon.size() < 3 || !(right > left)) return {};
+    auto out = clip(clip(polygon, left, true), right, false);
+    return out.size() >= 3 ? out : std::vector<Point2>{};
+}
+
 }  // namespace ksphmi

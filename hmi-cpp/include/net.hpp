@@ -1,8 +1,9 @@
 // Small socket helpers shared by the kRPC client, scene context, discovery and network info.
 //
-// One abstraction over two socket APIs: POSIX sockets (the Pi, Linux, WSL, macOS) and Winsock 2 (the native
-// Windows build with MSYS2 UCRT64). Code outside src/net.cpp uses these helpers instead of close(), poll(),
-// errno or fcntl(), which Winsock spells differently; the POSIX branches keep the exact calls used before.
+// One abstraction over three socket APIs: POSIX sockets (the Pi, Linux, WSL, macOS), Winsock 2 (the native
+// Windows build with MSYS2 UCRT64) and, in a web browser (Emscripten), WebSockets to the Pi's web service
+// (src/webnet.cpp, hmi-cpp/web/ksphmi_web.py). Code outside src/net.cpp uses these helpers instead of socket
+// calls, close(), poll(), errno or fcntl(); the POSIX branches keep the exact calls used before.
 #pragma once
 
 #if defined(_WIN32)
@@ -82,6 +83,18 @@ long send_some(socket_t fd, const char* data, size_t size);
 long recv_some(socket_t fd, char* data, size_t size);
 /// shutdown(SHUT_RDWR): wakes a thread blocked on the socket.
 void shutdown_both(socket_t fd);
+/// connect(): 0, or -1 with last_error() (connect_pending() for a non-blocking socket).
+int connect_to(socket_t fd, const sockaddr_in& to);
+/// sendto() one datagram; recvfrom() one (`from` may be null). Byte counts, or < 0 on error (last_error()).
+long send_to(socket_t fd, const char* data, size_t size, const sockaddr_in& to);
+long recv_from(socket_t fd, char* data, size_t size, sockaddr_in* from);
+/// The outcome of a non-blocking connect (SO_ERROR): 0 when it succeeded.
+int pending_error(socket_t fd);
+/// TCP_NODELAY; SO_BROADCAST.
+void set_no_delay(socket_t fd);
+void set_broadcast(socket_t fd);
+/// getsockname(): the local address of a socket; false when unknown.
+bool local_address(socket_t fd, sockaddr_in& out);
 
 /// IPv4 address of a host name or dotted quad; nothing when it does not resolve.
 std::optional<sockaddr_in> resolve_ipv4(const std::string& host, int port);

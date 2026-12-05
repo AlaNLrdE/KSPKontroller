@@ -32,6 +32,17 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>
+        /// True for a depth mask shader ("DepthMask" of KSPCommunityPartModules' ModuleDepthMask, ReStock's "Depth
+        /// Mask"): it writes only depth, to hide what lies behind it (a Rodan pod's parachute doors, Tundra engine
+        /// bells), and draws nothing; drawn as a plain mesh it was a flat white patch over a live pod (2026-12-04).
+        /// </summary>
+        public static bool IsMaskShader(string shaderName)
+        {
+            if (string.IsNullOrEmpty(shaderName)) return false;
+            return shaderName.Replace(" ", "").IndexOf("DepthMask", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>
         /// True for an engine plume or particle effect shader (Waterfall, stock and SmokeScreen particles, additive
         /// glows): those meshes hang tens of metres below engines and are not part of the vessel's outline.
         /// </summary>
@@ -137,12 +148,15 @@ namespace KSPSerialIO.Hmi
         }
     }
 
-    /// <summary>What KSPHMIFlight serves; written on Unity's main thread by VesselViewReport, read by kRPC (also the
+    /// <summary>What KSPHMIFlight serves (side view and wireframe); written on Unity's main thread by VesselViewReport, read by kRPC (also the
     /// main thread). Empty vessel until the first report.</summary>
     public static class VesselViewCache
     {
         public static uint Revision;
         public static string Shape = "v=1 rev=0 parts=0\n";
         public static string State = "v=1 rev=0\ns=\n";
+        /// <summary>The wireframe (VesselWireFormat.Wire) and its live state (VesselWireFormat.State), same revision.</summary>
+        public static string Wire = "v=1 rev=0 parts=0 stages=1\n";
+        public static string WireState = "v=1 rev=0 parts=0 engines=0\ns=\ng=\nc=0:0:0\n";
     }
 }

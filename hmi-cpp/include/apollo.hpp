@@ -42,7 +42,7 @@ public:
     std::function<void(const std::string&, const Color*)> on_lamp;
 
 private:
-    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB };
+    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE };
     struct Key {
         int w = 0, h = 0, screen = -1;
         std::string scene;
@@ -75,6 +75,14 @@ private:
     void cockpit(Canvas& c, bool art, const Snapshot& s, double now);
     /// The MechJeb scene below the header, with the cockpit panel's materials of this skin.
     void mechjeb(Canvas& c, bool art, const Snapshot& s, double now);
+    void orbit_scene(Canvas& c, bool art, const Snapshot& s);
+    void contracts(Canvas& c, bool art, const Snapshot& s, double now);
+    void docking(Canvas& c, bool art, const Snapshot& s);
+    void vessel_scene(Canvas& c, bool art, const Snapshot& s);
+    void map_scene(Canvas& c, bool art, const Snapshot& s, double now);
+    void cameras_scene(Canvas& c, bool art, const Snapshot& s, double now);
+    /// The shared ORBIT drawing inside `well` with this skin's planet material and lettering.
+    void orbit_view(Canvas& c, const Rect& well, const Snapshot& s);
 
     Display& d_;
     bool steampunk_;
@@ -89,6 +97,8 @@ private:
     NetInfo net_;
     SDL_Texture* panel_ = nullptr;
     Key key_;
+    double failed_at_ = -1e9;  ///< last failed art upload: retried a second later, plain background meanwhile
+    bool failed_ = false;
 };
 
 }  // namespace ksphmi

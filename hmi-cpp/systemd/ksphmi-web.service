@@ -1,0 +1,19 @@
+# The KSP HMI in any HTML5 browser on the LAN (docs/hmi.rst "HMI in the browser"): https://<pi>:8443/
+# Serves the WebAssembly HMI (~/.local/share/ksphmi-web, ./ci deploy_hmi_web) and bridges its WebSockets to the game
+# PC's kRPC (TCP 50000/50001) and KSPSerialIO context (UDP 50002). Read-only unless a page unlocks control with
+# [web] pin from ~/dev/run/ksphmi/config.local.toml. Self-signed certificate made on first start in
+# ~/dev/run/ksphmi/web. The game PC: KSPHMI_KRPC_ADDRESS (the env deploy_hmi writes), else the HMI's settings.
+[Unit]
+Description=KSP HMI in the browser (HTTPS 8443, read-only unless unlocked with the PIN)
+StartLimitIntervalSec=0
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=-%h/dev/run/ksphmi/env
+ExecStart=/usr/bin/python3 -I %h/.local/lib/ksphmi-web/ksphmi_web.py --host 0.0.0.0 --port 8443
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

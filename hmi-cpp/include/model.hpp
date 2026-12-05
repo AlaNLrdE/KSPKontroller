@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -11,14 +12,24 @@
 #include <utility>
 #include <vector>
 
+#include "bodylooks.hpp"
+#include "descent.hpp"
+#include "docking.hpp"
+#include "gameart.hpp"
+#include "contracts.hpp"
 #include "mechjeb.hpp"
+#include "mapview.hpp"
 #include "shipreport.hpp"
 #include "vec.hpp"
+#include "vesselmodel.hpp"
 #include "vesselview.hpp"
+#include "vesselwire.hpp"
 
 namespace ksphmi {
 
 // ------------------------------------------------------------------------------------------- navigation
+struct TerrainSet;
+
 struct Navigation {
     Quat rotation{0, 0, 0, 1};
     double pitch = 0, heading = 0, roll = 0;
@@ -30,6 +41,12 @@ struct Navigation {
     bool rcs = false;
     double throttle = 0, g_force = 0;
     std::optional<double> node_dv, node_remaining, node_time, burn_seconds;
+    /// A kerbal on EVA: there is no SAS, RCS, throttle or maneuver node to show (the sas, rcs and throttle values
+    /// above mean nothing), and the attitude is the kerbal's facing, head up (KrpcSource re-bases kRPC's).
+    bool eva = false;
+    /// The vessel's mass (kg) and the full-throttle thrust of its running engines here and now (N), kRPC; empty
+    /// for a kerbal or when the source has none.
+    std::optional<double> mass, thrust;
 };
 
 // ------------------------------------------------------------------------------------------- systems
@@ -50,19 +67,44 @@ struct Resource {
 };
 
 struct Stage {
+    Stage() = default;
+    Stage(int n, std::optional<int> p = {}, std::optional<double> dv = {}) : number(n), parts(p), delta_v(dv) {}
     int number = 0;
     std::optional<int> parts;
     std::optional<double> delta_v;
+    // Burn performance (kRPC; KSP 2 Redux sends none of it).
+    std::optional<double> twr;         ///< in the current gravity and atmosphere
+    std::optional<double> burn_time;   ///< seconds
+    std::optional<double> thrust;      ///< N
+    std::optional<double> isp;         ///< s
+    std::optional<double> start_mass;  ///< kg
+    std::optional<double> end_mass;    ///< kg, when this stage's propellant is spent
 };
 
 /// Vessel totals and the read-only activation-stage queue.
 struct Systems {
-    /// Native resource totals by the game's own names (KSP 2 Redux); false = the six KSP 1 slots.
+    /// Resource totals by the game's own names, only those the vessel has (KSP 2 Redux, and a kerbal on EVA:
+    /// its jetpack's EVA Propellant); false = the six KSP 1 slots.
     bool native_resources = false;
     std::optional<int> current_stage;
     std::vector<Resource> resources;
     std::vector<Stage> stages;
 };
+
+/// The kerbal on EVA (the VESSEL panel's kerbal card): its name is the vessel's.
+struct Kerbal {
+    std::string trait;         ///< "Pilot", "Engineer", "Scientist", "Tourist"...; "" = unknown
+    std::optional<int> level;  ///< experience level 0..5 (from kRPC's experience points); empty = unknown
+};
+
+/// KSP's experience level for experience points: 2, 8, 16, 32 and 64 points reach levels 1 to 5.
+inline std::optional<int> experience_level(double points) {
+    if (!std::isfinite(points) || points < 0) return std::nullopt;
+    int level = 0;
+    for (double need : {2.0, 8.0, 16.0, 32.0, 64.0})
+        if (points >= need) ++level;
+    return level;
+}
 
 // ------------------------------------------------------------------------------------------- cockpit panel
 /// The switches of the cockpit panel scene, in its order.
@@ -187,6 +229,93 @@ struct TargetOrbit {
     }
 };
 
+/// A body orbiting the current one (a moon, or a planet around the Sun), for ORBIT's context: its state now in the
+/// OrbitState frame, so its conic shares the view axes (it orbits with the frame's mu). Read every couple of seconds.
+struct SystemBody {
+    std::string name;
+    double radius = 0, soi = 0;
+    Vec3 position, velocity;
+    std::optional<Conic> conic(const OrbitState& frame) const {
+        return OrbitState{position, velocity, frame.mu, frame.axes}.conic();
+    }
+};
+
+/// The numpad remote's counts (KSPHMIFlight.RemoteKeys, format v1), running since KSP started.
+struct RemoteKeys {
+    int steps = 0;                          ///< * presses minus / presses: flight scene forward / back
+    std::optional<int> side, system, vessel;  ///< numpad 8 / 9 / 0 (empty: KSPSerialIO.Hmi 0.19.8.2, SceneSteps only)
+    /// Numpad 1-5 choose the skin (0.19.9.0): the last one pressed (1 Classic .. 5 KSP2, 0 none yet) and how many
+    /// such presses so far; empty from an older plugin.
+    std::optional<int> skin, skins;
+    /// Numpad 6 / 7 (0.19.14.0): the MAP VIEW scene's FOLLOW GAME / FREE toggle and focus step; empty from an older plugin.
+    std::optional<int> map, focus;
+    /// Numpad "." (0.19.15.0): the VESSEL drawing's REAL mode and back; empty from an older plugin.
+    std::optional<int> real;
+    /// Numpad Enter (0.19.17.0): the VESSEL 3D switch (Ctrl+7 outside MAP VIEW); empty from an older plugin.
+    std::optional<int> view;
+};
+
+// ---- the Tracking Station (tracking.cpp draws it, FleetPoller reads it) ----
+/// One vessel of the save, as kRPC lists every vessel without loading it.
+struct FleetVessel {
+    std::string name;
+    std::string type;       ///< kRPC VesselType name ("relay", "ship", ...)
+    std::string situation;  ///< kRPC VesselSituation name ("orbiting", "landed", ...)
+    std::string body;       ///< the body it orbits (Kerbol for the Sun)
+    double apoapsis = 0, periapsis = 0;  ///< altitudes above that body's sea level, m
+    double atmosphere = 0;               ///< that body's atmosphere depth, m (0 = none)
+    int crew = 0;
+    /// Still in flight with its periapsis inside the atmosphere or under the surface: it is coming down.
+    bool decaying() const {
+        const bool aloft = situation == "orbiting" || situation == "sub_orbital" || situation == "escaping";
+        return aloft && (periapsis < 0 || (atmosphere > 0 && periapsis < atmosphere));
+    }
+};
+/// A planet of the star (or a moon of a planet), for the Tracking Station map.
+struct FleetBody {
+    std::string name;
+    std::string parent;          ///< "" for a planet
+    double distance = 0;         ///< from its parent, m (planets: from Kerbol)
+    double angle = 0;            ///< its longitude around Kerbol in the ecliptic, radians (planets)
+};
+/// The space program, read in the Tracking Station every few seconds.
+struct Fleet {
+    double ut = 0;
+    std::optional<double> funds, science, reputation;  ///< career only (science: career and science modes)
+    std::optional<int> contracts;                      ///< active contracts (career)
+    std::vector<FleetVessel> vessels;                  ///< as KSP lists them
+    std::vector<FleetBody> bodies;                     ///< Kerbol's planets nearest first, then their moons
+    /// The planet a body belongs to: itself for a planet, its parent for a moon; "" for Kerbol or an unknown name.
+    std::string planet_of(const std::string& body) const {
+        for (const FleetBody& b : bodies)
+            if (b.name == body) return b.parent.empty() ? b.name : b.parent;
+        return "";
+    }
+};
+
+// ---- orbit arithmetic for ORBIT's markers (orbitview.cpp) ----
+/// Mean motion (rad/s) of a conic around `mu`: elliptic n = sqrt(mu / a^3), open n = sqrt(mu / -a^3).
+std::optional<double> mean_motion(const Conic& c, double mu);
+/// The true anomaly `dt` seconds after true anomaly `from` (dt may be negative); nothing past an open conic's
+/// asymptote or without a usable conic.
+std::optional<double> anomaly_after(const Conic& c, double mu, double from, double dt);
+/// Seconds from true anomaly `from` forward to `to` (elliptic: within one period; open: negative when `to` is
+/// behind).
+std::optional<double> seconds_between(const Conic& c, double mu, double from, double to);
+/// The inbound crossing of radius `r` (true anomaly, before periapsis); nothing when the conic never reaches it.
+std::optional<double> inbound_anomaly(const Conic& c, double r);
+/// Ascending / descending nodes of the orbit (r, v) relative to the plane of (target_r, target_v): the true
+/// anomalies on `c` where it crosses that plane northward (AN) and southward (DN), and the relative inclination.
+/// The vectors are in a kRPC (left-handed) frame; KSP 2 Redux's handedness is unverified, so ORBIT hides AN/DN there.
+struct RelativeNodes {
+    double an = 0, dn = 0, inclination = 0;  ///< radians
+};
+std::optional<RelativeNodes> relative_nodes(const Conic& c, const Vec3& r, const Vec3& v, const Vec3& target_r,
+                                            const Vec3& target_v);
+/// Phase angle from the vessel to the target, measured in the vessel's orbital plane in its direction of motion
+/// (0..2 pi: how far ahead the target is).
+std::optional<double> phase_angle(const Vec3& r, const Vec3& v, const Vec3& target_r);
+
 /// KSP's two closest approach markers: where the vessel (on the post-maneuver orbit when a node exists) and the
 /// target are at the time of closest approach (kRPC Orbit.NextClosestApproach), in the OrbitState frame.
 struct ClosestApproach {
@@ -234,12 +363,15 @@ struct Snapshot {
     std::string server;  ///< current endpoint, including a server found after DHCP changes
     std::string skin;    ///< HMI look requested by the context reply (the simulator), "" = the [display] setting
     std::string game;    ///< "ksp1" (kRPC answered) or "ksp2" (KSP2 Redux UDP answered); "" before any game
+    /// "" = the game; "SIMULATOR" while the Pi screen follows kspsim (sourceswitch.hpp): every skin shows a badge.
+    std::string source_label;
     std::string vessel, situation, body;
     double body_radius = 0, atmosphere_depth = 0, ut = 0, altitude = 0;
     double apoapsis = 0, periapsis = 0, time_to_apoapsis = 0, time_to_periapsis = 0;
     double inclination = 0;  ///< degrees
     double eccentricity = 0, period = 0, semi_major_axis = 0;
     double true_anomaly = 0;  ///< radians, 0 at periapsis
+    std::optional<double> warp_rate;  ///< time warp multiplier in flight (kRPC); empty when the source has none
     double orbital_speed = 0, surface_speed = 0, vertical_speed = 0;
     std::optional<Navigation> nav;
     std::optional<Systems> systems;
@@ -248,16 +380,80 @@ struct Snapshot {
     std::optional<TargetOrbit> target_orbit;      ///< only when the target orbits the same body (KSP 1 kRPC)
     std::optional<ClosestApproach> approach;      ///< closest approach to that target
     std::vector<Encounter> encounters;            ///< moon SOI entries: current orbit and/or planned orbit
+    std::vector<SystemBody> satellites;           ///< the current body's moons (planets around the Sun), kRPC
+    std::optional<Vec3> sun_direction;            ///< unit vector to the Sun in the OrbitState frame (not around the Sun)
+    std::string vessel_type;                      ///< kRPC VesselType name ("ship", "probe", ...); "" = unknown
+    /// A kerbal on EVA: no staging, no vessel side view, no SAS / RCS / throttle / maneuver node (see Navigation::eva).
+    bool eva() const { return vessel_type == "eva"; }
+    /// On the ground (landed, splashed or on the launch pad), a ship or a kerbal: its "orbit" is a ballistic arc
+    /// through the planet, so periapsis cautions and orbital countdowns mean nothing. Accepts kRPC's snake_case and
+    /// KSP 2's PascalCase names.
+    bool on_ground() const {
+        std::string n;
+        for (char ch : situation)
+            if (ch != '_' && ch != '-' && ch != ' ') n += static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        return n == "landed" || n == "splashed" || n == "prelaunch";
+    }
+    std::optional<Kerbal> kerbal;
+    /// In flight, the numpad remote (KSPSerialIO.Hmi NumpadRemoteKeys): KSP's running counts of the remote keys.
+    /// The HMI acts on the change of each count between samples. Empty with an older plugin.
+    std::optional<RemoteKeys> remote_keys;
+    /// Flight and Tracking Station: the bodies' real looks (KSPHMIBodies), by game body name; null without the service.
+    std::shared_ptr<const BodyLooks> body_looks;
+    /// Flight only: detail looks of the bodies MAP VIEW draws large (KSPHMIBodies.DetailPart); null without them.
+    std::shared_ptr<const BodyDetails> body_details;
+    /// Flight only: reliefs (global height maps) of the bodies MAP VIEW draws large (KSPHMIBodies.Relief).
+    std::shared_ptr<const BodyReliefs> body_reliefs;
+    /// Flight only: the EVE cloud layers KSP's map view draws (KSPHMIBodies.Clouds); null without EVE data.
+    std::shared_ptr<const CloudReport> body_clouds;
+    /// Flight: the game's own icons (KSPHMIBodies.GameArt, plugin 0.19.23.0) for the KSP1 Stock skin; null without them.
+    std::shared_ptr<const GameArt> game_art;
+    /// Tracking Station only: the fleet and the program (FleetPoller); null elsewhere or when kRPC cannot list it.
+    std::shared_ptr<const Fleet> fleet;                 ///< EVA only: the kerbal's trait and level (kRPC CrewMember)
+    /// Flight only: KSPHMIFlight.Descent, asked for while the path may meet the ground (descent.hpp). `descent_known`:
+    /// the plugin answered (a null report then means the path clears the ground); false with an older plugin or
+    /// KSP 2, when the conic to sea level stands in. `descent_at`: monotonic seconds when it was read.
+    std::shared_ptr<const DescentReport> descent;
+    bool descent_known = false;
+    double descent_at = 0;
+    /// Flight only: the DESCENT ground map's terrain tiles (TerrainPoller, KSPHMIFlight.TerrainTile); null without.
+    std::shared_ptr<const TerrainSet> terrain;
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.
     std::shared_ptr<const VesselView> vessel_view;
+    /// Flight only: the VESSEL wireframe with its live state (KSPHMIFlight.VesselWire, plugin 0.19.10.0 or newer);
+    /// null = unavailable, then vessel_view (the older side view) is drawn instead.
+    std::shared_ptr<const VesselWire> vessel_wire;
+    /// Flight only: the real vessel in 3D (KSPHMIFlight.VesselModel, plugin 0.19.13.0 or newer), complete and for the
+    /// same revision as vessel_wire when set; null = the wireframe is drawn.
+    std::shared_ptr<const VesselModel> vessel_model;
     /// Flight only, while the cockpit panel scene is shown: switch states, parachutes, next stage (kRPC).
     std::optional<Cockpit> cockpit;
     /// Flight only, while the MechJeb scene is shown: KSPHMIFlight.MechJebReport (null = no data: an older plugin,
     /// the scene just opened, a kRPC error); `mechjeb_problem` says why.
     std::shared_ptr<const MechJebReport> mechjeb;
     std::string mechjeb_problem;
+    /// Flight only (every flight scene, user 2026-12-04): KSPHMIFlight.Contracts (contracts.hpp; null = no data yet,
+    /// an older plugin or a kRPC error); `contracts_problem` says why.
+    std::shared_ptr<const ContractsReport> contracts;
+    std::string contracts_problem;
+    /// The newest contract events of this source (ContractWatcher::recent(), rising sequence numbers): the Display
+    /// queues the ones it has not seen as popups. Null before the first.
+    std::shared_ptr<const std::vector<ContractEvent>> contract_events;
+    /// Flight only, while the MAP VIEW scene is shown: KSPHMIFlight.MapView (mapview.hpp; null = no data yet, an older
+    /// plugin or a kRPC error, `map_problem` says why; the scene then draws map_from_snapshot()). `map_at`: monotonic
+    /// seconds when that report arrived (the HMI propagates from its UT). `map_camera`: KSPHMIFlight.MapCamera,
+    /// read every sample, newer than the report's camera; `map_camera_at` when it arrived.
+    std::shared_ptr<const MapReport> map;
+    std::string map_problem;
+    double map_at = 0;
+    std::optional<MapCamera> map_camera;
+    double map_camera_at = 0;
+    /// Flight only, while the DOCKING scene is shown (KSP 1 kRPC, docking.hpp): the own and target ports and the
+    /// target in the own port's frame; empty = no data yet, `docking_problem` says why when kRPC refused it.
+    std::optional<Docking> docking;
+    std::string docking_problem;
     std::optional<MechJebReply> mechjeb_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken
 };

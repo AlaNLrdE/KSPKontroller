@@ -81,9 +81,9 @@ Context read_context_reply(const std::string& address, int port) {
     net::Fd sock(net::open_socket(SOCK_DGRAM));
     if (!sock) return {};
     net::set_timeout(sock.get(), 0.15);
-    if (connect(sock.get(), reinterpret_cast<const sockaddr*>(&*addr), sizeof *addr) != 0) return {};
+    if (net::connect_to(sock.get(), *addr) != 0) return {};
     static const char request[] = "KSPHMI/1";
-    if (send(sock.get(), request, sizeof request - 1, 0) < 0) return {};
+    if (net::send_some(sock.get(), request, sizeof request - 1) < 0) return {};
     char buf[256];
     long n = net::recv_some(sock.get(), buf, sizeof buf);
     if (n <= 0) return {};

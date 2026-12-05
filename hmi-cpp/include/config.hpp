@@ -12,6 +12,15 @@ namespace ksphmi {
 /// Most destinations the VAB screens have room for.
 constexpr int MAX_DESTINATIONS = 12;
 
+/// [audio]: the cockpit sounds (docs/hmi.rst "Audio"). Gains are 0..1.
+struct AudioConfig {
+    bool enabled = true;
+    double volume = 0.6;  ///< master
+    double alerts = 1.0, feedback = 0.8, events = 0.7, ambient = 0.5;  ///< category gains
+    std::string device;    ///< SDL output device name, "" = the system default
+    std::string dump_dir;  ///< "" = no session recording; else each run records a WAV file there
+};
+
 struct Config {
     std::string source = "krpc";  // krpc | demo | redux | auto (Redux first, kRPC when Redux is silent)
     struct {
@@ -32,6 +41,13 @@ struct Config {
         int fps = 10;
         /// auto | on | off: compose NavBall-only animation frames over a cached render target (auto = GPU only)
         std::string layer_cache = "off";
+        /// auto | on | off: the VESSEL drawing's 3D view of the real vessel (auto = with a GPU renderer only; on = also
+        /// SDL's software renderer, slow; off = the wireframe only)
+        std::string vessel_3d = "auto";
+        /// 3d | wire: the VESSEL view shown first when the 3D view is available (Ctrl+7 switches)
+        std::string vessel_view = "3d";
+        /// zbuffer | painter: the VESSEL 3D view's hidden surfaces (CPU depth buffer, or the painter's sort fallback)
+        std::string vessel_depth = "zbuffer";
         bool fullscreen = true;
         int width = 0, height = 0;
         /// auto (the last display when there are several, so the game keeps the primary one) | display index
@@ -42,6 +58,12 @@ struct Config {
     struct {
         int day_hours = 6;
     } format;
+    /// [cameras]: what the CAMERAS scene asks the plugin for (docs/hmi.rst "CAMERAS scene"). Each frame is a render of
+    /// the game scene on the PC: keep it small and slow (the plugin clamps to 1-15 fps, 64x36-960x540).
+    struct {
+        int fps = 8, width = 960, height = 540;  // 960 x 540 since plugin 0.19.30.0 (it falls back to 640 x 360 under load)
+        int port = 50004;
+    } cameras;
     /// [vab]: the highlighted destination and [vab.destinations] (key = m/s), sorted by delta-v then key.
     struct {
         std::string target;
@@ -50,6 +72,7 @@ struct Config {
         /// m/s of ascent counted at Kerbin sea level before later stages count in vacuum (mission delta-v)
         double atmosphere_dv = 1200;
     } vab;
+    AudioConfig audio;
     std::vector<std::string> loaded;  ///< files read, in order
 };
 

@@ -1,0 +1,24 @@
+# kspsim, the KSP stand-in, on the Raspberry Pi (docs/simulator.rst "On the Pi: kspsim-web.service"):
+# web control page http://<pi>:8090/, kRPC on 50010/50011 and the scene context on UDP 50012, so it never collides
+# with the game PC's kRPC (50000/50001, context 50002) that the Pi's own ksphmi follows. The browser HMI reaches it
+# through ksphmi-web: https://<pi>:8443/?game=sim. Installed by ./ci deploy_sim_web --install (code in
+# ~/.local/lib/kspsim, log ~/dev/run/kspsim/kspsim.log). Standard library only: runs with the Pi's python3.
+# The page's "Pi screen: GAME / SIMULATOR" switch writes ~/dev/run/ksphmi/source.toml, which ksphmi.service follows
+# live (docs/hmi.rst "Pi screen source"); the choice survives restarts of either service.
+[Unit]
+Description=kspsim, the KSP simulator, with its web control page (HTTP 8090, kRPC 50010/50011, context UDP 50012)
+StartLimitIntervalSec=0
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+WorkingDirectory=%h/.local/lib/kspsim/tools
+Environment=KSPSIM_LOG=%h/dev/run/kspsim/kspsim.log
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStartPre=/bin/mkdir -p %h/dev/run/kspsim
+ExecStart=/usr/bin/python3 -m kspsim --no-board --headless --status-period 60 --address 0.0.0.0 --rpc-port 50010 --stream-port 50011 --context-port 50012 --web-port 8090 --scenario orbit --pi-source-file %h/dev/run/ksphmi/source.toml
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

@@ -605,10 +605,17 @@ def check_lan_names(ctx):
         report("FAIL", "LAN peer names", str(error))
         return
     results_queue = queue.Queue()
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    try:
+        import agent_mailbox  # getaddrinfo, plus the WSL-only Windows fallback for .local names
+    finally:
+        sys.path.pop(0)
     def resolve(role, host):
         try:
-            addresses = sorted({r[4][0] for r in socket.getaddrinfo(host, None, socket.AF_INET)})
+            addresses, source = agent_mailbox.resolve_ipv4_with_source(host)
             usable = [a for a in addresses if not ipaddress.ip_address(a).is_loopback]
+            if usable and source != "getaddrinfo":
+                usable = usable + ["(via " + source + ")"]
             results_queue.put((role, host, usable, "" if usable else "no non-loopback IPv4 address"))
         except OSError as error:
             results_queue.put((role, host, [], str(error)))
@@ -845,6 +852,22 @@ def check_hmi_cpp_layout(ctx):
             bad.append("deploy_hmi does not ship %s/" % name)
     report("FAIL" if bad else "PASS", "hmi: source layout",
            ", ".join(bad) if bad else "src/ only .cpp, include/ only headers, deploy_hmi ships every folder")
+
+
+def check_hmi_source_forwarding(ctx):
+    """ReduxSource (the Pi's default source) wraps a kRPC fallback for KSP 1: it must override every Source setter
+    and pass it on, or a KSP 1 scene silently gets nothing (MechJeb said "no data" in the game, 2026-12-02)."""
+    base = read(os.path.join(HMI_DIR, "include", "telemetry.hpp"))
+    redux = read(os.path.join(HMI_DIR, "include", "redux_source.hpp"))
+    source = read(os.path.join(HMI_DIR, "src", "redux_source.cpp"))
+    m = re.search(r"^class Source \{.*?^\};", base, re.M | re.S)
+    setters = sorted(set(re.findall(r"virtual void (set_\w+)\(", m.group() if m else "")))
+    missing = [n for n in setters if not re.search(r"void %s\(bool \w+\) override;" % n, redux)
+               or "krpc_->%s(" % n not in source]
+    if not setters:
+        missing = ["no Source setters found"]
+    report("FAIL" if missing else "PASS", "hmi: Redux source forwards setters",
+           ("not forwarded to the kRPC fallback: " + ", ".join(missing)) if missing else ", ".join(setters))
 
 
 def check_hmi_cpp(ctx):
@@ -1205,16 +1228,24 @@ def check_sim(ctx):
 def check_vessel_view_contract(ctx):
     """The VESSEL panel and HMI keyboard in flight (kRPC service KSPHMIFlight, docs/hmi.rst): plugin, Pi HMI and kspsim
     agree on the service, its Flight scene and procedures, and all three use the shared format-v1 fixtures
-    (hmi-cpp/tests/data/vessel_shape_v1.txt and vessel_state_v1.txt); only KSPSerialIO.Hmi.dll touches kRPC."""
+    (hmi-cpp/tests/data/vessel_shape_v1.txt and vessel_state_v1.txt; the wireframe's vessel_wire_v1.txt, its state
+    and the Kerbal X demo vessel_wire_kerbal_x_*v1.txt); only KSPSerialIO.Hmi.dll touches kRPC."""
     service = read(os.path.join(HMI_PLUGIN_DIR, "HmiFlightService.cs"))
-    fmt = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewFormat.cs"))
-    addon = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewReport.cs"))
+    fmt = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewFormat.cs")) + read(os.path.join(HMI_PLUGIN_DIR, "VesselWireFormat.cs")) + \
+        read(os.path.join(HMI_PLUGIN_DIR, "VesselModelFormat.cs"))
+    addon = read(os.path.join(HMI_PLUGIN_DIR, "VesselViewReport.cs")) + read(os.path.join(HMI_PLUGIN_DIR, "VesselModelExport.cs"))
     project = read(os.path.join(HMI_PLUGIN_DIR, "KSPSerialIO.Hmi.csproj"))
     telemetry = read(os.path.join(HMI_DIR, "src", "telemetry.cpp"))
     hmi_tests = read(os.path.join(HMI_DIR, "tests", "test_core.cpp"))
     server = read(os.path.join(ROOT, "tools", "kspsim", "krpcserver.py"))
     data = os.path.join(HMI_DIR, "tests", "data")
-    procedures = ("SetAxes", "SetThrottle", "NudgeThrottle", "Throttle", "VesselShape", "VesselState")
+    procedures = ("SetAxes", "SetThrottle", "NudgeThrottle", "Throttle", "VesselShape", "VesselState", "VesselWire",
+                  "VesselWireState", "VesselModel", "VesselModelMesh", "VesselModelTexture")
+    wire_fixtures = ("vessel_wire_v1.txt", "vessel_wire_state_v1.txt", "vessel_wire_kerbal_x_v1.txt",
+                     "vessel_wire_kerbal_x_state_v1.txt", "vessel_model_v1.txt", "vessel_model_kerbal_x_v1.txt")
+    model_plugin_tests = read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "VesselModelTests.cs"))
+    model_sim = read(os.path.join(ROOT, "tools", "kspsim", "vesselmodel.py")) + read(os.path.join(ROOT, "tools", "kspsim", "test_kspsim.py"))
+    plugin_tests = read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "VesselWireTests.cs"))
     # MechJeb scene (docs/hmi.rst): plugin side first; the HMI and kspsim join this list when they call them.
     mechjeb = {"MechJebRevision": "uint", "MechJebReport": "string", "MechJebSet": "string", "MechJebAction": "string"}
     bridge = read(os.path.join(HMI_PLUGIN_DIR, "MechJebBridge.cs"))
@@ -1230,18 +1261,26 @@ def check_vessel_view_contract(ctx):
              "MechJeb2" not in project and '"MuMech.MechJebCore"' in bridge and "KRPC" not in bridge and "KRPC" not in members),
             ("HMI calls every KSPHMIFlight procedure", '"KSPHMIFlight"' in telemetry and all('"%s"' % n in telemetry for n in procedures)),
             ("kspsim serves every KSPHMIFlight procedure", 'name="KSPHMIFlight"' in server and all('"%s"' % n in server for n in procedures)),
-            ("shared fixtures exist", all(os.path.isfile(os.path.join(data, f)) for f in ("vessel_shape_v1.txt", "vessel_state_v1.txt"))),
+            ("shared fixtures exist", all(os.path.isfile(os.path.join(data, f)) for f in ("vessel_shape_v1.txt", "vessel_state_v1.txt") + wire_fixtures)),
             ("HMI tests and kspsim read the fixtures", "vessel_shape_v1.txt" in hmi_tests and "vessel_shape_v1.txt" in server),
+            ("wireframe fixtures: plugin tests, HMI tests and kspsim",
+             "vessel_wire_v1.txt" in plugin_tests and "vessel_wire_v1.txt" in hmi_tests and
+             "vessel_wire_kerbal_x_v1.txt" in server and "vessel_wire_kerbal_x_v1.txt" in read(os.path.join(HMI_DIR, "src", "vesselwire.cpp"))),
+            ("3D model fixtures: plugin tests, HMI tests and kspsim",
+             "vessel_model_v1.txt" in model_plugin_tests and "vessel_model_v1.txt" in hmi_tests and
+             "vessel_model_v1.txt" in model_sim and "vessel_model_kerbal_x_v1.txt" in model_sim and
+             "vessel_model_kerbal_x_v1.txt" in read(os.path.join(HMI_DIR, "src", "vesselmodel.cpp"))),
             ("only HmiFlightService.cs references kRPC", "KRPC" not in addon and "KRPC" not in fmt),
             ("project builds every VESSEL source",
-             all('Compile Include="%s"' % f in project for f in ("HmiFlightService.cs", "VesselViewFormat.cs", "VesselViewReport.cs",
+             all('Compile Include="%s"' % f in project for f in ("HmiFlightService.cs", "VesselViewFormat.cs", "VesselWireFormat.cs", "VesselViewReport.cs",
+                                                                  "VesselModelFormat.cs", "VesselModelSimplify.cs", "VesselModelExport.cs",
                                                                   "MechJebMembers.cs", "MechJebBridge.cs")))):
         if not ok:
             problems.append(what)
     if problems:
         report("FAIL", "vessel view: contract", "; ".join(problems))
     else:
-        report("PASS", "vessel view: contract", "KSPHMIFlight (Flight) keys and VesselShape/VesselState, format v1 in plugin, HMI and kspsim; plugin MechJeb procedures")
+        report("PASS", "vessel view: contract", "KSPHMIFlight (Flight) keys, VesselShape/VesselState, VesselWire/VesselWireState and VesselModel/Mesh/Texture, format v1 in plugin, HMI and kspsim; plugin MechJeb procedures")
 
 
 def check_ship_report_contract(ctx):
@@ -1297,6 +1336,34 @@ def check_ship_report_contract(ctx):
         dll = os.path.join(artifacts, "bin", project_name, "release", project_name + ".dll")
         result = subprocess.run([dotnet, dll, ROOT], capture_output=True, text=True, timeout=30)
     report("PASS" if result.returncode == 0 else "FAIL", "ship report: plugin format", (result.stdout + result.stderr).strip()[-600:])
+
+
+def check_game_art_contract(ctx):
+    """The KSP1 skin's game icons (plugin 0.19.23.0, docs/hmi.rst "The game's own icons"): plugin and HMI agree on
+    KSPHMIBodies.GameArt / GameArtPart and format v1, the shared fixture is the synthetic atlas the tool draws, and no
+    game-derived image (KSP's OrbitIcons / navBall_vectors / waypoint art, a PluginData/GameArt or ksphmi gameart
+    cache) is tracked by git: the game's art only travels from the user's install to the user's own HMI."""
+    service = read(os.path.join(HMI_PLUGIN_DIR, "HmiBodiesService.cs"))
+    telemetry = read(os.path.join(HMI_DIR, "src", "telemetry.cpp"))
+    fixture = read(os.path.join(HMI_DIR, "tests", "data", "game_art_v1.txt"))
+    problems = []
+    for what, ok in (("plugin serves GameArt and GameArtPart", "public static string GameArt()" in service and
+                      "public static string GameArtPart(string name, string hash, int offset)" in service),
+                     ("HMI calls them", '"GameArt"' in telemetry and '"GameArtPart"' in telemetry),
+                     ("fixture is format v1 with synthetic atlases", fixture.startswith("v1 gameart\n") and
+                      all(line.split(" ")[8].startswith("synthetic") for line in fixture.split("\n") if line.startswith("atlas ")))):
+        if not ok:
+            problems.append(what)
+    try:
+        tracked = subprocess.run(["git", "-C", ROOT, "ls-files"], capture_output=True, text=True, timeout=30).stdout.split("\n")
+    except (OSError, subprocess.SubprocessError):
+        tracked = []
+    pattern = re.compile(r"(OrbitIcons|navBall_vectors|NavBallCursor)[^/]*\.(png|dds|tga|bmp)$|PluginData/GameArt/|/gameart/[^/]+\.png$", re.I)
+    leaked = [f for f in tracked if pattern.search(f)]
+    if leaked:
+        problems.append("game-derived images tracked: " + ", ".join(leaked[:5]))
+    report("FAIL" if problems else "PASS", "game art: contract",
+           "; ".join(problems) or "GameArt/GameArtPart v1 in plugin and HMI, synthetic fixture, no game art in git")
 
 
 def check_editor_modes(ctx):
@@ -1518,7 +1585,7 @@ def check_board(ctx):
 
 
 CHECKS = [check_protocol_sizes, check_pins, check_baud, check_versions, check_config_defaults, check_ci_deploy, check_firmware_receiver, check_firmware_matrix, check_button_events, check_plugin_receiver, check_plugin_connection, check_plugin_safety, check_no_direct_debug_log,
-          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_hmi_cpp_layout, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
+          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_hmi_cpp_layout, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
 
 
 def main():

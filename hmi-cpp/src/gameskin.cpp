@@ -1,4 +1,7 @@
+#include "buildinfo.hpp"
+#include "cautions.hpp"
 #include "gameskin.hpp"
+#include "gputextures.hpp"
 
 #include <algorithm>
 #include <array>
@@ -7,17 +10,21 @@
 #include <limits>
 #include <stdexcept>
 
+#include "audio.hpp"
 #include "cockpit.hpp"
 #include "mechjebpage.hpp"
 #include "config.hpp"
 #include "display.hpp"
+#include "events.hpp"
 #include "fmt.hpp"
+#include "log.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "resource_ui.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
 #include "steampunk.hpp"
+#include "tracking.hpp"
 
 namespace ksphmi {
 std::string game_skin_font(bool redux) {
@@ -200,7 +207,7 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
     const std::string path = find_app_dir() + "/assets/" + (redux ? "ksp2" : "ksp1") + "/navball-bezel.bmp";
     SDL_Surface* surface = SDL_LoadBMP(path.c_str());
     if (!surface) throw std::runtime_error("game instrument art " + path + ": " + SDL_GetError());
-    SDL_Texture* t = SDL_CreateTextureFromSurface(c.renderer(), surface);
+    SDL_Texture* t = gpu::from_surface(c.renderer(), surface);
     SDL_FreeSurface(surface);
     if (!t) throw std::runtime_error(SDL_GetError());
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
@@ -223,7 +230,7 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
     c.triangles(t, vertices.data(), int(vertices.size()), indices.data(), int(indices.size()));
     c.flush();
     SDL_RenderFlush(c.renderer());
-    SDL_DestroyTexture(t);
+    gpu::destroy(t);
 }
 Rect ball_rect(const Canvas& c, const Rect& r) { return Rect(r.x, r.y, r.w, r.h - int(5 * c.u)); }
 std::string context(const Snapshot& s) {
@@ -281,7 +288,7 @@ public:
     }
     void frame(Canvas&, const Rect& r, const std::string& title) override { p_.group(r, title); }
     void text(Canvas&, const std::string& s, float units, Color color, double x, double y, Anchor a, double room) override {
-        p_.text(s, units, color, x, y, a, room > 0 ? room : 1e9);
+        p_.text(s, readable_units(units), color, x, y, a, room > 0 ? room : 1e9);
     }
     void lamp(Canvas&, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
         if (art) p_.button(r, legend, false);
@@ -299,7 +306,7 @@ private:
 };
 }  // namespace
 GameSkin::GameSkin(Display& d, bool redux) : d_(d), redux_(redux), net_(d.config().krpc.address) {}
-GameSkin::~GameSkin() { SDL_DestroyTexture(panel_); }
+GameSkin::~GameSkin() { gpu::destroy(panel_); }
 void GameSkin::build(const Snapshot& s, const std::string& key) {
     SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, d_.w(), d_.h(), 32, SDL_PIXELFORMAT_ARGB8888);
     if (!surface) throw std::runtime_error(SDL_GetError());
@@ -315,10 +322,10 @@ void GameSkin::build(const Snapshot& s, const std::string& key) {
             art.flush();
         }
         SDL_RenderPresent(renderer);
-        SDL_Texture* t = SDL_CreateTextureFromSurface(d_.canvas().renderer(), surface);
+        SDL_Texture* t = gpu::from_surface(d_.canvas().renderer(), surface);
         if (!t) throw std::runtime_error(SDL_GetError());
         SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
-        SDL_DestroyTexture(panel_);
+        gpu::destroy(panel_);
         panel_ = t;
         key_ = key;
         ++builds;
@@ -335,14 +342,45 @@ void GameSkin::draw(const Snapshot& s, double now) {
     TypefaceScope face(c, game_skin_font(redux_));
     std::string key =
         std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + std::to_string(int(s.state)) + ":" + s.scene;
-    if (s.state == State::Flight)
+    if (s.state == State::Flight) {
+        key += ":" + s.game;  // KSP 2 has no staging panel
+        if (s.eva()) key += ":eva";  // nor a kerbal on EVA, which has no throttle, node or SAS either
         for (const auto& item : visible_resources(s)) key += ":" + item.first;
+    }
     if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
     if (d_.cockpit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cockpit";
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
-    if (!panel_ || key != key_) build(s, key);
-    c.image(panel_, 0, 0, float(c.w), float(c.h));
+    if (d_.orbit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":orbit";
+    if (d_.contracts_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":contracts";
+    if (d_.docking_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":docking";
+    if (d_.vessel_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":vessel" + (s.eva() ? ":eva" : "");
+    if (d_.map_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":map";
+    if (d_.cameras_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cameras";
+    if (tracking_shown(s)) key += ":fleet";
+    if ((!panel_ || key != key_) && (now - failed_at_ >= 1.0 || now < failed_at_)) {
+        try {
+            build(s, key);
+        } catch (const std::exception& e) {
+            // Most likely the GPU could not allocate the screen-sized texture: never keep the previous screen's art
+            // under this one; a plain background now, and another try in a second.
+            failed_at_ = now;
+            if (key != failed_key_)
+                log::warning("ksphmi.skin", std::string(redux_ ? "ksp2" : "ksp1") + " art not built (" + e.what() +
+                                                "): plain background, retrying every second");
+            failed_key_ = key;
+            c.flush();
+            gpu::destroy(panel_), panel_ = nullptr, key_.clear();
+        }
+    }
+    if (panel_ && key == key_) {
+        c.image(panel_, 0, 0, float(c.w), float(c.h));
+        if (!failed_key_.empty()) log::info("ksphmi.skin", "art built again"), failed_key_.clear();
+    } else {
+        c.clear(Color{18, 20, 24});
+    }
     paint(c, false, s, now);
+    GameCockpitPainter painter(c, redux_);
+    d_.contract_popup(c, painter, s, now);  // over any flight scene
     c.flush();
 }
 void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
@@ -354,6 +392,26 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.mechjeb_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_mechjeb(c, art, s, MechJebView{d_.mechjeb_input(), now}, painter);
+    } else if (d_.orbit_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) { orbit(c, r, s); });
+    } else if (d_.vessel_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        Paint p(c, redux_);
+        const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
+        paint_vessel_scene(c, art, s, painter, d_.vessel_mode(), [&](const Rect& r) { d_.vessel_contents(r, s, style); }, d_.vessel_view_lamp(s));
+    } else if (d_.map_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_map_scene(c, art, s, painter, &d_.map_control(), [&](const Rect& r) { return d_.map_view(r, s, now); });
+    } else if (d_.docking_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_docking_scene(c, art, s, painter);
+    } else if (d_.contracts_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());
+    } else if (d_.cameras_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
     } else if (s.state == State::Flight)
         flight(c, art, s, now);
     else if (s.state == State::NoVessel && s.scene == "vab" && s.ship) {
@@ -361,6 +419,9 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
             construction(c, art, s);
         else
             editor(c, art, s);
+    } else if (tracking_shown(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_tracking_station(c, art, s, painter, now, 7.0 * c.u);
     } else if (s.state == State::NoVessel && find_view(s.scene))
         facility(c, art, s);
     else
@@ -382,8 +443,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     if (!redux_ && flight) {
         const Rect odo = Rect::f(c.w * .64, 1.1 * u, c.w * .20, 4.1 * u);
         p.box(odo, true);
-        const std::string value =
-            std::isfinite(s.altitude) ? fmt::str("%07.0f", std::clamp(s.altitude, 0.0, 9999999.0)) : "-------";
+        // 7 cells: the unit steps up (km, Mm, Gm) instead of pinning at 9999999 m (high orbits, SOI changes).
+        const fmt::Odometer reading = fmt::odometer(s.altitude, 7);
+        const std::string& value = reading.digits;
         const double cw = (odo.w - 3 * u) / 7;
         for (int i = 0; i < 7; ++i) {
             const Rect cell = Rect::f(odo.x + .5 * u + i * cw, odo.y + .4 * u, cw - .2 * u, odo.h - .8 * u);
@@ -393,43 +455,38 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
             c.line({float(cell.x), float(cell.centery())}, {float(cell.right()), float(cell.centery())}, 1,
                    {95, 107, 112});
         }
-        p.text("m", 2.2f, AMBER, odo.right() - u, odo.centery(), Anchor::Center, 1.7 * u);
+        p.text(reading.unit, 2.2f, AMBER, odo.right() - u, odo.centery(), Anchor::Center, 1.7 * u);
     } else
         p.text(flight               ? upper(s.body)
                : s.ship             ? "EDITOR"
                : find_view(s.scene) ? "FACILITY"
                                     : "NO TELEMETRY",
                1.75f, p.muted, c.w * .66, r.centery(), Anchor::MidLeft, c.w * .18);
-    std::string status = s.state == State::Connecting ? "SEARCHING" : stale(s, now) ? "NO DATA" : "CONNECTED";
-    Color ink = s.state == State::Connecting || stale(s, now) ? AMBER : p.green;
-    if (flight && !stale(s, now)) {
-        const auto* power = resource(s, "ElectricCharge");
-        const auto* fuel = resource(s, "LiquidFuel");
-        const auto pf = power ? power->fraction() : std::nullopt;
-        auto ff = fuel ? fuel->fraction() : std::nullopt;
-        if (s.systems && s.systems->native_resources)
-            for (const auto& r : s.systems->resources) {
-                if (r.name == "ElectricCharge") continue;
-                const auto fraction = r.fraction();
-                if (fraction && (!ff || *fraction < *ff)) ff = fraction;
-            }
-        if (s.periapsis < 0) {
-            status = "PE SURFACE";
-            ink = RED;
-        } else if (s.periapsis < s.atmosphere_depth) {
-            status = "PE ATMO";
-            ink = AMBER;
-        } else if (pf && *pf <= gauges::WARN_BELOW) {
-            status = "LOW POWER";
-            ink = AMBER;
-        } else if (ff && *ff <= gauges::WARN_BELOW) {
-            status = "LOW FUEL";
-            ink = AMBER;
-        } else if (s.eccentricity >= 1) {
-            status = "ESCAPE";
-            ink = AMBER;
+    // The shared caution order (cautions.hpp) in this skin's words, PE SURFACE red, with the count of the other
+    // active cautions. LOW FUEL here is the lowest of KSP's native propellants (or LiquidFuel).
+    const auto* fuel = resource(s, "LiquidFuel");
+    auto ff = fuel ? fuel->fraction() : std::nullopt;
+    if (s.systems && s.systems->native_resources)
+        for (const auto& r : s.systems->resources) {
+            if (r.name == "ElectricCharge") continue;
+            const auto fraction = r.fraction();
+            if (fraction && (!ff || *fraction < *ff)) ff = fraction;
         }
+    const CautionFlags flags = caution_flags(s, now, ff);
+    const Caution top = top_caution(flags);
+    std::string status = "CONNECTED";
+    Color ink = p.green;
+    switch (top) {
+        case Caution::NoLink: status = "SEARCHING", ink = AMBER; break;
+        case Caution::NoData: status = "NO DATA", ink = AMBER; break;
+        case Caution::PeSurf: status = "PE SURFACE", ink = RED; break;
+        case Caution::PeAtmo: status = "PE ATMO", ink = AMBER; break;
+        case Caution::LowPower: status = "LOW POWER", ink = AMBER; break;
+        case Caution::LowFuel: status = "LOW FUEL", ink = AMBER; break;
+        case Caution::Escape: status = "ESCAPE", ink = AMBER; break;
+        case Caution::None: break;
     }
+    status = caution_text(status, other_cautions(flags));
     p.button(Rect::f(c.w * .86, 1.0 * u, c.w * .13 - 1.2 * u, 4.3 * u), status, true, ink, true);
 }
 void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
@@ -447,7 +504,10 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     const Metric data[] = {{"ALTITUDE", fmt::distance(s.altitude), p.green},
                            {"ORBIT SPEED", fmt::speed(s.orbital_speed), p.green},
                            {"APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : fmt::distance(s.apoapsis), p.green},
-                           {"PERIAPSIS", fmt::distance(s.periapsis), s.periapsis < 0 ? RED : p.green},
+                           {"PERIAPSIS", fmt::distance(s.periapsis),  // R-001c: amber in the air, red below
+                            periapsis_level(s) == Level::Bad    ? RED
+                            : periapsis_level(s) == Level::Warn ? AMBER
+                                                                : p.green},
                            {"VERTICAL", fmt::speed(s.vertical_speed), p.green},
                            {"SURF SPEED", fmt::speed(s.surface_speed), p.green},
                            {"INCLINATION", number(s.inclination, 2) + " deg", p.green},
@@ -458,7 +518,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         const Rect r =
             Rect::f(metrics.x + .8 * u + (i % 5) * (width + .7 * u), start + (i / 5) * step, width, step - .7 * u);
         if (!art && d_.on_tile_begin) d_.on_tile_begin(r);
-        p.metric(r, data[i].label, data[i].value, redux_ && !(data[i].ink == RED) ? WHITE : data[i].ink, art);
+        const bool caution = data[i].ink == RED || data[i].ink == AMBER;  // KSP2 keeps white for plain values
+        p.metric(r, data[i].label, data[i].value, redux_ && !caution ? WHITE : data[i].ink, art);
         if (!art && d_.on_tile_end) d_.on_tile_end(r);
     }
     const Rect res = Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
@@ -490,39 +551,18 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.text(value, 2.4f, ink, res.right() - u, y + rh * .5, Anchor::MidRight, res.w * .26);
         }
     }
-    history(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
-    const Rect st = Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u);
-    if (art) {
-        p.group(st, "STAGING / READ ONLY");
-        const char* labels[] = {"STAGE", "PARTS", "DELTA-V (m/s)", "STATUS"};
-        for (int i = 0; i < 4; ++i)
-            p.text(labels[i], 1.8f, p.muted, st.x + st.w * (.10 + i * .25), st.y + 5.7 * u, Anchor::Center, st.w * .22);
-    } else if (s.systems && s.systems->native_resources && s.systems->stages.empty())
-        p.text("STAGE DATA UNAVAILABLE", 2.5f, AMBER, st.centerx(), st.centery(), Anchor::Center, st.w - 3 * u);
-    else
-        for (int i = 0; i < 4; ++i) {
-            std::string values[] = {"--", "--", "--", "--"};
-            bool active = false;
-            if (s.systems && i < int(s.systems->stages.size())) {
-                const auto& t = s.systems->stages[i];
-                active = s.systems->current_stage && *s.systems->current_stage == t.number;
-                values[0] = std::to_string(t.number);
-                values[1] = t.parts ? std::to_string(*t.parts) : "--";
-                values[2] = t.delta_v ? number(*t.delta_v) : "--";
-                values[3] = active                                                             ? "ACTIVE"
-                            : s.systems->current_stage && t.number > *s.systems->current_stage ? "STAGED"
-                                                                                               : "PENDING";
-            }
-            const double y = st.y + (8.5 + i * 3.3) * u;
-            c.line({float(st.x + u), float(y + 1.5 * u)}, {float(st.right() - u), float(y + 1.5 * u)}, 1, p.rail);
-            for (int j = 0; j < 4; ++j)
-                p.text(values[j], 2.7f, active ? p.green : p.muted, st.x + st.w * (.10 + j * .25), y, Anchor::Center,
-                       st.w * .22);
-        }
+    // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place
+    // instead of an empty table.
+    if (s.game == "ksp2" || s.eva())
+        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 47 * u), s);
+    else {
+        events(c, art, Rect::f(1.1 * u, 51.5 * u, left - 1.1 * u, 23.5 * u), s);
+        staging(c, art, Rect::f(1.1 * u, 76.5 * u, left - 1.1 * u, 22 * u), s);
+    }
     const auto layout = flight_layout(c, true);
     if (art) {
         p.group(layout.orbit, "ORBIT");
-        p.group(layout.vessel, "VESSEL");
+        p.group(layout.vessel, s.eva() ? "KERBAL" : "VESSEL");
         p.group(layout.navball, "NAVBALL");
     } else {
         orbit(c, layout.orbit, s);
@@ -530,9 +570,11 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             Rect::f(layout.vessel.x + u, layout.vessel.y + 8 * u, layout.vessel.w - 2 * u, layout.vessel.h - 9 * u);
         const VesselStyle style{p.well, WHITE, {38, 45, 52}, p.green, p.muted, WHITE};
         d_.vessel_contents(inside, s, style);
-        for (int i = 0; i < 2; ++i)
-            p.button(Rect::f(layout.vessel.x + (1 + i * 5.8) * u, layout.vessel.y + 4.5 * u, 5.1 * u, 2.7 * u),
-                     i ? "HEAT" : "FUEL", d_.vessel_heat() == bool(i), p.green);
+        const auto cells = Display::vessel_mode_cells(
+            Rect::f(layout.vessel.x + u, layout.vessel.y + 4.5 * u, layout.vessel.w - 2 * u, 2.7 * u), .6 * u);
+        for (int i = 0; i < VESSEL_MODES && !s.eva(); ++i)  // a kerbal has no drawing to switch
+            p.button(cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)),
+                     static_cast<int>(d_.vessel_mode()) == i, p.green);
     }
     const Rect ball = ball_rect(c, layout.navball);
     const auto globe = Navball::globe_geometry(c, ball, false, redux_);
@@ -542,12 +584,14 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     if (!redux_) {
         const double radius = globe.r + 3.7 * u;
         if (art) {
-            c.arc(float(globe.cx), float(globe.cy), float(radius), radians(130), radians(230), float(.7 * u),
-                  {94, 103, 111});
+            if (!s.eva())  // the throttle scale: a kerbal on EVA has no throttle
+                c.arc(float(globe.cx), float(globe.cy), float(radius), radians(130), radians(230), float(.7 * u),
+                      {94, 103, 111});
             c.arc(float(globe.cx), float(globe.cy), float(radius), radians(-50), radians(50), float(.7 * u),
                   {94, 103, 111});
             for (int i = 0; i <= 5; ++i)
                 for (int side : {-1, 1}) {
+                    if (side < 0 && s.eva()) continue;
                     const double a = radians(side < 0 ? 130 + i * 20 : -50 + i * 20);
                     c.line({float(globe.cx + std::cos(a) * radius), float(globe.cy + std::sin(a) * radius)},
                            {float(globe.cx + std::cos(a) * (radius + u * .6)),
@@ -555,7 +599,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                            1, WHITE);
                 }
         } else if (s.nav) {
-            if (std::isfinite(s.nav->throttle))
+            if (std::isfinite(s.nav->throttle) && !s.nav->eva)
                 c.arc(float(globe.cx), float(globe.cy), float(radius), radians(130),
                       radians(130 + 100 * std::clamp(s.nav->throttle, 0.0, 1.0)), float(.7 * u), p.green);
             if (std::isfinite(s.nav->g_force))
@@ -568,6 +612,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     }
     const char* labels[] = {"SPEED", "PITCH", "THROTTLE", "HEADING", "ROLL", "G-FORCE"};
     for (int i = 0; i < 6; ++i) {
+        if (i == 2 && s.eva()) continue;  // THROTTLE
         const double x = i < 3 ? layout.navball.x + 1.4 * u : layout.navball.right() - side - 1.4 * u;
         Rect r = Rect::f(x, layout.navball.y + (8.4 + (i % 3) * 10.6) * u, side, 8.5 * u);
         std::string value = "--";
@@ -589,7 +634,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                                        s.nav && s.nav->node_time ? fmt::duration(*s.nav->node_time) : "--",
                                        s.nav && s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--"};
     const char* node_labels[] = {"NODE DELTA-V", "TIME TO NODE", "BURN TIME"};
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 3 && !s.eva(); ++i) {  // a kerbal on EVA cannot plan maneuvers
         const Rect r =
             Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - 11 * u, (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
         if (art) {
@@ -599,19 +644,20 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.text(node_values[i], 2.0f, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
     }
     if (!art) {
-        for (int i = 0; i < 5; ++i) {
+        for (int i = s.eva() ? 2 : 0; i < 5; ++i) {  // a kerbal on EVA has no SAS or RCS, only the speed modes
             const char* modes[] = {"SAS", "RCS", "ORBIT", "SURFACE", "TARGET"};
             bool on = s.nav && (i == 0   ? s.nav->sas
                                 : i == 1 ? s.nav->rcs
                                          : s.nav->speed_mode == (i == 2   ? "orbit"
                                                                  : i == 3 ? "surface"
                                                                           : "target"));
-            p.button(Rect::f(nav.x + u + i * (nav.w - 2 * u) / 5, nav.bottom() - 6.5 * u, (nav.w - 2 * u) / 5 - .6 * u,
-                             2.6 * u),
+            const int column = s.eva() ? i - 1 : i;  // EVA: the three speed modes, centred
+            p.button(Rect::f(nav.x + u + column * (nav.w - 2 * u) / 5, nav.bottom() - 6.5 * u,
+                             (nav.w - 2 * u) / 5 - .6 * u, 2.6 * u),
                      modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
         }
         const auto& modes = Navball::sas_modes();
-        for (int i = 0; i < int(modes.size()); ++i)
+        for (int i = 0; i < int(modes.size()) && !s.eva(); ++i)
             p.button(Rect::f(nav.x + u + i * (nav.w - 2 * u) / 10, nav.bottom() - 3.2 * u,
                              (nav.w - 2 * u) / 10 - .5 * u, 2.6 * u),
                      modes[i].second, s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
@@ -633,8 +679,11 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     OrbitScope scope(d_);
     d_.panel_titles = false;
     d_.orbit_crt = false;
-    // The map view's colours: a violet target orbit and mark, encounter patches in warm yellow.
-    d_.orbit_style = Display::OrbitStyle{Color{186, 104, 255}, Color{255, 200, 72}};
+    // The map view's colours (KSP 1 captures, 2026-12-01): magenta target orbit and mark, encounter patches in warm
+    // yellow, olive apsis pins (teal for the target's), green AN/DN, orange / magenta closest approach hourglasses.
+    Display::OrbitStyle style;
+    style.target = Color{214, 70, 190}, style.encounter = Color{255, 200, 72};
+    d_.orbit_style = style;
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_.body(c, s.body, x, y, radius, false); };
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {
         if (value == s.body) return Rect();
@@ -643,50 +692,118 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     d_.orbit(Rect::f(r.x + .5 * c.u, r.y, r.w - c.u, r.h - 1.0 * c.u), s);
     p.text(s.body, 1.7f, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
 }
-void GameSkin::history(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
+// NEXT EVENTS: what happens to the vessel next and when (apsides, node, atmosphere, surface, SOI, closest
+// approach), soonest first. Replaced the altitude/speed history (user, 2026-12-01): the plot repeated the
+// metric tiles and the ORBIT view, while no Stock screen showed the countdowns.
+void GameSkin::events(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
     Paint p(c, redux_);
     const double u = c.u;
-    const Rect plot = Rect::f(r.x + 3 * u, r.y + 6 * u, r.w - 5 * u, r.h - 9 * u);
+    const double top = r.y + 5.6 * u, row = 4.0 * u;
+    const int rows = std::max(1, int((r.bottom() - 1.2 * u - top) / row));
     if (art) {
-        p.group(r, "ALTITUDE / SPEED HISTORY");
-        p.text("LAST 180 s", 1.45f, p.muted, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
-        for (int i = 0; i <= 4; ++i) {
-            const float y = float(plot.y + plot.h * i / 4);
-            c.line({float(plot.x), y}, {float(plot.right()), y}, 1, p.rail);
+        p.group(r, "NEXT EVENTS");
+        for (int i = 1; i < rows; ++i) {
+            const float y = float(top + i * row);
+            c.line({float(r.x + u), y}, {float(r.right() - u), y}, 1, p.rail);
         }
-        p.text("-180 s", 1.35f, p.muted, plot.x, plot.bottom() + u, Anchor::TopLeft, plot.w * .3);
-        p.text("NOW", 1.35f, p.muted, plot.right(), plot.bottom() + u, Anchor::TopRight, plot.w * .3);
         return;
     }
-    if (!std::isfinite(s.ut) || !std::isfinite(s.altitude) || !std::isfinite(s.orbital_speed)) {
-        p.text("HISTORY DATA UNAVAILABLE", 1.9f, p.muted, plot.centerx(), plot.centery(), Anchor::Center, plot.w);
+    const std::optional<double> warp = s.warp_rate ? s.warp_rate : s.cockpit ? s.cockpit->warp_rate : std::nullopt;
+    if (warp && std::isfinite(*warp) && *warp > 1)
+        p.text(fmt::str("WARP %.0fx", *warp), 1.45f, AMBER, r.right() - u, r.y + 4.6 * u, Anchor::MidRight, r.w * .3);
+    const std::vector<FlightEvent> list = flight_events(s);
+    if (list.empty()) {
+        // In the middle row, between two rails, never across one.
+        p.text("NO UPCOMING EVENTS", 2.4f, p.muted, r.centerx(), top + (rows / 2 + .5) * row, Anchor::Center, r.w - 2 * u);
         return;
     }
-    if (history_body_ != s.body || history_vessel_ != s.vessel || (!history_.empty() && s.ut < history_.back().ut))
-        history_.clear();
-    history_body_ = s.body;
-    history_vessel_ = s.vessel;
-    if (std::isfinite(s.ut) && std::isfinite(s.altitude) && std::isfinite(s.orbital_speed) &&
-        (history_.empty() || s.ut > history_.back().ut + .2))
-        history_.push_back({s.ut, s.altitude, s.orbital_speed});
-    while (history_.size() > 1 && (history_.front().ut < s.ut - 180 || history_.size() > 1800))
-        history_.erase(history_.begin());
-    if (history_.size() < 2) {
-        p.text("COLLECTING FLIGHT DATA", 1.9f, p.muted, plot.centerx(), plot.centery(), Anchor::Center, plot.w);
+    const double label_w = r.w * .30, time_x = r.x + r.w * .58, detail_x = r.x + r.w * .61;
+    for (int i = 0; i < rows && i < int(list.size()); ++i) {
+        const FlightEvent& ev = list[size_t(i)];
+        const double y = top + (i + .5) * row;
+        const Color ink = ev.warning ? (ev.label == "SURFACE" ? RED : AMBER) : ev.planned ? CYAN : WHITE;
+        p.text(ev.planned ? ev.label + " (PLAN)" : ev.label, 2.4f, ink, r.x + 1.2 * u, y, Anchor::MidLeft, label_w);
+        p.text("T- " + fmt::duration(ev.seconds), 2.6f, p.green, time_x, y, Anchor::MidRight,
+               time_x - (r.x + 1.6 * u + label_w));
+        p.text(ev.detail, 2.2f, p.muted, detail_x, y, Anchor::MidLeft, r.right() - u - detail_x);
+    }
+}
+// Left half: the stage that burns now in detail, or the next one with delta-v when the active stage has no engines
+// (a decoupler stage). Right half: every other stage, one row each.
+void GameSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
+    Paint p(c, redux_);
+    const double u = c.u, half = r.w * .5;
+    const Rect cur = Rect::f(r.x + u, r.y + 4.4 * u, half - 1.6 * u, r.h - 5.2 * u);
+    const Rect oth = Rect::f(r.x + half + .6 * u, cur.y, half - 1.6 * u, cur.h);
+    const double cell_w = cur.w * .5, cell_top = cur.y + 3.2 * u, cell_h = (cur.bottom() - cell_top) / 3;
+    const char* cell_labels[] = {"DELTA-V", "BURN TIME", "TWR", "ISP", "THRUST", "MASS (FULL > EMPTY)"};
+    const double columns[] = {.10, .33, .60, .88};
+    if (art) {
+        p.group(r, "STAGING / READ ONLY");
+        c.line({float(r.x + half), float(cur.y)}, {float(r.x + half), float(cur.bottom())}, 1, p.rail);
+        for (int i = 0; i < 6; ++i)
+            p.text(cell_labels[i], 1.5f, p.muted, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + .9 * u,
+                   Anchor::MidLeft, cell_w - u);
+        const char* labels[] = {"STG", "PARTS", "DELTA-V", "STATUS"};
+        for (int i = 0; i < 4; ++i)
+            p.text(labels[i], 1.6f, p.muted, oth.x + oth.w * columns[i], oth.y + 1.2 * u, Anchor::Center, oth.w * .24);
         return;
     }
-    const Rect keep = c.clip();
-    c.set_clip(keep.clip(plot));
-    for (int series = 0; series < 2; ++series) {
-        double hi = 1;
-        for (const auto& a : history_) hi = std::max(hi, series ? a.speed : a.altitude);
-        std::vector<Pt> points;
-        for (const auto& a : history_)
-            points.push_back({float(plot.right() - (s.ut - a.ut) / 180 * plot.w),
-                              float(plot.bottom() - std::max(0.0, series ? a.speed : a.altitude) / hi * plot.h * .95)});
-        c.polyline(points, false, float(.18 * u), series ? (redux_ ? p.green : AMBER) : CYAN);
+    const std::vector<Stage> none;
+    const std::vector<Stage>& stages = s.systems ? s.systems->stages : none;
+    const std::optional<int> current = s.systems ? s.systems->current_stage : std::nullopt;
+    auto status = [&](const Stage& t) {
+        return current && t.number == *current ? "ACTIVE" : current && t.number > *current ? "STAGED" : "PENDING";
+    };
+    auto opt = [](const std::optional<double>& v, auto format) -> std::string {
+        return v && std::isfinite(*v) ? format(*v) : "--";
+    };
+    size_t burning = 0;
+    for (size_t i = 0; i < stages.size(); ++i)
+        if (stages[i].delta_v && *stages[i].delta_v > 0) {
+            burning = i;
+            break;
+        }
+    if (stages.empty()) {
+        p.text("--", 2.6f, p.muted, cur.x, cur.y + 1.2 * u, Anchor::MidLeft, cur.w);
+    } else {
+        const Stage& t = stages[burning];
+        const bool active = current && t.number == *current;
+        p.text(fmt::str("STAGE %d  %s", t.number, active ? "ACTIVE" : "NEXT BURN"), 2.4f, active ? p.green : WHITE, cur.x,
+               cur.y + 1.2 * u, Anchor::MidLeft, cur.w);
+        std::string mass = "--";
+        if (t.start_mass && t.end_mass && std::isfinite(*t.start_mass) && std::isfinite(*t.end_mass))
+            mass = number(*t.start_mass / 1000, 1) + " > " + number(*t.end_mass / 1000, 1) + " t";
+        const std::string values[] = {
+            opt(t.delta_v, [](double v) { return number(v) + " m/s"; }),
+            opt(t.burn_time, [](double v) { return fmt::duration(v); }),
+            opt(t.twr, [](double v) { return number(v, 2); }),
+            opt(t.isp, [](double v) { return number(v) + " s"; }),
+            opt(t.thrust, [](double v) { return number(v / 1000) + " kN"; }),
+            mass};
+        for (int i = 0; i < 6; ++i) {
+            Color ink = values[i] == "--" ? p.muted : p.green;
+            if (i == 2 && active && t.twr && *t.twr < 1 && *t.twr > 0) ink = AMBER;  // cannot lift off / climb here
+            p.text(values[i], 2.6f, ink, cur.x + (i % 2) * cell_w, cell_top + (i / 2) * cell_h + 2.9 * u,
+                   Anchor::MidLeft, cell_w - u);
+        }
     }
-    c.set_clip(keep);
+    if (stages.size() < 2) {
+        p.text(stages.empty() ? "--" : "NO LATER STAGES", 2.0f, p.muted, oth.centerx(), oth.centery() + u,
+               Anchor::Center, oth.w - u);
+        return;
+    }
+    for (size_t i = 0, row = 1; i < stages.size() && row <= 4; ++i) {
+        if (i == burning) continue;
+        const Stage& t = stages[i];
+        const double y = oth.y + (1.2 + double(row++) * 3.4) * u;
+        c.line({float(oth.x), float(y + 1.6 * u)}, {float(oth.right()), float(y + 1.6 * u)}, 1, p.rail);
+        const std::string values[] = {std::to_string(t.number), t.parts ? std::to_string(*t.parts) : "--",
+                                      opt(t.delta_v, [](double v) { return number(v); }), status(t)};
+        const bool active = current && t.number == *current;
+        for (int j = 0; j < 4; ++j)
+            p.text(values[j], 2.3f, active ? p.green : p.muted, oth.x + oth.w * columns[j], y, Anchor::Center, oth.w * .24);
+    }
 }
 void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     Paint p(c, redux_);
@@ -713,7 +830,8 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
                {float(left.centerx() + 2 * u), float(left.y + 14 * u)}, float(.6 * u), WHITE);
     } else {
         orbit_art_.body(c, "Kerbin", cx, cy, 8 * u, false);
-        c.circle(float(cx + 12 * u * std::cos(now)), float(cy + 12 * u * std::sin(now)), float(.5 * u),
+        const double ang = waiting_sweep_angle(redux_ ? "ksp2" : "ksp1", now);  // the radar ping follows it
+        c.circle(float(cx + 12 * u * std::cos(ang)), float(cy + 12 * u * std::sin(ang)), float(.5 * u),
                  s.state == State::Connecting ? AMBER : p.green);
         p.text(s.state == State::Connecting ? "WAITING FOR GAME" : "NOT IN FLIGHT", 3.8f,
                s.state == State::Connecting ? AMBER : p.green, left.centerx(), left.y + 29 * u, Anchor::Center,
@@ -721,6 +839,8 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
         p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
         p.text(s.detail, 2.0f, p.muted, outer.centerx(), 81 * u, Anchor::Center, outer.w - 6 * u);
         p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, 94 * u, Anchor::Center, c.w - 5 * u);
+        p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, 98 * u, Anchor::Center,
+               c.w - 5 * u);
     }
     const std::string endpoint = s.server.empty() ? d_.config().krpc.address : s.server;
     const char* labels[] = {"STATUS", "GAME PC", "SOURCE"};

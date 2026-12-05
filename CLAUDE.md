@@ -201,6 +201,18 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs ar
   fallback build `~/.cache/ksphmi-build`. Private state `~/dev/run/ksphmi` (env, config.local.toml, intro.env,
   deploy lock). Mailbox server `~/.local/lib/agent-mailbox/`, data `~/dev/run/mailbox`; pi-claude's daemon runs in
   `~/dev/ksp1/KSPKontroller` with `build/agent-mailbox` linked to `~/dev/run/agent-mailbox`.
+- Pi services (user, 2026-12-04): besides `ksphmi.service`, user units `ksphmi-web.service` (the WebAssembly HMI,
+  HTTPS 8443, self-signed cert in `~/dev/run/ksphmi/web`, READ-ONLY toward the game unless a `[web] pin` in
+  config.local.toml unlocks a session; the filter is server-side) and `kspsim-web.service` (the simulator: control
+  page 8090, kRPC 50010/50011, UDP 50012; `?game=sim` points the browser HMI at it). Ports 8080 (LG TV app) and
+  50380 (mailbox) are taken. Deploy with `./ci deploy_hmi_web` / `./ci deploy_sim_web` (interactive only, same
+  pi-deploy lock + INFO). Cockpit audio stays OFF on the Pi (config.local.toml); the Pi has no keyboard: the game
+  PC's numpad is the remote (check KSP's settings.cfg before giving any numpad key a job: "." is NAVBALL_TOGGLE).
+- Game art reaches the HMI only at RUNTIME from the user's own install (planet colour/normal maps, relief, EVE
+  clouds, map/NavBall icons, vessel meshes/textures), cached on the Pi/Mac disks; repo fixtures, tests and the
+  demo are synthetic. Never commit game-derived images or meshes.
+- Several plugin agents in parallel: give each its own plugin version up front and merge in version order; never
+  edit `ci` while a `./ci` run is going (bash reads it lazily). Details: kspcontroller-workflow skill.
 - The HMI is always full screen at the display's native pixel size on every platform (user, 2026-11-15): no size settings, `ALLOW_HIGHDPI` on macOS, and a window/display size change rebuilds Canvas and Display. `--size` is for off-screen frames only; `--windowed` only for the virtual-desktop test harnesses. Boot ready file: Linux only.
 - HMI keyboard = remote KSP keyboard with KSP's default bindings (user, 2026-11-15; docs/hmi.rst). T/R in the VAB go through KSPHMI.Press into EditorNavigation; Ctrl+1/2 pick the skin (1-0 are action groups), Esc quits (Q is roll). Held axes and throttle go through KSPHMIFlight into the plugin, never kRPC Control axes/throttle: those cannot yield to the board's joystick and kRPC's throttle stays latched. The frame loop only queues commands: kRPC calls stay on the telemetry thread.
 - HMI `Canvas::polygon` fills convex shapes only: split concave icons and ring sectors into triangles/quads.

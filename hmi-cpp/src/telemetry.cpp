@@ -3,14 +3,19 @@
 #include <algorithm>
 #include <array>
 #include <deque>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <set>
+#include <sstream>
 #include <thread>
 #include <tuple>
 
+#include "cockpitinput.hpp"
 #include "fmt.hpp"
 #include "log.hpp"
+#include "navmath.hpp"
 #include "pb.hpp"
 #include "scenes.hpp"
 
@@ -125,6 +130,10 @@ uint64_t stream_object(Client& c, uint64_t id) {
 const char* const SITUATIONS[] = {"pre_launch", "orbiting", "sub_orbital", "escaping",
                                   "flying",     "landed",   "splashed",    "docked"};
 const char* const SPEED_MODES[] = {"orbit", "surface", "target"};
+const char* const VESSEL_TYPES[] = {"base",  "debris",       "lander",  "plane", "probe", "relay",
+                                    "rover", "ship",         "station", "space_object", "unknown", "eva",
+                                    "flag",  "deployed_science_controller", "deployed_science_part",
+                                    "dropped_part", "deployed_ground_part"};
 const char* const SAS_MODES[] = {"stability_assist", "maneuver", "prograde",    "retrograde", "normal",
                                  "anti_normal",      "radial",   "anti_radial", "target",     "anti_target"};
 
@@ -177,16 +186,21 @@ void optional_step(Step step, Failed failed) {
 /// Optional navball streams, owned separately so a missing target never interrupts orbital telemetry.
 class NavigationStreams {
 public:
-    NavigationStreams(Client& c, uint64_t vessel, double rate) : c_(c), vessel_(vessel), rate_(rate), common_(c), extra_(c), plugin_(c) {
+    /// `eva`: a kerbal on EVA. It has no SAS, RCS, throttle, engines or maneuver nodes, so none of them is read,
+    /// and its attitude is re-based on its face (kerbal_attitude).
+    NavigationStreams(Client& c, uint64_t vessel, double rate, bool eva = false)
+        : c_(c), vessel_(vessel), rate_(rate), eva_(eva), common_(c), extra_(c), plugin_(c) {
         frame_ = object(c, sc("Vessel_get_SurfaceReferenceFrame", {obj(vessel)}));
         uint64_t f = object(c, sc("Vessel_Flight", {obj(vessel), obj(frame_)}));
         uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
         for (const char* name : {"Rotation", "Pitch", "Heading", "Roll", "GForce"})
             common_.add(name, sc(std::string("Flight_get_") + name, {obj(f)}), rate);
-        for (const char* name : {"SpeedMode", "SAS", "SASMode", "RCS", "Throttle", "Nodes"})
-            common_.add(name, sc(std::string("Control_get_") + name, {obj(control)}), rate);
+        common_.add("SpeedMode", sc("Control_get_SpeedMode", {obj(control)}), rate);
         for (const char* name : {"TargetDockingPort", "TargetVessel", "TargetBody"})
             common_.add(name, sc(std::string("get_") + name), rate);
+        if (eva) return;
+        for (const char* name : {"SAS", "SASMode", "RCS", "Throttle", "Nodes"})
+            common_.add(name, sc(std::string("Control_get_") + name, {obj(control)}), rate);
         for (const char* name : {"Mass", "AvailableThrust", "SpecificImpulse"})
             common_.add(name, sc(std::string("Vessel_get_") + name, {obj(vessel)}), rate);
         // The throttle KSP applies, from KSPSerialIO.Hmi (0.19.7.3): kRPC's Control.Throttle reads kRPC's own pilot
@@ -206,19 +220,32 @@ public:
         n.pitch = f("Pitch"), n.heading = f("Heading"), n.roll = f("Roll");
         double g_force = f("GForce");
         int speed_mode = pb::dec_sint32(c_.stream(common_.id("SpeedMode")).data);
-        n.sas = b("SAS");
-        int sas_mode = pb::dec_sint32(c_.stream(common_.id("SASMode")).data);
-        n.rcs = b("RCS");
-        double throttle = f("Throttle");
-        if (plugin_.has("Throttle"))  // a value that does not decode drops the plugin stream: kRPC's value from then on
-            optional_step([&] { throttle = pb::dec_float(c_.stream(plugin_.id("Throttle")).data); }, [&] { plugin_.clear(); });
-        auto nodes = pb::dec_items(c_.stream(common_.id("Nodes")).data);
+        n.eva = eva_;
+        int sas_mode = 0;
+        double throttle = 0, mass = 0, thrust = 0, isp = 0;
+        std::vector<std::string> nodes;
+        if (!eva_) {
+            n.sas = b("SAS");
+            sas_mode = pb::dec_sint32(c_.stream(common_.id("SASMode")).data);
+            n.rcs = b("RCS");
+            throttle = f("Throttle");
+            if (plugin_.has("Throttle"))  // a value that does not decode drops the plugin stream: kRPC's from then on
+                optional_step([&] { throttle = pb::dec_float(c_.stream(plugin_.id("Throttle")).data); }, [&] { plugin_.clear(); });
+            nodes = pb::dec_items(c_.stream(common_.id("Nodes")).data);
+            mass = f("Mass"), thrust = f("AvailableThrust"), isp = f("SpecificImpulse");
+            if (std::isfinite(mass) && mass > 0) n.mass = mass;
+            if (std::isfinite(thrust) && thrust >= 0) n.thrust = thrust;
+        }
         uint64_t dock = stream_object(c_, common_.id("TargetDockingPort"));
         uint64_t target_vessel = stream_object(c_, common_.id("TargetVessel"));
         uint64_t body = stream_object(c_, common_.id("TargetBody"));
-        double mass = f("Mass"), thrust = f("AvailableThrust"), isp = f("SpecificImpulse");
         for (double v : {n.rotation.x, n.rotation.y, n.rotation.z, n.rotation.w, n.pitch, n.heading, n.roll})
             if (!std::isfinite(v)) return std::nullopt;
+        if (eva_) {  // the kerbal's face is its nose: KSP's NavBall reads a standing kerbal level, not pitch +90
+            n.rotation = kerbal_attitude(n.rotation);
+            const Euler e = euler(n.rotation);
+            n.pitch = e.pitch, n.heading = e.heading, n.roll = e.roll;
+        }
 
         std::string mode = enum_name(SPEED_MODES, speed_mode);
         uint64_t target = dock ? dock : target_vessel ? target_vessel : body;
@@ -304,6 +331,7 @@ private:
     Client& c_;
     uint64_t vessel_, frame_ = 0;
     double rate_;
+    bool eva_;
     Group common_, extra_, plugin_;
     std::tuple<std::string, uint64_t, uint64_t> key_;
     bool key_valid_ = false;
@@ -479,6 +507,217 @@ private:
     double next_poll_ = -1e9;
 };
 
+// ------------------------------------------------------------------------------------------- docking
+/// The DOCKING scene's kRPC reads (docking.hpp), created only while that scene is shown (KrpcSource::set_docking).
+///
+/// Which ports: the target and the vessel's "control from here" part are streams (2 Hz). When one of them changes,
+/// and every RESELECT seconds while the choice is automatic (no controlling port, or a target vessel rather than a
+/// port), the ports are chosen again with a few synchronous calls: the own port is the controlling part's port, else
+/// the first free port facing the target; the target is the targeted port, else the target vessel's nearest free
+/// port, else its centre of mass. The geometry is then streamed at GEOMETRY_RATE in the own port's ReferenceFrame:
+/// the target port's position, direction, its bottom axis (TransformDirection) and its part's velocity, or the target
+/// vessel's position and velocity. At most MAX_PORTS ports are looked at per vessel. Read only.
+class DockingStreams {
+public:
+    static constexpr double KEY_RATE = 2, GEOMETRY_RATE = 15, RESELECT = 5;
+    static constexpr size_t MAX_PORTS = 8;
+
+    DockingStreams(Client& c, uint64_t vessel) : c_(c), keys_(c), geometry_(c) {
+        parts_ = object(c, sc("Vessel_get_Parts", {obj(vessel)}));
+        vessel_frame_ = object(c, sc("Vessel_get_ReferenceFrame", {obj(vessel)}));
+        if (!parts_ || !vessel_frame_) throw RpcError("no vessel parts or reference frame");
+        keys_.add("port", sc("get_TargetDockingPort"), KEY_RATE);
+        keys_.add("vessel", sc("get_TargetVessel"), KEY_RATE);
+        keys_.add("body", sc("get_TargetBody"), KEY_RATE);
+        keys_.add("control", sc("Parts_get_Controlling", {obj(parts_)}), KEY_RATE);
+        keys_.add("ports", sc("Parts_get_DockingPorts", {obj(parts_)}), KEY_RATE);
+    }
+
+    Docking sample(double now) {
+        Key key;
+        key.port = stream_object(c_, keys_.id("port"));
+        key.vessel = stream_object(c_, keys_.id("vessel"));
+        key.body = stream_object(c_, keys_.id("body"));
+        key.control = stream_object(c_, keys_.id("control"));
+        for (const auto& item : pb::dec_items(c_.stream(keys_.id("ports")).data)) {
+            key.ports.push_back(pb::dec_object(item));
+            if (key.ports.size() == MAX_PORTS) break;
+        }
+        if (!chosen_ || !(key == key_) || (automatic_ && now >= reselect_at_)) {
+            key_ = key;
+            choose();
+            reselect_at_ = now + RESELECT;
+        }
+        Docking d = base_;
+        if (geometry_.has("own_state")) d.own_state = state(geometry_.id("own_state"));
+        if (geometry_.has("target_state")) d.target_state = state(geometry_.id("target_state"));
+        if (geometry_.has("docked")) {
+            const uint64_t part = stream_object(c_, geometry_.id("docked"));
+            if (part != docked_part_) {
+                docked_part_ = part;
+                docked_title_ = part ? get_string(c_, sc("Part_get_Title", {obj(part)})) : "";
+            }
+            d.docked_to = docked_title_;
+        }
+        if (geometry_.has("pos") && geometry_.has("vel")) {
+            try {
+                d.position = vec3(c_.stream(geometry_.id("pos")).data);
+                d.velocity = vec3(c_.stream(geometry_.id("vel")).data);
+                if (geometry_.has("dir")) d.facing = vec3(c_.stream(geometry_.id("dir")).data);
+                if (geometry_.has("bottom")) d.bottom = vec3(c_.stream(geometry_.id("bottom")).data);
+                d.geometry = d.position.finite() && d.velocity.finite();
+            } catch (const krpc::ConnectionError&) {
+                throw;
+            } catch (const std::exception&) {  // the target left physics range or was destroyed: choose again soon
+                d.geometry = false, d.facing.reset(), d.bottom.reset();
+                reselect_at_ = std::min(reselect_at_, now + 1);
+                automatic_ = true;
+            }
+        }
+        return d;
+    }
+
+private:
+    struct Key {
+        uint64_t port = 0, vessel = 0, body = 0, control = 0;
+        std::vector<uint64_t> ports;
+        bool operator==(const Key& o) const {
+            return port == o.port && vessel == o.vessel && body == o.body && control == o.control && ports == o.ports;
+        }
+    };
+
+    std::string state(uint64_t id) {
+        static const char* const names[] = {"ready", "docked", "docking", "undocking", "shielded", "moving"};
+        return enum_name(names, pb::dec_sint32(c_.stream(id).data));
+    }
+    std::string port_state(uint64_t port) {
+        static const char* const names[] = {"ready", "docked", "docking", "undocking", "shielded", "moving"};
+        return enum_name(names, pb::dec_sint32(c_.invoke(sc("DockingPort_get_State", {obj(port)})).data));
+    }
+    uint64_t port_frame(uint64_t port) {
+        auto it = frames_.find(port);
+        if (it != frames_.end()) return it->second;
+        const uint64_t f = object(c_, sc("DockingPort_get_ReferenceFrame", {obj(port)}));
+        return frames_[port] = f;
+    }
+    std::string title(uint64_t part) {
+        auto it = titles_.find(part);
+        if (it != titles_.end()) return it->second;
+        return titles_[part] = get_string(c_, sc("Part_get_Title", {obj(part)}));
+    }
+    std::string port_title(uint64_t port) { return title(object(c_, sc("DockingPort_get_Part", {obj(port)}))); }
+    /// The target (port or vessel) position in `frame`.
+    Vec3 target_position(uint64_t target, bool port, uint64_t frame) {
+        return vec3(c_.invoke(sc(port ? "DockingPort_Position" : "Vessel_Position", {obj(target), obj(frame)})).data);
+    }
+
+    /// Choose both ports and rebuild the geometry streams (synchronous calls; see the class comment).
+    void choose() {
+        geometry_.clear();
+        chosen_ = true;
+        automatic_ = false;
+        base_ = Docking{};
+        base_.own_ports = int(key_.ports.size());
+        // The target first: the own port that faces it depends on where it is.
+        uint64_t target = 0;
+        bool target_port = false;
+        if (key_.port) {
+            target = key_.port, target_port = true;
+            base_.target = Docking::Target::Port;
+        } else if (key_.vessel) {
+            base_.target = Docking::Target::Vessel;
+            base_.target_name = get_string(c_, sc("Vessel_get_Name", {obj(key_.vessel)}));
+            base_.target_vessel = base_.target_name;
+            target = key_.vessel;
+            automatic_ = true;  // its nearest free port changes as we move
+        } else if (key_.body) {
+            base_.target = Docking::Target::Body;
+            base_.target_name = get_string(c_, sc("CelestialBody_get_Name", {obj(key_.body)}));
+        }
+        // The own port: "control from here", else the first free port facing the target, else the first port.
+        uint64_t own = 0;
+        if (key_.control) {
+            if (key_.control != control_part_)
+                control_part_ = key_.control, control_port_ = object(c_, sc("Part_get_DockingPort", {obj(key_.control)}));
+            own = control_port_;
+            base_.own_controlling = own != 0;
+        }
+        if (!own && !key_.ports.empty()) {
+            if (key_.ports.size() > 1) automatic_ = true;
+            double best = -2;
+            for (const uint64_t p : key_.ports) {
+                if (port_state(p) != "ready") continue;
+                double facing = -1;
+                if (target) {
+                    const Vec3 at = target_position(target, target_port, port_frame(p));
+                    const double len = std::sqrt(dot(at, at));
+                    facing = len > 1e-6 ? at.y / len : -1;
+                }
+                if (facing > best) best = facing, own = p;
+            }
+            if (!own) own = key_.ports.front();
+        }
+        const uint64_t frame = own ? port_frame(own) : vessel_frame_;
+        if (own) {
+            base_.own_name = port_title(own);
+            geometry_.add("own_state", sc("DockingPort_get_State", {obj(own)}), KEY_RATE);
+            geometry_.add("docked", sc("DockingPort_get_DockedPart", {obj(own)}), KEY_RATE);
+        }
+        // A target vessel: its nearest free port, else its centre of mass.
+        if (base_.target == Docking::Target::Vessel) {
+            const uint64_t parts = object(c_, sc("Vessel_get_Parts", {obj(key_.vessel)}));
+            const auto ports = parts ? pb::dec_items(c_.invoke(sc("Parts_get_DockingPorts", {obj(parts)})).data)
+                                     : std::vector<std::string>{};
+            double nearest = 1e300;
+            for (size_t i = 0; i < ports.size() && i < MAX_PORTS; ++i) {
+                const uint64_t p = pb::dec_object(ports[i]);
+                if (port_state(p) != "ready") continue;
+                const Vec3 at = target_position(p, true, frame);
+                const double d2 = dot(at, at);
+                if (d2 < nearest) nearest = d2, target = p, target_port = true;
+            }
+            if (target_port) base_.target = Docking::Target::VesselPort;
+        }
+        if (target_port) {
+            const uint64_t part = object(c_, sc("DockingPort_get_Part", {obj(target)}));
+            base_.target_name = title(part);
+            if (base_.target_vessel.empty()) {
+                const uint64_t vessel = object(c_, sc("Part_get_Vessel", {obj(part)}));
+                if (vessel) base_.target_vessel = get_string(c_, sc("Vessel_get_Name", {obj(vessel)}));
+            }
+            geometry_.add("target_state", sc("DockingPort_get_State", {obj(target)}), KEY_RATE);
+            geometry_.add("pos", sc("DockingPort_Position", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("vel", sc("Part_Velocity", {obj(part), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("dir", sc("DockingPort_Direction", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("bottom", sc("TransformDirection", {pb::enc_tuple({0, 0, 1}), obj(port_frame(target)), obj(frame)}),
+                          GEOMETRY_RATE);
+        } else if (base_.target == Docking::Target::Vessel) {
+            geometry_.add("pos", sc("Vessel_Position", {obj(target), obj(frame)}), GEOMETRY_RATE);
+            geometry_.add("vel", sc("Vessel_Velocity", {obj(target), obj(frame)}), GEOMETRY_RATE);
+        }
+        static const char* const kinds[] = {"none", "body", "port", "nearest free port", "centre of mass"};
+        const std::string line =
+            "docking: own " + (own ? base_.own_name + (base_.own_controlling ? " (control from here)" : " (facing the target)")
+                                   : std::string("vessel centre (no port)")) +
+            ", target " + kinds[int(base_.target)] +
+            (base_.target_name.empty() ? "" : " " + base_.target_name) +
+            (base_.target_vessel.empty() || base_.target_vessel == base_.target_name ? "" : " on " + base_.target_vessel);
+        if (line != logged_) log::info(LOG, line), logged_ = line;
+    }
+
+    Client& c_;
+    uint64_t parts_ = 0, vessel_frame_ = 0;
+    Group keys_, geometry_;
+    Key key_;
+    bool chosen_ = false, automatic_ = false;
+    double reselect_at_ = 0;
+    Docking base_;
+    uint64_t control_part_ = 0, control_port_ = 0, docked_part_ = 0;
+    std::string docked_title_, logged_;
+    std::map<uint64_t, uint64_t> frames_;
+    std::map<uint64_t, std::string> titles_;
+};
+
 // ------------------------------------------------------------------------------------------- maneuver orbit
 /// The orbit after the first maneuver node (Node.orbit) as state vectors at the node's UT, read with
 /// Orbit.position_at / velocity_at in the body's non-rotating frame, the frame of the current orbit. Only the node
@@ -586,18 +825,21 @@ public:
         std::optional<TargetOrbit> target;
         std::optional<ClosestApproach> approach;
         std::vector<Encounter> encounters;
+        std::vector<SystemBody> satellites;
+        std::optional<Vec3> sun;
     };
 
-    TargetStreams(Client& c, uint64_t vessel, uint64_t orbit, uint64_t body, uint64_t frame)
+    /// `eva`: a kerbal cannot plan maneuvers, so there is no node list to read.
+    TargetStreams(Client& c, uint64_t vessel, uint64_t orbit, uint64_t body, uint64_t frame, bool eva = false)
         : c_(c), orbit_(orbit), body_(body), frame_(frame), streams_(c) {
         uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
-        streams_.add("nodes", sc("Control_get_Nodes", {obj(control)}), 2);
+        if (!eva) streams_.add("nodes", sc("Control_get_Nodes", {obj(control)}), 2);
         streams_.add("vessel", sc("get_TargetVessel"), 2);
         streams_.add("body", sc("get_TargetBody"), 2);
     }
 
     const Result& sample(double ut) {
-        auto nodes = pb::dec_items(c_.stream(streams_.id("nodes")).data);
+        auto nodes = streams_.has("nodes") ? pb::dec_items(c_.stream(streams_.id("nodes")).data) : std::vector<std::string>{};
         uint64_t node = nodes.empty() ? 0 : pb::dec_object(nodes.front());
         auto key = std::make_tuple(stream_object(c_, streams_.id("vessel")), stream_object(c_, streams_.id("body")), node);
         double now = monotonic();
@@ -616,6 +858,8 @@ public:
         if (target && path) part("closest approach", [&] { read_approach(path, target, n != 0); });
         part("encounter", [&] { read_encounter(orbit_, false, ut); });
         if (n && path && path != orbit_) part("planned encounter", [&] { read_encounter(path, true, ut); });
+        part("satellites", [&] { read_satellites(ut); });
+        part("sun direction", [&] { read_sun(); });
         return result_;
     }
 
@@ -642,7 +886,7 @@ private:
         auto it = bodies_.find(id);
         if (it != bodies_.end()) return it->second;
         BodyInfo b;
-        b.name = get_string(c_, sc("CelestialBody_get_Name", {obj(id)}));
+        b.name = fmt::body(get_string(c_, sc("CelestialBody_get_Name", {obj(id)})));
         b.radius = get_double(c_, sc("CelestialBody_get_EquatorialRadius", {obj(id)}));
         b.mu = get_double(c_, sc("CelestialBody_get_GravitationalParameter", {obj(id)}));
         b.soi = get_double(c_, sc("CelestialBody_get_SphereOfInfluence", {obj(id)}));
@@ -696,6 +940,36 @@ private:
         if (std::isfinite(a.ut) && a.vessel.finite() && a.target.finite()) result_.approach = a;
     }
 
+    /// The current body's moons (planets when it is the Sun) where they are now, for ORBIT's context.
+    void read_satellites(double ut) {
+        if (!satellites_known_) {
+            satellites_.clear();
+            for (const auto& item : pb::dec_items(c_.invoke(sc("CelestialBody_get_Satellites", {obj(body_)})).data))
+                satellites_.push_back(pb::dec_object(item));
+            satellites_known_ = true;
+        }
+        for (uint64_t id : satellites_) {
+            const BodyInfo& b = body_info(id);
+            if (!b.orbit) continue;
+            auto [position, velocity] = state_at(b.orbit, ut);
+            if (position.finite() && velocity.finite())
+                result_.satellites.push_back(SystemBody{b.name, b.radius, b.soi, position, velocity});
+        }
+    }
+
+    /// Unit vector from the body to the Sun (the root of the body tree); nothing around the Sun itself.
+    void read_sun() {
+        if (!sun_known_) {
+            uint64_t id = body_;
+            for (int i = 0; i < 8 && body_info(id).parent; ++i) id = body_info(id).parent;
+            sun_ = id == body_ ? 0 : id;
+            sun_known_ = true;
+        }
+        if (!sun_) return;
+        const Vec3 p = vec3(c_.invoke(sc("CelestialBody_Position", {obj(sun_), obj(frame_)})).data);
+        result_.sun = unit(p);
+    }
+
     /// A moon's sphere of influence ahead on `orbit`: the patch inside it, around the moon's position at the entry.
     void read_encounter(uint64_t orbit, bool planned, double ut) {
         double after = get_double(c_, sc("Orbit_get_TimeToSOIChange", {obj(orbit)}));
@@ -726,13 +1000,20 @@ private:
     std::set<std::string> failed_;
     uint64_t name_id_ = 0;
     std::string target_name_;
+    std::vector<uint64_t> satellites_;
+    bool satellites_known_ = false, sun_known_ = false;
+    uint64_t sun_ = 0;
 };
 
 // ------------------------------------------------------------------------------------------- systems
 /// Resources and staging at 2 Hz, independent of attitude streams; rebuilt on stage / parts changes.
 class SystemsStreams {
 public:
-    SystemsStreams(Client& c, uint64_t vessel) : c_(c), vessel_(vessel), common_(c), resources_(c), stages_(c) {
+    /// `eva`: a kerbal on EVA has no stages; its resources are whatever it carries (the jetpack's EVA Propellant),
+    /// by their own names, instead of the six KSP 1 slots it never has.
+    SystemsStreams(Client& c, uint64_t vessel, bool eva = false)
+        : c_(c), vessel_(vessel), eva_(eva), common_(c), resources_(c), stages_(c) {
+        if (eva) return;
         uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
         common_.add("current", sc("Control_get_CurrentStage", {obj(control)}), 2);
         common_.add("stages", sc("Vessel_get_Stages", {obj(vessel)}), 2);
@@ -741,6 +1022,7 @@ public:
     }
 
     Systems sample() {
+        if (eva_) return sample_eva();
         auto current = read<int>(common_, "current", [](const std::string& d) { return pb::dec_sint32(d); });
         auto objects = read<std::vector<uint64_t>>(common_, "stages", ids);
         auto parts = read<std::vector<uint64_t>>(common_, "parts", ids);
@@ -750,7 +1032,7 @@ public:
             resources_.clear();
             stages_.clear();
             stage_numbers_.clear();
-            pending_delta_v_.clear();
+            pending_.clear();
             delta_v_retry_at_ = 0;
             key_ = key;
             key_valid_ = true;
@@ -758,9 +1040,22 @@ public:
                 // Resource collections can retain a parts set: re-resolve them after staging, docking or
                 // any other vessel topology change.
                 uint64_t res = object(c_, sc("Vessel_get_Resources", {obj(vessel_)}));
-                for (const char* name : RESOURCE_NAMES) {
-                    resources_.add(std::string(name) + ".amount", sc("Resources_Amount", {obj(res), pb::enc_string(name)}), 2);
-                    resources_.add(std::string(name) + ".capacity", sc("Resources_Max", {obj(res), pb::enc_string(name)}), 2);
+                // The six fixed slots, then every other resource the vessel holds (LqdMethane, mod propellants).
+                extra_names_.clear();
+                optional_step([&] {
+                    for (const auto& item : pb::dec_items(c_.invoke(sc("Resources_get_Names", {obj(res)})).data)) {
+                        const std::string name = pb::dec_string(item);
+                        bool fixed = false;
+                        for (const char* f : RESOURCE_NAMES) fixed = fixed || name == f;
+                        if (!fixed) extra_names_.push_back(name);
+                    }
+                    std::sort(extra_names_.begin(), extra_names_.end());
+                }, [&] { extra_names_.clear(); });
+                std::vector<std::string> all(RESOURCE_NAMES.begin(), RESOURCE_NAMES.end());
+                all.insert(all.end(), extra_names_.begin(), extra_names_.end());
+                for (const std::string& name : all) {
+                    resources_.add(name + ".amount", sc("Resources_Amount", {obj(res), pb::enc_string(name)}), 2);
+                    resources_.add(name + ".capacity", sc("Resources_Max", {obj(res), pb::enc_string(name)}), 2);
                 }
                 std::vector<std::pair<int, uint64_t>> selected;
                 for (uint64_t stage : objects.value_or(std::vector<uint64_t>{}))
@@ -774,7 +1069,10 @@ public:
                     if (current && number > *current) continue;
                     if (count++ == 4) break;
                     stages_.add(std::to_string(number) + ".parts", sc("Stage_get_Parts", {obj(stage)}), 2);
-                    pending_delta_v_[number] = stage;
+                    pending_[std::to_string(number) + ".delta_v"] = sc("Stage_get_DeltaV", {obj(stage)});
+                    // Burn performance for the detail half, which shows the first of these stages that has delta-v.
+                    for (const auto& [key, name] : DETAIL_STREAMS)
+                            pending_[std::to_string(number) + "." + key] = sc(std::string("Stage_get_") + name, {obj(stage)});
                     stage_numbers_.push_back(number);
                 }
             } catch (const krpc::ConnectionError&) {
@@ -783,17 +1081,15 @@ public:
                 key_valid_ = false;
             }
         }
-        if (key_valid_ && !pending_delta_v_.empty() && monotonic() >= delta_v_retry_at_) {
-            for (auto it = pending_delta_v_.begin(); it != pending_delta_v_.end();) {
-                const int number = it->first;
-                const uint64_t stage = it->second;
+        if (key_valid_ && !pending_.empty() && monotonic() >= delta_v_retry_at_) {
+            for (auto it = pending_.begin(); it != pending_.end();) {
                 bool added = false;
                 // KSP can reject AddStream until it has computed this stage's delta-v.
                 optional_step([&] {
-                    stages_.add(std::to_string(number) + ".delta_v", sc("Stage_get_DeltaV", {obj(stage)}), 2);
+                    stages_.add(it->first, it->second, 2);
                     added = true;
                 }, [] {});
-                if (added) it = pending_delta_v_.erase(it);
+                if (added) it = pending_.erase(it);
                 else ++it;
             }
             delta_v_retry_at_ = monotonic() + .5;  // retry only absent streams; keep working collections intact
@@ -804,6 +1100,9 @@ public:
         for (const char* name : RESOURCE_NAMES)
             s.resources.push_back({name, read<double>(resources_, std::string(name) + ".amount", fl),
                                    read<double>(resources_, std::string(name) + ".capacity", fl)});
+        for (const std::string& name : extra_names_)
+            s.resources.push_back({name, read<double>(resources_, name + ".amount", fl),
+                                   read<double>(resources_, name + ".capacity", fl)});
         for (int number : stage_numbers_) {
             auto p = read<std::vector<uint64_t>>(stages_, std::to_string(number) + ".parts", ids);
             auto dv = read<double>(stages_, std::to_string(number) + ".delta_v", fl);
@@ -814,12 +1113,45 @@ public:
             st.number = number;
             if (p) st.parts = static_cast<int>(p->size());
             st.delta_v = dv;
+            auto detail = [&](const char* key) { return read<double>(stages_, std::to_string(number) + "." + key, fl); };
+            st.twr = detail("twr"), st.burn_time = detail("burn_time"), st.thrust = detail("thrust");
+            st.isp = detail("isp"), st.start_mass = detail("start_mass"), st.end_mass = detail("end_mass");
             s.stages.push_back(st);
         }
         return s;
     }
 
 private:
+    /// The kerbal's own resources. Their names are read again every few seconds: picking up or dropping a jetpack
+    /// changes them without changing the vessel's parts.
+    Systems sample_eva() {
+        const double now = monotonic();
+        if (now >= names_at_) {
+            names_at_ = now + 5;
+            std::vector<std::string> names;
+            optional_step([&] {
+                const uint64_t res = object(c_, sc("Vessel_get_Resources", {obj(vessel_)}));
+                for (const auto& item : pb::dec_items(c_.invoke(sc("Resources_get_Names", {obj(res)})).data))
+                    names.push_back(pb::dec_string(item));
+                std::sort(names.begin(), names.end());
+                if (names == names_) return;
+                resources_.clear();
+                for (const auto& name : names) {
+                    resources_.add(name + ".amount", sc("Resources_Amount", {obj(res), pb::enc_string(name)}), 2);
+                    resources_.add(name + ".capacity", sc("Resources_Max", {obj(res), pb::enc_string(name)}), 2);
+                }
+                names_ = names;
+            }, [&] { resources_.clear(), names_.clear(); });
+        }
+        Systems s;
+        s.native_resources = true;
+        auto fl = [](const std::string& d) { return static_cast<double>(pb::dec_float(d)); };
+        for (const auto& name : names_)
+            s.resources.push_back({name, read<double>(resources_, name + ".amount", fl),
+                                   read<double>(resources_, name + ".capacity", fl)});
+        return s;
+    }
+
     static std::vector<uint64_t> ids(const std::string& d) {
         std::vector<uint64_t> out;
         for (const auto& item : pb::dec_items(d)) out.push_back(pb::dec_object(item));
@@ -841,10 +1173,17 @@ private:
 
     Client& c_;
     uint64_t vessel_;
+    bool eva_;
+    std::vector<std::string> names_;  ///< EVA: the resources streamed, by name
+    std::vector<std::string> extra_names_;  ///< vessel: resources beyond RESOURCE_NAMES, sorted
+    double names_at_ = 0;             ///< EVA: when to read the names again
     Group common_, resources_, stages_;
     std::vector<int> stage_numbers_;
-    std::map<int, uint64_t> pending_delta_v_;
+    std::map<std::string, Call> pending_;  ///< stage streams KSP has not accepted yet, by stream key
     double delta_v_retry_at_ = 0;
+    static constexpr std::pair<const char*, const char*> DETAIL_STREAMS[] = {
+        {"twr", "TWR"}, {"burn_time", "BurnTime"}, {"thrust", "Thrust"},
+        {"isp", "SpecificImpulse"}, {"start_mass", "StartMass"}, {"end_mass", "EndMass"}};
     std::tuple<std::optional<int>, std::vector<uint64_t>, std::vector<uint64_t>> key_;
     bool key_valid_ = false;
 };
@@ -1031,6 +1370,152 @@ std::shared_ptr<const VesselView> VesselViewPoller::poll(Client& c, double now) 
     return view_;
 }
 
+// ================================================================================================ VesselWirePoller
+void VesselWirePoller::reset() {
+    geometry_.reset();
+    wire_.reset();
+    next_ = -1e9;
+}
+
+void VesselWirePoller::fail(const std::string& why, double now) {
+    if (why != problem_) log::warning(LOG, "vessel wireframe unavailable (side view instead): " + why);
+    problem_ = why;
+    geometry_.reset();
+    wire_.reset();
+    next_ = now + retry_seconds_;
+}
+
+std::shared_ptr<const VesselWire> VesselWirePoller::poll(Client& c, double now) {
+    if (now < next_) return wire_;
+    next_ = now + period_;
+    try {
+        const std::string state = get_string(c, Call{"KSPHMIFlight", "VesselWireState", {}});
+        VesselWire wire = geometry_ ? *geometry_ : VesselWire{};
+        if (!geometry_ || !apply_vessel_wire_state(wire, state)) {
+            ++geometry_fetches;
+            const std::string text = get_string(c, Call{"KSPHMIFlight", "VesselWire", {}});
+            auto geometry = parse_vessel_wire(text);
+            if (!geometry) {
+                fail("the vessel wireframe does not parse (KSPHMIFlight.VesselWire, format v1)", now);
+                return wire_;
+            }
+            if (!geometry_ || geometry_->revision != geometry->revision)
+                log::info(LOG, fmt::str("vessel wireframe: %zu parts, %zu edges, %zu engines, %zu chars (revision %u)",
+                                        geometry->parts.size(), geometry->edges.size(), geometry->engines.size(),
+                                        text.size(), geometry->revision));
+            geometry_ = *geometry;
+            wire = std::move(*geometry);
+            // A state for another revision: the vessel changed between the two calls; ask again next tick.
+            if (!apply_vessel_wire_state(wire, state)) next_ = now;
+        }
+        if (!problem_.empty()) log::info(LOG, "vessel wireframe available again");
+        problem_.clear();
+        wire_ = std::make_shared<const VesselWire>(std::move(wire));
+    } catch (const RpcError& e) {  // no such procedure (older KSPSerialIO.Hmi.dll), scene changing
+        fail(short_error(e), now);
+    }
+    return wire_;
+}
+
+// ================================================================================================ VesselModelPoller
+void VesselModelPoller::reset() {
+    manifest_.reset();
+    model_.reset();
+    next_ = -1e9;
+}
+
+void VesselModelPoller::fail(const std::string& why, double now, double retry) {
+    if (why != problem_) log::warning(LOG, "vessel 3D model unavailable (wireframe instead): " + why);
+    problem_ = why;
+    manifest_.reset();
+    next_ = now + retry;
+}
+
+std::shared_ptr<const VesselModel> VesselModelPoller::poll(Client& c, double now, uint32_t wire_revision) {
+    if (model_ && model_->revision() == wire_revision) return model_;
+    if (now < next_) return nullptr;
+    try {
+        if (!manifest_ || manifest_->revision != wire_revision) {
+            ++manifest_fetches;
+            const std::string text = get_string(c, Call{"KSPHMIFlight", "VesselModel", {}});
+            auto m = parse_model_manifest(text);
+            if (!m) {
+                fail("the vessel model manifest does not parse (KSPHMIFlight.VesselModel, format v1)", now, 5);
+                return nullptr;
+            }
+            if (m->revision != wire_revision) {  // the plugin is still reading this revision's meshes
+                next_ = now + 1.0;
+                return nullptr;
+            }
+            manifest_ = std::move(*m);
+            started_ = now, fetched_bytes = 0;
+        }
+        if (stored_bytes_ > 96u * 1024 * 1024) meshes_.clear(), textures_.clear(), stored_bytes_ = 0;  // memory bound
+        const double until = monotonic() + budget_;
+        size_t missing = 0;
+        for (const std::string& key : manifest_->keys()) {
+            bool texture = false;
+            for (const auto& inst : manifest_->instances)
+                for (const auto& mat : inst.materials) texture |= mat.texture == key;
+            if (texture ? textures_.count(key) > 0 : meshes_.count(key) > 0) continue;
+            if (monotonic() > until) {
+                ++missing;
+                continue;
+            }
+            std::optional<std::string> text = disk_.get(key, texture);
+            if (text) ++disk_hits;
+            else {
+                ++key_fetches;
+                text = get_string(c, Call{"KSPHMIFlight", texture ? "VesselModelTexture" : "VesselModelMesh", {pb::enc_string(key)}});
+                fetched_bytes += text->size();
+                if (text->empty()) {  // the plugin no longer holds it (store trimmed): ask for the manifest again
+                    fail("the game no longer has model " + key + "; asking again", now, 2);
+                    return nullptr;
+                }
+            }
+            if (texture) {
+                auto t = parse_model_texture(*text);
+                if (!t || t->key != key) {
+                    fail("vessel model texture " + key + " does not parse", now, 5);
+                    return nullptr;
+                }
+                stored_bytes_ += t->argb.size() * 4;
+                textures_[key] = std::make_shared<const ModelTexture>(std::move(*t));
+            } else {
+                auto m = parse_model_mesh(*text);
+                if (!m || m->key != key) {
+                    fail("vessel model mesh " + key + " does not parse", now, 5);
+                    return nullptr;
+                }
+                stored_bytes_ += m->pos.size() * 32 + m->triangles() * 12;
+                meshes_[key] = std::make_shared<const ModelMesh>(std::move(*m));
+            }
+            disk_.put(key, texture, *text);
+        }
+        if (missing) {
+            next_ = now;  // the rest next poll
+            return nullptr;
+        }
+        auto model = std::make_shared<VesselModel>();
+        model->manifest = *manifest_;
+        for (const std::string& key : manifest_->keys()) {
+            if (const auto m = meshes_.find(key); m != meshes_.end()) model->meshes[key] = m->second;
+            if (const auto t = textures_.find(key); t != textures_.end()) model->textures[key] = t->second;
+        }
+        if (!problem_.empty()) log::info(LOG, "vessel 3D model available again");
+        problem_.clear();
+        log::info(LOG, fmt::str("vessel 3D model: %zu instances, %zu meshes, %zu textures, %lld triangles, %zu bytes "
+                                "fetched in %.0f ms (revision %u)",
+                                model->manifest.instances.size(), model->meshes.size(), model->textures.size(),
+                                model->manifest.triangles, fetched_bytes, (monotonic() - started_) * 1000, wire_revision));
+        model_ = model;
+        return model_;
+    } catch (const RpcError& e) {  // no such procedure (KSPSerialIO.Hmi.dll older than 0.19.13.0), scene changing
+        fail(short_error(e), now, 30);
+    }
+    return nullptr;
+}
+
 // ================================================================================================ MechJebPoller
 std::string send_mechjeb(Client& c, const Command& cmd) {
     if (cmd.kind == Command::MechJebSet)
@@ -1101,6 +1586,698 @@ void ShipReportPoller::fail(const std::string& why, bool log_warning) {
     report_.reset();
 }
 
+std::shared_ptr<const ContractsReport> ContractsPoller::poll(Client& c, double now, bool fast) {
+    if (now < next_ && !(problem_.empty() && fast && now >= last_call_ + fast_period_)) return report_;
+    next_ = now + period_;
+    last_call_ = now;
+    std::string why;
+    try {
+        ++fetches;
+        std::string text = get_string(c, Call{"KSPHMIFlight", "Contracts", {}});
+        if (text == text_ && report_) why.clear();  // unchanged: the report held
+        else if (auto parsed = parse_contracts(text, &why)) {
+            report_ = std::make_shared<const ContractsReport>(std::move(*parsed));
+            text_ = std::move(text);
+            watcher_.feed(report_);
+            why.clear();
+        } else {
+            why = "report does not parse: " + why;
+        }
+        if (why.empty()) {
+            if (!problem_.empty()) log::info(LOG, "contracts: KSPHMIFlight.Contracts answers again");
+            problem_.clear();
+            return report_;
+        }
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.9.0, or the scene is changing
+        why = short_error(e);
+    }
+    if (why != problem_) log::info(LOG, "contracts unavailable: " + why);
+    problem_ = why;
+    next_ = now + retry_seconds_;
+    return report_;
+}
+
+void ContractsPoller::reset() {
+    watcher_.reset();
+    last_call_ = -1e9;
+    report_.reset();
+    text_.clear();
+    next_ = -1e9;
+    problem_.clear();
+}
+
+void MapPoller::poll(Client& c, double now, Snapshot& s) {
+    std::string why;
+    if (now >= next_) {
+        next_ = now + period_;
+        try {
+            ++fetches;
+            std::string text = get_string(c, Call{"KSPHMIFlight", "MapView", {}});
+            if (text == text_ && report_) {
+                // unchanged: keep its arrival time
+            } else if (auto parsed = parse_map_report(text, &why)) {
+                report_ = std::make_shared<const MapReport>(std::move(*parsed));
+                text_ = std::move(text);
+                at_ = now;
+                why.clear();
+            } else {
+                why = "report does not parse: " + why;
+            }
+        } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.14.0, or the scene is changing
+            why = short_error(e);
+        }
+        if (why.empty() && !problem_.empty()) log::info(LOG, "map view: KSPHMIFlight.MapView answers again");
+        if (!why.empty()) {
+            if (why != problem_) log::info(LOG, "map view unavailable: " + why);
+            next_ = now + retry_seconds_;
+        }
+        problem_ = why;
+    }
+    if (report_ && problem_.empty()) {
+        try {
+            ++camera_fetches;
+            double ut = 0;
+            if (auto cam = parse_map_camera(get_string(c, Call{"KSPHMIFlight", "MapCamera", {}}), &ut)) camera_ = *cam;
+            else camera_.reset();
+            camera_at_ = now;
+        } catch (const RpcError&) {
+            camera_.reset();
+        }
+    }
+    s.map = report_;
+    s.map_at = at_;
+    s.map_camera = camera_;
+    s.map_camera_at = camera_at_;
+    s.map_problem = problem_;
+}
+
+void MapPoller::reset() {
+    report_.reset();
+    text_.clear();
+    camera_.reset();
+    next_ = -1e9;
+    problem_.clear();
+}
+
+DescentPoller::Result DescentPoller::poll(Client& c, double now, bool wanted) {
+    if (!wanted) {
+        last_ = {};
+        next_ = -1e9;
+        return {};
+    }
+    if (now < retry_) return {};
+    if (now < next_) return last_;
+    next_ = now + .5;
+    try {
+        ++calls;
+        const std::string text = get_string(c, Call{"KSPHMIFlight", "Descent", {}});
+        last_.known = true;
+        last_.at = now;
+        auto report = parse_descent(text);
+        last_.report = report ? std::make_shared<const DescentReport>(std::move(*report)) : nullptr;
+        if (!problem_.empty()) log::info(LOG, "descent: KSPHMIFlight.Descent answers again");
+        problem_.clear();
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.8.5: the conic to sea level stands in
+        if (short_error(e) != problem_) log::info(LOG, "descent path unavailable (sea-level conic): " + short_error(e));
+        problem_ = short_error(e);
+        retry_ = now + 30;
+        last_ = {};
+    }
+    return last_;
+}
+
+std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, const std::string& body,
+                                                     const std::shared_ptr<const DescentReport>& report, double radius) {
+    if (set_ && set_->body != body) reset();
+    if (!report || !report->terrain || report->profile.size() < 2) return set_;
+    if (!set_ || set_->sig != *report->terrain) {
+        auto fresh = std::make_shared<TerrainSet>();
+        fresh->body = body, fresh->sig = *report->terrain;
+        set_ = fresh;
+        none_.clear();
+    }
+    if (now < retry_ || now < next_) return set_;
+    next_ = now + .5;
+    const GeoWindow w = descent_window(report->profile, report->mj_lat, report->mj_lon, 3.2, radius);
+    const int fine = terrain_level(w), coarse = std::max(0, fine - 2);
+    std::vector<TileId> wanted = tiles_covering(w, coarse);
+    for (const TileId& id : tiles_covering(w, fine)) wanted.push_back(id);
+    std::shared_ptr<TerrainSet> next;
+    auto add = [&](const TileId& id, TerrainTile tile) {
+        if (!next) next = std::make_shared<TerrainSet>(*set_);
+        next->tiles[id] = std::make_shared<const TerrainTile>(std::move(tile));
+        ++next->revision;
+    };
+    int reads = 0, asks = 0;
+    try {
+        for (const TileId& id : wanted) {
+            if (set_->tiles.count(id) || none_.count(id)) continue;
+            const std::string file = dir_.empty() ? "" : terrain_cache_file(dir_, body, set_->sig, id);
+            if (!file.empty()) {
+                if (reads >= 8) continue;  // the rest of the disk reads wait for the next poll
+                if (auto text = terrain_load(file)) {
+                    ++reads, ++disk_reads;
+                    auto tile = parse_terrain_tile(*text);
+                    if (tile && tile->sig == set_->sig && tile->level == id.level && tile->x == id.x && tile->y == id.y) {
+                        add(id, std::move(*tile));
+                        continue;
+                    }
+                }
+            }
+            if (asks >= 2) continue;
+            ++asks, ++fetches;
+            const std::string text = get_string(c, Call{"KSPHMIFlight", "TerrainTile", {pb::enc_string(body),
+                pb::enc_sint32(id.level), pb::enc_sint32(id.x), pb::enc_sint32(id.y)}});
+            if (auto tile = parse_terrain_tile(text)) {
+                if (!file.empty() && !terrain_save(file, text) && problem_ != "cache")
+                    log::warning(LOG, "terrain: cannot write the tile cache in " + dir_), problem_ = "cache";
+                add(id, std::move(*tile));
+            } else if (terrain_tile_pending(text)) {
+                ++pending;
+            } else {
+                none_.insert(id);
+            }
+        }
+        if (problem_ == "rpc") log::info(LOG, "terrain: KSPHMIFlight.TerrainTile answers again"), problem_.clear();
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.12.0: the plain map stays
+        if (problem_ != "rpc") log::info(LOG, "terrain tiles unavailable (plain ground map): " + short_error(e));
+        problem_ = "rpc";
+        retry_ = now + 30;
+    }
+    if (next) {
+        if (next->tiles.size() > 160) {  // keep memory bounded: drop what the window no longer needs
+            for (auto it = next->tiles.begin(); it != next->tiles.end();)
+                it = std::find(wanted.begin(), wanted.end(), it->first) == wanted.end() ? next->tiles.erase(it) : std::next(it);
+        }
+        set_ = next;
+    }
+    return set_;
+}
+
+std::shared_ptr<const CloudReport> CloudPoller::poll(Client& c, double now, bool wanted) {
+    if (!wanted || now < next_) return report_;
+    next_ = now + 10;
+    try {
+        ++calls;
+        auto r = parse_cloud_report(get_string(c, Call{"KSPHMIBodies", "Clouds", {}}));
+        if (!r) throw pb::DecodeError("KSPHMIBodies.Clouds is not format v1");
+        if (!report_ || report_->layers.size() != r->layers.size())
+            log::info(LOG, fmt::str("clouds: %zu EVE layers from the game", r->layers.size()));
+        report_ = std::make_shared<const CloudReport>(std::move(*r));
+        problem_.clear();
+    } catch (const RpcError& e) {  // KSPSerialIO.Hmi before 0.19.24.0: no clouds
+        if (short_error(e) != problem_) log::info(LOG, "clouds unavailable: " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 60;
+        report_.reset();
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("clouds: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 60;
+        report_.reset();
+    }
+    return report_;
+}
+
+std::shared_ptr<const BodyDetails> BodyDetailPoller::poll(Client& c, double now, const std::vector<std::string>& asked) {
+    // The two bodies asked for last, each with its normal look (plugin 0.19.22.0's "BODY#normal") and up to three cloud
+    // layers ("BODY#clouds:LAYER", 0.19.24.0) when asked for too.
+    std::vector<std::string> wanted;
+    for (const std::string& name : asked)
+        if (name.find('#') == std::string::npos && wanted.size() < 2) wanted.push_back(name);
+    for (size_t i = 0, n = wanted.size(); i < n; ++i) {
+        if (std::find(asked.begin(), asked.end(), wanted[i] + NORMAL_LOOK) != asked.end()) wanted.push_back(wanted[i] + NORMAL_LOOK);
+        const std::string clouds = wanted[i] + CLOUD_LOOK;
+        int layers = 0;
+        for (const std::string& name : asked)
+            if (name.compare(0, clouds.size(), clouds) == 0 && layers < 3) wanted.push_back(name), ++layers;
+    }
+    if (details_) {  // drop the looks no longer drawn large
+        bool stale = false;
+        for (const auto& [name, d] : *details_) stale = stale || std::find(wanted.begin(), wanted.end(), name) == wanted.end();
+        if (stale) {
+            auto kept = std::make_shared<BodyDetails>();
+            for (const auto& [name, d] : *details_)
+                if (std::find(wanted.begin(), wanted.end(), name) != wanted.end()) (*kept)[name] = d;
+            details_ = kept;  // empty rather than null: the display then lets go of them too
+        }
+    }
+    if (wanted.empty() || !png_supported() || now < retry_) return details_;
+    try {
+        if (now >= next_list_) {
+            next_list_ = now + 5;
+            ++lists;
+            auto list = parse_body_detail_list(get_string(c, Call{"KSPHMIBodies", "Details", {}}));
+            if (!list) throw pb::DecodeError("KSPHMIBodies.Details is not format v2");
+            listed_ = std::move(*list);
+            if (!problem_.empty()) log::info(LOG, "body detail looks: KSPHMIBodies answers again");
+            problem_.clear();
+        }
+        for (const std::string& name : wanted) {
+            const auto info = listed_.find(name);
+            if (info == listed_.end()) continue;
+            const std::string& hash = info->second.hash;
+            if (details_) {
+                const auto held = details_->find(name);
+                if (held != details_->end() && held->second->hash == hash) continue;
+            }
+            if (bad_.count(name + "#" + hash)) continue;
+            const std::string file = dir_.empty() ? "" : body_detail_file(dir_, name, hash);
+            auto finish = [&](const std::vector<uint8_t>& png, const char* from) {
+                const bool cloud = name.find(CLOUD_LOOK) != std::string::npos;
+                auto detail = fnv1a_hex(png) != hash ? std::nullopt : cloud ? make_cloud_detail(png, hash) : make_body_detail(png, hash);
+                if (!detail) {
+                    bad_.insert(name + "#" + hash);
+                    log::warning(LOG, "body detail look of " + name + " (" + from + ") is not a valid PNG " + hash);
+                    return;
+                }
+                ++decoded;
+                log::info(LOG, fmt::str("body detail look of %s: %dx%d%s from %s", name.c_str(), detail->width, detail->height,
+                                        detail->gloss.empty() ? "" : " with oceans", from));
+                publish(name, std::move(*detail), wanted);
+            };
+            if (!file.empty()) {
+                std::ifstream in(file, std::ios::binary);
+                if (in) {
+                    std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+                    ++disk_reads;
+                    if (fnv1a_hex(png) == hash) {
+                        finish(png, "the disk cache");
+                        return details_;  // one decode per poll
+                    }
+                }
+            }
+            if (!download_ || download_->name != name || download_->hash != hash)
+                download_ = Download{name, hash, info->second.bytes, {}};
+            ++parts;
+            const auto part = parse_body_detail_part(get_string(
+                c, Call{"KSPHMIBodies", "DetailPart",
+                        {pb::enc_string(name), pb::enc_string(hash), pb::enc_sint32(int32_t(download_->bytes.size()))}}));
+            if (!part || part->hash != hash || part->offset != download_->bytes.size() || part->total != download_->total) {
+                download_.reset();  // restyled meanwhile: list again
+                next_list_ = now;
+                return details_;
+            }
+            download_->bytes.insert(download_->bytes.end(), part->bytes.begin(), part->bytes.end());
+            if (download_->bytes.size() < download_->total) return details_;
+            const std::vector<uint8_t> png = std::move(download_->bytes);
+            download_.reset();
+            if (!file.empty() && fnv1a_hex(png) == hash) {
+                std::error_code ec;
+                std::filesystem::create_directories(dir_, ec);
+                // Older looks of this body go: the cache holds the latest per body.
+                const std::string stem = body_detail_file(dir_, name, "");
+                for (const auto& entry : std::filesystem::directory_iterator(dir_, ec)) {
+                    const std::string path = entry.path().string();
+                    if (path.size() == stem.size() + 12 && path.compare(0, stem.size(), stem) == 0)
+                        std::filesystem::remove(entry.path(), ec);
+                }
+                const std::string tmp = file + ".part";
+                {
+                    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
+                    out.write(reinterpret_cast<const char*>(png.data()), std::streamsize(png.size()));
+                }
+                std::filesystem::rename(tmp, file, ec);
+                if (ec && problem_ != "cache") log::warning(LOG, "body detail looks: cannot write " + file), problem_ = "cache";
+            }
+            finish(png, "the game");
+            return details_;
+        }
+    } catch (const RpcError& e) {  // no Details (KSPSerialIO.Hmi before 0.19.20.0), or a scene without the service
+        if (short_error(e) != problem_) log::info(LOG, "body detail looks unavailable (small looks only): " + short_error(e));
+        problem_ = short_error(e);
+        retry_ = now + 30;
+        download_.reset();
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("body detail looks: ") + e.what());
+        problem_ = e.what();
+        retry_ = now + 30;
+        download_.reset();
+    }
+    return details_;
+}
+
+bool GameArtPoller::load(const std::string& description, std::map<std::string, std::vector<uint8_t>>* pngs) {
+    // Every atlas of `description` from the downloads or the disk cache; false when one is missing.
+    const auto list = parse_game_art(description);
+    if (!list) return false;
+    bool all = true;
+    for (const auto& [name, info] : list->atlases) {
+        const auto got = downloaded_.find(name);
+        if (got != downloaded_.end() && fnv1a_hex(got->second) == info.hash) {
+            (*pngs)[name] = got->second;
+            continue;
+        }
+        std::ifstream in(dir_.empty() ? "" : game_art_file(dir_, name, info.hash), std::ios::binary);
+        std::vector<uint8_t> bytes;
+        if (in) bytes.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+        ++disk_reads;
+        if (!bytes.empty() && fnv1a_hex(bytes) == info.hash) (*pngs)[name] = std::move(bytes);
+        else all = false;
+    }
+    return all;
+}
+
+std::shared_ptr<const GameArt> GameArtPoller::poll(Client& c, double now) {
+    if (!cache_read_) {  // the art of the last session first: no game call needed to draw the game's icons
+        cache_read_ = true;
+        std::ifstream in(dir_.empty() ? "" : dir_ + "/gameart.txt", std::ios::binary);
+        if (in) {
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            std::map<std::string, std::vector<uint8_t>> pngs;
+            load(text, &pngs);
+            std::string why;
+            if (auto art = make_game_art(text, pngs, &why)) {
+                art_ = art, description_ = text;
+                log::info(LOG, fmt::str("game art: %zu icons in %zu atlases from the disk cache", art->sprites.size(), art->atlases.size()));
+            }
+        }
+    }
+    if (now < next_ || !png_supported()) return art_;
+    try {
+        ++lists;
+        const std::string text = get_string(c, Call{"KSPHMIBodies", "GameArt", {}});
+        const auto list = parse_game_art(text);
+        if (!list) throw pb::DecodeError("KSPHMIBodies.GameArt is not format v1");
+        if (!problem_.empty()) log::info(LOG, "game art: KSPHMIBodies answers again");
+        problem_.clear();
+        if (text == description_ || list->atlases.empty()) {  // nothing new (or nothing captured yet: keep the cache)
+            next_ = now + 30;
+            downloaded_.clear();
+            return art_;
+        }
+        std::map<std::string, std::vector<uint8_t>> pngs;
+        if (!load(text, &pngs)) {  // one part of the first missing atlas per poll
+            for (const auto& [name, info] : list->atlases) {
+                if (pngs.count(name)) continue;
+                auto& bytes = downloaded_[name];
+                if (bytes.size() >= info.bytes) bytes.clear();
+                ++parts;
+                const auto part = parse_game_art_part(get_string(
+                    c, Call{"KSPHMIBodies", "GameArtPart",
+                            {pb::enc_string(name), pb::enc_string(info.hash), pb::enc_sint32(int32_t(bytes.size()))}}));
+                if (!part || part->hash != info.hash || part->offset != bytes.size() || part->total != info.bytes) {
+                    downloaded_.erase(name);  // recaptured meanwhile: ask GameArt again
+                    next_ = now + 1;
+                    return art_;
+                }
+                bytes.insert(bytes.end(), part->bytes.begin(), part->bytes.end());
+                if (bytes.size() == info.bytes && fnv1a_hex(bytes) == info.hash && !dir_.empty()) {
+                    std::error_code ec;
+                    std::filesystem::create_directories(dir_, ec);
+                    const std::string file = game_art_file(dir_, name, info.hash);
+                    {
+                        std::ofstream out(file + ".part", std::ios::binary | std::ios::trunc);
+                        out.write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
+                    }
+                    std::filesystem::rename(file + ".part", file, ec);
+                    if (ec && problem_ != "cache") log::warning(LOG, "game art: cannot write " + file), problem_ = "cache";
+                }
+                next_ = now;  // the next part (or atlas) at the next poll
+                return art_;
+            }
+        }
+        std::string why;
+        auto art = make_game_art(text, pngs, &why);
+        if (!art) throw pb::DecodeError("game art: " + why);
+        art_ = art, description_ = text;
+        downloaded_.clear();
+        if (!dir_.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(dir_, ec);
+            std::ofstream out(dir_ + "/gameart.txt", std::ios::binary | std::ios::trunc);
+            out << text;
+        }
+        size_t coloured = 0;
+        for (const auto& [key, s] : art->sprites) coloured += s.coloured;
+        log::info(LOG, fmt::str("game art: %zu icons (%zu coloured) in %zu atlases from the game", art->sprites.size(), coloured,
+                                art->atlases.size()));
+        next_ = now + 30;
+    } catch (const RpcError& e) {  // no GameArt (KSPSerialIO.Hmi before 0.19.23.0): the drawn icons stay
+        if (short_error(e) != problem_) log::info(LOG, "game art unavailable (drawn icons): " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 60;
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("game art: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 60;
+    }
+    return art_;
+}
+
+std::shared_ptr<const BodyReliefs> BodyReliefPoller::poll(Client& c, double now, const std::vector<std::string>& asked,
+                                                         const std::shared_ptr<const MapReport>& map) {
+    std::vector<std::string> wanted;  // bodies only (no "#normal" looks), the last three asked for
+    for (const std::string& name : asked)
+        if (name.find('#') == std::string::npos && wanted.size() < 3) wanted.push_back(name);
+    auto radius_of = [&](const std::string& name) {
+        if (map)
+            for (const MapBody& b : map->bodies)
+                if (b.name == name) return b.radius;
+        return 0.0;
+    };
+    auto keep = [&](const std::string& name, std::optional<BodyRelief> relief) {
+        auto next = std::make_shared<BodyReliefs>();
+        if (reliefs_)
+            for (const auto& [n, r] : *reliefs_)
+                if (std::find(wanted.begin(), wanted.end(), n) != wanted.end()) (*next)[n] = r;
+        if (relief) (*next)[name] = std::make_shared<const BodyRelief>(std::move(*relief));
+        else next->erase(name);
+        reliefs_ = next;
+    };
+    if (reliefs_) {  // drop the ones no longer drawn large
+        bool stale = false;
+        for (const auto& [n, r] : *reliefs_) stale = stale || std::find(wanted.begin(), wanted.end(), n) == wanted.end();
+        if (stale) keep("", std::nullopt);
+    }
+    for (const std::string& name : wanted) {
+        const double radius = radius_of(name);
+        if (!(radius > 0) || none_.count(name)) continue;
+        std::string file;  // <dir>/<name>-relief.txt
+        if (!dir_.empty()) file = body_detail_file(dir_, name, "relief"), file.replace(file.size() - 4, 4, ".txt");
+        const bool held = reliefs_ && reliefs_->count(name);
+        if (!held && !file.empty()) {  // the disk first: relief on screen at once, checked with the game below
+            std::ifstream in(file, std::ios::binary);
+            std::stringstream text;
+            if (in) text << in.rdbuf();
+            if (auto r = parse_body_relief(text.str(), radius)) {
+                ++disk_reads;
+                keep(name, std::move(r));
+                return reliefs_;
+            }
+        }
+        if (confirmed_.count(name) || now < retry_ || now < next_[name]) continue;
+        try {
+            ++asks;
+            const std::string text = get_string(c, Call{"KSPHMIBodies", "Relief", {pb::enc_string(name)}});
+            if (text == "v1 pending") {
+                next_[name] = now + 2;
+                return reliefs_;
+            }
+            if (text == "v1 none") {
+                none_.insert(name);
+                keep(name, std::nullopt);
+                return reliefs_;
+            }
+            auto r = parse_body_relief(text, radius);
+            if (!r) throw pb::DecodeError("KSPHMIBodies.Relief is not format v1");
+            confirmed_.insert(name);
+            const bool same = held && reliefs_->at(name)->sig == r->sig;
+            if (!same) {
+                log::info(LOG, fmt::str("body relief of %s: %dx%d, highest %.0f m, from the game", name.c_str(), r->width,
+                                        r->height, r->highest));
+                if (!file.empty()) {
+                    std::error_code ec;
+                    std::filesystem::create_directories(dir_, ec);
+                    {
+                        std::ofstream out(file + ".part", std::ios::binary | std::ios::trunc);
+                        out << text;
+                    }
+                    std::filesystem::rename(file + ".part", file, ec);
+                }
+                keep(name, std::move(r));
+            }
+            return reliefs_;
+        } catch (const RpcError& e) {  // KSPSerialIO.Hmi before 0.19.21.0
+            if (short_error(e) != problem_) log::info(LOG, "body reliefs unavailable (smooth spheres): " + short_error(e));
+            problem_ = short_error(e);
+            retry_ = now + 30;
+        } catch (const pb::DecodeError& e) {
+            if (e.what() != problem_) log::warning(LOG, std::string("body reliefs: ") + e.what());
+            problem_ = e.what();
+            none_.insert(name);
+        }
+    }
+    return reliefs_;
+}
+
+void BodyDetailPoller::publish(const std::string& name, BodyDetail detail, const std::vector<std::string>& keep) {
+    auto next = std::make_shared<BodyDetails>();
+    if (details_)
+        for (const auto& [n, d] : *details_)
+            if (std::find(keep.begin(), keep.end(), n) != keep.end()) (*next)[n] = d;
+    (*next)[name] = std::make_shared<const BodyDetail>(std::move(detail));
+    details_ = next;
+}
+
+void TerrainPoller::reset() {
+    set_.reset();
+    none_.clear();
+    next_ = retry_ = -1e9;
+}
+
+std::shared_ptr<const BodyLooks> BodyLookPoller::poll(Client& c, double now, const std::string& first) {
+    // Bodies still to fetch: their hash in the list differs from the look held.
+    auto missing = [&] {
+        std::vector<std::string> out;
+        for (const auto& [name, hash] : wanted_) {
+            const auto held = looks_ ? looks_->find(name) : BodyLooks::const_iterator{};
+            if (!looks_ || held == looks_->end() || held->second->hash != hash) out.push_back(name);
+        }
+        std::stable_partition(out.begin(), out.end(), [&](const std::string& n) { return n == first; });
+        return out;
+    };
+    try {
+        if (now >= next_) {
+            next_ = now + 2;
+            const uint32_t revision = pb::dec_uint32(c.invoke(Call{"KSPHMIBodies", "Revision", {}}).data);
+            if (!revision_ || *revision_ != revision) {
+                auto list = parse_body_look_list(get_string(c, Call{"KSPHMIBodies", "List", {}}));
+                if (!list) throw pb::DecodeError("KSPHMIBodies.List is not format v1");
+                wanted_ = std::move(*list);
+                revision_ = revision;
+            }
+            if (!problem_.empty()) log::info(LOG, "body looks: KSPHMIBodies answers again");
+            problem_.clear();
+        }
+        const std::vector<std::string> todo = missing();
+        if (todo.empty()) return looks_;
+        auto next = std::make_shared<BodyLooks>(looks_ ? *looks_ : BodyLooks{});
+        for (size_t i = 0; i < todo.size() && i < 3; ++i) {
+            ++fetches;
+            auto look = parse_body_look(get_string(c, Call{"KSPHMIBodies", "Look", {pb::enc_string(todo[i])}}));
+            if (look) {
+                wanted_[todo[i]] = look->hash;  // restyled since List(): take it as it is, never fetch in a loop
+                (*next)[todo[i]] = std::make_shared<const BodyLook>(std::move(*look));
+            }
+            else wanted_.erase(todo[i]);  // gone or malformed: not asked again until the list changes
+        }
+        if (todo.size() <= 3) log::info(LOG, fmt::str("body looks: %zu bodies from the game", next->size()));
+        looks_ = next;
+    } catch (const RpcError& e) {  // no KSPHMIBodies (older KSPSerialIO.Hmi.dll), or a scene without it
+        if (short_error(e) != problem_) log::info(LOG, "body looks unavailable (stock art): " + short_error(e));
+        problem_ = short_error(e);
+        next_ = now + 30;
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("body looks: ") + e.what());
+        problem_ = e.what();
+        next_ = now + 30;
+    }
+    return looks_;
+}
+
+const FleetPoller::Body& FleetPoller::body(Client& c, uint64_t id) {
+    auto it = bodies_.find(id);
+    if (it != bodies_.end()) return it->second;
+    Body b;
+    b.name = fmt::body(get_string(c, sc("CelestialBody_get_Name", {obj(id)})));
+    if (get_bool(c, sc("CelestialBody_get_HasAtmosphere", {obj(id)})))
+        b.atmosphere = get_double(c, sc("CelestialBody_get_AtmosphereDepth", {obj(id)}));
+    if (uint64_t orbit = object(c, sc("CelestialBody_get_Orbit", {obj(id)})))  // null for the star
+        b.parent = object(c, sc("Orbit_get_Body", {obj(orbit)}));
+    return bodies_.emplace(id, b).first->second;
+}
+
+std::shared_ptr<const Fleet> FleetPoller::read(Client& c) {
+    auto fleet = std::make_shared<Fleet>();
+    fleet->ut = get_double(c, sc("get_UT"));
+    // Career only (sandbox raises): each is simply left out.
+    auto optional = [&](auto read) {
+        try {
+            read();
+        } catch (const RpcError&) {
+        } catch (const pb::DecodeError&) {
+        }
+    };
+    optional([&] { fleet->funds = get_double(c, sc("get_Funds")); });
+    optional([&] { fleet->science = pb::dec_float(c.invoke(sc("get_Science")).data); });
+    optional([&] { fleet->reputation = pb::dec_float(c.invoke(sc("get_Reputation")).data); });
+    optional([&] {
+        uint64_t contracts = object(c, sc("get_ContractManager"));
+        if (contracts)
+            fleet->contracts = static_cast<int>(
+                pb::dec_items(c.invoke(sc("ContractManager_get_ActiveContracts", {obj(contracts)})).data).size());
+    });
+    uint64_t star = 0;
+    for (const auto& item : pb::dec_items(c.invoke(sc("get_Vessels")).data)) {
+        const uint64_t id = pb::dec_object(item);
+        try {
+            FleetVessel v;
+            v.name = get_string(c, sc("Vessel_get_Name", {obj(id)}));
+            v.type = enum_name(VESSEL_TYPES, get_int(c, sc("Vessel_get_Type", {obj(id)})));
+            v.situation = enum_name(SITUATIONS, get_int(c, sc("Vessel_get_Situation", {obj(id)})));
+            v.crew = get_int(c, sc("Vessel_get_CrewCount", {obj(id)}));
+            const uint64_t orbit = object(c, sc("Vessel_get_Orbit", {obj(id)}));
+            const uint64_t at = object(c, sc("Orbit_get_Body", {obj(orbit)}));
+            v.apoapsis = get_double(c, sc("Orbit_get_ApoapsisAltitude", {obj(orbit)}));
+            v.periapsis = get_double(c, sc("Orbit_get_PeriapsisAltitude", {obj(orbit)}));
+            const Body& b = body(c, at);
+            v.body = b.name, v.atmosphere = b.atmosphere;
+            for (uint64_t up = at; up && !star;) {  // the star: the body without a parent
+                const uint64_t parent = body(c, up).parent;
+                if (!parent) star = up;
+                up = parent;
+            }
+            fleet->vessels.push_back(std::move(v));
+        } catch (const RpcError&) {  // destroyed or recovered while we read it
+        }
+    }
+    if (star) {
+        const uint64_t frame = object(c, sc("CelestialBody_get_NonRotatingReferenceFrame", {obj(star)}));
+        std::vector<FleetBody> planets, moons;
+        for (const auto& item : pb::dec_items(c.invoke(sc("CelestialBody_get_Satellites", {obj(star)})).data)) {
+            const uint64_t id = pb::dec_object(item);
+            // y is the star's north: the ecliptic is the x/z plane.
+            const auto p = pb::dec_tuple(c.invoke(sc("CelestialBody_Position", {obj(id), obj(frame)})).data);
+            if (p.size() != 3) continue;
+            FleetBody planet{body(c, id).name, "", std::hypot(p[0], p[2]), std::atan2(p[2], p[0])};
+            planets.push_back(planet);
+            for (const auto& moon : pb::dec_items(c.invoke(sc("CelestialBody_get_Satellites", {obj(id)})).data))
+                moons.push_back(FleetBody{body(c, pb::dec_object(moon)).name, planet.name, 0, 0});
+        }
+        std::sort(planets.begin(), planets.end(), [](const FleetBody& a, const FleetBody& b) { return a.distance < b.distance; });
+        fleet->bodies = planets;
+        fleet->bodies.insert(fleet->bodies.end(), moons.begin(), moons.end());
+    }
+    return fleet;
+}
+
+std::shared_ptr<const Fleet> FleetPoller::poll(Client& c, double now) {
+    if (now < next_) return fleet_;
+    next_ = now + period_;
+    const double start = monotonic();
+    try {
+        fleet_ = read(c);
+        ++reads;
+        if (!problem_.empty() || reads == 1)
+            log::info(LOG, fmt::str("tracking station: %zu vessels, %zu bodies read in %.0f ms", fleet_->vessels.size(),
+                                    fleet_->bodies.size(), (monotonic() - start) * 1000));
+        problem_.clear();
+    } catch (const RpcError& e) {
+        if (short_error(e) != problem_) log::warning(LOG, "tracking station fleet unavailable: " + short_error(e));
+        problem_ = short_error(e);
+    } catch (const pb::DecodeError& e) {
+        if (e.what() != problem_) log::warning(LOG, std::string("tracking station fleet: bad value: ") + e.what());
+        problem_ = e.what();
+    }
+    return fleet_;
+}
+
+void FleetPoller::reset() {
+    fleet_.reset(), bodies_.clear(), problem_.clear();
+    next_ = -1e9, reads = 0;
+}
+
 std::shared_ptr<const ShipReport> ShipReportPoller::poll(Client& c, double now) {
     if (now < retry_at_) return report_;
     uint32_t revision;
@@ -1162,8 +2339,20 @@ std::shared_ptr<const ShipReport> ShipReportPoller::poll(Client& c, double now) 
 
 // ================================================================================================ KrpcSource
 KrpcSource::KrpcSource(Options options)
-    : Source("KrpcSource"), options_(std::move(options)), configured_(options_.address) {
+    : Source("KrpcSource"), options_(std::move(options)), configured_(options_.address),
+      details_(scoped_cache_dir(body_look_cache_dir(), options_.cache_scope)),
+      reliefs_(scoped_cache_dir(body_look_cache_dir(), options_.cache_scope)),
+      game_art_(scoped_cache_dir(game_art_cache_dir(), options_.cache_scope)),
+      terrain_(scoped_cache_dir(terrain_cache_dir(), options_.cache_scope)),
+      vessel_model_(scoped_cache_dir(ModelDiskCache::default_dir(), options_.cache_scope)) {
     period_ = 1.0 / std::max(options_.rate_hz, 0.5);
+    if (!options_.label.empty()) {  // labelled from the first frame, before any connection attempt
+        Snapshot first;
+        first.source_label = options_.label;
+        first.server = options_.label + "  \xC2\xB7  " + fmt::str("kRPC %s:%d", options_.address.c_str(), options_.rpc_port);
+        first.detail = "connecting to kRPC at " + options_.address + ":" + std::to_string(options_.rpc_port);
+        Source::publish(std::move(first));
+    }
 }
 
 KrpcSource::~KrpcSource() { stop(); }
@@ -1196,6 +2385,8 @@ std::string KrpcSource::choose_target() {
 
 void KrpcSource::publish(Snapshot snap) {
     snap.server = fmt::str("kRPC %s:%d", address().c_str(), options_.rpc_port);
+    if (!options_.label.empty()) snap.server = options_.label + "  \xC2\xB7  " + snap.server;
+    snap.source_label = options_.label;
     // The context channel (UDP 50002) also carries the simulator's skin choice: ask about once a second in every
     // state, flight included. Bounded (0.15 s) and on this thread, never on the frame loop.
     double now = monotonic();
@@ -1300,6 +2491,18 @@ void KrpcSource::set_cockpit(bool shown) {
 
 void KrpcSource::set_mechjeb(bool shown) {
     if (mechjeb_.exchange(shown) != shown) wake();
+}
+
+void KrpcSource::set_map(bool shown) {
+    if (map_.exchange(shown) != shown) wake();
+}
+
+void KrpcSource::set_docking(bool shown) {
+    if (docking_.exchange(shown) != shown) wake();
+}
+
+void KrpcSource::set_contracts(bool shown) {
+    if (contracts_.exchange(shown) != shown) wake();
 }
 
 void KrpcSource::send_inputs(Client& conn, uint64_t vessel, const std::string& scene) {
@@ -1420,6 +2623,7 @@ void KrpcSource::run() {
 
 void KrpcSource::session(Client& conn) {
     ship_.reset();
+    contracts_poller_.reset();  // a new connection: the first contracts report is no popup
     std::string lost;  // the last "vessel lost" reason, logged once
     while (!stopping()) {
         uint64_t vessel = 0;
@@ -1446,6 +2650,7 @@ void KrpcSource::session(Client& conn) {
             }
         }
         if (!vessel) {  // kRPC 0.7 at the Space Center / Tracking Station returns null instead of raising
+            contracts_poller_.reset();  // out of flight: back in flight, the first contracts report is no popup
             Snapshot s;
             s.state = State::NoVessel;
             Context ctx = read_context_reply(target(), options_.context_port);
@@ -1459,6 +2664,13 @@ void KrpcSource::session(Client& conn) {
             const bool vab = s.scene == "vab";
             if (vab) s.ship = ship_.poll(conn, monotonic());
             else ship_.reset();
+            // The Tracking Station lists the whole fleet (FleetPoller, every 5 s).
+            if (s.scene == "tracking_station") {
+                s.fleet = fleet_.poll(conn, monotonic());
+                s.body_looks = looks_.poll(conn, monotonic());
+            } else {
+                fleet_.reset();
+            }
             s.detail = why;
             s.received = monotonic();
             publish(s);
@@ -1478,7 +2690,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     double atmosphere = get_bool(c, sc("CelestialBody_get_HasAtmosphere", {obj(body)}))
                             ? get_double(c, sc("CelestialBody_get_AtmosphereDepth", {obj(body)}))
                             : 0.0;
-    std::string body_name = get_string(c, sc("CelestialBody_get_Name", {obj(body)}));
+    std::string body_name = fmt::body(get_string(c, sc("CelestialBody_get_Name", {obj(body)})));
     uint64_t inertial = object(c, sc("CelestialBody_get_NonRotatingReferenceFrame", {obj(body)}));
     double mu = get_double(c, sc("CelestialBody_get_GravitationalParameter", {obj(body)}));
     std::optional<Axes> axes;
@@ -1486,7 +2698,12 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     const double rate = 1.0 / period_;
     Group streams(c);
     streams.add("ut", sc("get_UT"), rate);
+    bool has_warp = false;  // NEXT EVENTS shows warp above 1x; optional, never a reason to drop the session
+    optional_step([&] { streams.add("warp", sc("get_WarpRate"), rate), has_warp = true; }, [] {});
     streams.add("name", sc("Vessel_get_Name", {obj(vessel)}), rate);  // streamed: a rename shows at once
+    std::string vessel_type;  // the ORBIT icon; fixed for the session (switching vessels starts a new one)
+    optional_step([&] { vessel_type = enum_name(VESSEL_TYPES, pb::dec_sint32(c.invoke(sc("Vessel_get_Type", {obj(vessel)})).data)); },
+                  [] {});
     streams.add("situation", sc("Vessel_get_Situation", {obj(vessel)}), rate);
     streams.add("body", sc("Orbit_get_Body", {obj(orbit)}), rate);
     for (const char* f : {"MeanAltitude", "Speed", "VerticalSpeed"})
@@ -1500,31 +2717,55 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     // Optional panels: any failure (RPC error, or a procedure missing in another kRPC version) disables that panel
     // only and never interrupts the orbital telemetry.
     std::unique_ptr<NavigationStreams> nav;
+    // The numpad remote (KSPSerialIO.Hmi 0.19.8.3 RemoteKeys, 0.19.8.2 SceneSteps), on its own: a navigation sample that fails (the launch
+    // pad's singular frames) must not drop presses. An older plugin has no SceneSteps, and nothing changes.
+    Group remote(c);
+    optional_step([&] { remote.add("RemoteKeys", Call{"KSPHMIFlight", "RemoteKeys", {}}, rate); },
+                  [&] { optional_step([&] { remote.add("SceneSteps", Call{"KSPHMIFlight", "SceneSteps", {}}, rate); }, [] {}); });
     std::unique_ptr<SystemsStreams> systems;
     std::unique_ptr<ManeuverStreams> maneuver;
     std::unique_ptr<TargetStreams> targets;
+    const bool eva = vessel_type == "eva";
+    std::optional<Kerbal> kerbal;  // the kerbal card: read once, it does not change during the walk
+    if (eva)
+        optional_step(
+            [&] {
+                const auto crew = pb::dec_items(c.invoke(sc("Vessel_get_Crew", {obj(vessel)})).data);
+                if (crew.empty()) return;
+                const uint64_t member = pb::dec_object(crew.front());
+                Kerbal k;
+                optional_step([&] { k.trait = get_string(c, sc("CrewMember_get_Trait", {obj(member)})); }, [] {});
+                optional_step([&] {
+                    k.level = experience_level(pb::dec_float(c.invoke(sc("CrewMember_get_Experience", {obj(member)})).data));
+                }, [] {});
+                kerbal = k;
+            },
+            [] {});
     try {
-        nav = std::make_unique<NavigationStreams>(c, vessel, rate);
+        nav = std::make_unique<NavigationStreams>(c, vessel, rate, eva);
     } catch (const RpcError& e) {
         log::warning(LOG, "navball unavailable: " + short_error(e));
     }
-    try {
+    if (!eva) try {  // a kerbal on EVA cannot plan maneuvers
         maneuver = std::make_unique<ManeuverStreams>(c, vessel, body, inertial);
     } catch (const RpcError& e) {
         log::warning(LOG, "maneuver orbit unavailable: " + short_error(e));
     }
     try {
-        targets = std::make_unique<TargetStreams>(c, vessel, orbit, body, inertial);
+        targets = std::make_unique<TargetStreams>(c, vessel, orbit, body, inertial, eva);
     } catch (const RpcError& e) {
         log::warning(LOG, "target orbit unavailable: " + short_error(e));
     }
     try {
-        systems = std::make_unique<SystemsStreams>(c, vessel);
+        systems = std::make_unique<SystemsStreams>(c, vessel, eva);
     } catch (const RpcError& e) {
         log::warning(LOG, "resources/staging unavailable: " + short_error(e));
     }
     std::unique_ptr<CockpitStreams> cockpit;  // only while the cockpit panel scene is shown
     double cockpit_retry = 0;
+    std::unique_ptr<DockingStreams> docking;  // only while the DOCKING scene is shown
+    double docking_retry = 0;
+    std::string docking_problem;
     // Commands in flight go through their own thread on this connection (see command_loop), with the vessel's
     // Control object looked up once.
     const uint64_t control = object(c, sc("Vessel_get_Control", {obj(vessel)}));
@@ -1550,7 +2791,9 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     } stop_guard{*this, stop_sender, sender};
     log::info(LOG, "following " + name + " around " + body_name);
     vessel_view_.reset();
-    mechjeb_poller_.reset();
+    vessel_wire_.reset();
+    vessel_model_.reset();
+    mechjeb_poller_.reset();  // the contracts poller is not: a vessel or SOI change must not hide a popup
     auto d = [&](const std::string& key) { return pb::dec_double(c.stream(streams.id(key)).data); };
     while (!stopping()) {
         // Also a liveness probe: throws when the socket is gone (0 = left flight).
@@ -1560,7 +2803,13 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         Snapshot s;
         s.state = State::Flight;
         s.ut = d("ut");
+        if (has_warp) optional_step([&] {
+            const double w = pb::dec_float(c.stream(streams.id("warp")).data);
+            if (std::isfinite(w) && w > 0) s.warp_rate = w;
+        }, [] {});
         s.vessel = pb::dec_string(c.stream(streams.id("name")).data);
+        s.vessel_type = vessel_type;
+        s.kerbal = kerbal;
         s.situation = enum_name(SITUATIONS, pb::dec_sint32(c.stream(streams.id("situation")).data));
         s.altitude = d("MeanAltitude");
         s.surface_speed = d("Speed");
@@ -1582,6 +2831,14 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         s.body_radius = radius;
         s.atmosphere_depth = atmosphere;
         if (nav) optional_step([&] { s.nav = nav->sample(); }, [&] { nav->invalidate(); });  // transient change
+        if (remote.has("RemoteKeys"))  // a value that does not decode drops the remote, never the sample
+            optional_step([&] { s.remote_keys = parse_remote_keys(pb::dec_string(c.stream(remote.id("RemoteKeys")).data)); },
+                          [&] { remote.clear(); });
+        else if (remote.has("SceneSteps"))  // KSPSerialIO.Hmi 0.19.8.2: the scene keys only
+            optional_step([&] { RemoteKeys k;
+                k.steps = pb::dec_sint32(c.stream(remote.id("SceneSteps")).data);
+                s.remote_keys = k; },
+                          [&] { remote.clear(); });
         // Optional resources/staging sample: a failure blanks that panel, never the session.
         if (systems)
             optional_step([&] { s.systems = systems->sample(); }, [&] { s.systems.reset(); });
@@ -1594,9 +2851,23 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
                 [&] {
                     const auto& t = targets->sample(s.ut);
                     s.target_orbit = t.target, s.approach = t.approach, s.encounters = t.encounters;
+                    s.satellites = t.satellites, s.sun_direction = t.sun;
                 },
                 [] {});
-        s.vessel_view = vessel_view_.poll(c, monotonic());  // its own errors only clear the VESSEL panel
+        // A kerbal has no side view to draw (the VESSEL panel shows its kerbal card): no KSPHMIFlight calls for it.
+        // The wireframe first; an older plugin without it gets the side view (one cheap retry every 5 s).
+        if (!eva) {
+            s.vessel_wire = vessel_wire_.poll(c, monotonic());
+            if (s.vessel_wire) s.vessel_model = vessel_model_.poll(c, monotonic(), s.vessel_wire->revision);
+            if (!s.vessel_wire) s.vessel_view = vessel_view_.poll(c, monotonic());
+        }
+        {  // the ground path, only while the vessel may come down
+            const auto d = descent_.poll(c, monotonic(), !s.on_ground() && s.periapsis < 25000);
+            s.descent = d.report, s.descent_known = d.known, s.descent_at = d.at;
+            s.terrain = terrain_.poll(c, monotonic(), body_name, d.report, s.body_radius);
+        }
+        s.body_looks = looks_.poll(c, monotonic(), body_name);  // the body we orbit first  // its own errors only clear the VESSEL panel
+        s.body_details = details_.poll(c, monotonic(), wanted_body_details(monotonic()));  // MAP VIEW's large spheres
         if (cockpit_.load()) {
             const double now = monotonic();
             if (!cockpit && now >= cockpit_retry) {
@@ -1612,6 +2883,33 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         } else {
             cockpit.reset();
         }
+        if (docking_.load()) {  // ports chosen on a change, the geometry streamed in the own port's frame; read only
+            const double now = monotonic();
+            if (!docking && now >= docking_retry) {
+                try {
+                    docking = std::make_unique<DockingStreams>(c, vessel);
+                    docking_problem.clear();
+                } catch (const RpcError& e) {
+                    docking_problem = short_error(e);
+                    log::warning(LOG, "docking data unavailable: " + docking_problem);
+                    docking_retry = now + 5;
+                }
+            }
+            if (docking) {
+                try {
+                    s.docking = docking->sample(now);
+                } catch (const krpc::ConnectionError&) {
+                    throw;
+                } catch (const std::exception& e) {  // a port vanished between calls: start over in a moment
+                    docking_problem = short_error(e);
+                    log::warning(LOG, "docking data: " + docking_problem);
+                    docking.reset(), docking_retry = now + 2;
+                }
+            }
+            s.docking_problem = docking_problem;
+        } else {
+            docking.reset();
+        }
         if (mechjeb_.load()) {  // one Revision call every 0.5 s, the report only when it changed
             s.mechjeb = mechjeb_poller_.poll(c, monotonic());
             s.mechjeb_problem = mechjeb_poller_.problem();
@@ -1620,6 +2918,15 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
         } else {
             mechjeb_poller_.reset();
         }
+        // Every flight scene (the popups); every second while CONTRACTS is shown, else every two. Read only.
+        if (map_.load()) map_poller_.poll(c, monotonic(), s);  // twice a second, the camera every sample; read only
+        else map_poller_.reset();
+        s.body_reliefs = reliefs_.poll(c, monotonic(), wanted_body_details(monotonic()), s.map);  // MAP VIEW's relief
+        s.body_clouds = clouds_.poll(c, monotonic(), !wanted_body_details(monotonic()).empty());  // MAP VIEW's clouds
+        s.game_art = game_art_.poll(c, monotonic());  // the KSP1 skin's icons: cached on disk, one call every 30 s
+        s.contracts = contracts_poller_.poll(c, monotonic(), contracts_.load());
+        s.contracts_problem = contracts_poller_.problem();
+        s.contract_events = contracts_poller_.events();
         s.received = monotonic();
         publish(std::move(s));
         wait(period_);
@@ -1729,6 +3036,8 @@ Snapshot DemoSource::sample(double ut) const {
     sys.resources = {{"ElectricCharge", 148, 200}, {"LiquidFuel", 820, 1440}, {"Oxidizer", 1002, 1760},
                      {"MonoPropellant", 24, 30}};
     sys.stages = {{2, 7, 1430}, {1, 4, 820}, {0, 2, 0}};
+    sys.stages[0].twr = 1.42, sys.stages[0].burn_time = 112, sys.stages[0].thrust = 215000;
+    sys.stages[0].isp = 285, sys.stages[0].start_mass = 18400, sys.stages[0].end_mass = 11200;
     s.systems = sys;
     Cockpit panel;  // the demo vessel: a probe with solar panels, an antenna, lights and three parachutes, no gear
     auto set = [&](CockpitSwitch w, bool on, bool fitted) { panel.at(w) = SwitchState{on, fitted}; };
@@ -1749,17 +3058,253 @@ Snapshot DemoSource::sample(double ut) const {
     panel.warp_rate = 1;
     s.cockpit = panel;
     s.mechjeb = demo_mechjeb_report();  // the shared fixture's values (--demo --flight-scene mechjeb)
+    s.map = demo_map_report();  // the shared fixture's game (--flight-scene map), as if just received
+    s.map_at = monotonic();
+    s.contracts = demo_contracts_report(s.ut);  // the shared fixture, moved to this UT (--flight-scene contracts)
+    s.docking = demo_docking(ut / std::max(1.0, speed_));  // a synthetic approach in real seconds (--flight-scene docking)
     s.orbit_state = OrbitState{position, velocity, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
     s.maneuver_orbit = demo_maneuver(a, e, mu);
+    // ORBIT's context: Kerbin's moons on circular orbits (Minmus tilted 6 degrees), the Sun off to one side.
+    auto moon = [&](const char* name, double radius, double soi, double r, double tilt, double phase) {
+        const double w = std::sqrt(mu / (r * r * r)), angle = phase + w * ut;
+        const Vec3 out{std::cos(angle), std::sin(tilt) * std::sin(angle), std::cos(tilt) * std::sin(angle)};
+        const Vec3 along{-std::sin(angle), std::sin(tilt) * std::cos(angle), std::cos(tilt) * std::cos(angle)};
+        return SystemBody{name, radius, soi, out * r, along * (w * r)};
+    };
+    s.satellites = {moon("Mun", 200000, 2429559, 12000000, 0, 2.2), moon("Minmus", 60000, 2247428, 47000000, .105, 4.1)};
+    s.sun_direction = unit(Vec3{1, 0, .4});
+    s.vessel_type = "ship";
     s.received = monotonic();
     s.vessel_view = std::make_shared<const VesselView>(demo_vessel_view(ut));
+    s.vessel_wire = demo_vessel_wire();  // the shared fixture, spinning (--flight-scene vessel)
+    s.vessel_model = demo_vessel_model();  // its synthetic 3D model (null without tests/data: the wireframe)
+    return s;
+}
+
+Snapshot demo_eva(double ut) {
+    // Alan Kerman standing on Duna's equator (1.6 km up), turning slowly as he walks. A landed object's "orbit" is
+    // the ballistic arc of its surface speed: apoapsis where it stands, periapsis deep inside the planet.
+    constexpr double MU = 3.0136321e11, R = 320000, ROTATION = 30.69, ALTITUDE = 1630;
+    const double r = R + ALTITUDE, v = ROTATION + 1.2, a = 1 / (2 / r - v * v / MU), e = r / a - 1;
+    Snapshot s;
+    s.state = State::Flight;
+    s.vessel = "Alan Kerman";
+    s.vessel_type = "eva";
+    s.kerbal = Kerbal{"Pilot", 4};
+    s.situation = "landed";
+    s.body = "Duna";
+    s.body_radius = R;
+    s.atmosphere_depth = 50000;
+    s.ut = ut;
+    s.altitude = ALTITUDE;
+    s.apoapsis = ALTITUDE;
+    s.periapsis = a * (1 - e) - R;
+    s.semi_major_axis = a;
+    s.eccentricity = e;
+    s.period = 2 * PI * std::sqrt(a * a * a / MU);
+    s.time_to_apoapsis = 0;
+    s.time_to_periapsis = s.period / 2;
+    s.inclination = 0.4;
+    s.true_anomaly = PI;
+    s.orbital_speed = v;
+    s.surface_speed = 1.2;
+    s.vertical_speed = 0;
+    const double heading = std::fmod(125 + 3 * ut, 360);
+    Navigation nav;
+    nav.eva = true;
+    nav.pitch = 2, nav.heading = heading, nav.roll = 1;
+    nav.rotation = attitude(nav.pitch, nav.heading, nav.roll);
+    nav.speed_mode = "surface";
+    nav.speed = s.surface_speed;
+    nav.prograde = globe(0, heading);  // walking the way he looks
+    nav.radial = Vec3{1, 0, 0};
+    nav.normal = globe(0, heading - 90);
+    nav.g_force = .3;
+    s.nav = nav;
+    Systems sys;
+    sys.native_resources = true;
+    sys.resources = {{"EVA Propellant", 3.2, 5.0}};
+    s.systems = sys;
+    s.orbit_state = OrbitState{{r, 0, 0}, {0, 0, v}, MU, Axes{{1, 0, 0}, {0, 0, 1}}};
+    const double ike = 3200000, w = std::sqrt(MU / (ike * ike * ike)), angle = 1.9 + w * ut;
+    s.satellites = {SystemBody{"Ike", 130000, 1049598.5, Vec3{std::cos(angle), 0, std::sin(angle)} * ike,
+                               Vec3{-std::sin(angle), 0, std::cos(angle)} * (w * ike)}};
+    s.sun_direction = unit(Vec3{-1, 0, .3});
+    s.received = monotonic();
+    return s;
+}
+
+Snapshot demo_descent(double ut) {
+    // A lander falling towards the Mun's equator over rolling hills, the path as KSPHMIFlight.Descent reports it.
+    const double R = 200000, mu = 6.5138398e10;
+    Snapshot s = DemoSource().sample(0);  // the panels' demo contents
+    const Vec3 p0{R + 14000, 0, 0}, v0{-40, 0, 430};
+    const auto conic = OrbitState{p0, v0, mu, Axes{{1, 0, 0}, {0, 0, 1}}}.conic();
+    const double nu0 = anomaly_of(*conic, p0);
+    const double whole = seconds_between(*conic, mu, nu0, *inbound_anomaly(*conic, R)).value_or(60);
+    const double e = conic->eccentricity, p = conic->p, k = std::sqrt(mu / p);
+    auto state = [&](double t, Vec3& pos, Vec3& vel) {
+        const double nu = anomaly_after(*conic, mu, nu0, t).value_or(nu0);
+        pos = *conic->position(nu);
+        vel = (conic->peri_direction * -std::sin(nu) + conic->transverse * (e + std::cos(nu))) * k;
+        return nu;
+    };
+    auto angle = [](const Vec3& a, const Vec3& b) {
+        return std::acos(std::max(-1.0, std::min(1.0, dot(a, b) / std::sqrt(dot(a, a) * dot(b, b)))));
+    };
+    auto ground = [&](const Vec3& pos) { return demo_terrain_height(2.1, 30 + angle(p0, pos) * 180 / PI); };
+    const double now = std::fmod(std::max(0.0, ut), .8 * whole);
+    Vec3 pos, vel;
+    const double nu = state(now, pos, vel);
+    const double r = std::sqrt(dot(pos, pos));
+    double hit = now;  // the first time the path meets the hills
+    for (Vec3 q, w; hit < now + whole; hit += .1) {
+        state(hit, q, w);
+        if (std::sqrt(dot(q, q)) - R <= ground(q)) break;
+    }
+    DescentReport report;
+    report.in = hit - now;
+    for (int i = 0; i <= 48; ++i) {
+        Vec3 q, w;
+        state(now + report.in * i / 48, q, w);
+        const double lon = 30 + angle(p0, q) * 180 / PI;
+        report.profile.push_back({report.in * i / 48, angle(pos, q) * R, std::sqrt(dot(q, q)) - R, ground(q), 2.1, lon});
+    }
+    Vec3 q, w;
+    state(hit, q, w);
+    report.lat = 2.1, report.lon = report.profile.back().lon, report.ground = ground(q);
+    report.biome = "Midland Craters";
+    report.speed = std::sqrt(dot(w, w));
+    report.down = -dot(w, q) / std::sqrt(dot(q, q));
+    report.radar = r - R - ground(pos);
+    report.elevation = ground(pos);
+    report.g = mu / ((R + report.ground) * (R + report.ground));
+    report.mass = 4200, report.thrust = 60000;
+    report.range = report.profile.back().range;
+    {  // the ground's slope at the site, from the synthetic terrain 20 m around it
+        const double d = 20.0 / R * 180 / PI;
+        const double gx = (demo_terrain_height(report.lat, report.lon + d) - demo_terrain_height(report.lat, report.lon - d)) / 40;
+        const double gy = (demo_terrain_height(report.lat + d, report.lon) - demo_terrain_height(report.lat - d, report.lon)) / 40;
+        report.slope = std::atan(std::hypot(gx, gy)) * 180 / PI;
+    }
+    report.terrain = 0xdec0de01u;
+    report.sites = {{"waypoint", 2.32, 41.6, "Site Alpha-7"}, {"waypoint", 1.7, 47.9, "Crater Survey"}};
+
+    s.vessel = "Mun Lander";
+    s.situation = "sub_orbital";
+    s.vessel_type = "lander";
+    s.body = "Mun";
+    s.body_radius = R;
+    s.atmosphere_depth = 0;
+    s.ut = ut;
+    s.altitude = r - R;
+    s.orbital_speed = s.surface_speed = std::sqrt(dot(vel, vel));
+    s.vertical_speed = dot(vel, pos) / r;
+    s.eccentricity = e;
+    s.semi_major_axis = p / (1 - e * e);
+    s.periapsis = conic->periapsis() - R;
+    s.apoapsis = s.semi_major_axis * (1 + e) - R;
+    s.period = 2 * PI * std::sqrt(std::pow(s.semi_major_axis, 3) / mu);
+    s.true_anomaly = nu;
+    s.inclination = 0;
+    s.time_to_periapsis = seconds_between(*conic, mu, nu, 0).value_or(0);
+    s.time_to_apoapsis = seconds_between(*conic, mu, nu, PI).value_or(0);
+    s.orbit_state = OrbitState{pos, vel, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
+    s.maneuver_orbit.reset();
+    s.target_orbit.reset();
+    s.approach.reset();
+    s.encounters.clear();
+    s.satellites.clear();
+    if (s.nav) {
+        s.nav->mass = report.mass, s.nav->thrust = report.thrust;
+        s.nav->speed = s.surface_speed, s.nav->speed_mode = "surface";
+        s.nav->node_dv.reset(), s.nav->node_remaining.reset(), s.nav->node_time.reset(), s.nav->burn_seconds.reset();
+    }
+    s.received = s.descent_at = monotonic();
+    {  // the synthetic ground under the map, rebuilt only when the map's window moves (never game data)
+        static std::mutex mutex;
+        static std::optional<GeoWindow> held_window;
+        static std::shared_ptr<const TerrainSet> held;
+        const GeoWindow w = descent_window(report.profile, std::nullopt, std::nullopt, 1.8, R);
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!held || !held_window || !(*held_window == w)) held = demo_terrain("Mun", w), held_window = w;
+        s.terrain = held;
+    }
+    s.descent = std::make_shared<const DescentReport>(std::move(report));
+    s.descent_known = true;
+    return s;
+}
+
+Snapshot demo_tracking(double ut) {
+    Snapshot s;
+    s.state = State::NoVessel;
+    s.scene = "tracking_station";
+    s.received = monotonic();
+    auto f = std::make_shared<Fleet>();
+    f->ut = 11308490 + ut;
+    f->funds = 2087800.79, f->science = 178.99, f->reputation = 450.15, f->contracts = 3;
+    // The stock planets (semi-major axes), spread round Kerbol; they creep along with `ut` like the real ones.
+    const std::pair<const char*, double> planets[] = {{"Moho", 5263138304}, {"Eve", 9832684544}, {"Kerbin", 13599840256},
+                                                      {"Duna", 20726155264}, {"Dres", 40839348203}, {"Jool", 68773560320},
+                                                      {"Eeloo", 90118820000}};
+    for (size_t i = 0; i < std::size(planets); ++i) {
+        const double a = planets[i].second, n = std::sqrt(1.1723328e18 / (a * a * a));
+        f->bodies.push_back(FleetBody{planets[i].first, "", a, 0.9 + 2.4 * double(i) + n * ut * 50000});
+    }
+    for (auto [moon, planet] : {std::pair{"Gilly", "Eve"}, {"Mun", "Kerbin"}, {"Minmus", "Kerbin"}, {"Ike", "Duna"},
+                                {"Laythe", "Jool"}, {"Vall", "Jool"}, {"Tylo", "Jool"}, {"Bop", "Jool"}, {"Pol", "Jool"}})
+        f->bodies.push_back(FleetBody{moon, planet, 0, 0});
+    auto add = [&](const char* name, const char* type, const char* situation, const char* body, double ap, double pe,
+                   int crew) {
+        const double atmosphere = std::string(body) == "Kerbin" ? 70000 : std::string(body) == "Duna" ? 50000 : 0;
+        f->vessels.push_back(FleetVessel{name, type, situation, body, ap, pe, atmosphere, crew});
+    };
+    add("Kerbin Beacon 1/6", "relay", "orbiting", "Kerbin", 28880399, 28796049, 0);
+    add("Kerbin Beacon 2/6", "relay", "orbiting", "Kerbin", 28874108, 28861101, 0);
+    add("Kerbin Beacon 3/6", "relay", "orbiting", "Kerbin", 28874107, 28857775, 0);
+    add("Refuel orbital station", "station", "orbiting", "Kerbin", 450216, 450117, 3);
+    add("Crew Vehicle 51", "ship", "orbiting", "Kerbin", 508685, 505719, 2);
+    add("Station Debris", "debris", "sub_orbital", "Kerbin", 320029, -298109, 0);
+    add("KSC Rover", "rover", "landed", "Kerbin", 70, -598000, 0);
+    add("The Mun Aurora 1/6", "relay", "orbiting", "Mun", 2004452, 1998389, 0);
+    add("The Mun Aurora 2/6", "relay", "orbiting", "Mun", 2004407, 2001899, 0);
+    add("Mun Lander", "lander", "landed", "Mun", 3200, -190000, 1);
+    add("Minmus Explorer", "probe", "orbiting", "Minmus", 19079, 17544, 0);
+    add("Elios 1", "ship", "orbiting", "Duna", 246777, 244895, 4);
+    add("Duna Base", "base", "landed", "Duna", 1200, -310000, 0);
+    add("Solar Observer", "probe", "orbiting", "Kerbol", 15102000000, 13900000000, 0);
+    s.fleet = f;
     return s;
 }
 
 void DemoSource::run() {
     double start = monotonic();
+    ContractWatcher contracts;
     while (!stopping()) {
-        publish(sample((monotonic() - start) * speed_));
+        if (tracking) {
+            publish(demo_tracking(monotonic() - start));
+            wait(period_s_);
+            continue;
+        }
+        if (descent) {
+            publish(demo_descent(monotonic() - start));
+            wait(period_s_);
+            continue;
+        }
+        if (eva) {
+            publish(demo_eva(monotonic() - start));
+            wait(period_s_);
+            continue;
+        }
+        const double elapsed = monotonic() - start;
+        Snapshot s = sample(elapsed * speed_);
+        // A popup a few seconds in: a requirement met, then the contract completed (contracts.hpp DEMO_*_AT).
+        s.contracts = demo_contracts_report(s.ut, elapsed);
+        s.map = demo_map_report();  // the shared fixture, moving on from its UT (--flight-scene map)
+        s.map_at = start;
+        contracts.feed(s.contracts);
+        s.contract_events = contracts.recent();
+        publish(std::move(s));
         wait(period_s_);
     }
 }

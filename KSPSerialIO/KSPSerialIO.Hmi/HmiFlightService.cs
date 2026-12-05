@@ -54,6 +54,48 @@ namespace KSPSerialIO.Hmi
             return VesselViewCache.State;
         }
 
+        /// <summary>The VESSEL wireframe (format v1, docs/hmi.rst "VESSEL wireframe"): per part its triangle edges in the
+        /// root part's frame (cm), inverse stage, root flag and engine. Rebuilt with the shape (same revision); fetch it
+        /// when VesselWireState's revision differs from the one held. Reads VesselViewCache only.</summary>
+        [KRPCProcedure]
+        public static string VesselWire()
+        {
+            return VesselViewCache.Wire;
+        }
+
+        /// <summary>The wireframe's live state (format v1): per part fuel, heat and PartState, per engine thrust, and the
+        /// centre of mass; refreshed twice a second.</summary>
+        [KRPCProcedure]
+        public static string VesselWireState()
+        {
+            return VesselViewCache.WireState;
+        }
+
+        /// <summary>The VESSEL 3D model's manifest (format v1, docs/hmi.rst "VESSEL 3D model"): every placed mesh of the
+        /// wireframe's revision with its transform and materials, by content key. It names the wireframe's revision once the
+        /// export (spread over frames) has every mesh and texture; until then it is the previous one. Reads
+        /// VesselModelCache only.</summary>
+        [KRPCProcedure]
+        public static string VesselModel()
+        {
+            return VesselModelCache.Manifest;
+        }
+
+        /// <summary>One mesh of the 3D model by key (format v1); "" for a key the cache does not hold.</summary>
+        [KRPCProcedure]
+        public static string VesselModelMesh(string key)
+        {
+            return VesselModelCache.Mesh(key);
+        }
+
+        /// <summary>One texture of the 3D model by key (format v1, a base64 BMP of at most 128 px a side); "" for a key the
+        /// cache does not hold.</summary>
+        [KRPCProcedure]
+        public static string VesselModelTexture(string key)
+        {
+            return VesselModelCache.Texture(key);
+        }
+
         /// <summary>The MechJeb report's revision: it moves when the report text changes (refreshed twice a second).
         /// Reads MechJebCache only.</summary>
         [KRPCProcedure]
@@ -83,6 +125,65 @@ namespace KSPSerialIO.Hmi
         public static string MechJebAction(string action)
         {
             return MechJebBridge.Act(action);
+        }
+
+        /// <summary>The numpad scene remote (NumpadRemoteKeys): next-scene (*) presses minus previous-scene (/)
+        /// presses. Stream it and step by the change between samples. RemoteKeys() carries it too.</summary>
+        [KRPCProcedure]
+        public static int SceneSteps()
+        {
+            return NumpadRemoteKeys.Steps;
+        }
+
+        /// <summary>Every numpad remote count (NumpadRemoteKeys), format v1: "v1 steps=N side=N system=N vessel=N"
+        /// (* minus /, numpad 8, 9, 0), then skin, skins, map, focus, real and view (NumpadRemoteKeys.Report). Stream it and act on the change of each count between samples.</summary>
+        [KRPCProcedure]
+        public static string RemoteKeys()
+        {
+            return NumpadRemoteKeys.Report;
+        }
+
+        /// <summary>Where the active vessel comes down (DescentReport, format v1): "v1 none" when its path meets no
+        /// ground before the next periapsis or it is on the ground. Rebuilt at most twice a second.</summary>
+        [KRPCProcedure]
+        public static string Descent()
+        {
+            return DescentReport.Report();
+        }
+
+        /// <summary>One tile of the DESCENT ground map (TerrainTiles, TerrainFormat v1): heights, ground colours and
+        /// biomes of `body` sampled from its live terrain. "v1 pending" while it is being sampled (spread over frames;
+        /// ask again), "v1 none" without terrain. Tiles are kept in PluginData/TerrainTiles once built.</summary>
+        [KRPCProcedure]
+        public static string TerrainTile(string body, int level, int x, int y)
+        {
+            return TerrainTiles.Get(body, level, x, y);
+        }
+
+        /// <summary>The active contracts (ContractsReport, format v1, docs/hmi.rst "CONTRACTS scene"): titles, agents,
+        /// parameter trees, rewards and deadlines, and the funds, reputation and science. Rebuilt at most once a
+        /// second; read only.</summary>
+        [KRPCProcedure]
+        public static string Contracts()
+        {
+            return ContractsReport.Report();
+        }
+
+        /// <summary>What KSP's map view shows (MapViewReport, format v1, docs/hmi.rst "MAP VIEW scene"): bodies, the
+        /// active vessel's patched conics and flight plan in KSP's colours, maneuver nodes, the target, other vessels
+        /// and the map camera. Rebuilt at most twice a second; read only.</summary>
+        [KRPCProcedure]
+        public static string MapView()
+        {
+            return MapViewReport.Report();
+        }
+
+        /// <summary>KSP's map camera alone (format v1, the MapView report's camera line): cheap, for following the
+        /// game's camera between MapView reports. Read only.</summary>
+        [KRPCProcedure]
+        public static string MapCamera()
+        {
+            return MapViewReport.CameraReport();
         }
 
         /// <summary>Move the main throttle by `delta` (clamped to 0..1), like a frame of held Shift / Ctrl.</summary>

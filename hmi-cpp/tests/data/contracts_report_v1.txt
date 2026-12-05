@@ -1,0 +1,30 @@
+v=1 mode=career count=6
+ut=5012345.67
+funds=152340.5
+reputation=245.3
+science=512.4
+contract title=Rescue%20Jebdorf%20Kerman%20from%20orbit%20of%20Kerbin. agent=Kerlington%20Model%20Rockets%20and%20Paper%20Products%20Inc prestige=0 accepted=4950000 deadline=5480000 advance=0 completion=42300 failure=0 science=0 reputation=7.5 reputation_failure=0 id=2101 state=active
+param depth=0 state=complete optional=0 title=Rendezvous%20with%20Jebdorf%20Kerman
+param depth=0 state=incomplete optional=0 title=Recover%20Jebdorf%20Kerman%20on%20Kerbin
+contract title=Position%20satellite%20in%20a%20specific%20orbit%20of%20the%20Mun. agent=Zaltonic%20Electronics prestige=1 accepted=4700000 deadline=6200000 advance=18250.5 completion=73002 failure=36501 science=0 reputation=18 reputation_failure=36 id=2102 state=active
+param depth=0 state=incomplete optional=0 title=Reach%20the%20designated%20orbit%20with%20a%20new%20vessel
+param depth=1 state=complete optional=0 title=Inclination%3A%2023.5%C2%B0
+param depth=1 state=incomplete optional=0 title=Apoapsis%3A%20320%2C000%20m
+param depth=1 state=incomplete optional=0 title=Periapsis%3A%20280%2C000%20m
+param depth=0 state=complete optional=0 title=Have%20an%20antenna
+param depth=0 state=complete optional=0 title=Generate%20power
+contract title=Test%20RT-10%20%22Hammer%22%20Solid%20Fuel%20Booster%20in%20flight%20over%20Kerbin. agent=Rockomax%20Conglomerate prestige=0 accepted=4990000 deadline=5200000 advance=3300 completion=13200 failure=6600 science=0 reputation=4 reputation_failure=8 id=2103 state=active
+param depth=0 state=incomplete optional=0 title=Test%20RT-10%20%22Hammer%22%20Solid%20Fuel%20Booster
+param depth=1 state=complete optional=0 title=Altitude%3A%2018%2C000%20m%20-%2022%2C000%20m
+param depth=1 state=failed optional=0 title=Speed%3A%20450%20m%2Fs%20-%20950%20m%2Fs
+param depth=1 state=complete optional=0 title=Situation%3A%20Flying
+contract title=Explore%20Duna. agent=Kerbin%20World-Firsts%20Record-Keeping%20Society prestige=2 accepted=4100000 advance=0 completion=180000 failure=0 science=30 reputation=45 reputation_failure=0 id=2104 state=active
+param depth=0 state=complete optional=0 title=Fly%20by%20Duna
+param depth=0 state=complete optional=0 title=Orbit%20Duna
+param depth=0 state=incomplete optional=0 title=Land%20on%20Duna
+param depth=0 state=incomplete optional=1 title=Return%20a%20crew%20member%20from%20the%20surface%20of%20Duna
+contract title=Collect%20science%20from%20space%20near%20the%20Mun. agent=Ionic%20Symphonic%20Protonic%20Electronics prestige=0 accepted=4980000 deadline=5390000 advance=4500 completion=21000 failure=9000 science=12 reputation=6 reputation_failure=12 id=2105 state=completed finished=5011800
+param depth=0 state=complete optional=0 title=Collect%20science%20from%20space%20near%20the%20Mun
+contract title=Test%20TR-18A%20Stack%20Decoupler%20landed%20at%20the%20Launch%20Pad. agent=Probodobodyne%20Inc prestige=0 accepted=4995000 deadline=5300000 advance=2200 completion=8800 failure=4400 science=0 reputation=3 reputation_failure=5 id=2106 state=failed finished=5012000.5
+param depth=0 state=failed optional=0 title=Test%20TR-18A%20Stack%20Decoupler
+param depth=1 state=complete optional=0 title=Situation%3A%20Landed%20at%20the%20Launch%20Pad

@@ -174,7 +174,7 @@ Snapshot decode_redux(const std::string& packet, const std::string& nonce, doubl
     Snapshot s;
     s.scene = unhex(scene);
     s.vessel = unhex(vessel);
-    s.body = unhex(body);
+    s.body = fmt::body(unhex(body));
     s.situation = unhex(situation);
     s.received = received;
     s.state = flight && v[23] == 1 ? State::Flight : State::NoVessel;
@@ -343,7 +343,7 @@ std::optional<ReduxOrbit> parse_redux_orbit(const std::string& body) {
     need(10);
     ReduxOrbit o;
     o.ut = real();
-    o.body = unhex(t[at++]);
+    o.body = fmt::body(unhex(t[at++]));
     o.mu = real();
     o.position = vec();
     o.velocity = vec();
@@ -384,7 +384,7 @@ std::optional<ReduxOrbit> parse_redux_orbit(const std::string& body) {
     if (t.size() != at + 15 * size_t(n)) throw std::runtime_error("Orbit report token count");
     for (int i = 0; i < n; ++i) {
         Encounter e;
-        e.body = unhex(t[at++]);
+        e.body = fmt::body(unhex(t[at++]));
         e.radius = real();
         e.mu = real();
         e.soi = real();
@@ -470,6 +470,39 @@ void ReduxSource::set_cockpit(bool shown) {
     if (krpc_) krpc_->set_cockpit(shown);  // KSP 1 through the fallback
 }
 
+void ReduxSource::set_mechjeb(bool shown) {
+    // MechJeb is KSP 1 only: without this the fallback never polled it and the scene said "no data" (2026-12-02).
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    mechjeb_ = shown;
+    if (krpc_) krpc_->set_mechjeb(shown);
+}
+
+void ReduxSource::set_map(bool shown) {
+    // KSP's map data comes from KSPSerialIO.Hmi over kRPC (the fallback); KSP 2 draws what its own sample gives.
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    map_ = shown;
+    if (krpc_) krpc_->set_map(shown);
+}
+
+std::string ReduxSource::game_address() {
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    return krpc_ ? krpc_->game_address() : "";
+}
+
+void ReduxSource::set_docking(bool shown) {
+    // Docking ports are read from KSP 1 through the kRPC fallback; KSP 2 has none.
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    docking_ = shown;
+    if (krpc_) krpc_->set_docking(shown);
+}
+
+void ReduxSource::set_contracts(bool shown) {
+    // Contracts are KSP 1 only (the kRPC fallback); KSP 2 has none.
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    contracts_ = shown;
+    if (krpc_) krpc_->set_contracts(shown);
+}
+
 void ReduxSource::send_inputs(net::socket_t fd, uint64_t& sequence) {
     std::vector<Command> todo;
     Held held;
@@ -530,7 +563,7 @@ void ReduxSource::run() {
         const std::string ip = net::to_string(remote->sin_addr);
         if (socket && ip == endpoint) return;  // same address: keep the socket
         net::Fd fresh(net::open_socket(SOCK_DGRAM));
-        if (!fresh || ::connect(fresh.get(), reinterpret_cast<const sockaddr*>(&*remote), sizeof(*remote)) != 0) {
+        if (!fresh || net::connect_to(fresh.get(), *remote) != 0) {
             if (resolve_problem != "socket")
                 log::warning(LOG, "cannot open the Redux UDP socket: " + net::error_text(net::last_error()));
             resolve_problem = "socket";
@@ -549,6 +582,10 @@ void ReduxSource::run() {
         std::lock_guard<std::mutex> lock(input_mutex_);
         krpc_ = krpc.get();
         krpc_->set_cockpit(cockpit_);
+        krpc_->set_mechjeb(mechjeb_);
+        krpc_->set_contracts(contracts_);
+        krpc_->set_map(map_);
+        krpc_->set_docking(docking_);
     }
     log::info(LOG, "KSP 2 Redux UDP source at " + host + ":" + std::to_string(port) + (fallback_ ? ", kRPC fallback" : "") +
                        (resolver.preferring() ? ", preferring the PC's Ethernet MAC" : ""));

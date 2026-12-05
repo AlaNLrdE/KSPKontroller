@@ -1,4 +1,7 @@
+#include "buildinfo.hpp"
 #include "apollo.hpp"
+#include "gputextures.hpp"
+#include "audio.hpp"
 #include "cockpit.hpp"
 #include "mechjebpage.hpp"
 #include "resource_ui.hpp"
@@ -12,13 +15,19 @@
 #include "display.hpp"
 #include "flightdeck.hpp"
 #include "fmt.hpp"
+#include "log.hpp"
+#include "cautions.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "orbitart.hpp"
+#include "contractscene.hpp"
+#include "dockingscene.hpp"
+#include "orbitscene.hpp"
 #include "scenes.hpp"
 #include "segments.hpp"
 #include "steamdials.hpp"
 #include "steampunk.hpp"
+#include "tracking.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
@@ -445,9 +454,10 @@ void tile(Canvas& c, bool art, Display& d, const Rect& r, const char* name, cons
             const bool limit =
                 std::isfinite(dial->value) && (dial->value < dial->minimum || dial->value > dial->maximum);
             c.text(text, units,
-                   color == theme::BAD ? seg::RED
-                   : limit             ? seg::AMBER
-                                       : palette.INK,
+                   color == theme::BAD    ? palette.L_RED
+                   : color == theme::WARN ? palette.L_AMBER
+                   : limit                ? seg::AMBER
+                                          : palette.INK,
                    g.reading.centerx(), g.reading.centery(), Anchor::Center);
             if (d.on_tile_end) d.on_tile_end(r);
             return;
@@ -582,7 +592,9 @@ public:
         }
     }
     void frame(Canvas& c, const Rect& r, const std::string& title) override { panel_frame(c, r, title); }
-    int measure(Canvas& c, const std::string& s, float units) override { return spaced_width(c, s, units, .06f); }
+    int measure(Canvas& c, const std::string& s, float units) override {
+        return spaced_width(c, s, readable_units(units), .06f);
+    }
     void text(Canvas& c, const std::string& s, float units, Color color, double x, double y, Anchor a,
               double room) override {
         if (s.empty()) return;
@@ -592,11 +604,12 @@ public:
             while (size > .8f && measure(c, shown, size) > room) size -= .05f;
             shown = shorten_to(*this, c, shown, size, room);
         }
-        label(c, shown, size, x, y, a, color, false, .06f);
+        label(c, shown, readable_units(size), x, y, a, color, false, .06f);
     }
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
         const double u = c.u;
-        const float units = std::min(float(r.h / u * .42), fit(c, {legend.empty() ? " " : legend}, 1.6f, r.w - 1.8 * u));
+        // Legends as readable as the scenes' text (readable_units), never taller than the lamp or wider than its face.
+        const float units = std::min(float(r.h / u * .5), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * u));
         const Color color = lamp_color(lit);
         panel_lamp(c, r, legend, std::max(.8f, units), art, lit == Lamp::Off ? nullptr : &color);
     }
@@ -646,7 +659,7 @@ ApolloSkin::ApolloSkin(Display& display, const Config& cfg, bool steampunk)
 }
 
 ApolloSkin::~ApolloSkin() {
-    if (panel_) SDL_DestroyTexture(panel_);
+    if (panel_) gpu::destroy(panel_);
 }
 
 ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
@@ -656,8 +669,21 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         k.screen = COCKPIT;  // the panel art depends on the screen size only
     } else if (d_.mechjeb_scene(s)) {
         k.screen = MECHJEB, k.scene = d_.mechjeb_key(s);  // the page and the ascent path's rows
+    } else if (d_.orbit_scene(s)) {
+        k.screen = ORBIT;
+    } else if (d_.contracts_scene(s)) {
+        k.screen = CONTRACTS;
+    } else if (d_.docking_scene(s)) {
+        k.screen = DOCKING_SCENE;
+    } else if (d_.vessel_scene(s)) {
+        k.screen = VESSEL_SCENE, k.scene = s.eva() ? "eva" : "";
+    } else if (d_.map_scene(s)) {
+        k.screen = MAP_SCENE;
+    } else if (d_.cameras_scene(s)) {
+        k.screen = CAMERAS_SCENE;
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
+        if (s.eva()) k.scene = "eva";  // no staging, throttle, node or SAS art for a kerbal
         const auto resource_names = hmi_resource_names(s);
         k.resource_names = resource_names;
         for (int i = 0; i < static_cast<int>(resource_names.size()); ++i) {
@@ -672,7 +698,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         if (t.destination) k.scene = t.destination->key + (t.from_app ? "@app" : "@config");
         k.scene += "@" + s.ship->editor_mode;
     } else if (s.state == State::NoVessel && find_view(s.scene)) {
-        k.screen = FACILITY, k.scene = s.scene;
+        k.screen = FACILITY, k.scene = s.scene + (tracking_shown(s) ? ":fleet" : "");
     } else {
         k.screen = s.state == State::NoVessel ? NO_VESSEL : WAITING;
     }
@@ -680,7 +706,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
 }
 
 void ApolloSkin::build(const Key& key, const Snapshot& s) {
-    if (panel_) SDL_DestroyTexture(panel_), panel_ = nullptr;
+    if (panel_) gpu::destroy(panel_), panel_ = nullptr;
     key_ = key;
     ++builds;
     SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, key.w, key.h, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -699,6 +725,18 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
                 cockpit(art, true, s, 0);
             else if (key.screen == MECHJEB)
                 mechjeb(art, true, s, 0);
+            else if (key.screen == ORBIT)
+                orbit_scene(art, true, s);
+            else if (key.screen == CONTRACTS)
+                contracts(art, true, s, 0);
+            else if (key.screen == DOCKING_SCENE)
+                docking(art, true, s);
+            else if (key.screen == VESSEL_SCENE)
+                vessel_scene(art, true, s);
+            else if (key.screen == MAP_SCENE)
+                map_scene(art, true, s, 0);
+            else if (key.screen == CAMERAS_SCENE)
+                cameras_scene(art, true, s, 0);
             else if (key.screen == FACILITY)
                 facility(art, true, s);
             else if (key.screen == VAB)
@@ -709,7 +747,7 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
         }
         SDL_RenderPresent(renderer);
         SDL_DestroyRenderer(renderer);
-        panel_ = SDL_CreateTextureFromSurface(d_.canvas().renderer(), surface);
+        panel_ = gpu::from_surface(d_.canvas().renderer(), surface);
         if (panel_) SDL_SetTextureBlendMode(panel_, SDL_BLENDMODE_NONE);
     }
     SDL_FreeSurface(surface);
@@ -725,6 +763,41 @@ void ApolloSkin::mechjeb(Canvas& c, bool art, const Snapshot& s, double now) {
     paint_mechjeb(c, art, s, MechJebView{d_.mechjeb_input(), now}, painter);
 }
 
+void ApolloSkin::orbit_scene(Canvas& c, bool art, const Snapshot& s) {
+    InstrumentCockpitPainter painter;
+    paint_orbit_scene(c, art, s, d_, painter, [&](const Rect& r) {
+        orbit_view(c, Rect::f(r.x + c.u, r.y + 4.0 * c.u, r.w - 2 * c.u, r.h - 5.0 * c.u), s);
+    });
+}
+
+void ApolloSkin::contracts(Canvas& c, bool art, const Snapshot& s, double now) {
+    InstrumentCockpitPainter painter;
+    paint_contracts_scene(c, art, s, painter, now, d_.contracts_page());
+}
+
+void ApolloSkin::docking(Canvas& c, bool art, const Snapshot& s) {
+    InstrumentCockpitPainter painter;
+    paint_docking_scene(c, art, s, painter);
+}
+
+void ApolloSkin::vessel_scene(Canvas& c, bool art, const Snapshot& s) {
+    InstrumentCockpitPainter painter;
+    paint_vessel_scene(c, art, s, painter, d_.vessel_mode(), [&](const Rect& r) {
+        d_.vessel_contents(r, s, VesselStyle{palette.WELL, Color{120, 126, 122}, Color{34, 38, 36}, palette.L_GREEN,
+                                             Color{20, 20, 20}, Color{176, 182, 176}});  // light lettering on the well
+    }, d_.vessel_view_lamp(s));
+}
+
+void ApolloSkin::map_scene(Canvas& c, bool art, const Snapshot& s, double now) {
+    InstrumentCockpitPainter painter;
+    paint_map_scene(c, art, s, painter, &d_.map_control(), [&](const Rect& r) { return d_.map_view(r, s, now); });
+}
+
+void ApolloSkin::cameras_scene(Canvas& c, bool art, const Snapshot& s, double now) {
+    InstrumentCockpitPainter painter;
+    paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
+}
+
 void ApolloSkin::draw(const Snapshot& s, double now) {
     PaletteScope scope(steampunk_);
     Canvas& c = d_.canvas();
@@ -732,7 +805,17 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
     face = std::make_unique<TypefaceScope>(c, steampunk_ ? steam_font(false) : flight_deck_font());
     render_now_ = now;
     Key key = key_for(s);
-    if (!panel_ || !(key == key_)) build(key, s);
+    if ((!panel_ || !(key == key_)) && (now - failed_at_ >= 1.0 || now < failed_at_)) {
+        build(key, s);  // the previous panel is gone either way: never the last screen's art under this one
+        if (!panel_) {
+            if (!failed_) log::warning("ksphmi.skin", std::string("panel art not uploaded (") + SDL_GetError() +
+                                                                "): plain background, retrying every second");
+            failed_at_ = now, failed_ = true;
+        } else if (failed_) {
+            log::info("ksphmi.skin", "panel art uploaded again");
+            failed_at_ = -1e9, failed_ = false;
+        }
+    }
     if (panel_)
         c.image(panel_, 0, 0, float(c.w), float(c.h));
     else
@@ -745,12 +828,26 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
         cockpit(c, false, s, now);
     else if (key.screen == MECHJEB)
         mechjeb(c, false, s, now);
+    else if (key.screen == ORBIT)
+        orbit_scene(c, false, s);
+    else if (key.screen == CONTRACTS)
+        contracts(c, false, s, now);
+    else if (key.screen == DOCKING_SCENE)
+        docking(c, false, s);
+    else if (key.screen == VESSEL_SCENE)
+        vessel_scene(c, false, s);
+    else if (key.screen == MAP_SCENE)
+        map_scene(c, false, s, now);
+    else if (key.screen == CAMERAS_SCENE)
+        cameras_scene(c, false, s, now);
     else if (key.screen == FACILITY)
         facility(c, false, s);
     else if (key.screen == VAB)
         vab(c, false, s);
     else
         waiting(c, false, s, now, key.screen == NO_VESSEL);
+    InstrumentCockpitPainter painter;
+    d_.contract_popup(c, painter, s, now);  // over any flight scene
     c.flush();
 }
 
@@ -768,12 +865,14 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             }
             label(c, "UNIVERSAL TIME", 1.25f, clockplate.centerx(), clockplate.y + 1.25 * u, Anchor::Center,
                   palette.DIM_INK, false, .04f);
-            for (int i = 0; i < 4; ++i) lamp(c, status(i), i == 3 ? "" : legends[i], 1.8f, true, nullptr);
+            for (int i = 0; i < 4; ++i)
+                if (!((i == 1 || i == 2) && screen == FLIGHT && s.eva()))  // a kerbal on EVA has no SAS or RCS
+                    lamp(c, status(i), i == 3 ? "" : legends[i], 1.8f, true, nullptr);
             groove(c, 0, c.w, 7.0 * u);
             return;
         }
         std::string title = "KSP KONTROLLER", subtitle = "FLIGHT DATA DISPLAY";
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
             title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
             subtitle = upper(s.body) + " / " + upper(fmt::situation(s.situation));
         } else if (screen == VAB && s.ship) {
@@ -785,7 +884,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
               Anchor::TopLeft, palette.INK, false, .06f);
         label(c, subtitle, fit(c, {subtitle}, 1.55f, nameplate.w - 3 * u), nameplate.x + 1.5 * u,
               nameplate.y + 3.65 * u, Anchor::TopLeft, palette.DIM_INK, false, .06f);
-        c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
+        c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
                clockplate.y + 3.6 * u, Anchor::Center);
         const bool is_stale = stale(s, now), flight = s.state == State::Flight;
         struct Alert {
@@ -793,8 +892,9 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             bool active;
             Color color = palette.L_AMBER;
         };
-        std::vector<Alert> alerts = {{"NO LINK", s.state == State::Connecting, palette.L_RED}, {"NO DATA", is_stale}};
+        std::vector<Alert> alerts;
         if (screen == VAB) {
+            alerts = {{"NO LINK", s.state == State::Connecting, palette.L_RED}, {"NO DATA", is_stale}};
             const auto limits = d_.config().vab.twr;
             const auto launch =
                 s.ship && s.ship->editor_mode == "construction" ? launch_twr_level(*s.ship, limits) : TwrLevel::None;
@@ -805,27 +905,28 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             alerts.push_back({"UPPER TWR", upper == TwrLevel::Bad || upper == TwrLevel::Warn,
                               upper == TwrLevel::Bad ? palette.L_RED : palette.L_AMBER});
         } else {
-            alerts.push_back({"PE SURF", flight && s.periapsis < 0, palette.L_RED});
-            alerts.push_back({"PE ATMO", flight && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth});
-            for (const auto& resource :
-                 {std::pair<const char*, const char*>{"ElectricCharge", "LOW PWR"}, {"LiquidFuel", "LOW FUEL"}}) {
-                const Resource* r = flight ? find_resource(s, resource.first) : nullptr;
-                const auto fraction = r ? r->fraction() : std::nullopt;
-                alerts.push_back({resource.second, fraction && *fraction <= gauges::WARN_BELOW});
-            }
-            alerts.push_back({"ESCAPE", flight && s.eccentricity >= 1});
+            // The shared order (cautions.hpp): PE SURF red, the rest amber; periapsis cautions off on the ground.
+            const CautionFlags flags =
+                caution_flags(s, now, flight ? resource_fraction(s, "LiquidFuel") : std::nullopt);
+            for (Caution k : CAUTION_ORDER)
+                alerts.push_back(
+                    {caution_legend(k), flags.active(k), caution_red(k) ? palette.L_RED : palette.L_AMBER});
         }
+        // UPLINK, SAS and RCS light green (R-003, owner 2026-12-05): amber and red belong to the caution jewel.
         const bool on[] = {s.state != State::Connecting && !is_stale, flight && s.nav && s.nav->sas,
                            flight && s.nav && s.nav->rcs};
         for (int i = 0; i < 3; ++i) {
-            if (on[i]) lamp(c, status(i), legends[i], 1.8f, false, &palette.L_AMBER);
-            if (on_lamp) on_lamp(legends[i], on[i] ? &palette.L_AMBER : nullptr);
+            if (i > 0 && screen == FLIGHT && s.eva()) continue;
+            if (on[i]) lamp(c, status(i), legends[i], 1.8f, false, &palette.L_GREEN);
+            if (on_lamp) on_lamp(legends[i], on[i] ? &palette.L_GREEN : nullptr);
         }
         bool displayed = false;
+        int others = -1;  // the active alerts the jewel's legend does not name: "NO DATA +3"
+        for (const auto& alert : alerts) others += alert.active;
         for (const auto& alert : alerts) {
             if (on_lamp) on_lamp(alert.legend, alert.active ? &alert.color : nullptr);
             if (alert.active && !displayed) {
-                lamp(c, status(3), alert.legend, 1.8f, false, &alert.color);
+                lamp(c, status(3), caution_text(alert.legend, others), 1.8f, false, &alert.color);
                 displayed = true;
             }
         }
@@ -844,7 +945,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         screw(c, p.x + .9 * u, p.bottom() - .9 * u, sr, 2.7),
             screw(c, p.right() - .9 * u, p.bottom() - .9 * u, sr, 1.1);
         if (steam_art) steam_art->panel(p, 1.7 * u);
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
             label(c, "UNIVERSAL TIME", 1.5f, g.ut_x, 1.1 * u);
             instrument_window(c, g.ut_x, g.ut_y, g.ut);
             static const char* names[] = {"YR", "DAY", "HR", "MIN", "SEC"};
@@ -862,7 +963,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     // name plate: engraved white on black, uppercase
     const double room = p.w - 3.6 * u;
     std::string title, line2;
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
         title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
         line2 = upper(s.body) + "   \xC2\xB7   " + upper(fmt::situation(s.situation));
     } else if (screen == VAB && s.ship) {
@@ -876,7 +977,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     float tu = fit(c, {title}, 3.6f, room), lu = fit(c, {line2}, 2.1f, room);
     label(c, title, std::max(tu, 2.0f), p.x + 1.8 * u, p.y + 1.1 * u, Anchor::TopLeft, palette.INK, false);
     label(c, line2, std::max(lu, 1.4f), p.x + 1.8 * u, p.y + 5.3 * u, Anchor::TopLeft, palette.DIM_INK, false);
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
         std::string clock = fmt::clock(s.ut, day_hours_);
         clock.erase(std::remove_if(clock.begin(), clock.end(), [](char ch) { return ch == 'Y' || ch == 'D'; }),
                     clock.end());
@@ -906,8 +1007,9 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     }
     show(0, 3, flight_now && s.nav && s.nav->sas, palette.L_WHITE);
     show(0, 4, flight_now && s.nav && s.nav->rcs, palette.L_WHITE);
-    show(1, 0, flight_now && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth, palette.L_AMBER);
-    show(1, 1, flight_now && s.periapsis < 0, palette.L_RED);
+    const bool orbit = flight_now && !s.on_ground();
+    show(1, 0, orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth, palette.L_AMBER);
+    show(1, 1, orbit && s.periapsis < 0, palette.L_RED);
     auto low = [&](int col, const char* name) {
         const Resource* r = flight_now ? find_resource(s, name) : nullptr;
         std::optional<double> f;
@@ -955,11 +1057,19 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
             {"SEMI-MAJOR", split(fmt::distance(s.semi_major_axis))}};
         for (int i = 0; i < 10; ++i)
             tile(c, art, d_, Rect::f(x0 + (i % 5) * (width + gap), top + (i / 5) * (height + gap), width, height),
-                 metrics[i].first, "8888888", metrics[i].second, i == 3 && s.periapsis < 0 ? theme::BAD : theme::VALUE,
+                 metrics[i].first, "8888888", metrics[i].second,
+                 i != 3                                  ? theme::VALUE
+                 : periapsis_level(s) == Level::Bad  ? theme::BAD  // R-001c: below the surface
+                 : periapsis_level(s) == Level::Warn ? theme::WARN  // in the atmosphere
+                                                     : theme::VALUE,
                  nullptr, nullptr, &dials[i]);
         resources(c, art, Rect::f(x0, 46 * u, left_w - x0, 18 * u), s);
-        history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), s);
-        staging(c, art, Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u), s);
+        if (s.eva()) {  // a kerbal has no stages: the history takes the staging panel's place
+            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, bottom - 65.6 * u), s);
+        } else {
+            history(c, art, Rect::f(x0, 65.6 * u, left_w - x0, 14.8 * u), s);
+            staging(c, art, Rect::f(x0, 82 * u, left_w - x0, bottom - 82 * u), s);
+        }
     } else {
         const bool hyperbolic = s.eccentricity >= 1;
         Color pe_color = s.periapsis < 0 ? theme::BAD : s.periapsis < s.atmosphere_depth ? theme::WARN : theme::ACCENT;
@@ -998,8 +1108,12 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
             tile(c, art, d_, Rect::f(x0 + col_w + metric_gap, y, col_w, row_h), row.lb, row.pb, row.vb, row.cb);
             y += row_h + metric_gap;
         }
-        resources(c, art, Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
-        staging(c, art, Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+        if (s.eva()) {
+            resources(c, art, Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u), s);
+        } else {
+            resources(c, art, Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
+            staging(c, art, Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+        }
     }
     const FlightLayout layout = flight_layout(c);
     const Rect& orbit = layout.orbit;
@@ -1011,6 +1125,11 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
               .08f);
         return;
     }
+    orbit_view(c, orbit_well, s);
+}
+
+void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s) {
+    const double u = c.u;
     // The textured planet belongs to Steampunk; projection and live orbital state stay shared.
     struct RestoreOrbit {
         Display& d;
@@ -1037,14 +1156,20 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
 
 void ApolloSkin::vessel(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
     const double u = c.u;
-    const Rect well = bezel(c, rect, "VESSEL", art);
-    const double bw = 5.6 * u, bh = 2.3 * u, gap = .5 * u;
-    const double bx = well.x + 1.0 * u, by = well.y + 1.0 * u;
-    const float units = fit(c, {"FUEL", "HEAT"}, 1.2f, bw - 1.2 * u);
-    for (int i = 0; i < 2; ++i) {
-        const Rect r = Rect::f(bx + i * (bw + gap), by, bw, bh);
-        const bool on = (i == 1) == d_.vessel_heat();
-        lamp(c, r, i ? "HEAT" : "FUEL", units, art, art || !on ? nullptr : &palette.L_WHITE);
+    const Rect well = bezel(c, rect, s.eva() ? "KERBAL" : "VESSEL", art);
+    if (s.eva()) {  // the kerbal card: no vessel drawing, so no mode switch
+        if (!art)
+            d_.vessel_contents(well, s, VesselStyle{palette.WELL, Color{120, 126, 122}, Color{34, 38, 36}, palette.L_GREEN,
+                                                    Color{20, 20, 20}, palette.DIM_INK});
+        return;
+    }
+    const double bh = 2.3 * u, by = well.y + 1.0 * u;
+    const auto cells = Display::vessel_mode_cells(Rect::f(well.x + 1.0 * u, by, well.w - 2.0 * u, bh), .5 * u);
+    const float units = fit(c, {"FUEL", "HEAT", "STATE"}, 1.2f, cells[0].w - 1.0 * u);
+    for (int i = 0; i < VESSEL_MODES; ++i) {
+        const bool on = static_cast<int>(d_.vessel_mode()) == i;
+        lamp(c, cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), units, art,
+             art || !on ? nullptr : &palette.L_WHITE);
     }
     if (art) return;
     const double top = by + bh + .8 * u;
@@ -1105,14 +1230,16 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
                             rect.y + (3.3 + 25.5 * k) * u, rect.y + last};
     const Readout speed = readout(c, art, lx, rows[0] + 3.4 * u, lw, "SPEED  M/S", "8888888", 2.4 * u);
     const Readout pitch = readout(c, art, lx, rows[1], lw, "PITCH  DEG", "88888", 2.6 * u);
-    const Readout thr = readout(c, art, lx, rows[2], lw, "THROTTLE  %", "888", 2.6 * u);
-    const Readout node_dv = readout(c, art, lx, rows[3], lw, "NODE DV  M/S", "888888", 2.1 * u);
-    const Readout burn = readout(c, art, lx, rows[4], lw, "BURN  H:M:S", "888:88:88", 2.1 * u);
+    // A kerbal on EVA has no throttle, no maneuver node and no SAS: those windows and lamps are left out.
+    const bool eva = s.eva(), craft_art = art && !eva;
+    const Readout thr = readout(c, craft_art, lx, rows[2], lw, "THROTTLE  %", "888", 2.6 * u);
+    const Readout node_dv = readout(c, craft_art, lx, rows[3], lw, "NODE DV  M/S", "888888", 2.1 * u);
+    const Readout burn = readout(c, craft_art, lx, rows[4], lw, "BURN  H:M:S", "888:88:88", 2.1 * u);
     const Readout hdg = readout(c, art, rx, rows[0], rw, "HEADING  DEG", "888", 3.4 * u, true);
     const Readout roll = readout(c, art, rx, rows[1], rw, "ROLL  DEG", "88888", 2.6 * u, true);
     const Readout gee = readout(c, art, rx, rows[2], rw, "G-FORCE", "888", 2.6 * u, true);
-    const Readout t_node = readout(c, art, rx, rows[3], rw, "TIME TO NODE  H:M:S", "888:88:88", 2.1 * u, true);
-    const Readout start = readout(c, art, rx, rows[4], rw, "BURN START IN  H:M:S", "888:88:88", 2.1 * u, true);
+    const Readout t_node = readout(c, craft_art, rx, rows[3], rw, "TIME TO NODE  H:M:S", "888:88:88", 2.1 * u, true);
+    const Readout start = readout(c, craft_art, rx, rows[4], rw, "BURN START IN  H:M:S", "888:88:88", 2.1 * u, true);
     // speed reference lamps above the speed window
     static const char* const MODES[3][2] = {{"orbit", "ORBIT"}, {"surface", "SURF"}, {"target", "TGT"}};
     const double mw = (lw - 2 * .5 * u) / 3, mh = 2.3 * u;
@@ -1142,6 +1269,7 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         }
         label(c, "SPEED REF", 1.15f, lx, rows[0] - 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         for (int i = 0; i < 3; ++i) lamp(c, mode_rect(i), MODES[i][1], mode_units, true, nullptr);
+        if (eva) return;
         label(c, "SAS MODE", 1.15f, sx, sy - 1.8 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         for (int i = 0; i < 10; ++i)
             lamp(c, Rect::f(sx + i * (sw + gap), sy, sw, sh), sas[i].second, sas_units, true, nullptr);
@@ -1166,11 +1294,12 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     instrument_digits(c, roll.x, roll.y, roll.l, fmt::str("%.1f", n.roll), seg::GREEN);
     long long heading = ((std::llround(n.heading) % 360) + 360) % 360;
     instrument_digits(c, hdg.x, hdg.y, hdg.l, fmt::str("%03lld", heading), seg::GREEN);
-    instrument_digits(c, thr.x, thr.y, thr.l, std::to_string(std::llround(std::clamp(n.throttle, 0.0, 1.0) * 100)),
-                      seg::GREEN);
+    if (!eva)
+        instrument_digits(c, thr.x, thr.y, thr.l, std::to_string(std::llround(std::clamp(n.throttle, 0.0, 1.0) * 100)),
+                          seg::GREEN);
     Color g_color = n.g_force < 5 ? seg::GREEN : n.g_force < 10 ? seg::AMBER : seg::RED;
     instrument_digits(c, gee.x, gee.y, gee.l, fmt::str("%.1f", n.g_force), g_color);
-    if (n.node_remaining || n.node_dv) {  // a source without burn progress still knows the node delta-v
+    if (!eva && (n.node_remaining || n.node_dv)) {  // a source without burn progress still knows the node delta-v
         instrument_digits(c, node_dv.x, node_dv.y, node_dv.l,
                           fmt::str("%.1f", std::max(0.0, n.node_remaining.value_or(n.node_dv.value_or(0)))), seg::GREEN);
         if (n.node_time)
@@ -1255,11 +1384,11 @@ void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot
             const Rect gauge =
                 Rect::f(tube.x + cap + .1 * u, tube.y + tube.h * .31, tube.w - 2 * cap - .2 * u, tube.h * .42);
             if (art) {
-                label(c, METER_LABELS[visible[i].first], fit(c, {METER_LABELS[visible[i].first]}, 2.0f, rect.w * .24),
+                label(c, resource_labels[visible[i].first], fit(c, {resource_labels[visible[i].first]}, 2.0f, rect.w * .24),
                       rect.x + 2 * u, gauge.centery(), Anchor::MidLeft);
                 if (steam_art) steam_art->sight_tube(tube);
             } else {
-                if (d_.on_gauge) d_.on_gauge(METER_LABELS[visible[i].first], gauge);
+                if (d_.on_gauge) d_.on_gauge(resource_labels[visible[i].first], gauge);
                 const auto fraction = r.fraction();
                 if (fraction) {
                     const Color amber = *fraction <= gauges::BAD_BELOW ? seg::RED : seg::AMBER;
@@ -1275,7 +1404,12 @@ void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot
                                                                            : "UNKNOWN";
                 const float units =
                     2.25f * float(std::min(1.0, (rect.w * .25) / std::max(1, c.text_width(c.font(2.25f), value))));
-                c.text(value, units, palette.INK, rect.right() - 2 * u, gauge.centery(), Anchor::MidRight);
+                const Level level = resource_level(fraction);  // R-020: the readout takes the threshold colour
+                c.text(value, units,
+                       level == Level::Bad    ? palette.L_RED
+                       : level == Level::Warn ? palette.L_AMBER
+                                              : palette.INK,
+                       rect.right() - 2 * u, gauge.centery(), Anchor::MidRight);
             }
         }
         return;
@@ -1697,6 +1831,11 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
 
 void ApolloSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     const double u = c.u;
+    if (tracking_shown(s)) {
+        InstrumentCockpitPainter painter;
+        paint_tracking_station(c, art, s, painter, render_now_, 12.0 * u);
+        return;
+    }
     const View* view = find_view(s.scene);
     if (!view) return;
     if (!art) return;  // everything on this screen is static: it lives in the cached panel
@@ -1762,12 +1901,12 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
         return;
     }
     orbit_art_->body(c, "Kerbin", cx, sy, 6 * u, !brass);
-    const double ang = now * 1.2;
+    const double ang = waiting_sweep_angle(brass ? "steampunk" : "apollo", now);  // the radar ping follows it
     const Color scan = brass ? palette.L_AMBER : Color{114, 246, 145};
     c.circle(float(cx + 11 * u * std::cos(ang)), float(sy + 11 * u * std::sin(ang)), float(.6 * u), scan);
     if (!brass) orbit_art_->glass(c, Rect::f(cx - 12 * u, sy - 12 * u, 24 * u, 24 * u));
     // the annunciator blinks at 1 Hz, as a master caution
-    if (std::fmod(now, 1.0) < .6) {
+    if (waiting_lamp_lit(now)) {  // the lamp click follows it
         Color lit = no_vessel ? palette.L_WHITE : palette.L_AMBER;
         lamp(c, annunciator, legend, 3.0f, false, &lit);
     }
@@ -1778,6 +1917,7 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
         std::string detail = s.detail.substr(0, 110);
         c.text(detail, 2.4f, palette.DIM_INK, cx, 72 * u, Anchor::MidTop);
     }
+    c.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 2.2f, palette.DIM_INK, cx, c.h - 13 * u, Anchor::MidTop);
     c.text(net_.line(), 2.8f, palette.INK, cx, c.h - 9.5 * u, Anchor::MidTop);
     c.text(s.server.empty() ? server_text_ : s.server, 2.4f, palette.DIM_INK, cx, c.h - 5 * u, Anchor::MidTop);
 }

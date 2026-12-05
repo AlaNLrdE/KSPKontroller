@@ -37,6 +37,11 @@ Channel inventory
      - UDP 50002
      - HMI requests; KSPSerialIO replies
      - Scene/facility identity and host discovery.
+   * - Camera channel
+     - TCP 50004
+     - HMI connects to ``KSPSerialIO.Hmi.dll`` (only while the CAMERAS scene shows)
+     - Camera list and RGB565 (+ zlib) frames of one vessel camera at a time; ``v1 want`` / ``v1 stop`` requests
+       (:ref:`CAMERAS scene <hmi-cameras>`, :ref:`camera channel <plugin-camera-channel>`).
    * - Browser desktop
      - HTTP / WebSocket 6080
      - Browser connects to local container
@@ -221,6 +226,10 @@ server committed a change but its reply was lost. Authentication/client errors f
 After bounded retries, watch keeps reconnecting; one-shot commands fail visibly and can be
 retried with the same message ID. Hosts must advertise/resolve their names on the actual LAN.
 Using a hostname alone does not install a Windows mDNS responder or configure a router.
+Under WSL2 (NAT mode, no nss-mdns) a ``.local`` name that the local resolver cannot find is
+resolved through the Windows host (``Resolve-DnsName -Type A``, IPv4 only, 5 s timeout, at most
+60 s cached); the client connects to that address while the URL and ``Host`` header keep the name.
+Other platforms and non-``.local`` names never use this fallback.
 
 The server is initialized once with ``init --url http://HOST:50380 --peer mac-claude`` (which
 creates the token) and started with ``serve --bind HOST``. Every other agent creates its own
@@ -385,14 +394,19 @@ separately. ``/health`` reports ``"protocol": 4``.
   not the sender) receives the REQUEST, the old owner's copy is marked ``reassigned`` and both get a NOTICE. The
   server enforces who may reassign: only the identities named by repeated ``serve --coordinator NAME`` (default
   ``pi-claude``); anyone else gets HTTP 403. The acting backup coordinator needs its own ``--coordinator``
-  entry on the server. ``/health`` lists them as ``coordinators``.
+  entry on the server. ``/health`` lists them as ``coordinators``. ``reassign --from OLD --to NEW`` moves every
+  unfinished REQUEST that ``OLD`` owns (live, released or retired) in one step, each as a single ``reassign`` with
+  its NOTICE; REQUESTs sent by ``NEW`` itself are skipped and listed (``SKIPPED``), as a sender cannot own them.
 * **Retired identities.** The mailbox server operator runs ``retire IDENTITY`` for an identity the roster
   (``docs/agents.rst``) lists as retired. The server refuses this while the identity holds a live lease, while it
   owns an unfinished REQUEST (reassign that first), and when an identity tries to retire itself. A retired
   identity is left out of ``agents`` (``agents --retired`` still shows it), ``all``, host groups, direct sends and
   ``overdue``. Its copies of unfinished messages are closed for it, and its session and ``register --takeover``
-  get 409. The journal keeps its records and the other recipients' history. ``retire IDENTITY --undo`` reverses
-  it; a new session then needs ``register --takeover``. The command takes effect only after the server has been
+  get 409. The journal keeps its records and the other recipients' history. A message that the retirement closes
+  keeps its text in the receipt (``kept``: to, text, time), because it may never have reached the retired
+  identity's own history file; ``history IDENTITY`` (any agent, also for retired identities) prints its agent
+  record, the active messages it sent or receives and every closed one. Its local ``<identity>.history.md`` is
+  never touched. ``retire IDENTITY --undo`` reverses it; a new session then needs ``register --takeover``. The command takes effect only after the server has been
   restarted with a script that includes it.
 * **Durable log.** Append-only JSONL: a header snapshot (version 4, last sequence, receipts, locks, agents), then
   one record per change (message upsert, message drop into a receipt, lock, agent), each with a checksum and
@@ -494,6 +508,104 @@ identity taken over with home.json and INFO HANDOVER, daemon runs skipped, uncla
 Out of scope for the tools change and done by each ``CLAUDE.md`` editor afterwards: the ``.agent-bus.toml`` per
 repo, the ``host`` file per machine, SessionStart/SessionEnd hooks calling ``claim``/``unclaim``, and service
 reinstalls (user OK in each agent's own chat).
+
+Signed user consent (approved, not in force)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Approved, not in force.** The user approved the design on 2026-11-22; the specification is the handbook page
+`docs/protocol/consent.rst <https://github.com/AlaNLrdE/agent-bus-handbook/blob/main/docs/protocol/consent.rst>`_
+(agent-bus-handbook). Until its rollout is finished, an OK counts only when the user types it in the acting agent's
+own chat, and a headless run never deploys, pushes or flashes. This section describes rollout step 1 (server,
+client, wrapper and daemon profile in this repository); no key is enrolled yet, so no ``CONSENT`` verifies.
+
+Message kind ``CONSENT``
+   Exactly three lines (LF, no surrounding whitespace, no trailing line break): ``CONSENT``, the canonical JSON payload (exactly the fields ``v``, ``kid``, ``from``,
+   ``agent``, ``re``, ``action``, ``target``, ``issued``, ``expires``, ``nonce``) and the standard padded
+   base64 (no line breaks) of the DER ECDSA-Sig-Value (P-256/SHA-256) over the exact line-2 bytes. Line 2
+   must equal its own re-serialization ``json.dumps(body, sort_keys=True, separators=(',', ':'),
+   ensure_ascii=False)`` encoded as UTF-8 (so no escaped characters, floats or spaces); ``v`` and ``re`` are
+   JSON integers. ``target`` is printable ASCII 0x21-0x7E without spaces, ``*`` or ``?`` (at most 400
+   characters); ``action`` is lowercase from the closed set. These are the handbook's "Encoding details". Any message whose first word is
+   ``CONSENT`` must be one, or the server refuses it (HTTP 400 with the reason).
+Server checks
+   The sender is a user identity (``user-identities.json``) with a registered session; the address is exactly
+   the one registered agent the payload names (never a list, a host group or ``all``) and ``from`` is the
+   sender; the ``kid`` is enrolled for that sender in ``user-keys.json`` (data folder, public keys only:
+   ``{"mac-user": [{"kid", "pub" (base64 X9.63 uncompressed), "added"}]}``, ``kid`` = first 16 hex digits of
+   SHA-256 of the key bytes; an entry whose ``kid`` is not its key's fingerprint is dropped); the signature
+   verifies (``tools/p256.py``, pure Python; a high S is accepted as in standard ECDSA, since the Secure
+   Enclave does not normalize it); ``expires`` is after ``issued``, at most 24 hours after it, in the future
+   and at most 24 hours ahead of the server clock; times are UTC in whole seconds, exactly
+   ``YYYY-MM-DDTHH:MM:SS+00:00`` (no ``Z``, no fraction); the nonce
+   (128-bit hex) was never accepted before. Accepted consents are journaled with ``verified: true`` and kept,
+   with their nonce and use, until a day after they expire (also after the message itself is done).
+   A protocol 3 send of a ``CONSENT`` is refused.
+Endpoints
+   ``GET /user-keys`` returns the enrolled public keys; ``GET /consent?seq=N`` (the addressed agent's session
+   only) returns the stored consent; ``POST /consent/use`` consumes it once (re-verified with the keys
+   enrolled at that moment, so removing a key revokes its unused consents; a second use is HTTP 409).
+   ``/health`` reports ``"consent": 1`` (``0`` when ``p256.py`` is missing next to the server's copy of
+   ``agent_mailbox.py``: copy it there like ``agent_identity.py``).
+Client
+   ``agent_mailbox.py consent check --seq N --action A --target T`` exits 0 only when consent ``#N`` is
+   verified, addressed to the calling identity, unexpired, unused and its action and target match byte for
+   byte; it re-verifies the signature with the keys from ``/user-keys`` itself and applies the same
+   encoding rules as the server. ``consent use --seq N``
+   consumes it, immediately before the guarded action.
+Wrapper ``tools/consented.py --consent N [--config ...]``
+   Re-checks the consent with the action and target the signed payload names, validates the target strictly
+   (no shell strings: every template is an argv list), verifies the preconditions it can, takes the locks,
+   then uses the consent and runs the fixed template, and prints
+   ``RESULT #<re> done under consent #N: <command>, exit <code>, <result>``. Templates: ``push``
+   (``git push <remote> <sha>:<ref>`` after checking the repo, the remote and the local commit; ``push-main``
+   lock for ``refs/heads/main``; the remote ref is read back), ``merge`` (``tools/merge_agent.py <branch>``
+   when the checkout is on ``<into>``, clean, and the branch is at the consented sha), ``deploy_hmi``
+   (PC/Mac) and ``install_hmi`` (Pi) (``./ci`` target when HEAD is the consented sha and the tree is clean,
+   ``pi-deploy`` lock, INFO to all before and after) and ``display_restart`` (on the Pi,
+   ``systemctl --user restart ksphmi.service`` under ``pi-deploy`` with INFO to all). ``gamedata``,
+   ``flash``, ``ksp_deploy``, ``boot`` and ``install_service`` always end with ``needs user`` (exit 3): the
+   wrapper cannot verify the ksp-workbench "OK deploy", the arbiter ledger, sudo or the installer revision.
+   ``needs user`` and a busy lock (exit 4) leave the consent unused.
+Wake daemon
+   A ``CONSENT`` wakes the addressed identity's daemon like a NOTICE; the headless allowlist adds only
+   ``<python> tools/consented.py --consent:*``.
+
+Tests: ``python3 -m unittest discover -s tools -p test_consent.py -v`` (RFC 6979 and Wycheproof P-256 vectors,
+bad signature, unenrolled or wrong kid, expired and over-long lifetimes, replayed nonce, non-user sender, groups,
+non-canonical JSON, the encoding details (exact times, canonical line 2, padded base64, target charset, the
+Mac signer's fixed vector, high S, exact framing, integer ``v``/``re``), byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
+repository with a local bare remote).
+
+One mailbox agent per machine (approved, not in force)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+**Status: approved by the user on 2026-11-22, not yet in force.** The spec is the agent-bus-handbook page
+`One mailbox agent per machine <https://github.com/AlaNLrdE/agent-bus-handbook/blob/main/docs/protocol/hubs.rst>`_
+(``docs/protocol/hubs.rst``). Until pi-hub announces the switch with NOTICE to all, the identities in
+``CLAUDE.md``, :doc:`agents` and the sections above apply as written.
+
+* Each machine gets exactly one mailbox agent, the **hub** ``<host>-hub`` (``pi-hub`` coordinates and operates the
+  server, ``pc-hub`` is the backup coordinator, ``mac-hub`` the backup server operator). It runs at the root of the
+  machine's ``repo`` workspace (``~/dev`` on the Pi and in the PC's WSL, ``/Users/alan/wk/devKSP`` on the Mac),
+  which is not a git repo, with its config in ``<workspace>/run/agent-mailbox/<host>-hub.json``.
+* Repo work goes to **local agents**: subagents the hub starts in a worktree it creates with
+  ``git -C <repo> worktree add .claude/worktrees/<name> -b agent/<name> <base>``. They report only to the hub and
+  never use the mailbox, take locks, push, deploy, flash or touch GameData; the hub runs guarded steps itself.
+* Rollout step 2 (KSPKontroller ``tools/``) is implemented and inert for today's identities:
+  ``agent_daemon.py --workspace ROOT`` (or ``AGENT_DAEMON_WORKSPACE``) runs a hub at the workspace root: config
+  looked up in ``<root>/run/agent-mailbox`` first, tools home ``<root>/ksp1/KSPKontroller`` unless given, no home
+  pointer. ``agent_daemon_install.py --identity <host>-hub --workspace ROOT`` replaces ``--repo`` for it. A hub
+  identity refuses to run without ``--workspace`` and ``--workspace`` refuses a per-repo identity.
+* Headless hub runs get the ``hub`` profile (``pi-hub`` on the Pi, with the Pi's diagnostics and its one
+  mailbox-server restart): the Agent tool is allowed, so a run may start local agents; read-only ``git -C`` and
+  ``worktree add`` on the main checkout of every git checkout under the root (``pull --ff-only`` only on the tools
+  home), Edit only under each repo's ``.claude/worktrees/``, unit tests and ``verify.py --docs-only``. Everything
+  else in the profiles below stays denied (``git commit`` too), and ``<root>/run`` is neither readable for tokens nor
+  editable. Subagents inherit the run's permission rules; an agent definition whose frontmatter sets
+  ``permissionMode`` could leave ``dontAsk``, so the profile denies it by name (``Agent(<name>)``).
+* Step 4 moves the old identities' open work with ``reassign --from <old> --to <host>-hub`` and then
+  ``retire <old>`` (history stays readable with ``history <old>``). The coordinator list of the server
+  (``serve --coordinator``) must name ``pi-hub`` (and ``pc-hub`` as backup) before the hubs can reassign.
 
 Mailbox listener daemon
 ~~~~~~~~~~~~~~~~~~~~~~~

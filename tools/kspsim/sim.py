@@ -24,6 +24,16 @@ GAME_FLAGS = ("sas", "rcs", "lights", "gear", "brakes", "abort")
 # Values the window can pin regardless of the flight model and of manual mode (caution / warning LED tests):
 # g_force in g, stage_fuel and max_overheat in percent.
 FORCEABLE = ("g_force", "stage_fuel", "max_overheat")
+# kRPC VesselType, in its enum order (Vessel.Type; the HMI's VESSEL_TYPES)
+VESSEL_TYPES = ("base", "debris", "lander", "plane", "probe", "relay", "rover", "ship", "station", "space_object",
+                "unknown", "eva", "flag", "deployed_science_controller", "deployed_science_part", "dropped_part",
+                "deployed_ground_part")
+# The numpad scene remote's counts (KSPSerialIO.Hmi NumpadRemoteKeys, KSPHMIFlight.RemoteKeys), in report order
+REMOTE_KEYS = ("steps", "side", "system", "vessel", "skin", "skins", "map", "focus", "real", "view")
+# kRPC time warp: rails factor -> rate, physics factor -> rate (SpaceCenter.RailsWarpFactor / PhysicsWarpFactor)
+RAILS_RATES = (1, 5, 10, 50, 100, 1000, 10000, 100000)
+PHYSICS_RATES = (1, 2, 3, 4)
+CAMERA_MODES = ("automatic", "free", "chase", "locked", "orbital", "iva", "map")  # kRPC CameraMode
 
 
 class Simulator:
@@ -44,6 +54,8 @@ class Simulator:
         self.mechjeb = MechJebSim()
         self.warp = warp
         self.ut = 0.0
+        # The HMI DOCKING scene (kspsim --docking): UT when the synthetic approach to "Demo Station" began, None = off.
+        self.docking_since: float | None = None
         self.tick = tick
         self.board_driven = False       # True while ControlPackets arrive (the window's controls step aside)
         self.manual = physics.Controls()
@@ -78,6 +90,22 @@ class Simulator:
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="Simulator", daemon=True)
         self.listeners: list = []       # callables(scene) told when the scene changes (the kRPC server)
+        # The world around the vessel the scenarios set (tools/kspsim/scenarios.py) and the control page changes:
+        self.scenario_name = scenario
+        self.vessel_type = "ship"       # VESSEL_TYPES: "eva" makes the HMI show a kerbal on EVA
+        self.crew: list[dict] = [dict(name="Jebediah Kerman", trait="Pilot", experience=8.0)]
+        self.target_body = False        # the Mun targeted: ORBIT's target orbit, closest approach, encounters
+        self.descent_report: str | None = None  # KSPHMIFlight.Descent text (None: not served, as an old plugin)
+        self.map_fixture = "map_view_v1.txt"    # KSPHMIFlight.MapView: a shared fixture in hmi-cpp/tests/data
+        self.remote = {k: 0 for k in REMOTE_KEYS}  # KSPHMIFlight.RemoteKeys counts (the control page presses them)
+        self.paused = False             # KRPC.Paused; the clock stops (the Esc menu)
+        self.camera_mode = 0            # CAMERA_MODES index (SpaceCenter.Camera.Mode; the HMI's map key)
+        self.rails_warp = 0             # SpaceCenter.RailsWarpFactor / PhysicsWarpFactor (the HMI's , . / keys)
+        self.physics_warp = 0
+        self.career = dict(funds=1_234_567.0, science=842.5, reputation=356.0)  # career values (Tracking Station)
+        self.fleet: list[dict] = []     # other vessels SpaceCenter.Vessels lists (scenarios.FLEET)
+        self.server = None              # the KrpcServer, when one runs (contract events from the control page)
+        self._timers: list = []         # (monotonic due, label, fn): scenario events (after())
         self.load(scenario)
 
     @property
@@ -191,6 +219,8 @@ class Simulator:
                               node_radial=n["radial"], node_dv=dv, node_remaining=dv, node_time=n["ut"] - self.ut,
                               burn_up=(n["prograde"] * vs + n["radial"] * vh) / v, burn_north=-n["normal"],
                               burn_east=(n["prograde"] * vh - n["radial"] * vs) / v)
+            if self.target_body:
+                values["target_enabled"] = 1.0
             if self.manual_values is not None:
                 values.update(self.manual_values)
             values["stage_fuel"] = 100.0 * self.vessel.liquid_fuel / physics.LIQUID_FUEL
@@ -270,6 +300,71 @@ class Simulator:
         for f in self.listeners:
             f(scene)
         log.info("scene %s", scene)
+
+    def set_time_warp(self, rails: int | None = None, physics: int | None = None) -> None:
+        """kRPC's warp setters: a rails factor (0-7) or a physics factor (0-3); the clock runs that many times faster
+        than the base rate. Setting one clears the other, as in KSP."""
+        with self.lock:
+            if rails is not None:
+                self.rails_warp, self.physics_warp = max(0, min(len(RAILS_RATES) - 1, int(rails))), 0
+            elif physics is not None:
+                self.physics_warp, self.rails_warp = max(0, min(len(PHYSICS_RATES) - 1, int(physics))), 0
+            rate = RAILS_RATES[self.rails_warp] if self.rails_warp else PHYSICS_RATES[self.physics_warp]
+            self.warp = float(rate)
+        log.info("time warp %dx", rate)
+
+    def set_paused(self, paused: bool) -> None:
+        with self.lock:
+            self.paused = bool(paused)
+        log.info("game %s", "paused" if paused else "running")
+
+    def press_remote(self, key: str, value: int | None = None) -> None:
+        """A numpad remote key, as KSPSerialIO.Hmi counts it: steps +1/-1 (* and /), skin = N (numpad 1-5, also
+        counts skins), the others +1. The HMI acts on the change between samples."""
+        if key not in REMOTE_KEYS:
+            raise ValueError("unknown remote key %r (one of %s)" % (key, ", ".join(REMOTE_KEYS)))
+        with self.lock:
+            if key == "steps":
+                self.remote["steps"] += -1 if value is not None and value < 0 else 1
+            elif key == "skin":
+                if not 1 <= int(value or 0) <= 5:
+                    raise ValueError("skin must be 1-5")
+                self.remote["skin"] = int(value)
+                self.remote["skins"] += 1
+            else:
+                self.remote[key] += 1
+        log.info("remote key %s%s", key, "" if value is None else " %s" % value)
+
+    def remote_report(self) -> str:
+        with self.lock:
+            return "v1 " + " ".join("%s=%d" % (k, self.remote[k]) for k in REMOTE_KEYS)
+
+    def after(self, seconds: float, label: str, fn) -> None:
+        """Run fn() on the clock thread `seconds` of wall time from now (scenario events: a contract completing)."""
+        with self.lock:
+            self._timers.append((time.monotonic() + seconds, label, fn))
+        log.info("event in %.0f s: %s", seconds, label)
+
+    def pending_events(self) -> list[tuple[float, str]]:
+        now = time.monotonic()
+        with self.lock:
+            return sorted((max(0.0, due - now), label) for due, label, _ in self._timers)
+
+    def clear_events(self) -> None:
+        with self.lock:
+            self._timers = []
+
+    def _run_timers(self) -> None:
+        now = time.monotonic()
+        with self.lock:
+            due = [t for t in self._timers if t[0] <= now]
+            self._timers = [t for t in self._timers if t[0] > now]
+        for _, label, fn in due:
+            log.info("event: %s", label)
+            try:
+                fn()
+            except Exception:  # noqa: BLE001 - one bad event never stops the clock
+                log.exception("event %s failed", label)
 
     def set_ship(self, name: str) -> None:
         """Put a sample ship in the editor (ships.NAMES), or "" to answer as if KSPSerialIO.Hmi.dll were missing."""
@@ -390,12 +485,13 @@ class Simulator:
             now = time.monotonic()
             dt = (now - last) * self.warp
             last = now
+            self._run_timers()
             with self.lock:
                 if self.board_driven and now - self._last_board > 3:  # board gone: the window drives again
                     self.board_driven = False
                     if self.vessel:
                         self.vessel.apply_controls(physics.Controls(**vars(self.manual)))
-                if self.scene == "closed":
+                if self.scene == "closed" or self.paused:
                     continue
                 self.ut += dt
                 if self.vessel and self.manual_values is None:  # on rails outside flight too, as in KSP

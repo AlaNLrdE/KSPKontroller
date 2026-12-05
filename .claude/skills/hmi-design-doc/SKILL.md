@@ -1,0 +1,61 @@
+---
+name: hmi-design-doc
+description: Rendering every HMI screen in every skin without the game and turning them into a design document (Markdown + HTML + PDF) for designers or an AI design reviewer. Use when someone asks for HMI screenshots, a gallery, a design review package, or to regenerate /Users/alan/Claude_Designs on the Mac.
+---
+
+## What exists (2026-12-04, build 99384d8)
+
+The first design document lives OUTSIDE the repo, on the Mac, in `/Users/alan/Claude_Designs/` (`README.md`
+there). It has 424 renders (5 skins x ~85 screens + 6 splash states), a manifest with the exact command behind
+each image, four chapters (`drafts/`), hand-written parts (`parts/`: intro, issues found, reviewer brief) and
+the tools that rebuild everything:
+
+1. `tools/render_all.sh` (about 9 min at JOBS=8; repo path at the top),
+2. `python3 tools/redact_address.py` (hides the display's LAN address, see below),
+3. `python3 tools/assemble.py` (joins parts + drafts, maps image placeholders to renders, gallery, index),
+4. `python3 tools/build_doc.py` (stdlib Markdown subset -> `design.html`, then headless Chrome -> `design.pdf`).
+
+Never commit renders to the repo: they are large, and some states may carry game art if made from a live session.
+
+## Rendering without the game
+
+* Target the Pi screen: `--size 2520x1680` with `--screenshot` (off-screen = SDL software renderer, as on the Pi).
+  `--screenshot` never shows GPU-renderer differences; for those use the live SIGUSR1 shot (raspberry-pi-hmi skill).
+* Always `XDG_CACHE_HOME=<empty dir>` and `--no-audio`: both binaries read the cache first, and a cache filled by a
+  real session puts game art (planet colour maps, icons, meshes) into the renders.
+* Flight scenes: `ksphmi --demo --skin S --flight-scene X` (instruments, cameras, cockpit, mechjeb, orbit, docking,
+  vessel, contracts, map). Extra demos: `--demo-eva`, `--demo-tracking`, `--demo-descent` (opens on INSTRUMENTS
+  with the DESCENT panel), `--demo-cameras N`; sub-states: `--orbit-side`, `--orbit-system`, `--mechjeb-page P`,
+  `--vessel-mode`, `--vessel-3d on` (`auto` is off with the software renderer), `--map-camera`.
+* `--demo` raises popups on a timer: REQUIREMENT MET about 2-7 s, CONTRACT COMPLETED about 7-17 s. Use
+  `--seconds 1.5` or `--seconds 19` for clean frames, 3 or 9 to capture a popup on purpose.
+* States `--demo` cannot reach (waiting, no vessel, stale + cautions, facility cards, VAB reports, editor modes,
+  docking states, MechJeb keypad/sheet 2, map camera states): `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests
+  [name-substring]` writes them for every skin in about 70 s, no rebuild. It takes ONE substring filter. Some
+  writers are fixed at 1920x1080 or 1260x840; record the real size. `instrument_review` writes `SKIN_vab.png` and
+  `vab_review` overwrites it: run `instrument_review_screenshots_on_request` alone into its own folder.
+* Splash: `ksphmi --splash --screenshot F --size 2520x1680 --splash-state system|network|offline|hmi|ready|failed`.
+* ksphmi's PNGs are stored almost uncompressed (about 12.7 MB at 2520x1680): recompress losslessly (Pillow
+  `save(optimize=True)` about 0.4 MB, `sips -s format png` about 0.5 MB) and check pixels are unchanged.
+* zsh does not split flags kept in a variable: loops over flag sets fail silently; write them as a bash script.
+
+## Privacy
+
+The waiting and no-vessel screens print "This display: <LAN IP> (<hostname>)" and there is no setting to hide
+it. Redact before sharing (`tools/redact_address.py`: picks the LARGEST text row in the bottom 12 %, because
+Classic/Apollo/Steampunk put the build line above it and KSP1/KSP2 below; refills each row with that row's
+background, never with copied rows, which ghost the neighbouring line). Check the result on a contact sheet.
+
+## Writing the document
+
+* Delegate in parallel: one agent renders (writes manifest.json), three write chapters from code + docs + their
+  own renders (visual system; flight scenes A; flight scenes B; facilities). All read-only on the repo, output
+  only under the document folder, image placeholders `renders/preview/<skin>/<NN>-<name>.jpg` mapped later.
+* Mark owner-approved decisions as "Approved by the owner (date)", open to critique with a stated reason, and
+  end with a reviewer brief that fixes criteria, constraints (software renderer, no bundled game art, data
+  honesty) and a table answer format (ID, location, criterion, observation, proposal in u, priority, effort).
+* Verify the issues the chapter agents report against a render before listing them as confirmed.
+* PDF checks without poppler: compile a small PDFKit tool (`swiftc -framework PDFKit -framework AppKit`;
+  `swift script.swift` fails to link AppKit in JIT) and Read the page PNGs. Headless Chrome `--screenshot` of
+  an HTML anchor deep in a long page comes out blank. Do not use `loading="lazy"` images: Chrome may print
+  them empty.

@@ -52,6 +52,21 @@ Basis basis(const Quat& q);
 /// Euler angles (degrees) to a vessel-to-surface quaternion, used by the demo source and the simulator.
 Quat attitude(double pitch, double heading, double roll);
 
+/// The rotation `b` then `a` (Hamilton product a * b): rotate(a * b, v) == rotate(a, rotate(b, v)).
+Quat operator*(const Quat& a, const Quat& b);
+
+/// Pitch, heading and roll in degrees of a vessel-to-surface quaternion, as attitude() takes them (heading 0..360).
+struct Euler {
+    double pitch = 0, heading = 0, roll = 0;
+};
+Euler euler(const Quat& q);
+
+/// A kerbal on EVA: kRPC's vessel axes put its nose at the kerbal's head and its belly at the kerbal's face, so a
+/// kerbal standing on the ground reads pitch +90 and a meaningless heading. This turns the attitude so that the
+/// nose is the face and the top is the head (a quarter turn about the vessel's right axis), as KSP's own NavBall
+/// shows a kerbal: standing upright reads level, heading the way the kerbal looks.
+Quat kerbal_attitude(const Quat& q);
+
 /// Spherical interpolation from a (t = 0) to b (t = 1) along the shortest arc; both are normalised first.
 /// Returns b for a zero / non-finite input.
 Quat slerp(const Quat& a, const Quat& b, double t);

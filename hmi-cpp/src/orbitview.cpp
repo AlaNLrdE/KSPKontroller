@@ -185,4 +185,105 @@ std::vector<std::vector<Point2>> dash_polyline(const std::vector<Point2>& points
     return out;
 }
 
+
+// ---- time along a conic ----
+namespace {
+bool open_conic(const Conic& c) { return c.eccentricity > 1 + 1e-9; }
+bool usable(const Conic& c) {
+    return c.p > 0 && std::isfinite(c.p) && std::isfinite(c.eccentricity) && c.eccentricity >= 0 &&
+           std::fabs(c.eccentricity - 1) > 1e-6;
+}
+double mean_of(const Conic& c, double nu) {
+    const double e = c.eccentricity;
+    if (!open_conic(c)) {
+        const double E = 2 * std::atan2(std::sqrt(1 - e) * std::sin(nu / 2), std::sqrt(1 + e) * std::cos(nu / 2));
+        return E - e * std::sin(E);
+    }
+    const double H = 2 * std::atanh(std::sqrt((e - 1) / (e + 1)) * std::tan(nu / 2));
+    return e * std::sinh(H) - H;
+}
+}  // namespace
+
+std::optional<double> mean_motion(const Conic& c, double mu) {
+    if (!usable(c) || !(mu > 0)) return std::nullopt;
+    const double a = std::fabs(c.p / (1 - c.eccentricity * c.eccentricity));
+    const double n = std::sqrt(mu / (a * a * a));
+    return std::isfinite(n) && n > 0 ? std::optional<double>(n) : std::nullopt;
+}
+
+std::optional<double> anomaly_after(const Conic& c, double mu, double from, double dt) {
+    const auto n = mean_motion(c, mu);
+    if (!n || !std::isfinite(from) || !std::isfinite(dt)) return std::nullopt;
+    const double e = c.eccentricity;
+    if (open_conic(c)) {
+        if (std::fabs(from) >= std::acos(-1 / e)) return std::nullopt;
+        const double M = mean_of(c, from) + *n * dt;
+        double H = std::asinh(M / e);
+        for (int i = 0; i < 60; ++i) {
+            const double step = (e * std::sinh(H) - H - M) / (e * std::cosh(H) - 1);
+            H -= step;
+            if (std::fabs(step) < 1e-12) break;
+        }
+        const double nu = 2 * std::atan(std::sqrt((e + 1) / (e - 1)) * std::tanh(H / 2));
+        return std::isfinite(nu) ? std::optional<double>(nu) : std::nullopt;
+    }
+    double M = std::fmod(mean_of(c, from) + *n * dt, 2 * PI);
+    if (M > PI) M -= 2 * PI;
+    if (M < -PI) M += 2 * PI;
+    double E = e < .8 ? M : (M < 0 ? -PI : PI);
+    for (int i = 0; i < 60; ++i) {
+        const double step = (E - e * std::sin(E) - M) / (1 - e * std::cos(E));
+        E -= step;
+        if (std::fabs(step) < 1e-12) break;
+    }
+    const double nu = 2 * std::atan2(std::sqrt(1 + e) * std::sin(E / 2), std::sqrt(1 - e) * std::cos(E / 2));
+    return std::isfinite(nu) ? std::optional<double>(nu) : std::nullopt;
+}
+
+std::optional<double> seconds_between(const Conic& c, double mu, double from, double to) {
+    const auto n = mean_motion(c, mu);
+    if (!n || !std::isfinite(from) || !std::isfinite(to)) return std::nullopt;
+    if (open_conic(c)) {
+        const double limit = std::acos(-1 / c.eccentricity);
+        if (std::fabs(from) >= limit || std::fabs(to) >= limit) return std::nullopt;
+        return (mean_of(c, to) - mean_of(c, from)) / *n;
+    }
+    double dM = std::fmod(mean_of(c, to) - mean_of(c, from), 2 * PI);
+    if (dM < 0) dM += 2 * PI;
+    return dM / *n;
+}
+
+std::optional<double> inbound_anomaly(const Conic& c, double r) {
+    if (!(c.p > 0) || !(r > 0) || !(c.eccentricity > 1e-9)) return std::nullopt;
+    const double k = (c.p / r - 1) / c.eccentricity;
+    if (!(k > -1 && k < 1)) return std::nullopt;
+    return -std::acos(k);
+}
+
+std::optional<RelativeNodes> relative_nodes(const Conic& c, const Vec3& r, const Vec3& v, const Vec3& target_r,
+                                            const Vec3& target_v) {
+    const auto n1 = unit(cross(r, v)), n2 = unit(cross(target_r, target_v));
+    if (!n1 || !n2) return std::nullopt;
+    // n2 x n1 points where the vessel crosses the target plane towards +n2. kRPC's frames are left-handed, so the
+    // cross products here are the negatives of the physical normals: that crossing is the descending node, and
+    // the ascending node lies opposite (checked against kRPC's Orbit.TrueAnomalyAtAN, 2026-12-01).
+    const Vec3 line = cross(*n2, *n1);
+    if (!(std::sqrt(dot(line, line)) > 1e-9)) return std::nullopt;  // coplanar: no node line
+    RelativeNodes out;
+    out.an = anomaly_of(c, line * -1.0);
+    out.dn = anomaly_of(c, line);
+    out.inclination = std::acos(std::max(-1.0, std::min(1.0, dot(*n1, *n2))));
+    return out;
+}
+
+std::optional<double> phase_angle(const Vec3& r, const Vec3& v, const Vec3& target_r) {
+    const auto n = unit(cross(r, v));
+    const auto here = unit(r);
+    if (!n || !here || !target_r.finite()) return std::nullopt;
+    const Vec3 there = target_r - *n * dot(*n, target_r);
+    double angle = std::atan2(dot(*n, cross(*here, there)), dot(*here, there));
+    if (angle < 0) angle += 2 * PI;
+    return angle;
+}
+
 }  // namespace ksphmi

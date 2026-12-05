@@ -116,6 +116,11 @@ public:
 
     Rect clip() const { return clip_; }
     void set_clip(const Rect& r);
+    /// How untextured shapes meet what is under them: SDL_BLENDMODE_BLEND (the default) or SDL_BLENDMODE_NONE
+    /// (replace, alpha included: painting onto a transparent cache texture). Every batch applies it to the renderer
+    /// itself, so a blend mode another caller left on the renderer never reaches the Canvas's shapes.
+    void set_blend(SDL_BlendMode mode);
+    SDL_BlendMode blend() const { return blend_; }
 
     // Shapes. Coordinates in pixels (floats), colours with alpha.
     /// Draw into `texture` (a SDL_TEXTUREACCESS_TARGET texture), or the screen with nullptr. Flushes the batch
@@ -134,6 +139,8 @@ public:
     void polyline(const std::vector<Pt>& points, bool closed, float width, Color c);
     /// Filled convex polygon; `feather` adds the anti-aliased edge (off for tiling cells).
     void polygon(const std::vector<Pt>& points, Color c, bool feather = true);
+    /// Filled convex polygon with a colour per point, blended across the triangles (no feathered edge).
+    void gradient_polygon(const std::vector<Pt>& points, const std::vector<Color>& colors);
     /// Arc on the square around (cx, cy): thickness inwards, angles counter-clockwise in radians.
     void arc(float cx, float cy, float radius, double start, double stop, float width, Color c);
     /// Raw triangles (positions in pixels, texture coordinates normalised).
@@ -166,6 +173,7 @@ private:
     Rect clip_;
     SDL_Texture* batch_texture_ = nullptr;
     bool batch_opaque_ = true;
+    SDL_BlendMode blend_ = SDL_BLENDMODE_BLEND;
     std::vector<SDL_Vertex> vertices_;
     std::vector<int> indices_;
     std::map<std::tuple<std::string, int, bool>, std::unique_ptr<Font>> fonts_;

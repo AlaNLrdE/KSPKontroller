@@ -2,6 +2,8 @@
 // Needs the TTF font (fonts-freefont-ttf, or KSPHMI_FONT).
 #include <SDL.h>
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <iterator>
@@ -17,10 +19,22 @@
 #include "apollo.hpp"
 #include "gameskin.hpp"
 #include "bootstate.hpp"
+#include "cautions.hpp"
 #include "check.hpp"
 #include "cockpit.hpp"
 #include "config.hpp"
 #include "display.hpp"
+#include "keyboard.hpp"
+#include "contractpopup.hpp"
+#include "camerafeed.hpp"
+#include "camerascene.hpp"
+#include "contractscene.hpp"
+#include "dockingscene.hpp"
+#include "flightdeck.hpp"
+#include "theme.hpp"
+#include "vesselscene.hpp"
+#include "mapscene.hpp"
+#include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
 #include "png.hpp"
@@ -32,6 +46,7 @@
 #include "steamdials.hpp"
 #include "shipreport.hpp"
 #include "splash.hpp"
+#include "gputextures.hpp"
 #include "telemetry.hpp"
 #include "theme.hpp"
 
@@ -49,12 +64,15 @@ Config repo_config() {
 }
 
 struct Screen {
-    Screen(int w, int h, const std::string& skin = "classic", Config cfg = Config()) {
+    /// `antialias`: the Canvas as on a GPU renderer (feathered edges, no opaque-batch shortcut).
+    Screen(int w, int h, const std::string& skin = "classic", Config cfg = Config(), bool antialias = false) {
         surface = SDL_CreateRGBSurfaceWithFormat(0, w, h, 32, SDL_PIXELFORMAT_ARGB8888);
         renderer = SDL_CreateSoftwareRenderer(surface);
-        canvas = std::make_unique<Canvas>(renderer, w, h, false);
+        canvas = std::make_unique<Canvas>(renderer, w, h, antialias);
         cfg.display.skin = skin;
         display = std::make_unique<Display>(cfg, *canvas);
+        display->hold_vessel_spin(30);  // frames drawn at different times stay comparable
+        display->set_vessel_render_thread(false);  // the 3D view's renders finish within their draw()
     }
     ~Screen() {
         display.reset();
@@ -235,14 +253,23 @@ TEST(vessel_panel_draws_both_views_inside_its_panel) {
         Screen s(size.first, size.second);
         const Rect panel = flight_layout(*s.canvas).vessel;
         Snapshot snap = demo();
-        for (bool heat : {false, true}) {
-            s.display->set_vessel_heat(heat);
-            for (int variant = 0; variant < 3; ++variant) {
-                if (variant == 1) snap.vessel_view.reset();  // no KSPHMIFlight: "NO VESSEL DATA"
-                if (variant == 2) {                          // one huge part far from the origin still fits
+        for (int mode = 0; mode < VESSEL_MODES; ++mode) {
+            s.display->set_vessel_mode(static_cast<VesselMode>(mode));
+            for (int variant = 0; variant < 5; ++variant) {
+                if (variant == 1) snap.vessel_wire.reset();  // plugin before 0.19.10.0: the side view
+                if (variant == 2) snap.vessel_view.reset();  // no KSPHMIFlight: "NO VESSEL DATA"
+                if (variant == 3) {                          // one huge part far from the origin still fits
                     VesselView v;
                     v.parts.push_back(VesselPart{{{1e5, 1e5}, {1e5 + 300, 1e5}, {1e5 + 150, 1e5 + 900}}, 0, 50, 99});
                     snap.vessel_view = std::make_shared<const VesselView>(v);
+                }
+                if (variant == 4) {  // a wireframe 100 km away with a firing engine still fits
+                    auto w = parse_vessel_wire("v=1 rev=1 parts=1 stages=1\np=0,1\nx=10000000:10000000:0,"
+                                               "10030000:10000000:0,10015000:10090000:5000\ne=0:1,1:2,2:0\n"
+                                               "g=10015000:10000000:0:0:-1000:0:L\n");
+                    CHECK(w && apply_vessel_wire_state(*w, "v=1 rev=1 parts=1 engines=1\ns=500:900:a\ng=1000:300\n"
+                                                           "c=10015000:10040000:0\n"));
+                    if (w) snap.vessel_wire = std::make_shared<const VesselWire>(*w);
                 }
                 s.fill(FILL);
                 const Rect before = s.canvas->clip();
@@ -470,6 +497,7 @@ Snapshot redux_report(const std::function<Vec3(const Vec3&)>& frame, bool encoun
     for (Encounter& e : report.encounters) map(e.center), map(e.position), map(e.velocity);
     Snapshot s = demo(report.ut);
     s.vessel = "Redux", s.body = report.body, s.body_radius = 600000, s.atmosphere_depth = 70000;
+    s.game = "ksp2", s.satellites.clear(), s.sun_direction.reset();  // Redux sends neither
     s.received = 100;
     ReduxOrbitTracker tracker;
     tracker.received(report, s.vessel, 100);
@@ -546,6 +574,58 @@ TEST(redux_orbit_report_draws_congruently_in_a_reflected_frame) {
                 CHECK_NEAR(got[i], expected[i], 2.5 / std::min(p.scale, reference.scale));  // marker pixel rounding
         }
     }
+}
+
+TEST(orbit_scene_views_and_relative_nodes) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen screen(1920, 1080, skin);
+        std::vector<std::string> text;
+        screen.canvas->on_text = [&](const std::string& v, const Rect&) { text.push_back(v); };
+        auto has = [&](const std::string& v) { return std::find(text.begin(), text.end(), v) != text.end(); };
+        screen.display->set_flight_scene(FlightScene::Orbit);
+        Snapshot snap = demo(600);
+        screen.display->draw(snap, 0);
+        CHECK(screen.display->orbit_scene_shown());
+        CHECK(screen.display->last_vessel_marker.has_value() && screen.display->last_sun_marker.has_value());
+        const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";  // letter by letter
+        CHECK(lettered || (has("APOAPSIS") && has("MANEUVER NODE")));
+        // The buttons and tabs answer clicks only while the scene is shown.
+        const OrbitSceneLayout l = orbit_scene_layout(*screen.canvas);
+        auto hit = screen.display->orbit_hit(l.side.centerx(), l.side.centery());
+        CHECK(hit && hit->kind == OrbitHit::Side);
+        hit = screen.display->orbit_hit(l.system.centerx(), l.system.centery());
+        CHECK(hit && hit->kind == OrbitHit::System);
+        hit = screen.display->orbit_hit(l.ribbon.tabs[0].centerx(), l.ribbon.tabs[0].centery());
+        CHECK(hit && hit->kind == OrbitHit::Tab && hit->index == 0);
+        // System zoom frames the moons; the side view still draws the vessel.
+        screen.display->orbit_system = true;
+        text.clear();
+        screen.display->draw(snap, 0);
+        CHECK(lettered || has("Mun"));
+        screen.display->orbit_system = false, screen.display->orbit_side = true;
+        screen.display->draw(snap, 0);
+        CHECK(screen.display->last_vessel_marker.has_value());
+        screen.display->set_flight_scene(FlightScene::Instruments);
+        screen.display->orbit_side = false;
+        screen.display->draw(snap, 0);
+        CHECK(!screen.display->orbit_scene_shown());
+        CHECK(!screen.display->orbit_hit(l.side.centerx(), l.side.centery()));
+    }
+    // A target vessel on a 10 degree inclined orbit: AN and DN on the vessel's orbit (KSP 1), none for KSP 2.
+    Screen s(1920, 1080, "classic");
+    Snapshot snap = demo(600);
+    const OrbitState& st = *snap.orbit_state;
+    const double inc = 10 * PI / 180, r = 900000, v = std::sqrt(st.mu / r);
+    snap.target_orbit = TargetOrbit{"Station", false, Vec3{r, 0, 0}, Vec3{0, v * std::sin(inc), v * std::cos(inc)}, 0};
+    s.display->orbit(orbit_panel(s), snap);
+    CHECK(s.display->last_an_marker.has_value() && s.display->last_dn_marker.has_value());
+    snap.game = "ksp2";
+    s.display->orbit(orbit_panel(s), snap);
+    CHECK(!s.display->last_an_marker && !s.display->last_dn_marker);
+    // Ctrl+8 / Ctrl+9 toggle the views.
+    Keyboard kb;
+    CHECK(kb.down(KeyEvent{Key::Digit, 8, true}, 0).orbit_side);
+    CHECK(kb.down(KeyEvent{Key::Digit, 9, true}, 0).orbit_system);
 }
 
 TEST(apsis_labels_stay_inside_orbit_panel_as_orbit_grows) {
@@ -898,6 +978,443 @@ TEST(auto_skin_follows_the_game) {
 }
 
 // KSPHMI_SHOTS=DIR saves the apollo screens that --demo --screenshot cannot reach (facility, no vessel, stale).
+TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
+    // A kerbal on EVA (user, 2026-12-01: VESSEL "looked weird", the NavBall "made no sense"): what a kerbal does not
+    // have (stages, side view, SAS, RCS, throttle, maneuver node) is not shown at all, not as placeholders.
+    const std::set<std::string> never = {"NO VESSEL DATA", "FUEL", "HEAT", "EMPTY", "RCS", "SAS", "THR", "HOLD",
+                                         "NO MANEUVER NODE", "PE SURFACE", "PE SURF", "PE ATMO", "Stage data unavailable",
+                                         "STAGE DATA UNAVAILABLE", "No pending activation stages", "CURRENT --",
+                                         "APOAPSIS (PLAN)", "NOT INSTALLED", "N/A", "UNKNOWN", "ABSENT"};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            const bool deck = std::string(skin) != "classic" && std::string(skin) != "steampunk";
+            const Rect card = flight_layout(*s.canvas, deck).vessel;
+            std::map<std::string, Rect> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen[t] = r;
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+                if (never.count(t)) check::fail(__FILE__, __LINE__, std::string(skin) + ": shown on EVA: " + t);
+            };
+            std::vector<std::string> meters;
+            s.display->on_gauge = [&](const std::string& label, const Rect&) { meters.push_back(label); };
+            for (double ut : {0.0, 1.0}) s.display->draw(demo_eva(ut), monotonic());
+            for (const char* text : {"ALAN KERMAN", "PILOT", "LEVEL 4"}) {
+                auto it = seen.find(text);
+                CHECK(it != seen.end());
+                if (it != seen.end() && !card.contains(it->second))
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": outside the kerbal card: " + text);
+            }
+            CHECK(!meters.empty());
+            for (const auto& m : meters)
+                if (m != "EVA PROPELLANT" && m != "EVA Propellant")
+                    check::fail(__FILE__, __LINE__, std::string(skin) + ": EVA meter " + m);
+            // Back to a ship: the craft panels return (the cached art follows).
+            seen.clear();
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { seen[t] = r; };
+            s.display->draw(demo(), monotonic());
+            CHECK(!seen.count("PILOT"));
+        }
+}
+
+TEST(tracking_station_shows_the_fleet_in_every_skin) {
+    // The Tracking Station "felt empty" (user, 2026-12-02): the program strip, the system scope and the fleet list.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            for (double now : {0.0, 9.0}) s.display->draw(demo_tracking(now), monotonic());
+            auto has = [&](const std::string& part) {
+                for (std::string t : seen) {
+                    for (char& ch : t) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+                    if (t.find(part) != std::string::npos) return true;
+                }
+                return false;
+            };
+            // Apollo and Steampunk letter-space their painter text glyph by glyph: only the plain skins are read back.
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            CHECK(!seen.empty());
+            for (const char* text : {"FUNDS", "2,087,801", "KERBOL", "COMING DOWN", "STATION DEBRIS", "ELIOS 1"})
+                if (!lettered && !has(text)) check::fail(__FILE__, __LINE__, std::string(skin) + ": missing " + text);
+            if (has("ACTIVE MISSIONS")) check::fail(__FILE__, __LINE__, std::string(skin) + ": static cards drawn too");
+            // Without a fleet (KSP 2, an older kRPC answer) the static cards stay.
+            Snapshot bare = demo_tracking(0);
+            bare.fleet.reset();
+            seen.clear();
+            s.display->draw(bare, monotonic());
+            if (!has("ACTIVE MISSIONS") && std::string(skin) == "classic")  // the others bake the cards into cached art
+                check::fail(__FILE__, __LINE__, std::string(skin) + ": no static cards without a fleet");
+        }
+}
+
+TEST(translucent_shapes_stay_translucent_whatever_blend_mode_was_left_on_the_renderer) {
+    // The Pi, 2026-12-04: after the VESSEL 3D view (or a MAP VIEW sphere cache) cleared its render target with the
+    // draw blend mode NONE and left it set, every translucent shape on the GPU renderer was drawn opaque (a solid
+    // green Tracking Station sweep over the planets). The software path reset it on its next opaque batch; an
+    // anti-aliased Canvas (the GPU path) never did. Each batch now sets the mode itself.
+    for (bool antialias : {false, true}) {
+        SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, 64, 64, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer* renderer = SDL_CreateSoftwareRenderer(surface);
+        {
+            Canvas c(renderer, 64, 64, antialias);
+            for (int frame = 0; frame < 60; ++frame) {
+                c.clear(Color{0, 0, 0});
+                SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_NONE);  // as a raw render-target clear leaves it
+                c.polygon({{8, 8}, {56, 8}, {56, 56}, {8, 56}}, Color{theme::GOOD.r, theme::GOOD.g, theme::GOOD.b, 56}, false);
+                c.fill_rect(0, 0, 4, 4, Color{theme::GOOD.r, theme::GOOD.g, theme::GOOD.b, 56});
+                c.flush();
+            }
+            auto at = [&](int x, int y) { return static_cast<const uint32_t*>(surface->pixels)[y * (surface->pitch / 4) + x]; };
+            for (uint32_t px : {at(32, 32), at(2, 2)}) {
+                const int g = int((px >> 8) & 0xFF);
+                if (std::abs(g - theme::GOOD.g * 56 / 255) > 3)
+                    check::fail(__FILE__, __LINE__, std::string(antialias ? "anti-aliased" : "plain") +
+                                                        ": not blended, green " + std::to_string(g));
+            }
+        }
+        SDL_DestroyRenderer(renderer);
+        SDL_FreeSurface(surface);
+    }
+    // The whole chain: the VESSEL 3D view, then the Tracking Station, matches the same after the wireframe view.
+    for (const char* skin : {"classic", "ksp1"}) {
+        const int W = 1260, H = 840;
+        Screen fresh(W, H, skin, Config(), true), after(W, H, skin, Config(), true);
+        after.display->set_vessel_3d_allowed(true);
+        Snapshot flight = demo(0);
+        flight.contract_events.reset();
+        const Snapshot tracking = demo_tracking(0);
+        for (Screen* s : {&fresh, &after}) {
+            s->display->set_flight_scene(FlightScene::Vessel);
+            s->display->draw(flight, 1);
+            CHECK(s->display->vessel_model_drawn() == (s == &after));
+            s->display->draw(tracking, 2);
+        }
+        long differ = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) differ += after.pixel(x, y) != fresh.pixel(x, y);
+        if (differ > 0) check::fail(__FILE__, __LINE__, std::string(skin) + ": " + std::to_string(differ) + " pixels differ");
+    }
+}
+
+TEST(the_games_body_look_replaces_the_illustration) {
+    // Duna with BodyThemes' "Duna is alive" (user, 2026-12-02: the HMI kept it red): an all-blue look must turn the
+    // ORBIT planet blue in every skin that draws in colour.
+    BodyLook ocean;
+    ocean.width = 32, ocean.height = 16, ocean.hash = "0cea0001";
+    for (int i = 0; i < 32 * 16; ++i) ocean.rgb.insert(ocean.rgb.end(), {20, 90, 230});
+    ocean.average[0] = 20, ocean.average[1] = 90, ocean.average[2] = 230;
+    auto looks = std::make_shared<BodyLooks>();
+    (*looks)["Duna"] = std::make_shared<const BodyLook>(ocean);
+    for (const char* skin : {"classic", "ksp1"}) {
+        Screen s(1280, 800, skin);
+        Snapshot duna = demo(500);
+        duna.body = "Duna", duna.body_radius = 320000, duna.atmosphere_depth = 50000;
+        auto bluish = [&] {
+            long red = 0, blue = 0;
+            const auto* px = static_cast<const uint8_t*>(s.surface->pixels);
+            for (int y = 0; y < s.surface->h; ++y)
+                for (int x = 0; x < s.surface->w; ++x) {
+                    const uint32_t p = *reinterpret_cast<const uint32_t*>(px + y * s.surface->pitch + x * 4);
+                    const int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                    if (b > 150 && b > r + 80 && g > 50 && g < 140) ++blue;
+                    if (r > 150 && r > b + 80 && g < 120) ++red;
+                }
+            return std::make_pair(red, blue);
+        };
+        OrbitArt::set_looks(nullptr);
+        s.display->draw(duna, monotonic());
+        const auto stock = bluish();
+        duna.body_looks = looks;
+        s.display->draw(duna, monotonic());
+        const auto themed = bluish();
+        if (!(themed.second > stock.second + 50 && themed.first <= stock.first))
+            check::fail(__FILE__, __LINE__, std::string(skin) + ": the look did not replace Duna's illustration");
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+            if (const char* file = std::getenv("KSPHMI_LOOK_DUNA")) {  // a real capture, 256 x 128 RGB
+                FILE* f = std::fopen(file, "rb");
+                BodyLook real = ocean;
+                real.width = 256, real.height = 128, real.hash = "real0001", real.rgb.assign(256 * 128 * 3, 0);
+                if (f && std::fread(real.rgb.data(), 1, real.rgb.size(), f) == real.rgb.size()) {
+                    (*looks)["Duna"] = std::make_shared<const BodyLook>(real);
+                    s.display->draw(duna, monotonic());
+                }
+                if (f) std::fclose(f);
+            }
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_duna_look.png"));
+        }
+    }
+    OrbitArt::set_looks(nullptr);
+}
+
+// KSPHMI_SHOTS=DIR: INSTRUMENTS with several cautions at once, in every skin, to review which one the single
+// caution window shows (Apollo lamp, Steampunk jewel, KSP1/KSP2 status button, Classic header word), the "+N" count
+// of the others and the value colours (PERIAPSIS, resource readouts; MonoPropellant 5 % = red, fuel 18 % = amber).
+// a: PE SURF + LOW FUEL + ESCAPE (an impact on a hyperbolic arc); b: LOW FUEL + ESCAPE, periapsis above the air;
+// c: a stale sample, NO DATA + PE ATMO + LOW FUEL + ESCAPE.
+TEST(caution_order_screenshots_on_request) {
+    const char* dir = std::getenv("KSPHMI_SHOTS");
+    if (!dir) return;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen s(2520, 1680, skin);
+        for (const char* state : {"a", "b", "c"}) {
+            Snapshot snap = demo(1200);
+            snap.eccentricity = 1.2;
+            snap.periapsis = state[0] == 'a' ? -50000 : state[0] == 'b' ? 250000 : 40000;
+            for (auto& r : snap.systems->resources)
+                if (r.name == "LiquidFuel" || r.name == "Oxidizer") r.amount = *r.capacity * .18;
+                else if (r.name == "MonoPropellant") r.amount = *r.capacity * .05;
+            const double now = monotonic();
+            snap.received = state[0] == 'c' ? now - 10 : now;
+            s.display->draw(snap, now);
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_caution_order_" + state + ".png"));
+        }
+    }
+}
+
+// The shared caution order (owner, 2026-12-05): PE SURF is reported red in Apollo and Steampunk, LOW FUEL and
+// ESCAPE amber; Steampunk's UPLINK, SAS and RCS jewels are green (R-003).
+TEST(apollo_and_steampunk_report_pe_surf_red_and_status_lamps_green) {
+    for (const char* skin : {"apollo", "steampunk"}) {
+        Screen s(1260, 840, skin);
+        Snapshot snap = demo(1200);
+        snap.eccentricity = 1.2, snap.periapsis = -50000;
+        for (auto& r : snap.systems->resources)
+            if (r.name == "LiquidFuel") r.amount = *r.capacity * .18;
+        double now = monotonic();
+        snap.received = now;
+        s.display->draw(snap, now);  // creates the skin
+        std::map<std::string, std::optional<Color>> seen;
+        ApolloSkin* look = std::string(skin) == "apollo" ? s.display->apollo() : s.display->steampunk();
+        CHECK(look != nullptr);
+        if (!look) continue;
+        look->on_lamp = [&](const std::string& legend, const Color* lit) {
+            seen[legend] = lit ? std::optional<Color>(*lit) : std::nullopt;
+        };
+        now = monotonic();
+        snap.received = now;
+        s.display->draw(snap, now);
+        auto red = [](const Color& c) { return c.r > 200 && c.g < 110 && c.b < 110; };
+        auto amber = [](const Color& c) { return c.r > 200 && c.g > 150 && c.b < 100; };
+        auto green = [](const Color& c) { return c.g > 200 && c.r < 180 && c.b < 180; };
+        CHECK(seen["PE SURF"] && red(*seen["PE SURF"]));
+        CHECK(seen["LOW FUEL"] && amber(*seen["LOW FUEL"]));
+        CHECK(seen["ESCAPE"] && amber(*seen["ESCAPE"]));
+        CHECK(seen.count("PE ATMO") && !seen["PE ATMO"]);
+        CHECK(seen["UPLINK"] && green(*seen["UPLINK"]));
+        if (snap.nav && snap.nav->sas) CHECK(seen["SAS"] && green(*seen["SAS"]));
+        // The approved hex values (F1, R-003): Apollo #F64E3A / #F6BE3E, status lamps #9BF28B; Steampunk
+        // #F64230 / #FFB22A, status jewels #7CE878.
+        const bool apollo = std::string(skin) == "apollo";
+        CHECK(seen["PE SURF"] && *seen["PE SURF"] == (apollo ? Color{246, 78, 58} : Color{246, 66, 48}));
+        CHECK(seen["LOW FUEL"] && *seen["LOW FUEL"] == (apollo ? Color{246, 190, 62} : Color{255, 178, 42}));
+        CHECK(seen["UPLINK"] && *seen["UPLINK"] == (apollo ? Color{155, 242, 139} : Color{124, 232, 120}));
+    }
+}
+
+namespace {
+// A demo vessel on an escape trajectory (ESCAPE) with LiquidFuel and Oxidizer at `fuel` and ElectricCharge at
+// `power`; `stale` makes the sample 10 s old (NO DATA).
+Snapshot caution_snapshot(double now, bool stale_sample, double periapsis, double power, double fuel) {
+    Snapshot snap = demo(1200);
+    snap.eccentricity = 1.2, snap.periapsis = periapsis;
+    for (auto& r : snap.systems->resources)
+        if (r.name == "ElectricCharge") r.amount = *r.capacity * power;
+        else if (r.name == "LiquidFuel" || r.name == "Oxidizer") r.amount = *r.capacity * fuel;
+    snap.received = stale_sample ? now - 10 : now;
+    return snap;
+}
+}  // namespace
+
+// R-001b (owner, 2026-12-05): the single caution window holds the shown legend and the " +N" count of the others at
+// the longest combinations, shrunk to fit and never cut or spilled, in every skin and at the HMI's screen sizes:
+// Apollo's fourth lamp (lamp width - 1.2u), Steampunk's CAUTION jewel (the room right of the jewel), the KSP1/KSP2
+// status button (width - 0.7u) and Classic's header word (3.4u, right-aligned at w - 2.5u, clear of the vessel name).
+TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
+    struct Case {
+        bool stale;
+        double periapsis, power, fuel;
+        const char *instrument, *game, *classic;
+    };
+    const Case cases[] = {
+        {true, 40000, .05, .18, "NO DATA +4", "NO DATA +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
+        {false, -50000, .05, .18, "PE SURF +3", "PE SURFACE +3", "PE SURF +3"},
+        {false, 250000, .05, .18, "LOW PWR +2", "LOW POWER +2", "LOW PWR +2"},
+        {false, 250000, 1, .18, "LOW FUEL +1", "LOW FUEL +1", "LOW FUEL +1"},
+    };
+    const std::pair<int, int> sizes[] = {{2520, 1680}, {1920, 1080}, {1260, 840}, {1024, 600}};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string name = skin;
+        for (const auto& [width, height] : sizes) {
+            Screen s(width, height, skin);
+            const double u = s.canvas->u, w = s.canvas->w;
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (r.y < 7 * u) texts.emplace_back(t, r);  // the header band
+            };
+            for (const Case& k : cases) {
+                const double now = monotonic();
+                const Snapshot snap = caution_snapshot(now, k.stale, k.periapsis, k.power, k.fuel);
+                texts.clear();
+                s.display->draw(snap, now);
+                const std::string want =
+                    name == "classic" ? k.classic : name == "ksp1" || name == "ksp2" ? k.game : k.instrument;
+                const std::string where =
+                    name + " " + std::to_string(width) + "x" + std::to_string(height) + " " + want;
+                if (name == "steampunk") {
+                    // label() draws one glyph at a time: gather the jewel's glyphs left to right.
+                    const Rect jewel = Rect::f(w * .60 + 3 * w * .10, .9 * u, w * .10 - 1.2 * u, 5.2 * u);
+                    std::vector<std::pair<std::string, Rect>> glyphs;
+                    for (const auto& t : texts)
+                        if (t.second.x >= jewel.x && t.second.centery() < jewel.bottom()) glyphs.push_back(t);
+                    std::sort(glyphs.begin(), glyphs.end(),
+                              [](const auto& a, const auto& b) { return a.second.x < b.second.x; });
+                    std::string shown, expected;
+                    int right = 0;
+                    for (const auto& g : glyphs) shown += g.first, right = std::max(right, g.second.right());
+                    for (char ch : want)
+                        if (ch != ' ') expected += ch;
+                    if (shown != expected || right > jewel.right() - .2 * u + 1)
+                        std::fprintf(stderr, "  %s: shown '%s', right %d of %d\n", where.c_str(), shown.c_str(), right,
+                                     jewel.right());
+                    CHECK(shown == expected);
+                    CHECK(right <= jewel.right() - .2 * u + 1);
+                    continue;
+                }
+                const Rect* found = nullptr;
+                for (const auto& t : texts)
+                    if (t.first == want) found = &t.second;
+                if (!found) std::fprintf(stderr, "  %s: legend not drawn whole\n", where.c_str());
+                CHECK(found != nullptr);
+                if (!found) continue;
+                const Rect r = *found;
+                Rect room;
+                if (name == "apollo") {
+                    const Rect lamp = Rect::f(w * .79 + 3 * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
+                    room = Rect::f(lamp.x + .6 * u, lamp.y, lamp.w - 1.2 * u, lamp.h);
+                } else if (name == "ksp1" || name == "ksp2") {
+                    const Rect button = Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u);
+                    room = Rect::f(button.x + .35 * u, button.y, button.w - .7 * u, button.h);
+                } else {
+                    // Classic: the dot (0.9u, 1.6u left of the word) stays clear of the vessel name.
+                    int name_right = 0;
+                    for (const auto& t : texts)
+                        if (t.first == snap.vessel) name_right = t.second.right();
+                    CHECK(name_right > 0);
+                    room = Rect::f(name_right + 2.5 * u + u, 0, w - 2.5 * u - (name_right + 3.5 * u), 7 * u);
+                }
+                const bool inside = r.x >= room.x - 1 && r.right() <= room.right() + 1;
+                if (!inside)
+                    std::fprintf(stderr, "  %s: text %d..%d, room %d..%d\n", where.c_str(), r.x, r.right(), room.x,
+                                 room.right());
+                CHECK(inside);
+            }
+        }
+    }
+}
+
+// R-021 (owner, 2026-12-05): Apollo's fourth annunciator is a master caution. Unlit, its engraved legend (cached
+// art) reads CAUTION in the dim ink #778F75 and the live layer leaves it alone; lit, the live face shows the top
+// caution and covers the engraving.
+TEST(apollo_unlit_caution_lamp_reads_caution) {
+    Screen s(1260, 840, "apollo");
+    const double u = s.canvas->u, w = s.canvas->w;
+    const Rect lamp = Rect::f(w * .79 + 3 * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
+    double now = monotonic();
+    Snapshot calm = caution_snapshot(now, false, 250000, 1, 1);
+    calm.eccentricity = .1;
+    CHECK(top_caution(caution_flags(calm, now, resource_fraction(calm, "LiquidFuel"))) == Caution::None);
+    std::vector<std::string> texts;
+    s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+        if (r.centerx() > lamp.x && r.centerx() < lamp.right() && r.centery() < lamp.bottom()) texts.push_back(t);
+    };
+    {
+        FlightDeck deck(*s.display);
+        deck.draw(*s.canvas, true, calm, 0);  // the panel art, as ApolloSkin caches it
+        CHECK(texts.size() == 1 && texts[0] == "CAUTION");
+        texts.clear();
+        deck.draw(*s.canvas, false, calm, now);  // unlit: nothing over the engraving
+        CHECK(texts.empty());
+        Snapshot low = caution_snapshot(now, false, 250000, 1, .18);
+        low.eccentricity = .1;
+        texts.clear();
+        deck.draw(*s.canvas, false, low, now);
+        CHECK(texts.size() == 1 && texts[0] == "LOW FUEL");
+    }
+    s.canvas->on_text = nullptr;
+    auto dim_pixels = [&](const Rect& r) {
+        int n = 0;
+        for (int y = r.y; y < r.bottom(); ++y)
+            for (int x = r.x; x < r.right(); ++x) n += s.pixel(x, y) == 0x778F75;
+        return n;
+    };
+    now = monotonic(), calm.received = now;
+    s.display->draw(calm, now);
+    CHECK(dim_pixels(lamp) > 0);
+    Snapshot low = caution_snapshot(now, false, 250000, 1, .18);
+    low.eccentricity = .1;
+    s.display->draw(low, now);
+    CHECK(dim_pixels(lamp.inflate(-.5 * u, -.5 * u)) == 0);
+}
+
+// F1 (owner, 2026-12-05): Classic's header word shows the top caution in flight with fresh data (WARN #FFBA48, PE
+// SURF BAD #FF5C5C), LIVE in GOOD #60DE8C when none; NO DATA stays WARN. KSP1/KSP2 keep their words (PE SURFACE,
+// LOW POWER) on the status button, amber #F8C72F / red #F85543. The colour is read from the Classic dot's centre and
+// from the left edge of the KSP button.
+TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
+    struct Case {
+        bool stale;
+        double periapsis, power, fuel, eccentricity;
+        const char *classic, *game;
+        uint32_t classic_color, game_color;
+    };
+    const Case cases[] = {
+        {false, 250000, 1, 1, .1, "LIVE", nullptr, 0x60DE8C, 0},
+        {false, -50000, .05, .18, 1.2, "PE SURF +3", "PE SURFACE +3", 0xFF5C5C, 0xF85543},
+        {false, 40000, 1, 1, .1, "PE ATMO", "PE ATMO", 0xFFBA48, 0xF8C72F},
+        {false, 250000, .05, 1, .1, "LOW PWR", "LOW POWER", 0xFFBA48, 0xF8C72F},
+        {false, 250000, 1, 1, 1.2, "ESCAPE", "ESCAPE", 0xFFBA48, 0xF8C72F},
+        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA", 0xFFBA48, 0xF8C72F},
+    };
+    for (const char* skin : {"classic", "ksp1", "ksp2"}) {
+        const bool classic = std::string(skin) == "classic";
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u, w = s.canvas->w;
+        std::map<std::string, Rect> texts;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (r.y < 7 * u) texts[t] = r;
+        };
+        for (const Case& k : cases) {
+            if (!classic && !k.game) continue;
+            const double now = monotonic();
+            Snapshot snap = caution_snapshot(now, k.stale, k.periapsis, k.power, k.fuel);
+            snap.eccentricity = k.eccentricity;
+            texts.clear();
+            s.display->draw(snap, now);
+            const std::string want = classic ? k.classic : k.game;
+            CHECK(texts.count(want) == 1);
+            if (!texts.count(want)) {
+                std::fprintf(stderr, "  %s: '%s' not drawn\n", skin, want.c_str());
+                continue;
+            }
+            const Rect r = texts[want];
+            const uint32_t got =
+                classic ? s.pixel(int(r.x - 1.6 * u), r.centery())
+                        : s.pixel(int(Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u).x + .1 * u),
+                                  Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u).centery());
+            const uint32_t expected = classic ? k.classic_color : k.game_color;
+            if (got != expected)
+                std::fprintf(stderr, "  %s '%s': colour %06X, want %06X\n", skin, want.c_str(), got, expected);
+            CHECK(got == expected);
+        }
+    }
+}
+
 TEST(instrument_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
@@ -949,7 +1466,7 @@ TEST(instrument_review_screenshots_on_request) {
         o.position = o.position * k, o.velocity = o.velocity * v, o.mu = mu;
         sun.orbit_state = o;
     }
-    sun.body = "Sun", sun.body_radius = 261600000, sun.atmosphere_depth = 0, sun.maneuver_orbit.reset();
+    sun.body = "Kerbol", sun.body_radius = 261600000, sun.atmosphere_depth = 0, sun.maneuver_orbit.reset();
     s.display->draw(sun, monotonic());
     CHECK(save_png(s.surface, prefix + "_sun.png"));
     // Duna with Ike targeted (live game 2026-11-16): the closest approach markers, then the planned encounter.
@@ -957,6 +1474,9 @@ TEST(instrument_review_screenshots_on_request) {
     CHECK(save_png(s.surface, prefix + "_target.png"));
     s.display->draw(duna_ike(true), monotonic());
     CHECK(save_png(s.surface, prefix + "_encounter.png"));
+    // Alan Kerman on EVA on Duna: the kerbal card, the jetpack's propellant, no craft controls.
+    s.display->draw(demo_eva(4), monotonic());
+    CHECK(save_png(s.surface, prefix + "_eva.png"));
     }
 }
 
@@ -1314,11 +1834,28 @@ TEST(game_themes_cache_art_and_keep_native_resource_names_and_absence_semantics)
         CHECK(std::find(gauges.begin(),gauges.end(),"Hydrogen")!=gauges.end());
         CHECK(std::find(text.begin(),text.end(),"UNKNOWN")!=text.end());
         CHECK(std::find(gauges.begin(),gauges.end(),"LiquidFuel")==gauges.end());
-        snap.systems->stages.clear();text.clear();screen.display->draw(snap,0);
-        CHECK(std::find(text.begin(),text.end(),"STAGE DATA UNAVAILABLE")!=text.end());
-        CHECK(std::find(text.begin(),text.end(),"LOW FUEL")!=text.end());
+        auto has=[&](const char* v){return std::find(text.begin(),text.end(),v)!=text.end();};
+        // STAGING: the burning stage in detail, the others as rows.
+        CHECK(has("STAGE 2  ACTIVE")&&has("1430 m/s")&&has("1.42")&&has("285 s")&&has("215 kN")&&has("18.4 > 11.2 t"));
+        CHECK(has("PENDING")&&has("820"));
+        // An active stage without engines (a decoupler): the next stage with delta-v is the detail, the active one a row.
+        snap.systems->stages[0].delta_v=0;text.clear();screen.display->draw(snap,0);
+        CHECK(has("STAGE 1  NEXT BURN")&&has("ACTIVE"));
+        CHECK(has("LOW FUEL"));
+        // KSP 2 Redux sends no stage data: no staging panel at all, NEXT EVENTS takes its place (new art).
+        snap.game="ksp2";snap.systems->stages.clear();text.clear();screen.display->draw(snap,0);
+        CHECK_EQ(renderer->builds,before+2);
+        CHECK(!has("STAGE 1  NEXT BURN")&&!has("STAGE 2  ACTIVE"));
+        CHECK(!has("NO LATER STAGES")&&!has("ACTIVE")&&!has("PENDING"));
+        CHECK(has("LOW FUEL"));
         snap.ut=std::numeric_limits<double>::quiet_NaN();text.clear();screen.display->draw(snap,0);
-        CHECK(std::find(text.begin(),text.end(),"HISTORY DATA UNAVAILABLE")!=text.end());
+        // NEXT EVENTS: apsides need no UT; with nothing ahead the panel says so.
+        CHECK(std::any_of(text.begin(),text.end(),[](const std::string& v){return v.rfind("T- ",0)==0;}));
+        CHECK(!has("WARP 50x"));snap.warp_rate=50;text.clear();screen.display->draw(snap,0);CHECK(has("WARP 50x"));
+        snap.time_to_apoapsis=snap.time_to_periapsis=-1;snap.nav.reset();snap.encounters.clear();snap.approach.reset();
+        snap.periapsis=std::max(snap.periapsis,snap.atmosphere_depth+1);
+        text.clear();screen.display->draw(snap,0);
+        CHECK(std::find(text.begin(),text.end(),"NO UPCOMING EVENTS")!=text.end());
         text.clear();snap.state=State::Connecting;screen.display->draw(snap,0);
         CHECK(std::find(text.begin(),text.end(),"WAITING FOR GAME")!=text.end());
         CHECK(std::find(text.begin(),text.end(),"SAS")==text.end());
@@ -1653,7 +2190,9 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
         for (int i = 0; i < CTL_COUNT; ++i) {
             const Rect& f = l.face[size_t(i)];
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
-            const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb;
+            const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCameras || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
+                             Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabDocking || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
+                             Ctl(i) == Ctl::TabMap;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
@@ -1745,9 +2284,20 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
     for (const auto& size : {std::pair<int, int>{1260, 840}, {1920, 1080}, {2520, 1680}, {2940, 1846}, {1024, 768}}) {
         Screen s(size.first, size.second);
         const Rect screen(0, 0, size.first, size.second);
-        for (MjPage page : {MjPage::Menu, MjPage::Ascent})
+        for (int pi = 0; pi < MJ_PAGE_COUNT; ++pi)
             for (int path = -1; path <= 2; ++path) {
-                const MechJebLayout l = mechjeb_layout(*s.canvas, page, path);
+                const MjPage page = MjPage(pi);
+                if (page != MjPage::Ascent && path != 0) continue;  // only Ascent Guidance depends on the path
+                int values = 0, sheets = mechjeb_layout(*s.canvas, page, path).sheets;
+                CHECK(sheets >= 1 && sheets <= 2);
+                for (int sheet = 0; sheet < sheets; ++sheet) {
+                const MechJebLayout l = mechjeb_layout(*s.canvas, page, path, sheet);
+                CHECK(l.sheet == sheet && l.sheets == sheets);
+                for (const MjItem& item : l.items) values += item.ctl.kind == MjControl::Value;
+                int modules = 0, arms = 0;
+                for (const MjItem& item : l.items) modules += item.ctl.kind == MjControl::Module, arms += item.ctl.kind == MjControl::Arm;
+                CHECK_EQ(modules, MJ_MODULE_COUNT);  // the menu on every sheet
+                if (sheet == 0 && page != MjPage::Menu && page != MjPage::SmartAss) CHECK_EQ(arms, 1);  // ARM on the first sheet
                 const std::vector<Rect> blocks = mechjeb_blocks(l);
                 for (const Rect& b : blocks) CHECK(screen.contains(b));
                 for (size_t i = 0; i < l.groups.size(); ++i) {
@@ -1761,22 +2311,37 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
                     bool inside = false;
                     for (const Rect& b : blocks) inside = inside || b.contains(item.face);
                     if (!inside) check::fail(__FILE__, __LINE__, "control outside its group: " + name);
-                    if (item.ctl.kind != MjControl::Module)  // a module tile is its group
-                        for (const Rect& o : placed)
-                            if (o.collides(item.face)) check::fail(__FILE__, __LINE__, "controls overlap: " + name);
-                    if (item.ctl.kind != MjControl::Module) placed.push_back(item.face);
+                    for (const Rect& o : placed)
+                        if (o.collides(item.face)) check::fail(__FILE__, __LINE__, "controls overlap: " + name);
+                    placed.push_back(item.face);
                     const KeypadLayout none;
                     const auto hit = mechjeb_hit(l, false, none, item.face.centerx(), item.face.centery());
                     if (!hit || !(*hit == item.ctl)) check::fail(__FILE__, __LINE__, "not hit at its centre: " + name);
                 }
                 for (const Rect& r : l.flight)
                     for (const Rect& f : placed) CHECK(!r.collides(f));
-                CHECK(!mechjeb_hit(l, false, KeypadLayout{}, 1, 1));  // the header is not a control
-                if (page == MjPage::Ascent) {
-                    int values = 0;
-                    for (const MjItem& item : l.items) values += item.ctl.kind == MjControl::Value;
-                    CHECK_EQ(values, path == 0 || path == 2 ? 17 : path == 1 ? 14 : 12);
+                for (const MjReadout& r : l.readouts) {  // readouts: inside a group, clear of every control
+                    bool inside = false;
+                    for (const Rect& b : blocks) inside = inside || b.contains(r.face);
+                    if (!inside) check::fail(__FILE__, __LINE__, std::string(mj_page_name(page)) + ": readout outside: " + r.key);
+                    for (const Rect& f : placed)
+                        if (f.collides(r.face)) check::fail(__FILE__, __LINE__, std::string(mj_page_name(page)) + ": readout overlaps: " + r.key);
                 }
+                for (const Rect& r : {l.status, l.notice})
+                    if (r.w > 0) {
+                        bool inside = false;
+                        for (const Rect& b : blocks) inside = inside || b.contains(r);
+                        CHECK(inside);
+                        for (const Rect& f : placed) CHECK(!r.collides(f));
+                    }
+                // every key a page shows has a field and is in the fixture's report
+                for (const MjItem& item : l.items)
+                    if (!item.ctl.key.empty() && !mj_field(item.ctl.key))
+                        check::fail(__FILE__, __LINE__, "no field for " + item.ctl.key);
+                CHECK(!mechjeb_hit(l, false, KeypadLayout{}, 1, 1));  // the header is not a control
+                }
+                if (page == MjPage::Ascent)  // every setting on one of the sheets
+                    CHECK_EQ(values, path == 0 || path == 2 ? 17 : path == 1 ? 14 : 12);
             }
         // the keypad: inside the screen, its keys inside it, no overlaps, each one hit; nothing else while open
         const KeypadLayout k = keypad_layout(*s.canvas);
@@ -1789,8 +2354,8 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
             const auto hit = mechjeb_hit(l, true, k, r.centerx(), r.centery());
             CHECK(hit && hit->kind == MjControl::Pad && hit->index == i);
         }
-        const Rect& back = l.items[size_t(FLIGHT_SCENES)].face;  // < MECHJEB, outside the keypad
-        CHECK(!mechjeb_hit(l, true, k, back.centerx(), back.centery()));
+        const Rect& menu = l.items[size_t(FLIGHT_SCENES)].face;  // ASCENT GUIDANCE in the menu, beside the keypad
+        CHECK(!mechjeb_hit(l, true, k, menu.centerx(), menu.centery()));
     }
 }
 
@@ -1815,7 +2380,7 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
                                                         ": text outside its group: " + t + " at " + std::to_string(r.x) + "," + std::to_string(r.y) + " " + std::to_string(r.w) + "x" + std::to_string(r.h));
             };
             auto draw = [&](const Snapshot& sn, double now) {
-                blocks = mechjeb_blocks(mechjeb_layout(*s.canvas, input.page(), mechjeb_path(sn)));
+                blocks = mechjeb_blocks(mechjeb_layout(*s.canvas, input.page(), mechjeb_path(sn), input.sheet()));
                 if (input.keypad().is_open())  // its painted backdrop (Apollo writes frame titles on the frame line)
                     blocks.push_back(keypad_layout(*s.canvas).rect.inflate(2 * s.canvas->u, 2 * s.canvas->u));
                 d.draw(sn, now);
@@ -1841,7 +2406,27 @@ TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
                 sn.mechjeb_reply = MechJebReply{uint32_t(path + 1), "ascent.limit_qa", "invalid value"};
                 input.update(sn, 2.1);
                 draw(sn, 2.2);
+                input.press({MjControl::Sheet}, sn, 2.2);  // the second sheet (PAGE 2/2)
+                draw(sn, 2.25);
             }
+            for (int pi = int(MjPage::Maneuver); pi < MJ_PAGE_COUNT; ++pi) {  // phase 2 pages, live and long texts
+                input.set_page(MjPage(pi));
+                Snapshot sn = snap;
+                auto r = std::make_shared<MechJebReport>(*snap.mechjeb);
+                for (const char* k : {"landing.status", "rendezvous.status", "docking.status", "spaceplane.status",
+                                      "maneuver.error", "target.name", "spaceplane.runway_name", "node.burn_time"})
+                    r->values[k] = "An extremely long MechJeb text that never fits on one line of its group";
+                r->values["translatron.mode"] = "3", r->values["node.enabled"] = "1", r->values["smartass.target"] = "6";
+                r->values["target.distance"] = "1e15";  // off the scale
+                r->values.erase("airplane.speed");      // unknown
+                sn.mechjeb = r;
+                input.press({MjControl::Arm}, sn, 2);
+                draw(sn, 2.2);
+                input.press({MjControl::Sheet}, sn, 2.2);  // a second sheet where the page has one
+                draw(sn, 2.25);
+                draw(snap, 2.3);
+            }
+            input.set_page(MjPage::Ascent);
             Snapshot bare = snap;  // no data, not installed, no core, error: veiled controls, no values
             bare.mechjeb.reset();
             bare.mechjeb_problem = "No such procedure KSPHMIFlight.MechJebRevision (an older KSPSerialIO.Hmi.dll)";
@@ -1878,10 +2463,20 @@ TEST(mechjeb_review_screenshots_on_request) {
         input.press({MjControl::Arm}, snap, 1), input.press({MjControl::Plus, 0, "ascent.altitude"}, snap, 1.2);
         s.display->draw(snap, 1.6);
         CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_ascent.png"));
+        input.press({MjControl::Sheet}, snap, 1.6);
+        s.display->draw(snap, 1.7);
+        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_ascent_sheet2.png"));
+        input.set_page(MjPage::Ascent);
         input.press({MjControl::Value, 0, "ascent.altitude"}, snap, 2);
         for (int k : {9, 5, int(PAD_POINT), 5}) input.press({MjControl::Pad, k}, snap, 2);
         s.display->draw(snap, 2.1);
         CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_keypad.png"));
+        input.press({MjControl::Pad, PAD_CANCEL}, snap, 2.2);
+        for (int pi = int(MjPage::Maneuver); pi < MJ_PAGE_COUNT; ++pi) {
+            input.set_page(MjPage(pi));
+            s.display->draw(snap, 3 + pi);
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_mechjeb_" + mj_page_name(MjPage(pi)) + ".png"));
+        }
     }
 }
 
@@ -1892,4 +2487,1769 @@ int main(int argc, char** argv) {
     TTF_Quit();
     SDL_Quit();
     return rc;
+}
+
+TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
+    // "A special view when the course is an impact" (user, 2026-12-02): the profile with the impact and the burn in
+    // the ORBIT panel, the profile and the ground map in the ORBIT scene, the readouts in its data column.
+    BodyLook moon;  // a grey Mun with a dark band south of the equator
+    moon.width = 64, moon.height = 32, moon.hash = "a00e0001";
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 64; ++x) {
+            const uint8_t v = y > 16 && y < 20 ? 40 : 150;
+            moon.rgb.insert(moon.rgb.end(), {v, v, uint8_t(v + 5)});
+        }
+    auto looks = std::make_shared<BodyLooks>();
+    (*looks)["Mun"] = std::make_shared<const BodyLook>(moon);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            Snapshot snap = demo_descent(3);
+            snap.body_looks = looks;
+            s.display->draw(snap, monotonic());
+            CHECK(s.display->last_descent.has_value());
+            CHECK(s.display->last_impact_marker && s.display->last_burn_marker && s.display->last_vessel_marker);
+            if (s.display->last_impact_marker && s.display->last_vessel_marker)
+                CHECK(s.display->last_impact_marker->x > s.display->last_vessel_marker->x);
+            CHECK(!s.display->last_descent_map);  // the panel has no room for the map
+            CHECK(lettered || (has("LANDING") && has("Midland Craters") && has("IMPACT T-")));
+            s.display->set_flight_scene(FlightScene::Orbit);
+            seen.clear();
+            s.display->draw(snap, monotonic());
+            CHECK(s.display->last_descent_map && s.display->last_impact_marker);
+            CHECK(lettered || (has("IMPACT IN") && has("SUICIDE BURN") && has("BURN TIME")));
+            // The ground map (user, 2026-12-04): relief from the terrain tiles over the whole map, the impact's and
+            // the ship's positions labelled as such, the site's slope, a scale bar, the waypoints, the biomes.
+            CHECK(s.display->last_descent_terrain_cover == 100);
+            CHECK(lettered || (has("IMPACT 2.") && has("SHIP 2.") && has("SLOPE") && has("N") && has(" km")));
+            CHECK(lettered || (has("Crater Survey") && has("Site Alpha-7") && has("Midland") && has("ELEV ")));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_descent_scene.png"));
+            // Without terrain tiles (a plugin older than 0.19.12.0) the map still draws, from the body's look.
+            Snapshot plain = snap;
+            plain.terrain.reset();
+            auto old_report = std::make_shared<DescentReport>(*snap.descent);
+            old_report->terrain.reset(), old_report->sites.clear(), old_report->slope.reset();
+            plain.descent = old_report;
+            seen.clear();
+            s.display->draw(plain, monotonic());
+            CHECK(s.display->last_descent_map && s.display->last_descent_terrain_cover == -1);
+            CHECK(lettered || has("GROUND: GAME COLOUR MAP, NO RELIEF"));
+            // SYSTEM (numpad 9) still shows the system, not the fall.
+            s.display->orbit_system = true;
+            s.display->draw(snap, monotonic());
+            CHECK(!s.display->last_descent_map);
+            s.display->orbit_system = false;
+            // Climbing away: the orbit drawing again.
+            Snapshot up = snap;
+            up.vertical_speed = 40;
+            s.display->draw(up, monotonic());
+            CHECK(!s.display->last_descent.has_value());
+        }
+}
+
+TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
+    // The CONTRACTS flight scene (user, 2026-12-03): the demo's four active and two finished contracts (the shared
+    // fixture), then thirty to force pages, the reasons for an empty list, every skin and size. Text stays on screen,
+    // every card is inside the list on exactly one page, the cards never overlap, tabs and NEXT PAGE are hit.
+    ContractsReport many = *demo_contracts_report(0);
+    for (int i = 0; i < 4; ++i)
+        for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Contracts);
+            Snapshot snap = demo(0);
+            CHECK(snap.contracts && snap.contracts->contracts.size() == 6);
+            s.display->draw(snap, 1);
+            CHECK(s.display->contracts_shown());
+            CHECK(lettered || (has("Explore Duna.") && has("NO DEADLINE") && has("Zaltonic Electronics") && has("152,340")));
+            if (w >= 1920) CHECK(lettered || (has("COMPLETED") && has("FAILED") && has("FUNDS -4,400")));  // finished cards
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contracts.png"));
+
+            const ContractsSceneLayout l = contracts_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.summary, l.list, l.next, l.page}) CHECK(screen.contains(r));
+            CHECK(l.summary.contains(l.next) && !l.summary.collides(l.list));
+            for (const Rect& cell : l.cells) CHECK(l.summary.contains(cell) && !cell.collides(l.next));
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                CHECK(screen.contains(t));
+                const auto hit = contracts_scene_hit(l, t.centerx(), t.centery());
+                CHECK(hit && hit->kind == ContractsHit::Tab && hit->index == i);
+            }
+            const auto next = contracts_scene_hit(l, l.next.centerx(), l.next.centery());
+            CHECK(next && next->kind == ContractsHit::NextPage);
+            const auto page = s.display->contracts_hit(l.list.centerx(), l.list.centery());
+            CHECK(page && page->kind == ContractsHit::NextPage);
+
+            const auto order = contracts_by_deadline(many);
+            const auto pages = contract_pages(l.list, s.canvas->u, order);
+            CHECK(pages.size() > 1);
+            std::map<const Contract*, int> placed;
+            for (const auto& cards : pages) {
+                CHECK(!cards.empty());
+                for (size_t i = 0; i < cards.size(); ++i) {
+                    ++placed[cards[i].contract];
+                    CHECK(l.list.contains(cards[i].r));
+                    CHECK(cards[i].rows >= 1 && cards[i].rows <= cards[i].contract->params.size());
+                    for (size_t j = 0; j < i; ++j) CHECK(!cards[i].r.collides(cards[j].r));
+                }
+            }
+            CHECK_EQ(placed.size(), order.size());
+            for (const auto& [c, n] : placed) CHECK_EQ(n, 1);
+            // Twenty contracts: a page counter, and a click turns the page.
+            snap.contracts = std::make_shared<const ContractsReport>(many);
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("PAGE 1/"));
+            s.display->next_contracts_page();
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("PAGE 2/"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contracts_page2.png"));
+            // Why the list is empty.
+            Snapshot none = snap;
+            none.contracts.reset();
+            none.contracts_problem = "No such procedure Contracts";
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || (has("NO CONTRACT DATA") && has("0.19.9.0")));
+            ContractsReport sandbox;
+            sandbox.mode = "sandbox";
+            none.contracts = std::make_shared<const ContractsReport>(sandbox);
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || has("SANDBOX GAME"));
+            ContractsReport empty;
+            empty.mode = "career";
+            none.contracts = std::make_shared<const ContractsReport>(empty);
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || has("NO ACTIVE CONTRACTS"));
+            none.game = "ksp2";
+            none.contracts.reset();
+            seen.clear();
+            s.display->draw(none, 1);
+            CHECK(lettered || has("NO CONTRACTS IN KSP 2"));
+        }
+}
+
+TEST(docking_scene_fits_every_screen_in_every_state) {
+    // The DOCKING flight scene (user, 2026-12-04): the demo's approach, the last metres (lamps lit), too fast, a
+    // vessel's centre of mass and every reason for an empty indicator, in every skin and size. Text stays on screen,
+    // the panels stay apart, the tabs are hit, and the indicator draws the target port in its colour.
+    struct Case {
+        const char* name;
+        std::function<void(Snapshot&)> make;
+        std::vector<std::string> expect;  ///< text a skin that reports its lettering shows
+    };
+    const std::vector<Case> cases = {
+        {"approach", [](Snapshot&) {}, {"SCALE ", "Clamp-O-Tron Docking Port  CONTROL", "Demo Station", "TARGET PORT"}},
+        {"close", [](Snapshot& s) { s.docking = demo_docking(80); }, {"ALIGNED", "ROLL"}},
+        {"fast", [](Snapshot& s) { s.docking->velocity = s.docking->position * -.5; }, {"TOO FAST"}},
+        {"vessel", [](Snapshot& s) {
+             s.docking->target = Docking::Target::Vessel, s.docking->facing.reset(), s.docking->bottom.reset();
+             s.docking->target_state.clear();
+         }, {"centre of mass (no free port)", "VESSEL CENTRE"}},
+        {"no_port", [](Snapshot& s) { s.docking->own_name.clear(), s.docking->own_ports = 0; }, {"vessel centre (no docking port)"}},
+        {"no_target", [](Snapshot& s) {
+             Docking d;
+             d.own_name = s.docking->own_name, d.own_state = "ready", d.own_ports = 1;
+             s.docking = d;
+         }, {"NO TARGET", "Set as Target", "FACING TARGET"}},
+        {"body", [](Snapshot& s) {
+             s.docking = Docking{};
+             s.docking->target = Docking::Target::Body, s.docking->target_name = "Mun";
+         }, {"TARGET IS A BODY: Mun"}},
+        {"docked", [](Snapshot& s) { s.docking = demo_docking(90); }, {"DOCKED", "to Clamp-O-Tron Docking Port"}},
+        {"reading", [](Snapshot& s) { s.docking.reset(); }, {"READING DOCKING PORTS..."}},
+        {"refused", [](Snapshot& s) { s.docking.reset(), s.docking_problem = "No such procedure DockingPort_get_State"; },
+         {"NO DOCKING DATA", "DockingPort_get_State"}},
+        {"ksp2", [](Snapshot& s) { s.docking.reset(), s.game = "ksp2"; }, {"NO DOCKING DATA IN KSP 2"}},
+    };
+    const uint32_t accent = uint32_t(theme::ACCENT.r) << 16 | uint32_t(theme::ACCENT.g) << 8 | theme::ACCENT.b;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Docking);
+            const DockingSceneLayout l = docking_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            const Rect panels[] = {l.view, l.ports, l.approach, l.alignment};
+            for (size_t i = 0; i < std::size(panels); ++i) {
+                CHECK(screen.contains(panels[i]) && !panels[i].collides(l.ribbon.ribbon));
+                for (size_t j = i + 1; j < std::size(panels); ++j) CHECK(!panels[i].collides(panels[j]));
+            }
+            CHECK(l.view.contains(l.well));
+            for (size_t i = 0; i < l.lamps.size(); ++i) {
+                CHECK(screen.contains(l.lamps[i]) && l.lamps[i].h >= 3 * s.canvas->u && !l.lamps[i].collides(l.alignment));
+                for (size_t j = 0; j < i; ++j) CHECK(!l.lamps[i].collides(l.lamps[j]));
+            }
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                const auto hit = docking_scene_hit(l, t.centerx(), t.centery());
+                CHECK(hit && hit->index == i);
+            }
+            CHECK(!docking_scene_hit(l, l.well.centerx(), l.well.centery()));
+            for (const Case& c : cases) {
+                Snapshot snap = demo(0);
+                CHECK(snap.docking && snap.docking->geometry);
+                c.make(snap);
+                seen.clear();
+                s.display->draw(snap, 1);
+                CHECK(s.display->docking_shown());
+                if (!lettered)
+                    for (const std::string& e : c.expect)
+                        if (!has(e)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + c.name + ": no text " + e);
+                if (std::string(c.name) == "approach") {
+                    bool port = false;  // the target port marker, drawn in the accent colour inside the well
+                    for (int y = l.well.y; y < l.well.bottom() && !port; ++y)
+                        for (int x = l.well.x; x < l.well.right() && !port; ++x) port = s.pixel(x, y) == accent;
+                    CHECK(port);
+                }
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (w == 1260 && (std::string(c.name) == "approach" || std::string(c.name) == "close" ||
+                                      std::string(c.name) == "no_target"))
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_docking_" + c.name + ".png"));
+            }
+            const auto tab = s.display->docking_hit(l.ribbon.tabs[0].centerx(), l.ribbon.tabs[0].centery());
+            CHECK(tab && tab->index == 0);
+        }
+}
+
+TEST(contract_popups_queue_one_after_another) {
+    ContractPopups q;
+    std::vector<ContractEvent> ev(3);
+    for (size_t i = 0; i < ev.size(); ++i) ev[i].seq = i + 1;
+    ev[1].kind = ContractEvent::Kind::ParamComplete;
+    CHECK(!q.current(0));
+    q.feed(&ev, 10);
+    CHECK(q.current(10) && q.current(10)->seq == 1 && q.waiting() == 2);
+    CHECK(q.current(19.9)->seq == 1);
+    CHECK(q.current(20)->seq == 2 && q.age(21) == 1);  // a requirement: 5 s
+    CHECK(q.current(25)->seq == 3);
+    q.feed(&ev, 26);  // already queued once: ignored
+    CHECK(q.waiting() == 0);
+    q.dismiss(27);
+    CHECK(!q.current(27) && q.empty());
+    std::vector<ContractEvent> burst(20);
+    for (size_t i = 0; i < burst.size(); ++i) burst[i].seq = 10 + i, burst[i].kind = i % 2 ? ContractEvent::Kind::ParamComplete : ContractEvent::Kind::Failed;
+    q.feed(&burst, 30);
+    CHECK(q.waiting() + 1 == ContractPopups::MAX_QUEUE && q.current(30)->seq == 10);
+}
+
+TEST(contract_popups_show_over_every_flight_scene_and_go) {
+    // Contract popups (user, 2026-12-04): a completed contract with its rewards, then a met requirement, over each
+    // flight scene in every skin and size. The popup stays on screen and clear of the header, a click on it
+    // dismisses it, the queue moves on after 10 s, and nothing is drawn or hit once it is gone.
+    ContractEvent done;
+    done.seq = 1, done.kind = ContractEvent::Kind::Completed;
+    done.contract = "Position satellite in a specific highly elliptical, polar orbit of the Mun with a long title.";
+    done.funds = 73002, done.reputation = 18, done.science = 4.5;
+    ContractEvent met;
+    met.seq = 2, met.kind = ContractEvent::Kind::ParamComplete;
+    met.contract = "Rescue Jebdorf Kerman from orbit of Kerbin.", met.param = "Recover Jebdorf Kerman on Kerbin";
+    const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done, met});
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Contracts}) {
+                Screen s(w, h, skin);
+                std::set<std::string> seen;
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    seen.insert(t);
+                    if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+                };
+                auto has = [&](const std::string& part) {
+                    for (const std::string& t : seen)
+                        if (t.find(part) != std::string::npos) return true;
+                    return false;
+                };
+                const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+                s.display->set_flight_scene(scene);
+                Snapshot snap = demo(0);
+                snap.contract_events = events;
+                s.display->draw(snap, 100);
+                const Rect r = contract_popup_rect(*s.canvas, done);
+                CHECK(Rect(0, 0, w, h).contains(r) && r.y >= int(17 * s.canvas->u));
+                CHECK(s.display->popup_busy() && s.display->popup_hit(r.centerx(), r.centery()));
+                CHECK(!s.display->popup_hit(r.x - 2, r.bottom() + 2));
+                CHECK(lettered || (has("CONTRACT COMPLETED") && has("FUNDS +73,002") && has("REPUTATION +18")));
+                if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                    if (w == 1920 && scene == FlightScene::Instruments)
+                        CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_contract_popup.png"));
+                seen.clear();
+                s.display->draw(snap, 110.5);  // 10 s on: the requirement's notice
+                CHECK(lettered || (has("REQUIREMENT MET") && has("Recover Jebdorf")));
+                s.display->dismiss_popup(111);  // a click on it
+                seen.clear();
+                s.display->draw(snap, 111);
+                CHECK(!has("REQUIREMENT MET") && !has("CONTRACT COMPLETED"));
+                CHECK(!s.display->popup_busy() && !s.display->popup_hit(r.centerx(), r.centery()));
+                s.display->draw(snap, 200);  // the same events again: never shown twice
+                CHECK(!s.display->popup_busy());
+            }
+        }
+}
+
+TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
+    // The real vessel in 3D (plugin 0.19.13.0; the --demo model is the synthetic Kerbal X): drawn only when allowed (a
+    // GPU renderer, or vessel_3d = "on" as here in software), chosen (3D, not WIRE) and of the wireframe's revision.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        Screen s(1920, 1080, skin);
+        s.display->set_flight_scene(FlightScene::Vessel);
+        Snapshot snap = demo(0);
+        CHECK(snap.vessel_model && snap.vessel_wire && snap.vessel_model->revision() == snap.vessel_wire->revision);
+        if (!snap.vessel_model) return;
+        s.display->draw(snap, 1);
+        CHECK(!s.display->vessel_model_drawn());  // not allowed: the wireframe (the default without a GPU)
+        CHECK(!s.display->vessel_view_lamp(snap));
+        s.display->set_vessel_3d_allowed(true);
+        s.display->draw(snap, 1);
+        CHECK(s.display->vessel_model_drawn());
+        CHECK(!s.display->vessel_view_lamp(snap));  // REAL (the default) is always 3D: the switch stays dark
+        s.display->set_vessel_mode(VesselMode::Fuel);  // a data mode: the switch lit for 3D
+        CHECK(s.display->vessel_view_lamp(snap) == std::optional<bool>(true));
+        s.display->set_vessel_mode(VesselMode::Real);
+        CHECK(s.display->vessel_model_frame().indices.size() > 3 * 3000);
+        // The drawing is filled, not a few lines: many lit pixels inside the well.
+        const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
+        int lit = 0;
+        for (int y = l.drawing.y; y < l.drawing.bottom(); y += 4)
+            for (int x = l.drawing.x; x < l.drawing.right(); x += 4) {
+                const uint32_t px = static_cast<const uint32_t*>(s.surface->pixels)[size_t(y) * size_t(s.surface->pitch / 4) + size_t(x)];
+                lit += (px & 0xFFFFFF) != 0;
+            }
+        CHECK(lit > 1500);
+        // Cached: a frame in the same 1/VESSEL_MODEL_HZ copies the last render, a later one renders again, and the
+        // spinning drawing asks the frame loop for every tick.
+        CHECK(!s.display->vessel_spinning());  // held (render tests): nothing moves between samples
+        s.display->hold_vessel_spin(std::nullopt);
+        s.display->draw(snap, 2);
+        const int renders = s.display->vessel_model_projections();
+        s.display->draw(snap, 2 + .2 / VESSEL_MODEL_HZ);
+        CHECK_EQ(s.display->vessel_model_projections(), renders);
+        CHECK(s.display->vessel_spinning());
+        s.display->draw(snap, 2 + 1.5 / VESSEL_MODEL_HZ);
+        CHECK_EQ(s.display->vessel_model_projections(), renders + 1);
+        s.display->hold_vessel_spin(30);
+        for (int i = 0; i < VESSEL_MODES; ++i) {
+            const auto m = static_cast<VesselMode>(i);
+            s.display->set_vessel_mode(m);
+            s.display->draw(snap, 1);
+            CHECK(s.display->vessel_model_drawn() == (m != VesselMode::Wire));  // WIRE: the wireframe only
+            CHECK(s.display->vessel_view_lamp(snap).has_value() == !vessel_mode_plain(m));  // lit only for data modes
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+                std::string name = vessel_mode_name(m);
+                std::transform(name.begin(), name.end(), name.begin(), [](unsigned char c) { return char(std::tolower(c)); });
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_3d_" + name + ".png"));
+            }
+        }
+        s.display->set_vessel_mode(VesselMode::Fuel);
+        // The 3D switch: inside the view, clear of the key cap, the mode buttons and the drawing, and hit.
+        CHECK(l.view.contains(l.view3d) && !l.view3d.collides(l.key) && !l.view3d.collides(l.drawing));
+        for (const Rect& r : l.modes) CHECK(!l.view3d.collides(r));
+        const auto hit = s.display->vessel_hit(l.view3d.centerx(), l.view3d.centery());
+        CHECK(hit && hit->kind == VesselHit::View);
+        // WIRE chosen, a model of another revision (the plugin still exporting), or none: the wireframe.
+        s.display->set_vessel_view_3d(false);
+        s.display->draw(snap, 1);
+        CHECK(!s.display->vessel_model_drawn() && s.display->vessel_view_lamp(snap) == std::optional<bool>(false));
+        s.display->set_vessel_mode(VesselMode::Real);  // REAL is the 3D model whatever the switch says
+        s.display->draw(snap, 1);
+        CHECK(s.display->vessel_model_drawn() && !s.display->vessel_view_lamp(snap));
+        s.display->set_vessel_mode(VesselMode::Wire);  // WIRE is lines whatever the switch says
+        s.display->set_vessel_view_3d(true);
+        s.display->draw(snap, 1);
+        CHECK(!s.display->vessel_model_drawn() && !s.display->vessel_view_lamp(snap));
+        s.display->set_vessel_mode(VesselMode::Fuel);
+        s.display->set_vessel_view_3d(true);
+        auto other = std::make_shared<VesselModel>(*snap.vessel_model);
+        other->manifest.revision += 1;
+        Snapshot stale = snap;
+        stale.vessel_model = other;
+        s.display->draw(stale, 1);
+        CHECK(!s.display->vessel_model_drawn() && !s.display->vessel_view_lamp(stale));
+        Snapshot none = snap;
+        none.vessel_model = nullptr;
+        s.display->draw(none, 1);
+        CHECK(!s.display->vessel_model_drawn());
+        // The instruments screen's VESSEL panel (the skins that have one) draws it too.
+        s.display->set_flight_scene(FlightScene::Instruments);
+        s.display->draw(snap, 1);
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_panel_3d.png"));
+        if (std::string(skin) == "classic" || std::string(skin) == "apollo") CHECK(s.display->vessel_model_drawn());
+    }
+}
+
+TEST(vessel_scene_fits_every_screen_in_every_skin) {
+    // The VESSEL flight scene (user, 2026-12-03): the side view full size with FUEL / HEAT and the data column,
+    // fuel and heat, a kerbal on EVA, every skin and size: text on screen, tabs and buttons hit.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Vessel);
+            Snapshot snap = demo(0);
+            s.display->draw(snap, 1);
+            CHECK(s.display->vessel_scene_shown());
+            CHECK(lettered || (has("PARTS") && has("HOTTEST PART") && has("TOTAL DELTA-V") && has("LIQUID FUEL")));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene.png"));
+            s.display->set_vessel_mode(VesselMode::Heat);
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("% OF MAX TEMP"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_heat.png"));
+            s.display->set_vessel_mode(VesselMode::State);  // every data mode has its own legend
+            seen.clear();
+            s.display->draw(snap, 1);
+            CHECK(lettered || has("ACTIVE"));
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vessel_scene_state.png"));
+            s.display->set_vessel_mode(VesselMode::Fuel);
+            const VesselSceneLayout l = vessel_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.view, l.data, l.key, l.drawing}) CHECK(screen.contains(r));
+            CHECK(!l.view.collides(l.data) && l.view.contains(l.drawing) && l.view.contains(l.key));
+            for (size_t i = 0; i < l.modes.size(); ++i) {
+                CHECK(screen.contains(l.modes[i]) && l.view.contains(l.modes[i]) && !l.drawing.collides(l.modes[i]));
+                CHECK(!l.key.collides(l.modes[i]) && (i == 0 || !l.modes[i - 1].collides(l.modes[i])));
+                const auto mode = vessel_scene_hit(l, l.modes[i].centerx(), l.modes[i].centery());
+                CHECK(mode && mode->kind == VesselHit::Mode && mode->index == int(i));
+            }
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                CHECK(screen.contains(t));
+                const auto hit = s.display->vessel_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->kind == VesselHit::Tab && hit->index == i);
+            }
+            Snapshot eva = demo(0);
+            eva.vessel_type = "eva";
+            seen.clear();
+            s.display->draw(eva, 1);
+            CHECK(lettered || (has("NAME") && !has("HOTTEST PART")));  // the kerbal, not the vessel
+        }
+}
+
+TEST(map_scene_fits_every_screen_in_every_skin) {
+    // The MAP VIEW flight scene (user, 2026-12-04): KSP's map from the shared fixture in 3D, every skin and size:
+    // the markers KSP shows, text on screen, tabs and buttons hit, the clip restored, KSP colours kept.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(FlightScene::Map);
+            Snapshot snap = demo(0);
+            snap.map_at = 1;  // drawn at now = 1: the fixture's own UT
+            snap.contract_events.reset();
+            s.display->draw(snap, 1);
+            CHECK(s.display->map_shown());
+            const MapFrameInfo& f = s.display->last_map();
+            CHECK(f.drawn && f.source == "plugin" && f.following && f.focus == "Kerbal X");
+            CHECK_NEAR(f.t, 1000000, 1e-6);
+            CHECK(f.patches == 1 && f.plan == 3 && f.nodes == 1 && f.vessels >= 3 && f.vessels_total == 5);
+            CHECK(f.events.size() >= 4 && f.events[0].label.rfind("NODE", 0) == 0);
+            auto marked = [&](const std::string& name) {
+                for (const auto& [n, p] : f.marks)
+                    if (n == name) return true;
+                return false;
+            };
+            if (!(marked("vessel") && marked("approach") && marked("Pe") && marked("target"))) {
+                std::string names;
+                for (const auto& [n, p] : f.marks) names += n + " ";
+                check::fail(__FILE__, __LINE__, std::string(skin) + ": markers missing, drawn: " + names);
+            }
+            CHECK(s.canvas->clip() == Rect(0, 0, w, h));  // the view's clip is gone after the frame
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_follow.png"));
+            // FREE, the whole transfer from above Kerbin: the encounter, the Mun's ghost, the escape.
+            CHECK(control.configure("free,-120,20,30000,body"));
+            s.display->draw(snap, 1);
+            const MapFrameInfo& g = s.display->last_map();
+            CHECK(!g.following && g.focus == "Kerbin");
+            bool encounter = false, escape = false, ap = false, node = false;
+            for (const auto& [n, p] : g.marks) {
+                encounter = encounter || n == "encounter", escape = escape || n == "escape", ap = ap || n == "Ap";
+                node = node || n == "node";
+                if (n != "vessel" && n.rfind("body:", 0) != 0) {
+                    const Rect view = map_scene_layout(*s.canvas).viewport;
+                    if (!(p.x >= view.x && p.x <= view.right() && p.y >= view.y && p.y <= view.bottom()))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": marker outside the view: " + n);
+                }
+            }
+            CHECK(encounter && escape && ap && node);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_transfer.png"));
+            // Close to Kerbin: the textured sphere, its triangles and the cached sphere texture.
+            CHECK(control.configure("free,-100,10,1400,body"));
+            s.display->draw(snap, 1);
+            CHECK(s.display->last_map().spheres >= 1 && s.display->last_map().triangles > 100);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_kerbin.png"));
+            const MapSceneLayout l = map_scene_layout(*s.canvas);
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.view, l.viewport, l.data, l.follow, l.free, l.focus, l.reset, l.zoom_in, l.zoom_out})
+                CHECK(screen.contains(r));
+            CHECK(l.view.contains(l.viewport) && !l.view.collides(l.data));
+            for (const Rect* r : {&l.follow, &l.free, &l.focus, &l.reset, &l.zoom_in, &l.zoom_out}) CHECK(l.data.contains(*r));
+            auto kind_at = [&](const Rect& r) {
+                auto hit = s.display->map_hit(r.centerx(), r.centery());
+                return hit ? hit->kind : MapHit::Tab;
+            };
+            CHECK(kind_at(l.follow) == MapHit::Follow && kind_at(l.free) == MapHit::Free && kind_at(l.focus) == MapHit::Focus &&
+                  kind_at(l.reset) == MapHit::Reset && kind_at(l.zoom_in) == MapHit::ZoomIn &&
+                  kind_at(l.zoom_out) == MapHit::ZoomOut && kind_at(l.viewport) == MapHit::View);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                CHECK(screen.contains(t));
+                const auto hit = s.display->map_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->kind == MapHit::Tab && hit->index == i);
+            }
+            // An older plugin: what kRPC gives, and the scene says so.
+            Snapshot old = demo(0);
+            old.map.reset();
+            old.map_problem = "No such procedure MapView";
+            control.reset();
+            s.display->draw(old, 1);
+            CHECK(s.display->last_map().drawn && s.display->last_map().source == "krpc");
+            CHECK(seen.count("kRPC ONLY: UPDATE KSPSerialIO.Hmi FOR KSP'S MAP DATA") == 1);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_krpc.png"));
+            s.display->set_map_control(nullptr);
+        }
+}
+
+TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
+    // The user, 2026-12-04, just launched from the pad (MAP VIEW "looks weird": black space, two straight lines in a
+    // V, no Kerbin). Fixtures from that game (tests/data/map_view_suborbital_v1.txt, map_view_pad_v1.txt): Kerbin
+    // is always drawn (ray-cast when the eye is close), the arc stops at the surface with an IMPACT ring (no
+    // periapsis inside the planet), and on the pad there is no orbit line at all.
+    auto load = [](const char* name) {
+        std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/" + name, std::ios::binary);
+        std::stringstream text;
+        text << in.rdbuf();
+        auto r = parse_map_report(text.str());
+        return r ? std::make_shared<const MapReport>(std::move(*r)) : std::shared_ptr<const MapReport>();
+    };
+    const auto flight = load("map_view_suborbital_v1.txt"), pad = load("map_view_pad_v1.txt");
+    CHECK(flight && pad);
+    if (!flight || !pad) return;
+    for (const char* skin : {"classic", "ksp1", "apollo"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = flight;
+        snap.map_at = 1;
+        auto marked = [&](const MapFrameInfo& f, const std::string& name) {
+            for (const auto& [n, p] : f.marks)
+                if (n == name) return true;
+            return false;
+        };
+        auto shot = [&](const std::string& name) {
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_" + name + ".png"));
+        };
+        // FOLLOW GAME with the game in its flight view: KSP's map framing, 1200 km from the vessel.
+        s.display->draw(snap, 1);
+        MapFrameInfo f = s.display->last_map();
+        CHECK(f.drawn && f.following && f.framing && !f.game_map);
+        CHECK_NEAR(f.distance, 1.2e6, 1e3);
+        CHECK(f.spheres >= 1 && f.patches == 1);
+        CHECK(marked(f, "vessel") && marked(f, "body:Kerbin") && !marked(f, "Pe"));
+        CHECK(!f.events.empty() && f.events[0].label == "IMPACT");
+        CHECK(f.vessels_listed == 3 && f.vessels_total == 3);
+        shot("suborbital_follow");
+        // FREE, 60 km above the vessel: the eye is close to Kerbin, which is ray-cast and fills the view's bottom.
+        CHECK(control.configure("free,90,25,60,vessel"));
+        s.display->draw(snap, 1);
+        f = s.display->last_map();
+        CHECK(f.ray_spheres == 1 && f.spheres >= 1);
+        CHECK(marked(f, "vessel") && marked(f, "impact") && marked(f, "Ap") && !marked(f, "Pe"));
+        const Rect view = map_scene_layout(*s.canvas).viewport;
+        int lit = 0, total = 0;
+        auto* px = static_cast<const uint8_t*>(s.surface->pixels);
+        for (int y = view.y + view.h * 3 / 4; y < view.bottom() - 2; y += 7)
+            for (int x = view.x + 2; x < view.right() - 2; x += 7) {
+                SDL_Color c{};
+                SDL_GetRGB(*reinterpret_cast<const uint32_t*>(px + y * s.surface->pitch + x * 4), s.surface->format, &c.r, &c.g, &c.b);
+                ++total;
+                lit += c.r + c.g + c.b > 60;  // the sunlit planet, not the black sky
+            }
+        CHECK(total > 0 && lit > total * 9 / 10);
+        shot("suborbital_close");
+        // On the pad with an older plugin (flight camera, the landed vessel's patch still listed): no orbit line.
+        MapControl follow;  // a fresh FOLLOW GAME (going back from FREE glides to the game's view over a moment)
+        s.display->set_map_control(&follow);
+        Snapshot ground = snap;
+        ground.map = pad;
+        s.display->draw(ground, 1);
+        f = s.display->last_map();
+        CHECK(f.following && f.framing && f.patches == 0 && f.events.empty());
+        CHECK_NEAR(f.distance, 1.2e6, 1e3);
+        CHECK(marked(f, "vessel") && !marked(f, "impact") && f.spheres >= 1);
+        shot("pad_follow");
+        // The vessel on Kerbin's far side (the Pi, 2026-12-04: KSP's map framing looked at the pad through the
+        // planet and MAP VIEW drew no vessel at all). KSP's MapNode fades icons behind a body to
+        // MAPNODE_BEHINDBODY_OPACITY (0.5) instead of hiding them: the vessel and its Ap stay, dimmed, the arc
+        // itself stays hidden behind the planet.
+        CHECK(control.configure("free,-71,10,3600,vessel"));
+        s.display->set_map_control(&control);
+        s.display->draw(snap, 1);
+        f = s.display->last_map();
+        CHECK(!f.following && f.spheres >= 1);
+        CHECK(marked(f, "vessel") && marked(f, "Ap"));
+        CHECK(f.vessels >= 2);  // the active one and the relay beside it (the far relay is outside the view)
+        shot("suborbital_far_side");
+        s.display->set_map_control(nullptr);
+    }
+}
+
+TEST(map_scene_draws_the_encounter_patch_where_ksp_does) {
+    // The user, 2026-12-04: planning Kerbin -> Minmus with the game's map focused on Minmus, the Pi drew the Minmus
+    // hyperbola far away at the moon's ghost. KSP's PatchRendering (CONIC_PATCH_DRAW_MODE 3, RELATIVE) draws a patch
+    // around its body's CURRENT position when the camera focus is that body (or inside its system), and otherwise
+    // where it really runs relative to the body's parent, point by point, with the body's ghost at the encounter.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    std::string base = text.str();
+    const size_t cam = base.find("\ncamera ") + 1, cam_end = base.find('\n', cam);
+    CHECK(cam > 0 && cam_end != std::string::npos);
+    auto with_camera = [&](const std::string& line) {
+        std::string t = base;
+        t.replace(cam, cam_end - cam, line);
+        auto r = parse_map_report(t);
+        return r ? std::make_shared<const MapReport>(std::move(*r)) : std::shared_ptr<const MapReport>();
+    };
+    // 40,000 km from the Mun (or Kerbin), 60 degrees above its orbit plane.
+    const std::string view = " map=1 fov=60 distance=6667 hdg=0 pitch=60 eye=0,-20000000,34641016 fwd=0,0.5,-0.866025404 "
+                             "up=0,0.866025404,0.5";
+    const auto mun = with_camera("camera focus=Mun kind=body" + view + " pivot=-10574292925.8,-8571224687.7,0");
+    const auto kerbin = with_camera("camera focus=Kerbin kind=body" + view + " pivot=-10565458224.3,-8563103847.3,0");
+    CHECK(mun && kerbin);
+    if (!mun || !kerbin) return;
+    Screen s(1920, 1080, "ksp1");
+    MapControl control;
+    s.display->set_map_control(&control);
+    s.display->set_flight_scene(FlightScene::Map);
+    // Nearest "Pe" pin to the Mun's own mark (pixels), or a large number.
+    auto pe_near_mun = [&](const std::shared_ptr<const MapReport>& report) {
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = report;
+        snap.map_at = 1;
+        s.display->draw(snap, 1);
+        const MapFrameInfo& f = s.display->last_map();
+        std::optional<Pt> body;
+        for (const auto& [n, p] : f.marks)
+            if (n == "body:Mun") body = p;
+        double best = 1e9;
+        if (body)
+            for (const auto& [n, p] : f.marks)
+                if (n == "Pe") best = std::min(best, double(std::hypot(p.x - body->x, p.y - body->y)));
+        return best;
+    };
+    CHECK(pe_near_mun(mun) < 40);     // focused on the Mun: the flyby drawn around it
+    CHECK(pe_near_mun(kerbin) > 100);  // focused on Kerbin: the flyby where the Mun will be (its ghost)
+    if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
+        pe_near_mun(mun);
+        CHECK(save_png(s.surface, std::string(dir) + "/ksp1_map_flyby_mun_focus.png"));
+    }
+    s.display->set_map_control(nullptr);
+}
+
+namespace {
+/// A synthetic Kerbin-like colour map (never the game's): noise continents, shallows, mountains, ice caps; alpha
+/// 255 on water, 0 on land, as KSP's scaled maps keep their gloss.
+std::vector<uint8_t> synthetic_planet_rgba(int w, int h) {
+    // Fractal value noise in 3D (seamless on the sphere): nine octaves from continents down to 1-pixel coastlines.
+    auto hash = [](int x, int y, int z, int o) {
+        uint32_t v = uint32_t(x) * 73856093u ^ uint32_t(y) * 19349663u ^ uint32_t(z) * 83492791u ^ uint32_t(o) * 2654435761u;
+        v ^= v >> 13, v *= 0x5bd1e995u, v ^= v >> 15;
+        return double(v & 0xffffff) / double(0xffffff) * 2 - 1;
+    };
+    auto noise = [&](double x, double y, double z, int o) {
+        const int xi = int(std::floor(x)), yi = int(std::floor(y)), zi = int(std::floor(z));
+        auto fade = [](double t) { return t * t * (3 - 2 * t); };
+        const double fx = fade(x - xi), fy = fade(y - yi), fz = fade(z - zi);
+        double sum = 0;
+        for (int c = 0; c < 8; ++c) {
+            const int dx = c & 1, dy = c >> 1 & 1, dz = c >> 2 & 1;
+            sum += hash(xi + dx, yi + dy, zi + dz, o) * (dx ? fx : 1 - fx) * (dy ? fy : 1 - fy) * (dz ? fz : 1 - fz);
+        }
+        return sum;
+    };
+    auto fbm = [&](double x, double y, double z, int salt) {
+        double sum = 0, amp = .55, f = 1.6;
+        for (int o = 0; o < 9; ++o, amp *= .52, f *= 2.03) sum += amp * noise(x * f + 17, y * f - 5, z * f + 3, o + salt);
+        return sum;
+    };
+    std::vector<uint8_t> out(size_t(w) * size_t(h) * 4);
+    for (int y = 0; y < h; ++y) {
+        const double lat = 3.14159265 / 2 - (y + .5) / h * 3.14159265;
+        for (int x = 0; x < w; ++x) {
+            const double lon = (x + .5) / w * 6.2831853;
+            const double px = std::cos(lat) * std::cos(lon), py = std::cos(lat) * std::sin(lon), pz = std::sin(lat);
+            const double f = fbm(px, py, pz, 0) * 1.6, g = fbm(px, py, pz, 40);
+            uint8_t r, gr, b, a;
+            if (std::fabs(lat) > 1.30 + .05 * g) {
+                r = 235, gr = 240, b = 245, a = 0;  // ice
+            } else if (f > .05) {
+                // Green lowlands, tan dry land, grey-white mountains.
+                const double t = std::clamp(g * 1.4 + .5, 0.0, 1.0), high = std::clamp((f - .7) * 1.6, 0.0, 1.0);
+                const double lr = 55 + 95 * t, lg = 110 + 25 * t, lb = 40 + 50 * t;
+                r = uint8_t(lr + (175 - lr) * high), gr = uint8_t(lg + (170 - lg) * high), b = uint8_t(lb + (165 - lb) * high);
+                a = 0;
+            } else {
+                const double shallow = std::clamp((f + .15) * 5, 0.0, 1.0);
+                r = uint8_t(18 + 30 * shallow), gr = uint8_t(48 + 70 * shallow), b = uint8_t(105 + 60 * shallow);
+                a = 255;
+            }
+            uint8_t* p = &out[(size_t(y) * w + x) * 4];
+            p[0] = r, p[1] = gr, p[2] = b, p[3] = a;
+        }
+    }
+    return out;
+}
+}  // namespace
+
+TEST(map_view_draws_the_games_detail_look_with_lit_oceans) {
+    // "In MAP VIEW Kerbin looks horrible; in the game it looks perfect" (user, 2026-12-04): the Pi drew a 256 x 128
+    // map (or the stock illustration smeared into a map). Now the game's detail look (2048 x 1024 there; 1024 x 512
+    // of synthetic land and sea here) with a soft sun glint on the water. KSPHMI_SHOTS keeps before / after frames.
+    const int W = 1024, H = 512;
+    const std::vector<uint8_t> rgba = synthetic_planet_rgba(W, H);
+    BodyLook small;  // what the Pi had: the small look only
+    small.width = 256, small.height = 128, small.hash = "5ma11000";
+    for (int y = 0; y < 128; ++y)
+        for (int x = 0; x < 256; ++x)
+            for (int k = 0; k < 3; ++k) {
+                int sum = 0;
+                for (int yy = 0; yy < 4; ++yy)
+                    for (int xx = 0; xx < 4; ++xx) sum += rgba[(size_t(y * 4 + yy) * W + size_t(x * 4 + xx)) * 4 + size_t(k)];
+                small.rgb.push_back(uint8_t(sum / 16));
+            }
+    auto looks = std::make_shared<BodyLooks>();
+    (*looks)["Kerbin"] = std::make_shared<const BodyLook>(small);
+    BodyDetail detail;
+    detail.width = W, detail.height = H, detail.hash = "de7a1100";
+    for (size_t i = 0; i < size_t(W) * H; ++i) {
+        detail.argb.push_back(0xff000000u | uint32_t(rgba[i * 4]) << 16 | uint32_t(rgba[i * 4 + 1]) << 8 | rgba[i * 4 + 2]);
+        detail.gloss.push_back(rgba[i * 4 + 3]);
+    }
+    auto details = std::make_shared<BodyDetails>();
+    (*details)["Kerbin"] = std::make_shared<const BodyDetail>(detail);
+    if (const char* dir = std::getenv("KSPHMI_SHOTS"))  // the synthetic map itself
+        if (SDL_Surface* map = SDL_CreateRGBSurfaceWithFormatFrom(detail.argb.data(), W, H, 32, W * 4, SDL_PIXELFORMAT_ARGB8888)) {
+            CHECK(save_png(map, std::string(dir) + "/synthetic_look_map.png"));
+            SDL_FreeSurface(map);
+        }
+    const auto saved_looks = OrbitArt::looks();
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map_at = 1;
+        snap.body_looks = looks;
+        OrbitArt::set_details(std::make_shared<BodyDetails>());
+        const Rect viewport = map_scene_layout(*s.canvas).viewport;
+        // Detail (sum of colour steps between neighbours) and glint (bright, white-blue pixels) on the planet: the
+        // middle of the view, where FREE's body focus puts it.
+        const Rect view(viewport.centerx() - 200, viewport.centery() - 200, 400, 400);
+        auto measure = [&](double* edges, int* glints) {
+            *edges = 0, *glints = 0;
+            for (int y = view.y; y < view.bottom(); ++y)
+                for (int x = view.x; x + 1 < view.right(); ++x) {
+                    const uint32_t p = s.pixel(x, y), q = s.pixel(x + 1, y);
+                    const int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                    *edges += std::abs(int(p & 255) - int(q & 255)) + std::abs(int(p >> 8 & 255) - int(q >> 8 & 255));
+                    *glints += b > 175 && g > 130 && r > 90 && b >= r;
+                }
+        };
+        auto shot = [&](const std::string& name) {
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_look_" + name + ".png"));
+        };
+        for (const char* camera : {"free,80,10,1400,body", "free,60,5,1000,body"}) {
+            const std::string tag = std::string(camera).find(",1000,") != std::string::npos ? "close" : "far";
+            CHECK(control.configure(camera));
+            OrbitArt::set_details(std::make_shared<BodyDetails>());
+            s.display->draw(snap, 1);
+            double edges_before = 0;
+            int glints_before = 0;
+            measure(&edges_before, &glints_before);
+            shot(tag + "_before");
+            const auto asked = wanted_body_details(monotonic());
+            CHECK(std::find(asked.begin(), asked.end(), "Kerbin") != asked.end());  // MAP VIEW asks for it
+            snap.body_details = details;
+            s.display->draw(snap, 1);
+            snap.body_details.reset();
+            double edges_after = 0;
+            int glints_after = 0;
+            measure(&edges_after, &glints_after);
+            shot(tag + "_after");
+            CHECK(s.display->last_map().spheres >= 1);
+            if (tag == "close") CHECK(s.display->last_map().ray_spheres == 1);
+            if (!(edges_after > edges_before * 1.3))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + tag + ": no sharper with the detail look: " +
+                                                    std::to_string(edges_before) + " -> " + std::to_string(edges_after));
+            if (!(glints_after > glints_before + 40))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + tag + ": no glint on the water: " +
+                                                    std::to_string(glints_before) + " -> " + std::to_string(glints_after));
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_looks(saved_looks);
+}
+
+TEST(map_view_sphere_off_axis_is_whole_and_has_no_inner_rim) {
+    // The Pi, 2026-12-04, orbiting Minmus (tests/data/map_view_minmus_v1.txt, FOLLOW GAME 308 km, 60 degree field):
+    // the textured disc was cut by straight vertical edges and a dark circle sat inside it. Off the view's axis a
+    // sphere projects to an ellipse larger than its angular radius; the rim, the halo and the cached square were a
+    // circle of the angular radius. Now they follow the projected limb: no column where many rows stop at once.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_minmus_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);  // the Pi's size: the sphere goes through its cached texture
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        s.display->draw(snap, 1);
+        const MapFrameInfo& f = s.display->last_map();
+        std::optional<Pt> at;
+        for (const auto& [n, p] : f.marks)
+            if (n == "body:Minmus") at = p;
+        CHECK(at.has_value() && f.spheres >= 1);
+        if (!at) continue;
+        if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_minmus.png"));
+        auto lit = [&](int x, int y) {
+            const uint32_t p = s.pixel(x, y);
+            return (p >> 16 & 255) + (p >> 8 & 255) + (p & 255) > 150;
+        };
+        // Rays from the centre: where the disc ends (dark sky), and any thin dark ring well inside it.
+        auto luma = [&](double x, double y) {
+            const uint32_t p = s.pixel(int(x), int(y));
+            return .3 * (p >> 16 & 255) + .59 * (p >> 8 & 255) + .11 * (p & 255);
+        };
+        int rings = 0;
+        double shortest = 1e9, longest = 0;
+        for (int k = 0; k < 24; ++k) {
+            const double a = 6.283185307179586 * k / 24, dx = std::cos(a), dy = std::sin(a);
+            std::vector<double> b;
+            for (int r = 0; r < 260; ++r) b.push_back(luma(at->x + dx * r, at->y + dy * r));
+            int edge = 0;
+            while (edge + 3 < int(b.size()) && !(b[size_t(edge)] < 25 && b[size_t(edge) + 1] < 25 && b[size_t(edge) + 2] < 25)) ++edge;
+            shortest = std::min(shortest, double(edge)), longest = std::max(longest, double(edge));
+            for (int r = 10; r + 6 < edge; ++r)
+                if (b[size_t(r)] < .7 * std::min(b[size_t(r - 3)], b[size_t(r + 3)]) && b[size_t(r)] < .7 * std::min(b[size_t(r - 4)], b[size_t(r + 4)])) {
+                    ++rings;
+                    break;
+                }
+        }
+        CHECK(shortest > 60);  // the disc is there all round
+        if (rings > 3) check::fail(__FILE__, __LINE__, std::string(skin) + ": a dark circle inside the disc on " + std::to_string(rings) + " of 24 rays");
+        s.display->set_map_control(nullptr);
+    }
+}
+
+TEST(map_view_draws_the_games_relief_lit_by_the_sun) {
+    // "Bodies must be real 3D bodies: Minmus' surface is not flat" (user, 2026-12-04). A synthetic relief (never the
+    // game's): rolling highlands up to 4 km and 60 craters, on the Minmus dump (FOLLOW GAME, 308 km). With it the
+    // light comes per texel from the terrain's slopes and the outline carries the mountains (true scale).
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_minmus_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    const int W = 512, H = 256;
+    std::vector<int16_t> heights(size_t(W) * H);
+    uint32_t seed = 7;
+    auto rnd = [&] {
+        seed = seed * 1664525u + 1013904223u;
+        return double(seed >> 8) / double(1u << 24);
+    };
+    struct Crater {
+        double lat, lon, r, depth;
+    };
+    std::vector<Crater> craters;
+    for (int i = 0; i < 60; ++i) craters.push_back({std::asin(rnd() * 2 - 1), rnd() * 2 * PI - PI, .04 + .2 * rnd() * rnd(), 800 + 2500 * rnd()});
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double lat = PI / 2 - (y + .5) / H * PI, lon = -PI + (x + .5) / W * 2 * PI;
+            double h = 1500 + 1200 * std::sin(3 * lon + 1) * std::cos(2 * lat) + 900 * std::sin(5 * lat + 2 * lon);
+            for (const Crater& k : craters) {
+                const double d = std::acos(std::clamp(std::sin(lat) * std::sin(k.lat) + std::cos(lat) * std::cos(k.lat) * std::cos(lon - k.lon), -1.0, 1.0)) / k.r;
+                if (d < 1.3) h += d < 1 ? -k.depth * (1 - d * d) + k.depth * .25 : k.depth * .25 * (1.3 - d) / .3;
+            }
+            heights[size_t(y) * W + size_t(x)] = int16_t(std::clamp(h, -30000.0, 30000.0));
+        }
+    std::string bytes;
+    for (int16_t h : heights) bytes += char(uint16_t(h) & 255), bytes += char(uint16_t(h) >> 8);
+    static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t n = uint32_t(uint8_t(bytes[i])) << 16 | (i + 1 < bytes.size() ? uint32_t(uint8_t(bytes[i + 1])) << 8 : 0) |
+                           (i + 2 < bytes.size() ? uint8_t(bytes[i + 2]) : 0);
+        b64 += A[n >> 18 & 63], b64 += A[n >> 12 & 63];
+        b64 += i + 1 < bytes.size() ? A[n >> 6 & 63] : '=';
+        b64 += i + 2 < bytes.size() ? A[n & 63] : '=';
+    }
+    auto relief = parse_body_relief("v1 relief Minmus 512 256 5e1f0001 0 " + b64, 60000);
+    CHECK(relief.has_value());
+    if (!relief) return;
+    auto reliefs = std::make_shared<BodyReliefs>();
+    (*reliefs)["Minmus"] = std::make_shared<const BodyRelief>(std::move(*relief));
+    // One colour map before and after (a plain synthetic look): only the light may change. Without a look the relief
+    // also colours the map (0.19.22.0), smoother than the stock illustration it replaces.
+    auto looks = std::make_shared<BodyLooks>();
+    {
+        BodyLook plain;
+        plain.width = 64, plain.height = 32, plain.hash = "9a1e0001";
+        for (int i = 0; i < 64 * 32; ++i) plain.rgb.insert(plain.rgb.end(), {150, 160, 150});
+        (*looks)["Minmus"] = std::make_shared<const BodyLook>(plain);
+    }
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        snap.body_looks = looks;
+        // The contrast inside the disc: the mean step between neighbouring pixels near the Minmus mark.
+        auto contrast = [&] {
+            const MapFrameInfo& f = s.display->last_map();
+            std::optional<Pt> at;
+            for (const auto& [n, p] : f.marks)
+                if (n == "body:Minmus") at = p;
+            if (!at) return -1.0;
+            double sum = 0;
+            int count = 0;
+            for (int y = int(at->y) - 60; y < int(at->y) + 60; ++y)
+                for (int x = int(at->x) - 60; x < int(at->x) + 60; ++x) {
+                    const uint32_t p = s.pixel(x, y), q = s.pixel(x, y + 1);
+                    sum += std::abs(int(p >> 8 & 255) - int(q >> 8 & 255)), ++count;
+                }
+            return sum / count;
+        };
+        auto shot = [&](const std::string& name) {
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_relief_" + name + ".png"));
+        };
+        OrbitArt::set_reliefs(std::make_shared<BodyReliefs>());
+        s.display->draw(snap, 1);
+        const double smooth = contrast();
+        shot("before");
+        snap.body_reliefs = reliefs;
+        s.display->draw(snap, 1);
+        const double rough = contrast();
+        shot("after");
+        CHECK(smooth >= 0);
+        if (!(rough > smooth * 1.1 + .2))
+            check::fail(__FILE__, __LINE__, std::string(skin) + ": no relief in the light: " + std::to_string(smooth) + " -> " + std::to_string(rough));
+        // Close: ray-cast, the same relief per pixel.
+        CHECK(control.configure("free,-140,20,100,body"));
+        snap.body_reliefs = nullptr;
+        OrbitArt::set_reliefs(std::make_shared<BodyReliefs>());
+        s.display->draw(snap, 1);
+        shot("close_before");
+        snap.body_reliefs = reliefs;
+        s.display->draw(snap, 1);
+        CHECK(s.display->last_map().ray_spheres == 1);
+        shot("close_after");
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(texture_memory_stays_flat_across_scenes_and_map_cameras) {
+    // The Pi, 2026-12-04: 4 GB of GPU buffers after 50 minutes of MAP VIEW and VESSEL 3D, then failed allocations.
+    // MAP VIEW's sphere caches were render targets sized to the sphere's square, so every zoom or camera step made a
+    // new target size (SDL's GL renderers keep one framebuffer per size, holding the last texture drawn into it).
+    // Now: one view-sized target per cached body, at most three, freed with the scene; the totals repeat each cycle.
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_suborbital_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    for (const char* skin : {"classic", "ksp1", "apollo"}) {
+        Screen s(1260, 840, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        const gpu::Stats start = gpu::stats();
+        gpu::Stats after_first{};
+        double now = 1;
+        for (int cycle = 0; cycle < 3; ++cycle) {
+            for (int scene = 0; scene < FLIGHT_SCENES; ++scene) {
+                s.display->set_flight_scene(FlightScene(scene));
+                s.display->draw(snap, now += .05);
+            }
+            // MAP VIEW: FREE camera zooming from 4000 km down to 60 km while turning, then FOLLOW GAME again.
+            s.display->set_flight_scene(FlightScene::Map);
+            for (int step = 0; step < 24; ++step) {
+                const double km = 4000 * std::pow(60.0 / 4000, step / 23.0);
+                CHECK(control.configure("free," + std::to_string(-40 + 7 * step) + ",25," + std::to_string(km) + ",body"));
+                s.display->draw(snap, now += .05);
+            }
+            const gpu::Stats in_map = gpu::stats();
+            CHECK(in_map.target_sizes - start.target_sizes <= 1);  // the view-sized sphere cache only
+            CHECK(in_map.textures - start.textures <= 3 + 2 + 17 + 40);  // spheres, rays, body maps, the rest
+            control.configure("follow");
+            s.display->set_flight_scene(FlightScene::Instruments);
+            s.display->draw(snap, now += .05);
+            const gpu::Stats left = gpu::stats();
+            CHECK(left.bytes < in_map.bytes);  // MAP VIEW's caches went with the scene
+            if (cycle == 0) after_first = left;
+            if (cycle > 0) {
+                CHECK_EQ(left.textures, after_first.textures);
+                CHECK_EQ(left.bytes, after_first.bytes);
+            }
+        }
+        s.display->set_map_control(nullptr);
+    }
+}
+
+TEST(a_failed_art_upload_draws_no_stale_art_and_is_retried) {
+    // The Pi, 2026-12-04: the GPU refused the KSP1 skin's "waiting for game" art and the MAP VIEW art stayed under it.
+    const int W = 1260, H = 840;
+    for (const char* skin : {"ksp1", "apollo"}) {
+        Screen s(W, H, skin);
+        Snapshot flight = demo(0);
+        flight.contract_events.reset();
+        s.display->set_flight_scene(FlightScene::Map);
+        s.display->draw(flight, 1);
+        std::vector<uint32_t> map_frame(size_t(W) * H);
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) map_frame[size_t(y) * W + x] = s.pixel(x, y);
+        Snapshot waiting;
+        waiting.state = State::Connecting;
+        const gpu::Stats before = gpu::stats();
+        gpu::fail_next(W, H, 1);
+        s.display->draw(waiting, 2);
+        CHECK_EQ(gpu::stats().failed, before.failed + 1);
+        Screen fresh(W, H, skin);
+        fresh.display->draw(waiting, 2);
+        long stale = 0;
+        for (int y = 0; y < H; ++y)
+            for (int x = 0; x < W; ++x) {
+                const uint32_t m = map_frame[size_t(y) * W + x];
+                stale += s.pixel(x, y) == m && fresh.pixel(x, y) != m;
+            }
+        CHECK(stale < long(W) * H / 200);  // MAP VIEW's ribbon, frames and buttons are gone
+        // Not retried within a second, then built again: the frame matches a screen that never failed.
+        s.display->draw(waiting, 2.5);
+        CHECK_EQ(gpu::stats().failed, before.failed + 1);
+        s.display->draw(waiting, 3.1);
+        long differ = 0;
+        for (int y = 0; y < H; y += 3)
+            for (int x = 0; x < W; x += 3) differ += s.pixel(x, y) != fresh.pixel(x, y);
+        CHECK(differ < long(W / 3) * (H / 3) / 100);
+    }
+}
+
+namespace {
+std::string base64_of(const std::string& bytes) {
+    static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string b64;
+    for (size_t i = 0; i < bytes.size(); i += 3) {
+        const uint32_t n = uint32_t(uint8_t(bytes[i])) << 16 | (i + 1 < bytes.size() ? uint32_t(uint8_t(bytes[i + 1])) << 8 : 0) |
+                           (i + 2 < bytes.size() ? uint8_t(bytes[i + 2]) : 0);
+        b64 += A[n >> 18 & 63], b64 += A[n >> 12 & 63];
+        b64 += i + 1 < bytes.size() ? A[n >> 6 & 63] : '=';
+        b64 += i + 2 < bytes.size() ? A[n & 63] : '=';
+    }
+    return b64;
+}
+
+/// Great-circle angle (radians) between two latitude / longitude points (radians).
+double arc(double lat1, double lon1, double lat2, double lon2) {
+    return std::acos(std::clamp(std::sin(lat1) * std::sin(lat2) + std::cos(lat1) * std::cos(lat2) * std::cos(lon1 - lon2), -1.0, 1.0));
+}
+
+/// The pad dump (tests/data/map_view_pad_v1.txt) with time running `warp` times faster, the vessel's latitude and
+/// longitude (radians) straight from its position against the report's own lon0 / lon90 / north.
+std::shared_ptr<const MapReport> pad_report(double warp, double* lat, double* lon) {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_pad_v1.txt", std::ios::binary);
+    std::stringstream text;
+    text << in.rdbuf();
+    auto report = parse_map_report(text.str());
+    if (!report || !report->active()) return nullptr;
+    report->warp = warp, report->paused = false;
+    const MapBody& k = *report->body("Kerbin");
+    const Vec3 p = report->active()->pos;
+    const double m = std::sqrt(dot(p, p));
+    *lat = std::asin(dot(p, k.north) / m);
+    *lon = std::atan2(dot(p, k.lon90), dot(p, k.lon0));
+    return std::make_shared<const MapReport>(std::move(*report));
+}
+}  // namespace
+
+TEST(map_view_puts_the_texture_landmark_under_the_vessel) {
+    // The Pi, 2026-12-04 (plugin 0.19.21.0): the ship on the KSC pad drawn over open sea. A synthetic landmark (a red
+    // disc 6 degrees across, never game geography) painted where KSP's own layout puts the vessel's latitude and
+    // longitude (CBAttributeMapSO: u = 1 - (lon - 90) / 360, v = 1 at the north pole, image rows north first) must
+    // lie round the vessel's icon after the body turned for 600 s of game time, far (mesh) and close (ray-cast).
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    const int W = 1024, H = 512;
+    BodyDetail look;
+    look.width = W, look.height = H, look.hash = "1a4d0001";
+    look.argb.assign(size_t(W) * H, 0xff2a6a3au);  // green land everywhere else
+    const double R = 10 * PI / 180;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double plat = PI / 2 - (y + .5) / H * PI;
+            const double u = (x + .5) / W, plon = (1 - u) * 2 * PI + PI / 2;  // KSP: u = 1 - (lon - 90) / 360
+            if (arc(plat, plon, lat, lon) < R) look.argb[size_t(y) * W + size_t(x)] = 0xffe02020u;
+        }
+    auto details = std::make_shared<BodyDetails>();
+    (*details)["Kerbin"] = std::make_shared<const BodyDetail>(look);
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        snap.body_looks = std::make_shared<BodyLooks>();
+        snap.body_details = details;
+        snap.body_reliefs = std::make_shared<BodyReliefs>();
+        const double now = 61, t = map->ut + 60 * map->warp;  // 60 s of real time at warp 10
+        const Vec3 rel = map->vessel_position(*map->active(), t) - map->body_position("Kerbin", t);
+        const double yaw = std::atan2(rel.y, rel.x) * 180 / PI, pitch = std::asin(rel.z / std::sqrt(dot(rel, rel))) * 180 / PI;
+        for (const double km : {1500.0, 250.0}) {
+            CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",vessel"));
+            s.display->draw(snap, now);
+            s.display->draw(snap, now);
+            const MapFrameInfo& f = s.display->last_map();
+            std::optional<Pt> at;
+            for (const auto& [n, p] : f.marks)
+                if (n == "vessel") at = p;
+            CHECK(at.has_value());
+            if (!at) continue;
+            if (km < 1000) CHECK(f.ray_spheres == 1);
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_landmark_" + std::to_string(int(km)) + ".png"));
+            int red = 0, n = 0;
+            for (int k = 0; k < 36; ++k) {  // a ring round the icon, inside the landmark
+                const double a = 2 * PI * k / 36;
+                const uint32_t p = s.pixel(int(at->x + 34 * std::cos(a)), int(at->y + 34 * std::sin(a)));
+                const int r = p >> 16 & 255, g = p >> 8 & 255, b = p & 255;
+                red += r > g + 40 && r > b + 40, ++n;
+            }
+            if (red < n * 3 / 4)
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(int(km)) + " km: the landmark is not under the vessel (" +
+                                                    std::to_string(red) + " of " + std::to_string(n) + " red)");
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(map_view_without_a_colour_map_draws_the_reliefs_coastlines) {
+    // Kerbin's colour map never reached the Pi (Parallax keeps _MainTex a placeholder: plugin 0.19.21.0 gave up), so
+    // the Pi wrapped the stock illustration round it: invented continents, the KSC pad over sea. Without a game
+    // colour map the map is now coloured from the game's relief: a synthetic island (never game data) round the
+    // vessel in a sea, so the vessel sits on land and the sea a little further off is blue.
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    const int W = 512, H = 256;
+    std::string bytes;
+    for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+            const double plat = PI / 2 - (y + .5) / H * PI, plon = -PI + (x + .5) / W * 2 * PI;
+            const double d = arc(plat, plon, lat, lon) * 180 / PI;
+            const int16_t h = int16_t(d < 12 ? 400 + 120 * (12 - d) : -1500);
+            bytes += char(uint16_t(h) & 255), bytes += char(uint16_t(h) >> 8);
+        }
+    auto relief = parse_body_relief("v1 relief Kerbin 512 256 15a1d000 1 " + base64_of(bytes), 600000);
+    CHECK(relief.has_value());
+    if (!relief) return;
+    auto reliefs = std::make_shared<BodyReliefs>();
+    (*reliefs)["Kerbin"] = std::make_shared<const BodyRelief>(std::move(*relief));
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        snap.body_looks = std::make_shared<BodyLooks>();
+        snap.body_details = std::make_shared<BodyDetails>();
+        snap.body_reliefs = reliefs;
+        const double now = 61, t = map->ut + 60 * map->warp;
+        const Vec3 rel = map->vessel_position(*map->active(), t) - map->body_position("Kerbin", t);
+        const double yaw = std::atan2(rel.y, rel.x) * 180 / PI, pitch = std::asin(rel.z / std::sqrt(dot(rel, rel))) * 180 / PI;
+        for (const double km : {1500.0, 250.0}) {
+            CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",vessel"));
+            s.display->draw(snap, now);
+            s.display->draw(snap, now);
+            std::optional<Pt> at;
+            for (const auto& [n, p] : s.display->last_map().marks)
+                if (n == "vessel") at = p;
+            CHECK(at.has_value());
+            if (!at) continue;
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_relief_coast_" + std::to_string(int(km)) + ".png"));
+            // Ring radii: inside the 12 degree island (land: green over blue), and (far) well outside it (sea: blue).
+            const double island = km > 1000 ? 30 : 90, sea = 110;
+            int land = 0, water = 0;
+            for (int k = 0; k < 36; ++k) {
+                const double a = 2 * PI * k / 36;
+                const uint32_t p = s.pixel(int(at->x + island * std::cos(a)), int(at->y + island * std::sin(a)));
+                land += (p >> 8 & 255) > (p & 255);
+                const uint32_t q = s.pixel(int(at->x + sea * std::cos(a)), int(at->y + sea * std::sin(a)));
+                water += (q & 255) > (q >> 8 & 255) + 10;
+            }
+            if (land < 30 || (km > 1000 && water < 20))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(int(km)) + " km: island " + std::to_string(land) +
+                                                    "/36 green, sea " + std::to_string(water) + "/36 blue");
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(map_view_lights_the_games_normal_map) {
+    // KSP's scaled planets are a colour map plus a normal map: that is what shows mountains from orbit. A synthetic
+    // normal look (plugin 0.19.22.0 "Kerbin#normal": R east, G north, B up) of ridges running north-south must shade
+    // a flat colour map in bands, far (shade texture over the mesh) and close (ray-cast).
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    BodyDetail flat, normal;
+    flat.width = 1024, flat.height = 512, flat.hash = "f1a70001";
+    flat.argb.assign(size_t(flat.width) * flat.height, 0xff6a7a5au);
+    normal.width = 1024, normal.height = 512, normal.hash = "b0b00001";
+    for (int y = 0; y < normal.height; ++y)
+        for (int x = 0; x < normal.width; ++x) {
+            const double e = .7 * std::sin(x * 2 * PI / 48);  // ridges every 48 texels, slopes facing east and west
+            const double z = std::sqrt(1 - e * e);
+            auto enc = [](double c) { return uint32_t(std::lround(127.5 + 127.5 * c)); };
+            normal.argb.push_back(0xff000000u | enc(e) << 16 | enc(0) << 8 | enc(z));
+        }
+    auto with = std::make_shared<BodyDetails>(), without = std::make_shared<BodyDetails>();
+    (*with)["Kerbin"] = (*without)["Kerbin"] = std::make_shared<const BodyDetail>(flat);
+    (*with)[std::string("Kerbin") + NORMAL_LOOK] = std::make_shared<const BodyDetail>(normal);
+    for (const char* skin : {"ksp1", "classic"}) {
+        Screen s(1920, 1080, skin);
+        MapControl control;
+        s.display->set_map_control(&control);
+        s.display->set_flight_scene(FlightScene::Map);
+        Snapshot snap = demo(0);
+        snap.contract_events.reset();
+        snap.map = map;
+        snap.map_at = 1;
+        snap.map_camera.reset();
+        snap.body_looks = std::make_shared<BodyLooks>();
+        snap.body_reliefs = std::make_shared<BodyReliefs>();
+        const double now = 61, t = map->ut + 60 * map->warp;
+        const Vec3 rel = map->vessel_position(*map->active(), t) - map->body_position("Kerbin", t);
+        const double yaw = std::atan2(rel.y, rel.x) * 180 / PI, pitch = std::asin(rel.z / std::sqrt(dot(rel, rel))) * 180 / PI;
+        for (const double km : {1500.0, 250.0}) {
+            CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",vessel"));
+            auto contrast = [&] {
+                std::optional<Pt> at;
+                for (const auto& [n, p] : s.display->last_map().marks)
+                    if (n == "vessel") at = p;
+                if (!at) return -1.0;
+                double sum = 0, sum2 = 0;  // the spread of green below the icon
+                int count = 0;
+                for (int y = int(at->y) + 40; y < int(at->y) + 140; ++y)
+                    for (int x = int(at->x) - 150; x < int(at->x) + 150; ++x) {
+                        const double g = s.pixel(x, y) >> 8 & 255;
+                        sum += g, sum2 += g * g, ++count;
+                    }
+                const double mean = sum / count;
+                return std::sqrt(std::max(0.0, sum2 / count - mean * mean));
+            };
+            snap.body_details = without;
+            s.display->draw(snap, now);
+            const double before = contrast();
+            snap.body_details = with;
+            s.display->draw(snap, now);
+            s.display->draw(snap, now);
+            const double after = contrast();
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_normals_" + std::to_string(int(km)) + ".png"));
+            CHECK(before >= 0);
+            if (!(after > before * 2 + 2))
+                check::fail(__FILE__, __LINE__, std::string(skin) + " " + std::to_string(int(km)) + " km: no ridges from the normal map: " +
+                                                    std::to_string(before) + " -> " + std::to_string(after));
+        }
+        s.display->set_map_control(nullptr);
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(map_view_draws_the_games_cloud_layers_lit_by_the_sun) {
+    // KSP's map view shows EVE's layer2D clouds over Kerbin; the Pi showed none (user, 2026-12-04). A synthetic EVE
+    // layer (never game data: a white cloud disc 10 degrees across, alpha 255, clear elsewhere) turned 30 degrees and
+    // turning once per 120000 s, reported 5000 s before the frame's game time, must be drawn where the layer's
+    // propagated frame puts it: over the sub-camera point, white by day (the green map below), dark at night and never
+    // brighter there than by day; far (mesh) and close (ray-cast). No cloud report (older plugin): as before.
+    double lat = 0, lon = 0;
+    const auto map = pad_report(10, &lat, &lon);
+    CHECK(map != nullptr);
+    if (!map) return;
+    const MapBody& kerbin = *map->body("Kerbin");
+    BodyDetail flat;
+    flat.width = 1024, flat.height = 512, flat.hash = "f1a70002";
+    flat.argb.assign(size_t(flat.width) * flat.height, 0xff2a6a3au);
+    auto looks = std::make_shared<BodyDetails>();
+    (*looks)["Kerbin"] = std::make_shared<const BodyDetail>(flat);
+    const double now = 61, t = map->ut + 60 * map->warp;
+    const Vec3 centre = map->body_position("Kerbin", t);
+    const Vec3 sun = *unit(map->body_position(map->sun, t) - centre);
+    Vec3 a0, a90;
+    kerbin.axes(t - map->ut, &a0, &a90);
+    struct Case {
+        const char* name;
+        Vec3 w;  // the camera's direction from Kerbin's centre
+    };
+    // A side view's sun direction: between the day pole and the equator so both cases are well away from the limb.
+    for (const Case& k : {Case{"day", sun}, Case{"night", sun * -1}}) {
+        CloudLayer layer;
+        layer.name = "Kerbin-base-layer", layer.body = "Kerbin", layer.detail = std::string("Kerbin") + CLOUD_LOOK + layer.name;
+        layer.altitude = 2200;
+        layer.tint[0] = layer.tint[1] = layer.tint[2] = 2, layer.tint[3] = 1;
+        const double q = 30 * PI / 180;  // a frame turned 30 degrees about the north axis, plus a tilt of the texture
+        const double c[9] = {std::cos(q), -std::sin(q), 0, 0, 0, 1, -std::sin(q), -std::cos(q), 0};
+        std::copy(c, c + 9, layer.c);
+        layer.rate = 2 * PI / 120000;
+        auto report = std::make_shared<CloudReport>();
+        report->ut = t - 5000;
+        report->layers.push_back(layer);
+        // The cloud disc round the sub-camera point, in the texture as EVE samples it at time t.
+        double m[9];
+        cloud_frame(layer, report->ut, t, m);
+        const double p[3] = {dot(k.w, a0), dot(k.w, a90), dot(k.w, kerbin.north)};
+        const double target[3] = {m[0] * p[0] + m[1] * p[1] + m[2] * p[2], m[3] * p[0] + m[4] * p[1] + m[5] * p[2],
+                                  m[6] * p[0] + m[7] * p[1] + m[8] * p[2]};
+        BodyDetail tex;
+        tex.width = 512, tex.height = 256, tex.hash = "c10d0001";
+        for (int y = 0; y < tex.height; ++y)
+            for (int x = 0; x < tex.width; ++x) {
+                const double tv = (y + .5) / tex.height, phi = 2 * PI * ((x + .5) / tex.width - .5);
+                const double d[3] = {std::sin(PI * tv) * std::sin(phi), std::cos(PI * tv), std::sin(PI * tv) * std::cos(phi)};
+                const double cosine = d[0] * target[0] + d[1] * target[1] + d[2] * target[2];
+                tex.argb.push_back(cosine > std::cos(10 * PI / 180) ? 0xfff4f4f4u : 0x00f4f4f4u);
+            }
+        auto with = std::make_shared<BodyDetails>(*looks);
+        (*with)[layer.detail] = std::make_shared<const BodyDetail>(tex);
+        for (const char* skin : {"ksp1", "classic"}) {
+            Screen s(1920, 1080, skin);
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(FlightScene::Map);
+            Snapshot snap = demo(0);
+            snap.contract_events.reset();
+            snap.map = map;
+            snap.map_at = 1;
+            snap.map_camera.reset();
+            snap.body_looks = std::make_shared<BodyLooks>();
+            snap.body_reliefs = std::make_shared<BodyReliefs>();
+            const double yaw = std::atan2(k.w.y, k.w.x) * 180 / PI, pitch = std::asin(std::clamp(k.w.z, -1.0, 1.0)) * 180 / PI;
+            for (const double km : {3000.0, 1000.0}) {
+                CHECK(control.configure("free," + std::to_string(yaw) + "," + std::to_string(pitch) + "," + std::to_string(km) + ",body"));
+                auto ring = [&] {  // mean RGB round the middle of the view (the sub-camera point)
+                    const MapSceneLayout l = map_scene_layout(*s.canvas);
+                    const int cx = l.viewport.centerx(), cy = l.viewport.centery();
+                    double rgb[3] = {0, 0, 0};
+                    for (int i = 0; i < 24; ++i) {
+                        const double an = 2 * PI * i / 24;
+                        const uint32_t px = s.pixel(int(cx + 18 * std::cos(an)), int(cy + 18 * std::sin(an)));
+                        rgb[0] += (px >> 16 & 255) / 24.0, rgb[1] += (px >> 8 & 255) / 24.0, rgb[2] += (px & 255) / 24.0;
+                    }
+                    return std::array<double, 3>{rgb[0], rgb[1], rgb[2]};
+                };
+                snap.body_details = with;
+                snap.body_clouds.reset();  // an older plugin: no clouds
+                s.display->draw(snap, now);
+                s.display->draw(snap, now);
+                const auto off = ring();
+                const std::string tag = std::string(skin) + "_" + k.name + "_" + std::to_string(int(km));
+                if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/map_clouds_off_" + tag + ".png"));
+                snap.body_clouds = report;
+                s.display->draw(snap, now);
+                s.display->draw(snap, now);
+                const auto on = ring();
+                const MapFrameInfo& f = s.display->last_map();
+                if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/map_clouds_on_" + tag + ".png"));
+                CHECK(f.cloud_shells == 1);
+                if (km < 2000) CHECK(f.ray_spheres == 1);
+                else CHECK(f.ray_spheres == 0);
+                const double grey_on = (on[0] + on[1] + on[2]) / 3, grey_off = (off[0] + off[1] + off[2]) / 3;
+                const std::string what = tag + ": off " + std::to_string(off[0]) + "," + std::to_string(off[1]) + "," + std::to_string(off[2]) +
+                                         " on " + std::to_string(on[0]) + "," + std::to_string(on[1]) + "," + std::to_string(on[2]);
+                if (std::string(k.name) == "day") {
+                    // White cloud over the green land: bright and grey (red as high as green).
+                    if (!(grey_on > grey_off + 60 && on[0] > 170 && std::fabs(on[0] - on[1]) < 25)) check::fail(__FILE__, __LINE__, "no day cloud: " + what);
+                } else if (!(grey_on < 40)) {
+                    check::fail(__FILE__, __LINE__, "night cloud lit: " + what);
+                }
+            }
+            s.display->set_map_control(nullptr);
+        }
+    }
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+TEST(map_view_live_dump_shot) {
+    // Offline reproduction of a Pi frame from live data kept OUT of the repository (game-derived): KSPHMI_LIVE_MAP =
+    // a map_view() dump, KSPHMI_LIVE_RELIEF = a KSPHMIBodies.Relief text (~/.cache/ksphmi/looks/<body>-relief.txt),
+    // KSPHMI_LIVE_LOOK / KSPHMI_LIVE_NORMAL = detail / normal look PNGs, KSPHMI_LIVE_CLOUDS = a KSPHMIBodies.Clouds text
+    // with KSPHMI_LIVE_CLOUD_PNGS = its layers' PNGs (comma-separated, in the report's order); FOLLOW GAME at the dump's
+    // camera, KSPHMI_LIVE_SIZE (default 1260x840), written to $KSPHMI_SHOTS/live_map.png with the vessel's mark and
+    // the view's draw time. Skipped without KSPHMI_LIVE_MAP.
+    const char* dump = std::getenv("KSPHMI_LIVE_MAP");
+    const char* dir = std::getenv("KSPHMI_SHOTS");
+    if (!dump || !dir) return;
+    auto slurp = [](const char* path) {
+        std::ifstream in(path, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    auto report = parse_map_report(slurp(dump));
+    CHECK(report.has_value());
+    if (!report) return;
+    const auto map = std::make_shared<const MapReport>(std::move(*report));
+    const MapVessel* v = map->active();
+    const std::string body = v ? v->body : "Kerbin";
+    Snapshot snap = demo(0);
+    snap.contract_events.reset();
+    snap.map = map;
+    snap.map_at = 1;
+    snap.map_camera.reset();
+    snap.body_looks = std::make_shared<BodyLooks>();
+    auto details = std::make_shared<BodyDetails>();
+    for (const auto& [env, name] : {std::pair<const char*, std::string>{"KSPHMI_LIVE_LOOK", body}, {"KSPHMI_LIVE_NORMAL", body + NORMAL_LOOK}})
+        if (const char* path = std::getenv(env)) {
+            const std::string png = slurp(path);
+            auto d = make_body_detail(std::vector<uint8_t>(png.begin(), png.end()), "11ve0000");
+            CHECK(d.has_value());
+            if (d) (*details)[name] = std::make_shared<const BodyDetail>(std::move(*d));
+        }
+    if (const char* path = std::getenv("KSPHMI_LIVE_CLOUDS"))
+        if (auto clouds = parse_cloud_report(slurp(path))) {
+            std::stringstream pngs(std::getenv("KSPHMI_LIVE_CLOUD_PNGS") ? std::getenv("KSPHMI_LIVE_CLOUD_PNGS") : "");
+            std::string file;
+            for (const CloudLayer& l : clouds->layers) {
+                if (!std::getline(pngs, file, ',')) break;
+                const std::string png = slurp(file.c_str());
+                auto d = make_cloud_detail(std::vector<uint8_t>(png.begin(), png.end()), fnv1a_hex(std::vector<uint8_t>(png.begin(), png.end())));
+                CHECK(d.has_value());
+                if (d) (*details)[l.detail] = std::make_shared<const BodyDetail>(std::move(*d));
+            }
+            snap.body_clouds = std::make_shared<const CloudReport>(std::move(*clouds));
+        }
+    snap.body_details = details;
+    auto reliefs = std::make_shared<BodyReliefs>();
+    if (const char* path = std::getenv("KSPHMI_LIVE_RELIEF"))
+        if (auto r = parse_body_relief(slurp(path), map->body(body) ? map->body(body)->radius : 600000))
+            (*reliefs)[body] = std::make_shared<const BodyRelief>(std::move(*r));
+    snap.body_reliefs = reliefs;
+    int W = 1260, H = 840;
+    if (const char* size = std::getenv("KSPHMI_LIVE_SIZE")) std::sscanf(size, "%dx%d", &W, &H);
+    Screen s(W, H, "ksp1");
+    MapControl control;
+    s.display->set_map_control(&control);
+    s.display->set_flight_scene(FlightScene::Map);
+    if (const char* cam = std::getenv("KSPHMI_LIVE_CAMERA")) CHECK(control.configure(cam));
+    s.display->draw(snap, 1);
+    s.display->draw(snap, 1);
+    std::printf("live dump: view %.1f ms (cached), %d cloud shells, %zu triangles\n", s.display->last_map().ms,
+                s.display->last_map().cloud_shells, s.display->last_map().triangles);
+    s.display->draw(snap, 1.5);  // half a second later: the view moved (FOLLOW GAME), the sphere is drawn again
+    std::printf("live dump: view %.1f ms (redrawn: %d spheres)\n", s.display->last_map().ms, s.display->last_map().sphere_renders);
+    for (const auto& [n, p] : s.display->last_map().marks)
+        if (n == "vessel") std::printf("live dump: vessel mark at %.0f, %.0f\n", p.x, p.y);
+    CHECK(save_png(s.surface, std::string(dir) + "/live_map.png"));
+    s.display->set_map_control(nullptr);
+    OrbitArt::set_details(nullptr);
+    OrbitArt::set_reliefs(nullptr);
+    OrbitArt::set_looks(nullptr);
+}
+
+namespace {
+/// A CAMERAS feed state: `count` cameras, a uniform `colour` frame of the chosen one (or none).
+std::shared_ptr<const CameraFeedState> camera_state(int count, std::optional<uint32_t> colour, int seq = 1) {
+    auto s = std::make_shared<CameraFeedState>();
+    s->link = CameraFeedState::Link::Linked, s->listed = true;
+    s->list.vessel = "Kerbal X";
+    const char* kinds[] = {"dock", "claw", "rpm", "hullcam", "dock", "dock", "claw", "rpm", "dock"};
+    for (int i = 0; i < count; ++i)
+        s->list.cameras.push_back({"id" + std::to_string(i), kinds[i % 9], "Camera " + std::to_string(i + 1), "Part " + std::to_string(i + 1), 60});
+    s->selected = count ? 0 : -1;
+    s->status.state = "streaming";
+    s->rate = 8, s->width = 64, s->height = 36;
+    if (colour && count) {
+        auto f = std::make_shared<CameraFrame>();
+        f->id = "id0", f->seq = seq, f->w = 64, f->h = 36, f->received = 1.0, f->bytes = 1000;
+        f->pixels.assign(64 * 36, 0xff000000u | *colour);
+        s->frame = f, s->fps = 8, s->kb_per_frame = 1;
+    }
+    return s;
+}
+}  // namespace
+
+TEST(cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture) {
+    // The CAMERAS flight scene (user, 2026-12-04): the picture letterboxed in the view, the list, PREV / NEXT and the
+    // facts in every skin and size; the empty states; one streaming texture, uploaded once per new frame and freed
+    // when the scene is left (the Pi's GPU texture rules).
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            auto has = [&](const std::string& part) {
+                for (const std::string& t : seen)
+                    if (t.find(part) != std::string::npos) return true;
+                return false;
+            };
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            s.display->set_flight_scene(FlightScene::Cameras);
+            const Snapshot snap = demo(0);
+            auto feed = camera_state(3, 0x20c040u);
+            s.display->set_cameras(feed);
+            s.display->draw(snap, 1.05);
+            CHECK(s.display->cameras_shown());
+            const CamerasSceneLayout l = cameras_scene_layout(*s.canvas);
+            const Rect shown = letterbox(l.viewport, 64.0 / 36);
+            CHECK(l.viewport.contains(shown) && std::abs(shown.w * 36 - shown.h * 64) <= 64);
+            CHECK_EQ(s.pixel(shown.centerx(), shown.centery()), 0x20c040u);
+            CHECK_EQ(s.pixel(l.viewport.x + 2, l.viewport.y + 2), 0u);  // letterbox bars are black
+            CHECK(lettered || (has("Camera 1") && has("Part 1") && has("DOCKING PORT") && has("FRAME AGE") && has("8.0 FPS")));
+            CHECK_EQ(s.display->camera_uploads(), 1);
+            CHECK(s.display->camera_texture_live());
+            const int textures = gpu::stats().textures;
+            s.display->draw(snap, 1.10);  // the same frame: no upload
+            CHECK_EQ(s.display->camera_uploads(), 1);
+            s.display->set_cameras(camera_state(3, 0xc02040u, 2));
+            s.display->draw(snap, 1.15);
+            CHECK_EQ(s.display->camera_uploads(), 2);
+            CHECK_EQ(s.pixel(shown.centerx(), shown.centery()), 0xc02040u);
+            CHECK_EQ(gpu::stats().textures, textures);  // still the one texture
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 1920) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_cameras.png"));
+
+            // The frame's own size; with the asked one when the plugin sends a smaller picture (its 640-wide fallback).
+            CHECK(lettered || has("64x36  1 KB"));
+            auto smaller = std::const_pointer_cast<CameraFeedState>(camera_state(3, 0xc02040u, 2));
+            smaller->width = 128, smaller->height = 72;
+            seen.clear();
+            s.display->set_cameras(smaller);
+            s.display->draw(snap, 1.2);
+            CHECK(lettered || has("64x36 OF 128x72"));
+
+            // Layout and hits: tabs, PREV / NEXT, the list rows, a touch on the picture.
+            const Rect screen(0, 0, w, h);
+            for (const Rect& r : {l.view, l.side, l.prev, l.next, l.list, l.info}) CHECK(screen.contains(r));
+            CHECK(!l.view.collides(l.side) && l.side.contains(l.list) && !l.list.collides(l.info) && !l.prev.collides(l.list));
+            for (const Rect& r : l.rows) CHECK(l.list.contains(r));
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                const auto hit = s.display->cameras_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->kind == CamerasHit::Tab && hit->index == i);
+            }
+            CHECK(s.display->cameras_hit(l.prev.centerx(), l.prev.centery())->kind == CamerasHit::Prev);
+            CHECK(s.display->cameras_hit(l.next.centerx(), l.next.centery())->kind == CamerasHit::Next);
+            CHECK(s.display->cameras_hit(l.viewport.centerx(), l.viewport.centery())->kind == CamerasHit::Next);
+            const auto pick = s.display->cameras_hit(l.rows[1].centerx(), l.rows[1].centery());
+            CHECK(pick && pick->kind == CamerasHit::Pick && pick->index == 1);
+            if (l.rows.size() > 3) CHECK(!s.display->cameras_hit(l.rows[3].centerx(), l.rows[3].centery()));
+
+            // The empty states.
+            auto empty = [&](std::shared_ptr<CameraFeedState> st, const Snapshot& sn, const char* text) {
+                seen.clear();
+                s.display->set_cameras(st);
+                s.display->draw(sn, 2);
+                CHECK(lettered || has(text));
+                if (!lettered && !has(text)) check::fail(__FILE__, __LINE__, std::string(skin) + ": missing " + text);
+            };
+            empty(std::make_shared<CameraFeedState>(*camera_state(0, std::nullopt)), snap, "NO CAMERAS ON THIS VESSEL");
+            auto link = std::make_shared<CameraFeedState>();
+            link->link = CameraFeedState::Link::Unreachable, link->problem = "TCP 50004: Connection refused";
+            empty(link, snap, "NO CAMERA LINK");
+            CHECK(lettered || has("0.19.26.0"));
+            empty(std::make_shared<CameraFeedState>(*camera_state(2, std::nullopt)), snap, "WAITING FOR THE FIRST FRAME");
+            Snapshot ksp2 = snap;
+            ksp2.game = "ksp2";
+            empty(std::make_shared<CameraFeedState>(*camera_state(2, 0x112233u)), ksp2, "NO CAMERAS IN KSP 2");
+            // Many cameras: the list pages to keep the chosen one shown.
+            auto many = std::make_shared<CameraFeedState>(*camera_state(9, 0x20c040u));
+            many->selected = 8;
+            empty(many, snap, "Camera 9");
+            // Leaving the scene frees the picture's texture.
+            s.display->set_flight_scene(FlightScene::Instruments);
+            s.display->draw(snap, 3);
+            s.display->draw(snap, 3.1);
+            CHECK(!s.display->camera_texture_live());
+        }
+    CHECK_EQ(camera_list_first(4, 9, 8), 8);
+    CHECK_EQ(camera_list_first(4, 9, 5), 4);
+    CHECK_EQ(camera_list_first(6, 3, 2), 0);
+    CHECK_EQ(camera_age_text(.12), "120 ms");
+    CHECK_EQ(camera_age_text(2.44), "2.4 s");
+    CHECK_EQ(camera_age_text(-1), "--");
+}
+
+// ------------------------------------------------------------------------------------------------ game art (0.19.23.0)
+TEST(ksp1_draws_the_games_own_icons_and_other_skins_keep_theirs) {
+    // "With the KSP1 Stock skin the HMI must use the same icons as the game" (user, 2026-12-04): MAP VIEW, ORBIT and the
+    // NavBall draw KSP's own sprites (here the SYNTHETIC atlas of tests/data/game_art_v1.txt, never the game's art);
+    // every other skin, and ksp1 without the art (an older plugin), keeps the drawn icons. KSPHMI_SHOTS keeps
+    // before / after frames. Launch sites, KSC and waypoints (plugin 0.19.23.0 map report) show in every skin.
+    const auto art = load_game_art_file(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/game_art_v1.txt");
+#ifdef KSPHMI_HAVE_ZLIB
+    CHECK(art != nullptr);
+#endif
+    if (!art) return;
+    for (const char* skin : {"ksp1", "classic", "ksp2"}) {
+        for (FlightScene scene : {FlightScene::Map, FlightScene::Instruments, FlightScene::Orbit}) {
+            Screen s(1920, 1080, skin);
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(scene);
+            Snapshot snap = demo(0);
+            snap.contract_events.reset();
+            snap.map_at = 1;
+            if (scene == FlightScene::Map) CHECK(control.configure("free,100,25,2600,body"));
+            auto frame = [&] {
+                s.display->draw(snap, 1);
+                s.canvas->flush();
+                std::vector<uint32_t> px;
+                for (int y = 0; y < s.surface->h; ++y)
+                    for (int x = 0; x < s.surface->w; ++x) px.push_back(s.pixel(x, y));
+                return px;
+            };
+            const std::string name = std::string(skin) + "_" + (scene == FlightScene::Map ? "map" : scene == FlightScene::Orbit ? "orbit" : "instruments");
+            const auto before = frame();
+            const MapFrameInfo drawn = s.display->last_map();
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/game_icons_" + name + "_before.png"));
+            s.display->set_game_art(art);
+            const auto after = frame();
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/game_icons_" + name + "_after.png"));
+            size_t changed = 0;
+            for (size_t i = 0; i < before.size(); ++i) changed += before[i] != after[i];
+            const bool ksp1 = std::string(skin) == "ksp1";
+            if (ksp1 != (changed > 200))
+                check::fail(__FILE__, __LINE__, name + ": " + std::to_string(changed) + " pixels changed with the game art");
+            if (scene == FlightScene::Map) {
+                CHECK(drawn.game_icons == 0);
+                CHECK((s.display->last_map().game_icons > 5) == ksp1);
+                CHECK(drawn.sites == 4 && s.display->last_map().sites == 4);  // the hidden Desert site is not drawn
+            }
+            s.display->set_map_control(nullptr);
+        }
+    }
 }

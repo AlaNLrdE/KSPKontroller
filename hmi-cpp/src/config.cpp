@@ -238,6 +238,17 @@ void apply_toml(Config& c, const TomlValues& m) {
     c.display.skin = to_string(m, "display.skin", c.display.skin);
     c.display.fps = to_int(m, "display.fps", c.display.fps);
     c.display.layer_cache = to_string(m, "display.layer_cache", c.display.layer_cache);
+    c.cameras.fps = to_int(m, "cameras.fps", c.cameras.fps);
+    c.cameras.width = to_int(m, "cameras.width", c.cameras.width);
+    c.cameras.height = to_int(m, "cameras.height", c.cameras.height);
+    c.cameras.port = to_int(m, "cameras.port", c.cameras.port);
+    if (c.cameras.fps < 1 || c.cameras.fps > 15) throw std::runtime_error("cameras.fps must be between 1 and 15");
+    if (c.cameras.width < 64 || c.cameras.width > 960 || c.cameras.height < 36 || c.cameras.height > 540)
+        throw std::runtime_error("cameras.width / cameras.height must be within 64x36 and 960x540");
+    if (c.cameras.port < 1 || c.cameras.port > 65535) throw std::runtime_error("cameras.port must be a TCP port");
+    c.display.vessel_3d = to_string(m, "display.vessel_3d", c.display.vessel_3d);
+    c.display.vessel_view = to_string(m, "display.vessel_view", c.display.vessel_view);
+    c.display.vessel_depth = to_string(m, "display.vessel_depth", c.display.vessel_depth);
     c.display.flight_scene = to_string(m, "display.flight_scene", c.display.flight_scene);
     c.display.fullscreen = to_bool(m, "display.fullscreen", c.display.fullscreen);
     c.display.width = to_int(m, "display.width", c.display.width);
@@ -251,6 +262,17 @@ void apply_toml(Config& c, const TomlValues& m) {
         throw std::runtime_error("format.day_hours must be a positive integer within the int range");
     c.format.day_hours = static_cast<int>(day_hours);
     apply_vab(c, m);
+    // [audio]: master and category gains are finite and within 0..1
+    c.audio.enabled = to_bool(m, "audio.enabled", c.audio.enabled);
+    for (auto [key, field] : {std::pair<const char*, double*>{"audio.volume", &c.audio.volume},
+                              {"audio.alerts", &c.audio.alerts}, {"audio.feedback", &c.audio.feedback},
+                              {"audio.events", &c.audio.events}, {"audio.ambient", &c.audio.ambient}}) {
+        const double v = to_double(m, key, *field);
+        if (!std::isfinite(v) || v < 0 || v > 1) throw std::runtime_error(std::string(key) + " must be a gain between 0 and 1");
+        *field = v;
+    }
+    c.audio.device = to_string(m, "audio.device", c.audio.device);
+    c.audio.dump_dir = to_string(m, "audio.dump_dir", c.audio.dump_dir);
 }
 
 bool valid_monitor(const std::string& setting) {
@@ -270,6 +292,9 @@ int monitor_index(const std::string& setting, int displays) {
 
 std::string find_app_dir() {
     if (const char* env = std::getenv("KSPHMI_APP_DIR")) return env;
+#if defined(__EMSCRIPTEN__)
+    return "/app";  // the web bundle's preloaded files (CMakeLists.txt, --preload-file)
+#endif
     std::vector<std::string> candidates;
     char exe[4096];
 #if defined(_WIN32)

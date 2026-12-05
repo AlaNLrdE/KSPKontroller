@@ -81,6 +81,9 @@ want COM5 and port 50000 (it checks).
   In vab/sph the board link sends neutral VesselData; SAS/RCS change screens, never simulated flight flags
   or axes. Entering a scene/reconnecting reseeds the input bits. The shared editor fixture tests all fields.
 
+- kspsim started inside WSL (NAT networking) is unreachable from the Pi/Mac: the Pi times out on the PC's address
+  while the window says "no client yet" (2026-12-04). `./ci sim` warns; for the Pi run `.\ci.cmd sim` with Windows Python
+  (KSP closed) or the simulator service on the Pi. Check with `netstat.exe -ano | grep :50000` (Windows listener).
 - Check simulator provenance before diagnosing the board. Root ci.cmd sim runs main, not a feature
   worktree. For a branch-only test give the complete PowerShell launcher path. A VAB log saying no
   telemetry sent means the old simulator idles the board, so button silence alone is not a hardware fault.
@@ -88,6 +91,12 @@ want COM5 and port 50000 (it checks).
 - The krpc 0.7 Python client builds stubs for KSPHMIFlight from kspsim's services message: call the plugin
   procedures as `conn.ksphmi_flight.mech_jeb_report()` (CamelCase to snake_case); `Client._invoke` here takes no
   parameter names. kspsim's simulated MechJeb is `Simulator.mechjeb` (tools/kspsim/mechjeb.py, starts at the fixture).
+- `KSPHMIFlight.VesselWire` / `VesselWireState` (2026-12-04) serve the stock Kerbal X fixture
+  (hmi-cpp/tests/data/vessel_wire_kerbal_x_*v1.txt, the HMI's --demo vessel) byte for byte; `VesselShape` /
+  `VesselState` keep the old side-view fixture for HMIs before the wireframe.
+- `KSPHMIFlight.MapView` / `MapCamera` (2026-12-04) serve the MAP VIEW fixture (hmi-cpp/tests/data/map_view_v1.txt)
+  byte for byte and its camera line (`map_camera_report()`); the fixture's UT stays fixed, the HMI propagates from
+  the time it first received it (call as `conn.ksphmi_flight.map_view()`).
 - End-to-end HMI check without the game: start `KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)` in a Python
   script, write a temp config (`[krpc]` address/ports, `discovery = false`) and run `build/hmi-cpp/ksphmi --config
   F --flight-scene mechjeb --screenshot X.png --seconds 4`; the HMI log lines prove the procedures were called.
@@ -99,3 +108,42 @@ want COM5 and port 50000 (it checks).
   kspsim.test_kspsim` from tools/ instead.
 - Pixel A/B of two HMI builds (2026-11-19): `./ci sim --headless --no-board --address 127.0.0.1 --warp 0 --scene S --skin K` freezes physics (dt = 0), so off-screen `ksphmi --config F --size WxH --screenshot` frames of flight, editor and facility scenes are byte-identical run to run (config: `[krpc]` 127.0.0.1, `discovery = false`). The waiting screen's link-search dot animates: ~390 px differ even for one binary against itself, so compare a same-binary pair before calling it a regression.
 - Linux socket shutdown (2026-11-21): close() does not wake a thread blocked in accept() or recvfrom(); the port stays LISTENING/bound, so "closed" kept accepting clients and an immediate restart hit EADDRINUSE on the UDP context port. `KrpcServer.stop()` shuts listeners down (`SHUT_RDWR`) before close and joins the context thread; Windows/macOS passed without it. Any new kspsim server socket needs the same.
+- VESSEL 3D model (2026-12-04): `KSPHMIFlight.VesselModel` / `VesselModelMesh(key)` / `VesselModelTexture(key)` serve
+  the synthetic Kerbal X bundle (`tools/kspsim/vesselmodel.py`, kspsim's copy of the format; `""` for an unknown key).
+  End to end: `python -m kspsim --no-board --headless --rpc-port P --stream-port P+1` then `KSPHMI_MODEL_CACHE=DIR
+  ksphmi --config F --flight-scene vessel --vessel-3d on --screenshot X --seconds 6` twice: the log says `vessel 3D
+  model: ... 442525 bytes fetched` the first time and `0 bytes` (disk cache) the second.
+- 2026-12-04: the HMI's `Resources_get_Names` (a87412f) crashed kspsim's RPC thread (KeyError on args[1]), so every
+  HMI session against the simulator ended after ~3 s ("connection closed by the server"); kspsim now answers it.
+  A repeating "kRPC session ended" against kspsim: read the Traceback in kspsim's log first.
+- Browser HMI (2026-12-04): `./ci test_hmi_web` drives kspsim (KrpcServer on ephemeral ports) through
+  `hmi-cpp/web/ksphmi_web.py --no-tls` with the wasm HMI in Node; the service maps the HMI's fixed context port 50002
+  to `--context-port`. Set `KSPSIM_PYTHON` to a python with krpc (a worktree has no build/venv of its own).
+- KSPHMIBodies (2026-12-04, docs/simulator.rst "Body looks from the HMI's own art"): bodies.py unwraps
+  hmi-cpp/assets/bodies/*.bmp (our art; never game textures) into 512 x 256 looks, 1024 x 512 detail PNGs, normals and
+  a relief, ~10 s of Python on a background thread at the first call, cached in ~/.cache/kspsim/bodies-<crc>.json
+  (`KSPSIM_BODIES_CACHE=` (empty) disables the cache). Tests: `Bodies().wait(120)` before asserting. Look at the maps:
+  write `_STORE.details["Kerbin"][2]` to a PNG in the scratchpad. A CPU-heavy thread in the test process slows the
+  kRPC tests (seen once: `unknown client identifier`), so keep such work cached or out of the RPC path.
+- Standard library only (2026-12-04): kspsim's kRPC codec is `tools/kspsim/krpcproto.py` (KRPC.proto, proto3), not
+  krpc's `KRPC_pb2`; any python3 >= 3.9 runs it (the Pi has no krpc/protobuf). krpc stays a test dependency
+  (`KrpcProtoTest` compares bytes with `KRPC_pb2`; `WebControlTest` runs kspsim with `python -S` to prove it).
+- Coverage audit: run the native `ksphmi` against each scenario and read `KrpcServer.stats` ("Service.Procedure" ->
+  calls, errors, last error; the control page's "What kspsim served"). An error row is a gap. Native ksphmi from WSL
+  needs `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu(:.../pulseaudio)` and its context port is
+  fixed at 50002 (start the server with `context_port=50002` or facility screens never appear).
+- Scenarios (`tools/kspsim/scenarios.py`, `--scenario`, window box, web page): `scenarios.apply(sim, name)` resets the
+  world then sets it up; new ones via `scenarios.register(...)` (`docking`, `cameras` reserved in `HOOKS` for their
+  agents). World state lives on `Simulator` (vessel_type, crew, target_body, descent_report (text or callable),
+  map_fixture, remote, paused, rails_warp, fleet, career); `sim.after(s, label, fn)` schedules events (contracts).
+- KSPHMIBodies is synthetic (`bodies.py`): Look hashes are FNV-1a of the RGB, detail hashes FNV-1a of the PNG (the
+  HMI checks them). Descent tiles must carry the report's `terrain=` signature or the HMI drops them
+  (`scenarios.descent_text` writes 51a51a51, `terrain.SIGNATURE`).
+- Web control page: `--web-port P` (`webcontrol.py`, `/api/state`, `POST /api/action` same-origin JSON). On the Pi:
+  `./ci deploy_sim_web [--install]` -> `kspsim-web.service` (8090, kRPC 50010/50011, context 50012), browser HMI via
+  `https://<pi>:8443/?game=sim` (ksphmi_web.py `/ws/sim/`, no PIN for the simulator). Test the deploy locally with a
+  fake home: `script -qec "HOME=DIR HMI_HOST=local ./ci deploy_sim_web" /dev/null` (the target needs a tty).
+- Pi screen switch (2026-12-04): `--pi-source-file F` gives the control page a "Pi screen: GAME / SIMULATOR" pair of
+  buttons (`pi_screen` action writes `source = "game"|"sim"` atomically into F; `/api/state` `pi_screen` reads back
+  F and ksphmi's `source.applied`). kspsim-web.service passes `~/dev/run/ksphmi/source.toml`. Tested by
+  `PiScreenSwitchTest` (HTTP, writes source.applied as ksphmi would); the HMI side by test_core's `switch_source_*`.

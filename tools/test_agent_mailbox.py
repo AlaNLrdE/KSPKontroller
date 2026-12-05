@@ -545,6 +545,72 @@ class MailboxTest(unittest.TestCase):
         self.assertEqual(len(request(self.config, '/agents?retired=1')['agents']), 2)
         self.assertRefused(404, agent_mailbox.agent_request, pi, pi_path, '/retire', dict(target='pc-nobody'))
 
+    def test_retired_identity_history_stays_readable(self):
+        pi, pi_path = self.agent('pi-claude')
+        j, now, S1 = self.journal, time.time(), read_session(pi_path)  # noqa: N806 (the coordinator's session)
+        for identity, session in (('pc-workbench', S2), ('pc-hub', 'session-hub-000000000005')):
+            j.register(identity, session, 'claude', '/x', now=now)
+        j.send(dict(v=4, sender='pi-claude', session=S1, to='pc-workbench', text='INFO: never collected',
+                    id='i1'), now=now)
+        j.send(dict(v=4, sender='pc-workbench', session=S2, to='pi-claude', text='RESULT: sent by it',
+                    id='r1'), now=now)
+        later = now + LEASE + 10
+        j.retire('pi-claude', S1, 'pc-workbench', now=later)
+        self.assertNotIn('i1', j.messages)  # closed by the retirement ...
+        self.assertEqual(j.receipts['i1']['kept']['text'], 'INFO: never collected')  # ... with its text kept
+        j.set_state('pi-claude', S1, 'r1', 'archived', core_digest(j.messages['r1']), now=later)
+        self.assertNotIn('kept', j.receipts['r1'])  # nobody retired among its recipients: a plain receipt
+        history = j.history('pc-workbench', now=later)
+        self.assertTrue(history['agent']['retired'])
+        self.assertEqual([r['id'] for r in history['closed']], ['i1', 'r1'])
+        restarted = Journal(j.path)
+        try:
+            self.assertEqual(restarted.history('pc-workbench')['closed'][0]['kept']['text'], 'INFO: never collected')
+        finally:
+            restarted.close()
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch('sys.argv', ['agent_mailbox.py']):
+            agent_mailbox.main(['--config', str(pi_path), 'history', 'pc-workbench'])
+        self.assertIn('HISTORY pc-workbench gone RETIRED', out.getvalue())
+        self.assertIn('INFO: never collected', out.getvalue())
+        with self.assertRaises(agent_mailbox.NotFound):
+            j.history('pc-nobody')
+
+    def test_reassign_from_moves_every_open_request_of_an_identity(self):
+        pi, pi_path = self.agent('pi-claude')
+        j, now, S1 = self.journal, time.time(), read_session(pi_path)  # noqa: N806 (the coordinator's session)
+        hub = 'session-hub-000000000005'
+        for identity, session in (('pc-workbench', S2), ('pc-hub', hub),
+                                  ('mac-claude', 'session-mac-000000000003')):
+            j.register(identity, session, 'claude', '/x', now=now)
+        send = lambda mid, sender='mac-claude', session='session-mac-000000000003', kind='REQUEST': j.send(  # noqa
+            dict(v=4, sender=sender, session=session, to='pc-workbench', text='%s: %s' % (kind, mid), id=mid), now=now)
+        for mid in ('q1', 'q2'):
+            send(mid)
+        send('q3', sender='pc-hub', session=hub)
+        send('i1', kind='INFO')
+        send('q4')
+        j.set_state('pc-workbench', S2, 'q4', 'done', core_digest(j.messages['q4']), now=now)  # finished: stays
+        with self.assertRaises(agent_mailbox.Forbidden):
+            j.reassign_all('mac-claude', 'session-mac-000000000003', 'pc-workbench', 'pc-hub', now=now)
+        with self.assertRaises(ValueError):
+            j.reassign_all('pi-claude', S1, 'pc-workbench', 'pc-nobody', now=now)
+        with self.assertRaises(agent_mailbox.NotFound):
+            j.reassign_all('pi-claude', S1, 'pc-nobody', 'pc-hub', now=now)
+        result = j.reassign_all('pi-claude', S1, 'pc-workbench', 'pc-hub', now=now)
+        self.assertEqual([m['id'] for m in result['moved']], ['q1', 'q2'])
+        self.assertEqual([s['id'] for s in result['skipped']], ['q3'])  # the hub cannot own its own REQUEST
+        self.assertEqual([j.messages[m]['owner'] for m in ('q1', 'q2', 'q3')], ['pc-hub', 'pc-hub', 'pc-workbench'])
+        self.assertEqual(j.messages['reassign-1-1']['kind'], 'NOTICE')
+        self.assertEqual(j.reassign_all('pi-claude', S1, 'pc-workbench', 'pc-hub', now=now)['moved'], [])
+        # retire then works once q3 is answered; the retired identity's requests may also move afterwards
+        j.set_state('pc-workbench', S2, 'q3', 'done', core_digest(j.messages['q3']), now=now)
+        j.retire('pi-claude', S1, 'pc-workbench', now=now + LEASE + 10)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), patch('sys.argv', ['agent_mailbox.py']):
+            agent_mailbox.main(['--config', str(pi_path), 'reassign', '--from', 'pc-workbench', '--to', 'pc-hub'])
+        self.assertIn('MOVED 0 REQUEST(s) from pc-workbench to pc-hub', out.getvalue())
+
     def test_reassignment_moves_the_owner_and_notifies_both(self):
         mac, mac_path = self.agent('mac-claude')
         claude, claude_path = self.agent('pc-claude')

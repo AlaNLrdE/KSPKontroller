@@ -31,7 +31,7 @@ net::Fd connect_tcp(const std::string& address, int port, double timeout, double
     net::Fd fd(net::open_socket(SOCK_STREAM));
     if (!fd) throw ConnectionError(net::error_text(net::last_error()));
     net::set_nonblocking(fd.get(), true);
-    if (connect(fd.get(), reinterpret_cast<const sockaddr*>(&*addr), sizeof *addr) != 0) {
+    if (net::connect_to(fd.get(), *addr) != 0) {
         const int e = net::last_error();
         if (!net::connect_pending(e)) throw ConnectionError(net::error_text(e));
         double until = std::min(deadline, monotonic() + timeout);
@@ -39,14 +39,10 @@ net::Fd connect_tcp(const std::string& address, int port, double timeout, double
         do r = net::wait(fd.get(), true, wait_ms(until, 3600));
         while (r < 0 && net::interrupted(net::last_error()));
         if (r == 0) throw TimeoutError("timed out");
-        int err = 0;
-        socklen_t len = sizeof err;
-        getsockopt(fd.get(), SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&err), &len);
-        if (err) throw ConnectionError(net::error_text(err));
+        if (const int err = net::pending_error(fd.get())) throw ConnectionError(net::error_text(err));
     }
     net::set_nonblocking(fd.get(), false);
-    int yes = 1;
-    setsockopt(fd.get(), IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&yes), sizeof yes);
+    net::set_no_delay(fd.get());
     return fd;
 }
 
@@ -267,8 +263,20 @@ Value Client::stream(uint64_t id, double wait) {
     if (!updated_.wait_for(lock, std::chrono::duration<double>(wait), ready))
         throw TimeoutError("no value from kRPC stream within " + fmt::str("%.0f s", wait));
     if (stream_error_.empty() && !latest_.empty() && monotonic() - stream_received_ > STREAM_IDLE_LIMIT) {
-        stream_error_ = "stream channel inactive for 3 s";
-        updated_.notify_all();
+        // kRPC updates streams from FixedUpdate, which stops while the game is paused (Esc menu): a silent channel
+        // is then normal. Ask over the RPC socket (which still answers) before calling the link dead.
+        lock.unlock();
+        bool paused = false;
+        try {
+            paused = pb::dec_bool(invoke({"KRPC", "get_Paused", {}}).data);
+        } catch (const RpcError&) {  // a server without KRPC.Paused: silence means a dead channel, as before
+        }  // ConnectionError / TimeoutError: the RPC socket is gone too, and propagates
+        lock.lock();
+        if (paused) stream_received_ = monotonic();  // probe again after another idle period
+        else if (stream_error_.empty()) {
+            stream_error_ = "stream channel inactive for 3 s";
+            updated_.notify_all();
+        }
     }
     if (!stream_error_.empty()) throw ConnectionError(stream_error_);
     auto it = latest_.find(id);

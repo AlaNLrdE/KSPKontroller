@@ -25,8 +25,9 @@ namespace KSPSerialIO.Hmi
             public string Key;
             public Kind Kind;
             public bool ReadOnly;
-            /// <summary>Present only while its condition holds (ascent.t_minus: while a timed launch is armed), so
-            /// the fixture, which shows an idle vessel, leaves it out.</summary>
+            /// <summary>Present only while its condition holds (ascent.t_minus: while a timed launch is armed; the
+            /// next node's numbers: while there is one; target.*: while there is a target; landing.target_*: while a
+            /// position target is set). The fixture shows a vessel with a node and a target and no timed launch.</summary>
             public bool Conditional;
         }
 
@@ -104,6 +105,84 @@ namespace KSPSerialIO.Hmi
             K("staging.fairing_max_q", Kind.Number),
             K("staging.fairing_min_altitude", Kind.Number),
             K("staging.fairing_max_flux", Kind.Number),
+            RO("node.enabled", Kind.Flag),
+            RO("node.state", Kind.Integer),
+            K("node.autowarp", Kind.Flag),
+            K("node.lead_time", Kind.Number),
+            K("node.rcs_only", Kind.Flag),
+            K("node.kill_roll", Kind.Flag),
+            RO("node.count", Kind.Integer),
+            new KeyInfo { Key = "node.next_in", Kind = Kind.Number, ReadOnly = true, Conditional = true },
+            new KeyInfo { Key = "node.next_dv", Kind = Kind.Number, ReadOnly = true, Conditional = true },
+            new KeyInfo { Key = "node.burn_time", Kind = Kind.Text, ReadOnly = true, Conditional = true },
+            K("maneuver.operation", Kind.Integer),
+            K("maneuver.time_ref", Kind.Integer),
+            RO("maneuver.time_refs", Kind.Text),
+            K("maneuver.lead_time", Kind.Number),
+            K("maneuver.time_altitude", Kind.Number),
+            K("maneuver.apoapsis", Kind.Number),
+            K("maneuver.periapsis", Kind.Number),
+            K("maneuver.inclination", Kind.Number),
+            RO("maneuver.error", Kind.Text),
+            RO("landing.enabled", Kind.Flag),
+            RO("landing.status", Kind.Text),
+            K("landing.touchdown_speed", Kind.Number),
+            K("landing.deploy_gears", Kind.Flag),
+            K("landing.limit_gears_stage", Kind.Integer),
+            K("landing.deploy_chutes", Kind.Flag),
+            K("landing.limit_chutes_stage", Kind.Integer),
+            K("landing.rcs_adjustment", Kind.Flag),
+            RO("landing.target_set", Kind.Flag),
+            new KeyInfo { Key = "landing.target_lat", Kind = Kind.Number, ReadOnly = false, Conditional = true },
+            new KeyInfo { Key = "landing.target_lon", Kind = Kind.Number, ReadOnly = false, Conditional = true },
+            RO("rendezvous.enabled", Kind.Flag),
+            RO("rendezvous.status", Kind.Text),
+            K("rendezvous.desired_distance", Kind.Number),
+            K("rendezvous.max_phasing_orbits", Kind.Number),
+            K("rendezvous.max_closing_speed", Kind.Number),
+            RO("docking.enabled", Kind.Flag),
+            RO("docking.status", Kind.Text),
+            K("docking.speed_limit", Kind.Number),
+            K("docking.force_roll", Kind.Flag),
+            K("docking.roll", Kind.Number),
+            K("docking.override_safe_distance", Kind.Flag),
+            K("docking.safe_distance", Kind.Number),
+            K("docking.override_target_size", Kind.Flag),
+            K("docking.target_size", Kind.Number),
+            new KeyInfo { Key = "target.name", Kind = Kind.Text, ReadOnly = true, Conditional = true },
+            new KeyInfo { Key = "target.distance", Kind = Kind.Number, ReadOnly = true, Conditional = true },
+            new KeyInfo { Key = "target.speed", Kind = Kind.Number, ReadOnly = true, Conditional = true },
+            RO("translatron.mode", Kind.Integer),
+            K("translatron.speed", Kind.Number),
+            RO("translatron.active_speed", Kind.Number),
+            K("translatron.kill_h", Kind.Flag),
+            RO("spaceplane.enabled", Kind.Flag),
+            RO("spaceplane.status", Kind.Text),
+            K("spaceplane.runway", Kind.Integer),
+            RO("spaceplane.runway_name", Kind.Text),
+            K("spaceplane.glideslope", Kind.Number),
+            K("spaceplane.approach_speed", Kind.Number),
+            K("spaceplane.touchdown_speed", Kind.Number),
+            K("spaceplane.max_bank", Kind.Number),
+            K("spaceplane.brake_on_landing", Kind.Flag),
+            RO("airplane.enabled", Kind.Flag),
+            K("airplane.heading_hold", Kind.Flag),
+            K("airplane.heading", Kind.Number),
+            K("airplane.altitude_hold", Kind.Flag),
+            K("airplane.altitude", Kind.Number),
+            K("airplane.vspeed_hold", Kind.Flag),
+            K("airplane.vspeed", Kind.Number),
+            K("airplane.speed_hold", Kind.Flag),
+            K("airplane.speed", Kind.Number),
+            K("airplane.roll_hold", Kind.Flag),
+            K("airplane.roll", Kind.Number),
+            K("smartass.target", Kind.Integer),
+            K("smartass.force_roll", Kind.Flag),
+            K("smartass.roll", Kind.Number),
+            K("smartass.surface_heading", Kind.Number),
+            K("smartass.surface_pitch", Kind.Number),
+            K("smartass.surface_roll", Kind.Number),
+            K("smartass.auto_disable", Kind.Flag),
         });
 
         /// <summary>Every key of the contract, in fixture order.</summary>
@@ -112,7 +191,14 @@ namespace KSPSerialIO.Hmi
         /// <summary>The procedures MechJebAction accepts.</summary>
         public static readonly string[] Actions = {
             "ascent.engage", "ascent.disengage", "ascent.launch_rendezvous", "ascent.launch_target_plane",
-            "ascent.abort_timed_launch", "all.disengage" };
+            "ascent.abort_timed_launch", "all.disengage",
+            "node.execute_one", "node.execute_all", "node.abort",
+            "maneuver.create", "maneuver.replace", "maneuver.remove_all",
+            "landing.land_target", "landing.land_somewhere", "landing.stop", "landing.target_ksc",
+            "rendezvous.engage", "rendezvous.disengage", "docking.engage", "docking.disengage",
+            "translatron.off", "translatron.keep_orbital", "translatron.keep_surface", "translatron.keep_vertical",
+            "translatron.direct", "translatron.exec", "translatron.panic",
+            "spaceplane.autoland", "spaceplane.off", "airplane.engage", "airplane.disengage" };
 
         /// <summary>The key's description, or null when the contract does not have it.</summary>
         public static KeyInfo Find(string key)

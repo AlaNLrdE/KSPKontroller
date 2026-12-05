@@ -8,7 +8,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 
-from . import arduino, physics, ships
+from . import arduino, physics, scenarios, ships
 
 SAS_MODES = ("Stability assist", "Prograde", "Retrograde", "Normal", "Anti-normal", "Radial in", "Radial out",
              "Target", "Anti-target", "Maneuver")  # NavballSASMode low nibble 1-10
@@ -91,6 +91,12 @@ class App:
         for name, label in (("pad", "On the pad"), ("orbit", "Orbit 80 x 250 km"),
                             ("suborbital", "Sub-orbital, falling"), ("escape", "Escape trajectory")):
             ttk.Button(sc, text=label, command=lambda n=name: sim.load(n)).pack(fill="x", padx=4, pady=1)
+        # The HMI scenarios (scenarios.py, also on the web control page): reset the world and set up a situation
+        ttk.Label(sc, text="HMI scenario:").pack(anchor="w", padx=4)
+        self.scenario = tk.StringVar(value=sim.scenario_name)
+        box = ttk.Combobox(sc, textvariable=self.scenario, values=scenarios.names(), state="readonly", width=18)
+        box.pack(fill="x", padx=4, pady=1)
+        box.bind("<<ComboboxSelected>>", lambda _e: scenarios.apply(sim, self.scenario.get()))
         wf = ttk.LabelFrame(mid, text="Time warp")
         wf.pack(side="left", fill="y", padx=4)
         self.warp = tk.DoubleVar(value=sim.warp)

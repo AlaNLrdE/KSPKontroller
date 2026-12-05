@@ -10,8 +10,15 @@
 #include <string>
 #include <optional>
 
+#include "camerascene.hpp"
 #include "canvas.hpp"
 #include "cockpitinput.hpp"
+#include "contractpopup.hpp"
+#include "contractscene.hpp"
+#include "dockingscene.hpp"
+#include "mapscene.hpp"
+#include "orbitscene.hpp"
+#include "vesselscene.hpp"
 #include "config.hpp"
 #include "mechjebinput.hpp"
 #include "model.hpp"
@@ -73,14 +80,65 @@ public:
     void staging(const Rect& rect, const Snapshot& s);
     /// ORBIT panel; its contents are clipped to the plot area and the caller's clip is restored.
     void orbit(const Rect& rect, const Snapshot& s);
-    /// VESSEL panel (classic skin): frame, title, FUEL / HEAT lamps and the schematic.
+    /// VESSEL panel (classic skin): frame, title, REAL / WIRE / FUEL / HEAT / STATE buttons and the drawing.
     void vessel(const Rect& rect, const Snapshot& s);
-    /// The side view inside `area` (fuel levels or heat colours) and its legend, clipped to `area`; the caller's
-    /// clip is restored. Parts are drawn farthest first.
+    /// The drawing inside `area`, clipped to it (the caller's clip is restored): the spinning wireframe in the
+    /// chosen mode with its legend on black (Snapshot::vessel_wire), else the older shaded side view (fuel or heat,
+    /// parts farthest first; plugins before 0.19.10.0 and KSP 2 Redux), or a kerbal's card on EVA.
     void vessel_contents(const Rect& area, const Snapshot& s, const VesselStyle& style);
-    /// What the VESSEL panel shows; Ctrl+0 switches.
-    bool vessel_heat() const { return vessel_heat_; }
-    void set_vessel_heat(bool heat) { vessel_heat_ = heat; }
+    /// The wireframe or, with `model` of the same revision, the 3D view chosen and allowed (vessel_3d), and the legend
+    /// (vessel_contents with a wireframe).
+    void vessel_wire(const Rect& area, const VesselWire& wire, const std::shared_ptr<const VesselModel>& model = nullptr);
+    /// The 3D view: `allowed` (a GPU renderer, or [display] vessel_3d = "on"); `chosen` (3D or WIRE for the data modes
+    /// FUEL / HEAT / STATE: Ctrl+7, numpad Enter or the VESSEL scene's 3D button; REAL is always 3D, WIRE always
+    /// lines). The wireframe stays the fallback (older plugin, software renderer, failed upload).
+    void set_vessel_3d_allowed(bool allowed) { model_allowed_ = allowed; }
+    bool vessel_3d_allowed() const { return model_allowed_; }
+    void set_vessel_view_3d(bool chosen) { model_chosen_ = chosen; }
+    /// The 3D view's hidden surfaces: a CPU z-buffer (true, default) or the painter's sort (false, the fallback).
+    /// Set before the first model is built (the z-buffer keeps the atlas on the CPU).
+    void set_vessel_depth_buffer(bool on) {
+        if (on != model_zbuffer_) model_built_ = nullptr;  // build the model again (atlas kept or not)
+        model_zbuffer_ = on;
+    }
+    bool vessel_depth_buffer() const { return model_zbuffer_; }
+    /// Depth-buffered renders on their own thread (default) or within draw() (render tests: deterministic).
+    void set_vessel_render_thread(bool threaded) { model_renderer_ = std::make_unique<ModelRenderer>(threaded), model_shown_ = false; }
+    bool vessel_view_3d() const { return model_chosen_; }
+    /// The 3D button's lamp for `s`: nullopt (dark) in REAL and WIRE or when no 3D view can be shown (no model, not
+    /// allowed), else the choice (lit: 3D, dark: wireframe).
+    std::optional<bool> vessel_view_lamp(const Snapshot& s) const;
+    /// Whether the last VESSEL drawing was the 3D model, and its last frame (tests, bench).
+    bool vessel_model_drawn() const { return model_drawn_; }
+    /// The last projected frame: the render thread's when depth-buffered (read it only while that thread is idle).
+    const ModelFrame& vessel_model_frame() const { return model_target_stream_ ? model_renderer_->frame() : model_frame_; }
+    int vessel_model_projections() const { return model_projections_; }
+    /// The 3D view's renders (projection + geometry into its cached texture) since the last call, for the perf line.
+    struct ModelStats {
+        int renders = 0;
+        double project_ms = 0, render_ms = 0;  ///< totals
+    };
+    ModelStats take_vessel_model_stats() {
+        const ModelStats s = model_stats_;
+        model_stats_ = {};
+        return s;
+    }
+    /// Lines in the last wireframe raster and how many times it was drawn (tests, bench).
+    size_t vessel_wire_lines() const { return wire_lines_; }
+    int vessel_wire_rasters() const { return wire_rasters_; }
+    /// Rows of the four mode buttons inside `r` (equal cells, `gap` apart): the panels' button layout.
+    static std::array<Rect, VESSEL_MODES> vessel_mode_cells(const Rect& r, double gap);
+    /// A kerbal on EVA (vessel_contents draws it instead of the side view): name, trait and experience level.
+    /// A convex part outline (screen pixels) filled with `base` shaded like a vertical cylinder, `dim` < 1 farther.
+    void shaded(const std::vector<Point2>& polygon, Color base, double dim);
+    void kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle& style);
+    /// What the VESSEL drawing colours parts by; Ctrl+0 / numpad 0 step through the modes.
+    VesselMode vessel_mode() const { return vessel_mode_; }
+    void set_vessel_mode(VesselMode m) { vessel_mode_ = m; }
+    bool vessel_heat() const { return vessel_mode_ == VesselMode::Heat; }
+    /// Spin angle for the wireframe (degrees, the engine cones' pulse held too); unset = VESSEL_SPIN_DEG_PER_S times
+    /// the frame's time (tests hold it).
+    void hold_vessel_spin(std::optional<double> degrees) { spin_hold_ = degrees; }
 
     /// The flight scene: the instruments or the cockpit panel (Ctrl+"+" / Ctrl+"-", or a click on its tab).
     FlightScene flight_scene() const { return flight_scene_; }
@@ -108,11 +166,101 @@ public:
     std::optional<MjControl> mechjeb_hit(int x, int y) const;
     /// Classic skin's MechJeb scene.
     void mechjeb(const Snapshot& s, double now);
+
+    /// True when `s` is drawn as the ORBIT scene (in flight with that scene chosen).
+    bool orbit_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Orbit; }
+    /// Whether the last draw() showed the ORBIT scene: only then do clicks hit its tabs and buttons.
+    bool orbit_scene_shown() const { return orbit_scene_shown_; }
+    /// The ORBIT scene's tab or button under canvas pixel (x, y) of the last frame, if the scene was shown.
+    std::optional<OrbitHit> orbit_hit(int x, int y) const;
+    /// Classic skin's ORBIT scene.
+    void orbit_scene_classic(const Snapshot& s);
+
+    /// True when `s` is drawn as the DOCKING scene (in flight with that scene chosen).
+    bool docking_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Docking; }
+    /// Whether the last draw() showed the DOCKING scene: only then do clicks hit its tabs.
+    bool docking_shown() const { return docking_shown_; }
+    /// The DOCKING scene's tab under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<DockingHit> docking_hit(int x, int y) const;
+    /// Classic skin's DOCKING scene.
+    void docking_classic(const Snapshot& s);
+
+    /// True when `s` is drawn as the VESSEL scene (in flight with that scene chosen).
+    bool vessel_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Vessel; }
+    /// Whether the last draw() showed the VESSEL scene: only then do clicks hit its tabs and buttons.
+    bool vessel_scene_shown() const { return vessel_scene_shown_; }
+    /// The VESSEL scene's tab or FUEL / HEAT button under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<VesselHit> vessel_hit(int x, int y) const;
+    /// Classic skin's VESSEL scene.
+    void vessel_scene_classic(const Snapshot& s);
+
+    /// True when `s` is drawn as the CONTRACTS scene (in flight with that scene chosen).
+    bool contracts_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Contracts; }
+    /// Whether the last draw() showed the CONTRACTS scene: only then do clicks hit its tabs and pages.
+    bool contracts_shown() const { return contracts_shown_; }
+    /// The CONTRACTS scene's tab or page control under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<ContractsHit> contracts_hit(int x, int y) const;
+    /// Turn the CONTRACTS list one page on (a click); the pages also turn by themselves.
+    void next_contracts_page() { ++contracts_page_; }
+    int contracts_page() const { return contracts_page_; }
+    /// Classic skin's CONTRACTS scene.
+    void contracts_classic(const Snapshot& s, double now);
+    /// True when `s` is drawn as the CAMERAS scene (in flight with that scene chosen).
+    bool cameras_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Cameras; }
+    /// Whether the last draw() showed the CAMERAS scene: only then do clicks hit its tabs, buttons and list.
+    bool cameras_shown() const { return cameras_shown_; }
+    /// The CAMERAS scene's tab, PREV / NEXT or list row under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<CamerasHit> cameras_hit(int x, int y) const;
+    /// The camera feed's state to show (main.cpp sets it every tick; null: no feed).
+    void set_cameras(std::shared_ptr<const CameraFeedState> feed) { cameras_ = std::move(feed); }
+    const CameraFeedState* cameras() const { return cameras_.get(); }
+    /// The feed's newest frame letterboxed into `viewport`: one streaming texture (ARGB8888, the frame's size), updated
+    /// only when the frame changes and freed when the scene is left (release_unused).
+    void camera_image(const Rect& viewport);
+    /// Frames uploaded into the camera texture so far (tests: an unchanged frame is never uploaded again).
+    int camera_uploads() const { return camera_uploads_; }
+    /// Whether the picture's texture exists (tests: freed when the scene is left).
+    bool camera_texture_live() const { return camera_texture_ != nullptr; }
+    /// Classic skin's CAMERAS scene.
+    void cameras_classic(const Snapshot& s, double now);
+    /// True when `s` is drawn as the MAP VIEW scene (in flight with that scene chosen).
+    bool map_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Map; }
+    /// Whether the last draw() showed the MAP VIEW scene: only then do clicks and drags reach it.
+    bool map_shown() const { return map_shown_; }
+    /// The MAP VIEW scene's tab, view or button under canvas pixel (x, y) of the last frame, if it was shown.
+    std::optional<MapHit> map_hit(int x, int y) const;
+    /// Classic skin's MAP VIEW scene.
+    void map_scene_classic(const Snapshot& s, double now);
+    /// The MAP VIEW drawing inside `area` (every skin), with the shared camera; clipped, the caller's clip restored.
+    MapFrameInfo map_view(const Rect& area, const Snapshot& s, double now);
+    /// The MAP VIEW camera, owned by the caller so it survives screen rebuilds; null uses the Display's own.
+    void set_map_control(MapControl* control) { map_control_ = control; }
+    MapControl& map_control() { return map_control_ ? *map_control_ : own_map_control_; }
+    /// What the last MAP VIEW frame showed (tests, the perf line).
+    const MapFrameInfo& last_map() const { return last_map_; }
+    /// Contract popups (contractpopup.hpp; user, 2026-12-04): queue the snapshot's new contract events, then draw
+    /// the current popup over any flight scene. Every skin calls it last in its frame, with its own painter.
+    void contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, double now);
+    /// Whether canvas pixel (x, y) is on the popup the last frame showed (a click there dismisses it).
+    bool popup_hit(int x, int y) const;
+    /// Drop the shown popup (the next queued one starts at `now`).
+    void dismiss_popup(double now) { popups_.dismiss(now); }
+    /// A popup is waiting or the last frame showed one: draw every frame in full (a NavBall-only frame would
+    /// draw the globe over it, and the frame after the last popup must erase it).
+    bool popup_busy() const { return !popups_.empty() || popup_rect_.w > 0; }
+    /// Whether the last frame drew the spinning VESSEL drawing (wireframe or 3D, not held): it moves between
+    /// samples, so the frame loop draws every tick while it shows (both are cached textures between their redraws).
+    bool vessel_spinning() const { return vessel_spinning_; }
     /// The art cache key part of the MechJeb scene: page and ascent path.
     std::string mechjeb_key(const Snapshot& s) const;
 
     Canvas& canvas() { return c_; }
     Navball& navball() { return navball_; }
+    /// The game's own icons when the skin draws with them (ksp1 with game art), else null: every other skin, and
+    /// ksp1 without the art (older plugin), keeps its drawn icons.
+    const GameIcons* game_icons() const { return skin_ == "ksp1" && icons_.ready() ? &icons_ : nullptr; }
+    /// Use this art until a snapshot brings the game's (tests, --demo).
+    void set_game_art(std::shared_ptr<const GameArt> art) { game_art_ = fixed_game_art_ = std::move(art); }
     int w() const { return c_.w; }
     int h() const { return c_.h; }
     double u() const { return c_.u; }
@@ -147,18 +295,40 @@ public:
     bool orbit_crt = false;
     Color orbit_ink(Color original) const;
     ApolloSkin* apollo() { return apollo_.get(); }
+    ApolloSkin* steampunk() { return steampunk_.get(); }
     GameSkin* game_skin() { return skin_=="ksp1"?ksp1_.get():skin_=="ksp2"?ksp2_.get():nullptr; }
     int maneuver_builds = 0;
     /// Colours of the target orbit and marker and of the encounter patch in ORBIT; skins set their own (ksp1/ksp2:
     /// the map view's), every skin draws the same KSP-like vector icons.
     struct OrbitStyle {
         Color target{240, 83, 213}, encounter{255, 214, 90};
+        // KSP map view icons (pins with the label inside): the vessel's Ap/Pe, the target's, AN/DN, the two
+        // closest approach hourglasses, moons and planets.
+        Color apsis{130, 160, 32}, target_apsis{31, 128, 136}, nodes{104, 176, 30};
+        Color approach_vessel{232, 112, 36}, approach_target{214, 52, 160}, satellite{150, 162, 180};
     };
     OrbitStyle orbit_style;
     /// Where the target mark, the vessel's closest approach chevron and the SOI entry icon were drawn (tests).
     std::optional<Pt> last_target_marker, last_approach_marker, last_encounter_marker;
     /// The ORBIT scale (pixels per metre) of the last inertial view, after hysteresis and quantisation.
     double last_orbit_scale = 0;
+    /// ORBIT view options, shared by the panel and the ORBIT scene: side view (equatorial plane edge-on, north up)
+    /// instead of the orbital plane from above (Ctrl+8), and the whole system (moons or planets) instead of the
+    /// vessel's orbit (Ctrl+9).
+    bool orbit_side = false, orbit_system = false;
+    /// The full-screen ORBIT scene: larger labels, times on the tick marks and the full rendezvous block.
+    bool orbit_detail = false;
+    /// The DESCENT view (descent.hpp) of the last ORBIT drawing: set while the vessel comes down, which replaces the
+    /// orbit drawing (not the SYSTEM zoom) in the panel and the ORBIT scene; the scene's data column lists it.
+    std::optional<Descent> last_descent;
+    /// Where the DESCENT view put the vessel, the impact cross and the burn mark (tests).
+    std::optional<Pt> last_impact_marker, last_burn_marker;
+    /// The DESCENT view drew its ground map (the ORBIT scene, with a located report).
+    bool last_descent_map = false;
+    /// Percent of the ground map drawn from terrain tiles (-1: no terrain at all), for tests.
+    int last_descent_terrain_cover = -1;
+    /// Where AN, DN and the Sun glyph were drawn (tests).
+    std::optional<Pt> last_an_marker, last_dn_marker, last_sun_marker;
 
 private:
     /// Dashed post-burn orbit in view-plane metres, rebuilt only when the node orbit or the quantised scale change.
@@ -182,6 +352,7 @@ private:
         int w = 0, h = 0;
         double x0 = 0, x1 = 0, y0 = 0, y1 = 0, since = 0;
         bool shrinking = false;
+        bool system = false;
     };
     ViewFit view_fit_;
     void encounter_patch(const Encounter& e, const std::function<Pt(const Vec3&)>& point, double scale, double reach,
@@ -191,8 +362,38 @@ private:
                         double cx, double cy, const Rect& rect, bool markers);
 
     void orbit_contents(const Rect& rect, const Snapshot& s);
+    bool descent_active_ = false;
+    void descent_view(const Rect& rect, const Snapshot& s, const Descent& d);
+    void descent_profile(const Rect& area, const Snapshot& s, const Descent& d, bool readouts);
+    void descent_map(const Rect& area, const Snapshot& s, const Descent& d);
+    /// The ground map around the path, rebuilt only when its window, size, body look or colour mode change.
+    SDL_Texture* descent_map_ = nullptr;
+    std::string descent_map_key_;
+    /// Biome names placed when the map was built (fractions of the map), and its height range, contour step, cover.
+    struct MapLabel {
+        std::string text;
+        float x = 0, y = 0;
+    };
+    std::vector<MapLabel> descent_map_labels_;
+    double descent_map_low_ = 0, descent_map_high_ = 0, descent_map_contour_ = 0;
+    int descent_map_cover_ = 0;
     void inertial_orbit(const Rect& rect, const Snapshot& s);
     int apsis_label_width();
+    /// KSP's map pin: a label box with a point at `p`. `dir` 0: box above, point down; 1: box right, point left;
+    /// 2: box left, point right. Returns the box.
+    Rect orbit_pin(Pt p, const std::string& legend, Color fill, int dir);
+    /// The active vessel's map icon for its kRPC type, centred on `p`.
+    void vessel_icon(Pt p, const std::string& type);
+    /// A value (and an optional second line) beside a pin box, on the side away from x = `away_from`.
+    void pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink);
+    std::map<std::string, std::unique_ptr<OrbitArt>> satellite_art_;
+    /// The current orbit is only a few pixels across (system zoom): its markers would pile up, only the icon stays.
+    bool orbit_tiny_ = false;
+    /// Pins and labels already placed in this ORBIT frame: a new label takes the first free side of its anchor.
+    std::vector<Rect> orbit_labels_;
+    bool label_free(const Rect& r) const;
+    /// Side view: a point on the far side of the body, hidden behind its disc (its markers are not drawn).
+    bool behind_body(const OrbitState& state, const Vec3& v, double radius) const;
     Rect orbit_text(const std::string& s, float units, Color color, double x, double y, Anchor a);
     /// Static dial face (chrome bezel, shaded face, scale, E/F, resource icon, odometer window), rendered once
     /// per size, state (live, unknown, absent) and resource at twice the resolution, smoothed down and kept as a
@@ -212,6 +413,10 @@ private:
 
     void orbit_line(const std::vector<Pt>& points, bool closed, float width, Color color);
     void draw_screen(const Snapshot& snap, double now);
+    void draw_scene(const Snapshot& snap, double now);
+    /// Snapshot::source_label ("SIMULATOR") as a badge at the top centre, over every skin and scene, so the Pi
+    /// screen never passes the simulator off as the game (sourceswitch.hpp).
+    void source_badge(const std::string& label);
     void capture_under_globe(const Rect& square);
     void free_layer();
     bool layer_cache_ = false, layer_valid_ = false;
@@ -225,14 +430,81 @@ private:
     std::string server_text_;
     NetInfo net_;
     Navball navball_;
+    /// The game's own icons (plugin 0.19.23.0, KSPHMIBodies.GameArt), used by the ksp1 skin only; the last art a
+    /// snapshot brought is kept (or KSPHMI_GAME_ART=FILE's, for --demo and screenshots).
+    GameIcons icons_;
+    std::shared_ptr<const GameArt> game_art_;
+    /// Art from KSPHMI_GAME_ART / set_game_art (demo, tests): kept across source switches.
+    std::shared_ptr<const GameArt> fixed_game_art_;
+    /// The telemetry source's art, dropped when the source changes (bodylooks.hpp).
+    HeldLooks held_art_;
     Config cfg_;
     std::string config_skin_, skin_, chosen_skin_;
-    bool vessel_heat_ = false;
+    VesselMode vessel_mode_ = VesselMode::Real;
+    bool vessel_spinning_ = false;
+    std::optional<double> spin_hold_;
+    double now_ = 0;  ///< the time of the frame being drawn (Display::draw)
+    // The wireframe raster, redrawn at most VESSEL_WIRE_HZ times a second (or when its input changes).
+    WireRaster wire_raster_;
+    SDL_Texture* wire_texture_ = nullptr;
+    int wire_tw_ = 0, wire_th_ = 0;
+    const VesselWire* wire_drawn_ = nullptr;
+    VesselMode wire_mode_ = VesselMode::Real;
+    double wire_at_ = -1e9, wire_spin_ = 0;
+    size_t wire_lines_ = 0;
+    int wire_rasters_ = 0;
+    // The 3D view: geometry and atlas built once per model; projected and rendered into model_target_ (plot sized) at
+    // most VESSEL_MODEL_HZ times a second, or when the wire, mode, plot or held spin changes; every frame copies it.
+    bool model_ready(const std::shared_ptr<const VesselModel>& model);
+    void draw_model(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker);
+    bool model_allowed_ = false, model_chosen_ = true, model_drawn_ = false;
+    std::shared_ptr<const VesselModel> model_built_;
+    bool model_failed_ = false;
+    std::shared_ptr<ModelGeometry> model_geometry_;
+    SDL_Texture* model_atlas_ = nullptr;
+    ModelFrame model_frame_;
+    VesselOverlay model_overlay_;
+    const VesselWire* model_wire_ = nullptr;
+    VesselMode model_mode_ = VesselMode::Real;
+    Rect model_plot_;
+    double model_at_ = -1e9, model_spin_ = 0;
+    int model_projections_ = 0;
+    /// Streaming (depth-buffered, model_target_stream_) or a render target (painter's); null when the renderer has
+    /// neither: drawn every frame then.
+    SDL_Texture* model_target_ = nullptr;
+    int model_tw_ = 0, model_th_ = 0;
+    bool model_target_failed_ = false, model_stream_failed_ = false, model_target_stream_ = false;
+    bool model_zbuffer_ = true;  ///< [display] vessel_depth: "zbuffer" (default) or "painter"
+    bool model_shown_ = false;   ///< the streaming texture holds a render of the current model and plot
+    std::unique_ptr<ModelRenderer> model_renderer_ = std::make_unique<ModelRenderer>();
+    void draw_model_depth_buffered(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker);
+    bool map_drawn_ = false, model_target_used_ = false;  ///< used since the last draw(): else release_unused() frees them
+    void release_unused();
+    ModelStats model_stats_;
     FlightScene flight_scene_ = FlightScene::Instruments;
     const CockpitInput* cockpit_input_ = nullptr;
     bool cockpit_shown_ = false;
     const MechJebInput* mechjeb_input_ = nullptr;
     bool mechjeb_shown_ = false;
+    bool orbit_scene_shown_ = false;
+    bool contracts_shown_ = false;
+    bool docking_shown_ = false;
+    bool vessel_scene_shown_ = false;
+    bool map_shown_ = false;
+    bool cameras_shown_ = false;
+    std::shared_ptr<const CameraFeedState> cameras_;
+    SDL_Texture* camera_texture_ = nullptr;
+    int camera_tw_ = 0, camera_th_ = 0, camera_uploads_ = 0;
+    std::shared_ptr<const CameraFrame> camera_uploaded_;  ///< held, so a new frame can never reuse its address
+    bool camera_drawn_ = false;  ///< drawn since the last draw(): else release_unused() frees the texture
+    double camera_failed_at_ = -1e9;
+    MapControl* map_control_ = nullptr;
+    MapControl own_map_control_;
+    std::unique_ptr<MapRenderer> map_renderer_;
+    MapFrameInfo last_map_;
+    int contracts_page_ = 0;  ///< pages turned by hand in the CONTRACTS scene
+    ContractPopups popups_;
+    Rect popup_rect_;  ///< where the last frame drew a popup (w = 0: none)
     int mechjeb_path_ = -1;  ///< ascent path of the last MechJeb frame (its layout)
     std::unique_ptr<OrbitArt> orbit_art_;
     std::unique_ptr<OrbitArt> target_art_;  ///< the target body's own cached material

@@ -1,10 +1,13 @@
 #include "flightdeck.hpp"
+#include "gputextures.hpp"
 #include "apollo.hpp"
 #include "config.hpp"
 #include "display.hpp"
 #include "fmt.hpp"
+#include "cautions.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
+#include "resource_ui.hpp"
 #include "segments.hpp"
 #include "steampunk.hpp"
 #include <algorithm>
@@ -25,7 +28,7 @@ SDL_Texture* load(Canvas& c, const char* name) {
     const std::string path = find_app_dir() + "/assets/apollo/" + name;
     SDL_Surface* s = SDL_LoadBMP(path.c_str());
     if (!s) throw std::runtime_error("Apollo asset " + path + ": " + SDL_GetError());
-    SDL_Texture* t = SDL_CreateTextureFromSurface(c.renderer(), s);
+    SDL_Texture* t = gpu::from_surface(c.renderer(), s);
     SDL_FreeSurface(s);
     if (!t) throw std::runtime_error(SDL_GetError());
     SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
@@ -52,9 +55,9 @@ struct Art {
             module = load(c, "module.bmp");
             ring = load(c, "navball-bezel.bmp");
         } catch (...) {
-            SDL_DestroyTexture(panel);
-            SDL_DestroyTexture(module);
-            SDL_DestroyTexture(ring);
+            gpu::destroy(panel);
+            gpu::destroy(module);
+            gpu::destroy(ring);
             throw;
         }
     }
@@ -62,9 +65,9 @@ struct Art {
     Art& operator=(const Art&) = delete;
     ~Art() {
         c.flush();
-        SDL_DestroyTexture(panel);
-        SDL_DestroyTexture(module);
-        SDL_DestroyTexture(ring);
+        gpu::destroy(panel);
+        gpu::destroy(module);
+        gpu::destroy(ring);
     }
 };
 void text(Canvas& c, const std::string& s, float units, Color ink, double x, double y, Anchor anchor, double room) {
@@ -176,40 +179,25 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         text(c, fmt::clock(s.ut, d_.config().format.day_hours), 2.4f, GREEN, w * .70, 3 * u, Anchor::Center,
              w * .16 - 2 * u);
     }
-    const char* lamps[] = {"UPLINK", "SAS", "RCS", "LOW FUEL"};
-    auto fuel = resource(s, "LiquidFuel");
-    const auto f = fuel ? fuel->fraction() : std::nullopt;
-    const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, f && *f <= gauges::WARN_BELOW};
-    const bool low_power = resource(s, "ElectricCharge") && resource(s, "ElectricCharge")->fraction() &&
-                           *resource(s, "ElectricCharge")->fraction() <= gauges::WARN_BELOW;
-    const bool pe_atmo = s.periapsis >= 0 && s.periapsis < s.atmosphere_depth;
-    const bool pe_surf = s.periapsis < 0, escape = s.eccentricity >= 1;
-    const char* caution = stale(s, now) ? "NO DATA"
-                          : pe_surf     ? "PE SURF"
-                          : pe_atmo     ? "PE ATMO"
-                          : low_power   ? "LOW PWR"
-                          : escape      ? "ESCAPE"
-                                        : "LOW FUEL";
+    // The fourth lamp shows the top caution of the shared order (cautions.hpp), red for PE SURF, with the count of
+    // the other active ones ("NO DATA +3"); unlit it reads CAUTION. The deck is drawn only in flight, so NO LINK
+    // (State::Connecting) never reaches it: the waiting screen covers that state.
+    const char* lamps[] = {"UPLINK", "SAS", "RCS", "CAUTION"};
+    const CautionFlags flags = caution_flags(s, now, resource_fraction(s, "LiquidFuel"));
+    const Caution top = top_caution(flags);
+    const std::string caution =
+        top == Caution::None ? std::string("CAUTION") : caution_text(caution_legend(top), other_cautions(flags));
+    const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, top != Caution::None};
     for (int i = 0; i < 4; ++i) {
+        if ((i == 1 || i == 2) && s.eva()) continue;  // a kerbal on EVA has no SAS or RCS
         const Rect r = Rect::f(w * .79 + i * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
-        annunciator(
-            c, r, i == 3 && !art ? caution : lamps[i], art,
-            art ? false : (i == 3 ? (lit[i] || pe_atmo || pe_surf || low_power || escape || stale(s, now)) : lit[i]),
-            i == 3 ? AMBER : GREEN);
-        if (!art && on_lamp) {
-            const Color color = i == 3 ? AMBER : GREEN;
-            on_lamp(lamps[i], lit[i] ? &color : nullptr);
-        }
+        annunciator(c, r, i == 3 && !art ? caution.c_str() : lamps[i], art, art ? false : lit[i],
+                    i < 3 ? GREEN : caution_red(top) ? RED : AMBER);
+        if (!art && on_lamp && i < 3) on_lamp(lamps[i], lit[i] ? &GREEN : nullptr);
     }
-    if (!art && on_lamp) {
-        for (const auto& entry : {std::pair<const char*, bool>{"PE ATMO", pe_atmo},
-                                  {"PE SURF", pe_surf},
-                                  {"ESCAPE", escape},
-                                  {"LOW PWR", low_power},
-                                  {"NO DATA", stale(s, now)},
-                                  {"NO LINK", false}})
-            on_lamp(entry.first, entry.second ? &AMBER : nullptr);
-    }
+    if (!art && on_lamp)
+        for (Caution k : CAUTION_ORDER)
+            on_lamp(caution_legend(k), flags.active(k) ? caution_red(k) ? &RED : &AMBER : nullptr);
     const double gap = .8 * u, tw = (left - 1.4 * u - 4 * gap) / 5, th = 12.4 * u;
     struct Metric {
         const char* label;
@@ -235,7 +223,9 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
             glass(c, read);
         } else {
             if (d_.on_tile_begin) d_.on_tile_begin(r);
-            value(c, read, metrics[i].digits, metrics[i].unit, i == 3 && s.periapsis < 0 ? RED : GREEN);
+            const Level pe = i == 3 ? periapsis_level(s) : Level::Normal;  // R-001c: in the air amber, below red
+            value(c, read, metrics[i].digits, metrics[i].unit,
+                  pe == Level::Bad ? seg::RED : pe == Level::Warn ? seg::AMBER : GREEN);
             if (d_.on_tile_end) d_.on_tile_end(r);
         }
     }
@@ -243,31 +233,42 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     if (art) group(c, *assets, res, "RESOURCES");
     const char* names[] = {"LiquidFuel", "Oxidizer", "ElectricCharge", "MonoPropellant", "SolidFuel", "XenonGas"};
     const char* labels[] = {"LIQUID FUEL", "OXIDIZER", "ELECTRIC CHARGE", "MONOPROPELLANT", "SOLID FUEL", "XENON GAS"};
-    int count = 4;
-    for (int i = 4; i < 6; ++i) {
-        auto r = resource(s, names[i]);
-        if (r && r->capacity.value_or(0) > 0) ++count;
+    // The four KSP 1 slots, then solid fuel and xenon when fitted; or the game's own names when the source sends
+    // them (KSP 2 Redux, a kerbal's EVA Propellant): only what the vessel has.
+    std::vector<std::pair<std::string, std::string>> rows;
+    if (s.systems && s.systems->native_resources) {
+        const auto native = hmi_resource_names(s), native_labels = hmi_resource_labels(s, labels);
+        for (size_t i = 0; i < native.size() && i < 6; ++i) rows.emplace_back(native[i], native_labels[i]);
+    } else {
+        for (int i = 0; i < 6; ++i) {
+            auto r = resource(s, names[i]);
+            if (i < 4 || (r && r->capacity.value_or(0) > 0)) rows.emplace_back(names[i], labels[i]);
+        }
+        const auto all = hmi_resource_names(s);  // then LqdMethane and other propellants the vessel holds
+        for (size_t i = RESOURCE_NAMES.size(); i < all.size() && rows.size() < 6; ++i)
+            rows.emplace_back(all[i], hmi_resource_label(all[i]));
     }
-    const double row = (res.h - 5 * u) / count;
-    for (int i = 0, index = 0; i < 6; ++i) {
-        auto r = resource(s, names[i]);
-        if (i >= 4 && (!r || r->capacity.value_or(0) <= 0)) continue;
-        const double y = res.y + 4.6 * u + index++ * row;
+    const double row = (res.h - 5 * u) / std::max<size_t>(4, rows.size());
+    for (size_t index = 0; index < rows.size(); ++index) {
+        auto r = resource(s, rows[index].first.c_str());
+        const char* label = rows[index].second.c_str();
+        const double y = res.y + 4.6 * u + index * row;
         const Rect bar = Rect::f(res.x + res.w * .26, y, res.w * .43, 2.3 * u);
         if (art) {
-            text(c, labels[i], 2.4f, INK, res.x + 1.8 * u, bar.centery(), Anchor::MidLeft, res.w * .23);
+            text(c, label, 2.4f, INK, res.x + 1.8 * u, bar.centery(), Anchor::MidLeft, res.w * .23);
             glass(c, bar);
             glass(c, Rect::f(res.x + res.w * .72, y, res.w * .26, 2.3 * u));
             for (int j = 0; j <= 4; ++j)
                 c.line({float(bar.x + j * bar.w / 4.0), float(bar.y - .5 * u)},
                        {float(bar.x + j * bar.w / 4.0), float(bar.y - .15 * u)}, 1, INK);
         } else {
-            if (d_.on_gauge) d_.on_gauge(labels[i], bar);
+            if (d_.on_gauge) d_.on_gauge(label, bar);
             const auto fraction = r ? r->fraction() : std::nullopt;
+            const Color color = !fraction                          ? AMBER
+                                : *fraction < gauges::BAD_BELOW    ? RED
+                                : *fraction < gauges::WARN_BELOW ? AMBER
+                                                                 : GREEN;
             if (fraction) {
-                const Color color = *fraction < gauges::BAD_BELOW    ? RED
-                                    : *fraction < gauges::WARN_BELOW ? AMBER
-                                                                     : GREEN;
                 c.fill_rect(float(bar.x + .4 * u), float(bar.y + .4 * u), float((bar.w - .8 * u) * *fraction),
                             float(bar.h - .8 * u), color);
                 c.fill_rect(float(bar.x + .4 * u), float(bar.y + .4 * u), float((bar.w - .8 * u) * *fraction),
@@ -277,18 +278,20 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                                            ? fmt::str("%.0f / %.0f (%.0f%%)", *r->amount, *r->capacity, 100 * *fraction)
                                        : r && r->capacity && *r->capacity == 0 ? "ABSENT"
                                                                                : "UNKNOWN";
-            text(c, amount, 2.35f, fraction ? GREEN : AMBER, res.right() - 1.5 * u, bar.centery(), Anchor::MidRight,
-                 res.w * .27);
+            // R-020: the readout takes its bar's colour (amber when the amount is unknown or absent).
+            text(c, amount, 2.35f, color, res.right() - 1.5 * u, bar.centery(), Anchor::MidRight, res.w * .27);
         }
     }
-    const Rect hist = Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u, 24 * u);
+    // A kerbal on EVA has no stages: the flight history takes the staging panel's place.
+    const Rect hist = Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u, s.eva() ? c.h - 58.7 * u : 24 * u);
     if (art) {
         group(c, *assets, hist, "FLIGHT HISTORY");
         glass(c, Rect::f(hist.x + 1.5 * u, hist.y + 4 * u, hist.w - 3 * u, hist.h - 5.2 * u));
     }
     history(c, art, hist, s);
     const Rect stages = Rect::f(1.4 * u, 82.6 * u, left - 1.4 * u, c.h - 84 * u);
-    if (art) {
+    if (s.eva()) {
+    } else if (art) {
         group(c, *assets, stages, "STAGING");
         glass(c, Rect::f(stages.x + 1.5 * u, stages.y + 3.5 * u, stages.w - 3 * u, stages.h - 4.5 * u));
         const char* headers[] = {"STAGE", "PARTS", "DELTA-V (m/s)", "STATUS"};
@@ -315,7 +318,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                Rect::f(layout.orbit.x + 1.1 * u, layout.orbit.y + 4 * u, layout.orbit.w - 2.2 * u,
                        layout.orbit.h - 5.1 * u),
                1.5 * u);
-        group(c, *assets, layout.vessel, "VESSEL");
+        group(c, *assets, layout.vessel, s.eva() ? "KERBAL" : "VESSEL");
         sliced(c, assets->module,
                Rect::f(layout.vessel.x + 1.1 * u, layout.vessel.y + 4 * u, layout.vessel.w - 2.2 * u,
                        layout.vessel.h - 5.1 * u),
@@ -325,10 +328,11 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         orbit(c, layout.orbit, s);
     // Live vessel silhouette and tank indicators; geometry comes from KSP, never from the texture asset.
     const Rect v = layout.vessel;
-    const Rect shape = Rect::f(v.x + 2 * u, v.y + 5 * u, v.w * .48 - 2 * u, v.h - 7 * u);
+    // A kerbal's card takes the whole well: it has none of the four tanks the indicators show.
+    const Rect shape = Rect::f(v.x + 2 * u, v.y + 5 * u, s.eva() ? v.w - 4 * u : v.w * .48 - 2 * u, v.h - 7 * u);
     if (!art) {
         d_.vessel_contents(shape, s, VesselStyle{BLACK, WHITE, Color{35, 46, 37}, GREEN, BLACK, WHITE});
-        for (int i = 0; i < 4; ++i) {
+        for (int i = 0; i < 4 && !s.eva(); ++i) {
             auto r = resource(s, names[i]);
             const auto f = r ? r->fraction() : std::nullopt;
             const double y = v.y + (7 + i * 5.5) * u;
@@ -350,6 +354,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const double rows_top = nav.y + 5 * u, rows_bottom = nav.bottom() - 8.5 * u;
     const double pitch = (rows_bottom - rows_top) / 4, read_h = std::min(9 * u, pitch - 1.2 * u);
     for (int i = 0; i < 8; ++i) {
+        if ((i == 3 || i == 5 || i == 7) && s.eva()) continue;  // node and throttle: a kerbal on EVA has neither
         const int j = i % 4;
         const double x = i < 4 ? lx : rx;
         const Rect r = Rect::f(x, rows_top + j * pitch, side, read_h);
@@ -412,6 +417,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         ball.draw(c, nav, s.nav);
         ball.chrome = true;
     }
+    if (s.eva()) return;  // no SAS on EVA
     const auto& modes = Navball::sas_modes();
     const double mw = (nav.w - 4 * u) / 10, y = nav.bottom() - 5 * u;
     if (art) text(c, "SAS MODE", 1.7f, INK, nav.x + 2 * u, y - 1.5 * u, Anchor::MidLeft, nav.w * .2);
@@ -451,7 +457,8 @@ void FlightDeck::orbit(Canvas& c, const Rect& rect, const Snapshot& s) {
          rect.w * .5);
     const std::string pe = "Pe " + fmt::distance(s.periapsis);
     const std::string ap = s.eccentricity >= 1 ? "ESCAPE" : "Ap " + fmt::distance(s.apoapsis);
-    text(c, ap, 1.65f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
+    if (!d_.last_descent || d_.orbit_system)  // the DESCENT view's badge sits there
+        text(c, ap, 1.65f, Color{105, 241, 142}, rect.x + 2.8 * u, rect.y + 6.5 * u, Anchor::MidLeft, rect.w * .48);
     text(c, pe, 1.65f, Color{105, 241, 142}, rect.right() - 2.5 * u, rect.bottom() - 2.8 * u, Anchor::MidRight,
          rect.w * .48);
     text(c,

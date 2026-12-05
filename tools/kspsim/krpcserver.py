@@ -16,9 +16,10 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from krpc.schema import KRPC_pb2 as K
+from .krpcproto import K
 
-from . import physics
+from . import bodies, docking, physics, terrain, vesselmodel
+from .sim import CAMERA_MODES, RAILS_RATES, VESSEL_TYPES
 
 log = logging.getLogger("kspsim.krpc")
 
@@ -29,16 +30,32 @@ BODY_KERBIN, FRAME_KERBIN = 1, 2
 BODY_MUN, ORBIT_MUN = 4, 5
 MUN_ORBIT_RADIUS, MUN_MU, MUN_RADIUS, MUN_SOI = 12_000_000.0, 6.5138398e10, 200_000.0, 2_429_559.1
 MUN_PHASE = 1.7  # rad at UT 0
+# Minmus (equatorial here) and the object ids of the bodies kspsim serves; Kerbin is the root (no Sun is modelled).
+BODY_MINMUS, ORBIT_MINMUS = 12, 13
+FRAME_KERBIN_INERTIAL = 3
+CAMERA, CONTRACT_MANAGER = 20, 21
+FLEET_BASE = 9_000_000          # synthetic fleet vessel i: FLEET_BASE + 10 i, its orbit + 1 (Tracking Station)
+CONTRACT_BASE = 8_000_000
+# id: (name, radius, mu, SOI, orbit radius, phase at UT 0, orbit id)
+MOONS = {BODY_MUN: ("Mun", MUN_RADIUS, MUN_MU, MUN_SOI, MUN_ORBIT_RADIUS, MUN_PHASE, ORBIT_MUN),
+         BODY_MINMUS: ("Minmus", 60_000.0, 1.7658e9, 2_247_428.4, 47_000_000.0, 0.6, ORBIT_MINMUS)}
+MOON_ORBITS = {spec[6]: body for body, spec in MOONS.items()}
 NULL = b'<null>'  # _targets(): answer a null object (None there means "not a target procedure")
+
+
+def moon_state(body: int, ut: float):
+    """A moon on its circular, equatorial orbit in Kerbin's non-rotating frame (the reported x/z plane)."""
+    _, _, _, _, radius, phase, _ = MOONS[body]
+    n = math.sqrt(physics.MU / radius ** 3)
+    a = phase + n * ut
+    speed = n * radius
+    return ((radius * math.cos(a), 0.0, radius * math.sin(a)),
+            (-speed * math.sin(a), 0.0, speed * math.cos(a)))
 
 
 def mun_state(ut: float):
     """The Mun on its circular, equatorial orbit in Kerbin's non-rotating frame (the reported x/z plane)."""
-    n = math.sqrt(physics.MU / MUN_ORBIT_RADIUS ** 3)
-    a = MUN_PHASE + n * ut
-    speed = n * MUN_ORBIT_RADIUS
-    return ((MUN_ORBIT_RADIUS * math.cos(a), 0.0, MUN_ORBIT_RADIUS * math.sin(a)),
-            (-speed * math.sin(a), 0.0, speed * math.cos(a)))
+    return moon_state(BODY_MUN, ut)
 
 
 def _distance(a, b) -> float:
@@ -116,6 +133,18 @@ def read_string(data: bytes) -> str:
     return data[i:i + n].decode("utf-8")
 
 
+def read_sint32(data: bytes) -> int:
+    """A protobuf sint32 argument (zigzag varint)."""
+    n = read_varint(data)
+    return (n >> 1) ^ -(n & 1)
+
+
+def descent_fixture() -> str:
+    """KSPHMIFlight.Descent's shared fixture (hmi-cpp/tests/data/descent_report_v1.txt)."""
+    with open(os.path.join(FIXTURES, "descent_report_v1.txt"), encoding="utf-8") as f:
+        return f.read().strip()
+
+
 def read_float(data: bytes) -> float:
     return struct.unpack("<f", data[:4])[0]
 
@@ -128,6 +157,53 @@ def vessel_view_fixture(shape: bool) -> str:
     name = "vessel_shape_v1.txt" if shape else "vessel_state_v1.txt"
     with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
         return f.read().replace("\r\n", "\n")
+
+
+def vessel_wire_fixture(geometry: bool) -> str:
+    """The VESSEL wireframe text KSPSerialIO.Hmi writes, for the stock Kerbal X at launch
+    (hmi-cpp/tests/data/vessel_wire_kerbal_x_*v1.txt, the HMI's --demo vessel; tools/craft_wire.py)."""
+    name = "vessel_wire_kerbal_x_v1.txt" if geometry else "vessel_wire_kerbal_x_state_v1.txt"
+    with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def contracts_fixture() -> str:
+    """The CONTRACTS scene's text KSPSerialIO.Hmi writes (hmi-cpp/tests/data/contracts_report_v1.txt, shared)."""
+    with open(os.path.join(FIXTURES, "contracts_report_v1.txt"), encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def map_view_fixture(name: str = "map_view_v1.txt") -> str:
+    """The MAP VIEW scene's text KSPSerialIO.Hmi writes (hmi-cpp/tests/data/map_view_v1.txt, shared): Kerbol, Kerbin,
+    the Mun and Minmus, the vessel with a maneuver node sending it past the Mun, a target station, other vessels.
+    The scenarios pick other shared fixtures (map_view_pad_v1.txt, map_view_suborbital_v1.txt, ...)."""
+    with open(os.path.join(FIXTURES, name), encoding="utf-8") as f:
+        return f.read().replace("\r\n", "\n")
+
+
+def map_camera_report(name: str = "map_view_v1.txt") -> str:
+    """KSPHMIFlight.MapCamera for the fixture: its UT and its camera line (MapViewFormat.CameraReport)."""
+    lines = map_view_fixture(name).split("\n")
+    ut = next(w[3:] for w in lines[0].split() if w.startswith("ut="))
+    camera = next((line for line in lines if line.startswith("camera ")), "camera=-")
+    return "v=1 ut=%s\n%s\n" % (ut, camera)
+
+
+def contracts_report(finished: dict[str, tuple[str, float]], ut_shift: float = 0.0) -> str:
+    """The fixture with some of its active contracts finished: {id: (state word, UT)}, and its UT moved on by
+    ``ut_shift`` (the Pi's popups, hmi-cpp ContractWatcher: a contract active in one report and completed or failed in
+    the next). Without changes it is the fixture byte for byte."""
+    text = contracts_fixture()
+    if ut_shift:
+        lines = text.split("\n")
+        lines = ["ut=%s" % format(float(line[3:]) + ut_shift, ".2f").rstrip("0").rstrip(".")
+                 if line.startswith("ut=") else line for line in lines]
+        text = "\n".join(lines)
+    for cid, (state, ut) in finished.items():
+        active = " id=%s state=active" % cid
+        if active in text:
+            text = text.replace(active, " id=%s state=%s finished=%s" % (cid, state, format(ut, ".2f").rstrip("0").rstrip(".")))
+    return text
 
 
 # kRPC SpaceCenter.SASMode per kspsim sas_mode (autopilot mode + 1: hold, pro, ret, N+, N-, radial in, out, ...)
@@ -223,12 +299,46 @@ def services_message(ksphmi: bool = True) -> K.Services:
             for param in params:
                 proc.parameters.add(name=param).type.code = K.Type.FLOAT
             proc.game_scenes.append(K.Procedure.FLIGHT)
+        for name, code in (("RemoteKeys", K.Type.STRING), ("SceneSteps", K.Type.SINT32)):  # the numpad remote
+            proc = flight.procedures.add(name=name)
+            proc.return_type.code = code
+            proc.game_scenes.append(K.Procedure.FLIGHT)
+        # KSPHMIBodies (planet looks, reliefs, clouds, the game's icons): flight and the Tracking Station
+        looks = services.services.add(name="KSPHMIBodies")
+        for name, code, params in (("Revision", K.Type.UINT32, ()), ("List", K.Type.STRING, ()),
+                                   ("Look", K.Type.STRING, (("name", K.Type.STRING),)),
+                                   ("Details", K.Type.STRING, ()), ("Clouds", K.Type.STRING, ()),
+                                   ("Relief", K.Type.STRING, (("name", K.Type.STRING),)),
+                                   ("DetailPart", K.Type.STRING, (("name", K.Type.STRING), ("hash", K.Type.STRING),
+                                                                  ("offset", K.Type.SINT32))),
+                                   ("GameArt", K.Type.STRING, ()),
+                                   ("GameArtPart", K.Type.STRING, (("name", K.Type.STRING), ("hash", K.Type.STRING),
+                                                                   ("offset", K.Type.SINT32)))):
+            proc = looks.procedures.add(name=name)
+            proc.return_type.code = code
+            for param, ptype in params:
+                proc.parameters.add(name=param).type.code = ptype
+            proc.game_scenes.extend([K.Procedure.FLIGHT, K.Procedure.TRACKING_STATION])
         throttle = flight.procedures.add(name="Throttle")  # float Throttle(): the throttle KSP applies
         throttle.return_type.code = K.Type.FLOAT
         throttle.game_scenes.append(K.Procedure.FLIGHT)
-        for name in ("VesselShape", "VesselState"):  # the VESSEL panel (format v1, shared fixture)
+        for name in ("VesselShape", "VesselState", "VesselWire", "VesselWireState", "Contracts", "Descent", "MapView",
+                     "MapCamera"):  # VESSEL, CONTRACTS, DESCENT, MAP VIEW (shared fixtures)
             proc = flight.procedures.add(name=name)
             proc.return_type.code = K.Type.STRING
+            proc.game_scenes.append(K.Procedure.FLIGHT)
+        tile = flight.procedures.add(name="TerrainTile")  # string TerrainTile(string body, int level, int x, int y)
+        tile.parameters.add(name="body").type.code = K.Type.STRING
+        for param in ("level", "x", "y"):
+            tile.parameters.add(name=param).type.code = K.Type.SINT32
+        tile.return_type.code = K.Type.STRING
+        tile.game_scenes.append(K.Procedure.FLIGHT)
+        # The VESSEL 3D model (plugin 0.19.13.0): the manifest, then each mesh and texture by its key.
+        for name, params in (("VesselModel", ()), ("VesselModelMesh", ("key",)), ("VesselModelTexture", ("key",))):
+            proc = flight.procedures.add(name=name)
+            proc.return_type.code = K.Type.STRING
+            for param in params:
+                proc.parameters.add(name=param).type.code = K.Type.STRING
             proc.game_scenes.append(K.Procedure.FLIGHT)
         # The MechJeb scene (report format v1, shared fixture): revision, report, settings and actions.
         for name, code, params in (("MechJebRevision", K.Type.UINT32, ()), ("MechJebReport", K.Type.STRING, ()),
@@ -241,7 +351,8 @@ def services_message(ksphmi: bool = True) -> K.Services:
             proc.game_scenes.append(K.Procedure.FLIGHT)
     sc = services.services.add(name="SpaceCenter")
     for cls in ("Vessel", "Orbit", "CelestialBody", "Flight", "ReferenceFrame", "Control", "Node", "DockingPort",
-                "Resources", "Stage", "Part", "Parts", "Parachute"):
+                "Resources", "Stage", "Part", "Parts", "Parachute", "Camera", "CrewMember", "ContractManager",
+                "Contract"):
         sc.classes.add(name=cls)
     situation = sc.enumerations.add(name="VesselSituation")
     for i, name in enumerate(SITUATIONS):
@@ -250,7 +361,11 @@ def services_message(ksphmi: bool = True) -> K.Services:
                         ('SASMode', ('StabilityAssist', 'Maneuver', 'Prograde', 'Retrograde', 'Normal',
                                      'AntiNormal', 'Radial', 'AntiRadial', 'Target', 'AntiTarget')),
                         ('ParachuteState', ('Stowed', 'Armed', 'SemiDeployed', 'Deployed', 'Cut')),
-                        ('ParachuteSafeState', ('Safe', 'Risky', 'Unsafe', 'None'))):
+                        ('ParachuteSafeState', ('Safe', 'Risky', 'Unsafe', 'None')),
+                        ('VesselType', tuple("".join(p.capitalize() for p in t.split("_")).replace("Eva", "EVA")
+                                             for t in VESSEL_TYPES)),
+                        ('CameraMode', tuple(m.capitalize().replace("Iva", "IVA") for m in CAMERA_MODES)),
+                        ('WarpMode', ('Rails', 'Physics', 'None'))):
         item = sc.enumerations.add(name=enum)
         for i, name in enumerate(names):
             item.values.add(name=name, value=i)
@@ -286,6 +401,22 @@ class KrpcServer:
         self._context = None
         self._context_thread = None
         self.context_port = context_port
+        # KSPHMIFlight.Contracts: the fixture, with the contracts a test or the operator finished ({id: (state, UT)})
+        self.contracts_finished: dict[str, tuple[str, float]] = {}
+        # KSPHMIFlight.Descent: None answers like a plugin older than 0.19.8.5 (the HMI's sea-level conic); a text
+        # (e.g. descent_fixture()) is served as it is. KSPHMIFlight.TerrainTile serves synthetic ground (terrain.py).
+        self.descent_report: str | None = None
+        self.terrain_tiles = 0
+        self.bodies = bodies.Bodies()  # KSPHMIBodies: synthetic looks, reliefs, clouds and icon atlases
+        self.contracts_ut_shift = 0.0
+        self.stats: dict[str, list] = {}  # "Service.Procedure" -> [calls, errors, last error] (_count)
+        self._stats_lock = threading.Lock()
+
+    def finish_contract(self, contract_id: str, state: str = "completed", after: float = 1.0) -> None:
+        """Finish one of the fixture's active contracts (2101-2104) ``after`` seconds of game time later: the next
+        KSPHMIFlight.Contracts report lists it as ``state`` and the Pi shows its popup."""
+        self.contracts_ut_shift += after
+        self.contracts_finished[contract_id] = (state, 5012345.67 + self.contracts_ut_shift)
 
     # -- lifecycle ----------------------------------------------------------------------------------
     @property
@@ -460,15 +591,31 @@ class KrpcServer:
     # -- procedures ---------------------------------------------------------------------------------
     def _result(self, client: ClientConn, call) -> K.ProcedureResult:
         result = K.ProcedureResult()
+        name = "%s.%s" % (call.service, call.procedure)
         try:
             value = self._call(client, call.service, call.procedure, {a.position: a.value for a in call.arguments})
             if value is None:
                 result.is_null = True
             else:
                 result.value = value
+            self._count(name, None)
         except RpcFailure as e:
             result.error.CopyFrom(K.Error(service=e.service, name=e.name, description=e.description))
+            self._count(name, e.description)
+        except Exception as e:  # noqa: BLE001 - a bug in one procedure answers an error, never ends the session
+            log.exception("%s failed", name)
+            result.error.CopyFrom(K.Error(service="KRPC", name="kspsim", description="%s: %r" % (name, e)))
+            self._count(name, "kspsim bug: %r" % e)
         return result
+
+    def _count(self, name: str, error: str | None) -> None:
+        """Every procedure the clients call: calls, errors and the last error (the control page's coverage)."""
+        with self._stats_lock:
+            entry = self.stats.setdefault(name, [0, 0, ""])
+            entry[0] += 1
+            if error is not None:
+                entry[1] += 1
+                entry[2] = error
 
     def _call(self, client: ClientConn, service: str, proc: str, args: dict) -> bytes | None:
         if service == "KRPC":
@@ -480,7 +627,39 @@ class KrpcServer:
             return self._ksphmi_flight(proc, args)
         if service == "KSPHMI" and self.sim.ship:
             return self._ksphmi(proc, args)
+        if service == "KSPHMIBodies" and self.sim.ship:
+            return self._bodies(proc, args)
         raise RpcFailure("kspsim does not implement the %s service" % service)
+
+    def _bodies(self, proc: str, args: dict) -> bytes | None:
+        """KSPHMIBodies with synthetic art (bodies.py): flight and the Tracking Station, as the plugin's service."""
+        sim = self.sim
+        if sim.scene not in ("flight", "tracking_station"):
+            raise RpcFailure("Procedure not available in game scene '%s'" % sim.scene, "KRPC", "InvalidOperationException")
+        b = self.bodies
+        if proc == "Revision":
+            return varint(b.revision)
+        if proc == "List":
+            return enc_string(b.list())
+        if proc == "Details":
+            return enc_string(b.details())
+        if proc == "Clouds":
+            return enc_string(b.clouds(sim.ut))
+        if proc == "GameArt":
+            return enc_string(b.game_art())
+        name = read_string(args.get(0, b"\x00"))
+        if proc == "Look":
+            return enc_string(b.look(name))
+        if proc == "Relief":
+            if sim.scene != "flight":
+                raise RpcFailure("Procedure not available in game scene '%s'" % sim.scene, "KRPC",
+                                 "InvalidOperationException")
+            return enc_string(b.relief(name))
+        if proc in ("DetailPart", "GameArtPart"):
+            hash_, offset = read_string(args.get(1, b"\x00")), read_sint32(args.get(2, b"\x00"))
+            part = b.detail_part if proc == "DetailPart" else b.game_art_part
+            return enc_string(part(name, hash_, offset))
+        raise RpcFailure("kspsim does not implement KSPHMIBodies.%s" % proc)
 
     def _ksphmi_flight(self, proc: str, args: dict) -> bytes | None:
         """KSPSerialIO.Hmi's flight keyboard service: held axes are recorded, the throttle is the window's."""
@@ -489,6 +668,40 @@ class KrpcServer:
             raise RpcFailure("Procedure not available in game scene '%s'" % sim.scene, "KRPC", "InvalidOperationException")
         if proc in ("VesselShape", "VesselState"):
             return enc_string(vessel_view_fixture(proc == "VesselShape"))
+        if proc in ("VesselWire", "VesselWireState"):  # the wireframe (plugin 0.19.10.0): the Kerbal X fixture
+            return enc_string(vessel_wire_fixture(proc == "VesselWire"))
+        if proc in ("VesselModel", "VesselModelMesh", "VesselModelTexture"):  # 3D model: the synthetic Kerbal X
+            model = vesselmodel.fixture()
+            if proc == "VesselModel":
+                return enc_string(model.manifest)
+            key = read_string(args.get(0, b"\x00"))
+            store = model.meshes if proc == "VesselModelMesh" else model.textures
+            return enc_string(store.get(key, ""))  # the plugin answers "" for a key it does not hold
+        if proc == "MapView":  # the fixture's game (read only); the HMI propagates it from its UT
+            return enc_string(map_view_fixture(sim.map_fixture))
+        if proc == "MapCamera":
+            return enc_string(map_camera_report(sim.map_fixture))
+        if proc == "RemoteKeys":
+            return enc_string(sim.remote_report())
+        if proc == "SceneSteps":
+            return enc_enum(sim.remote["steps"])
+        if proc == "Contracts":  # the fixture, with finish_contract()'s changes (read only)
+            return enc_string(contracts_report(self.contracts_finished, self.contracts_ut_shift))
+        if proc == "Descent":
+            report = self.descent_report if self.descent_report is not None else sim.descent_report
+            if callable(report):  # a live report (scenarios.descent_text)
+                with sim.lock:
+                    report = report()
+            if report is None:
+                raise RpcFailure("kspsim does not implement KSPHMIFlight.Descent")
+            return enc_string(report)
+        if proc == "TerrainTile":
+            body = read_string(args.get(0, b"\x00"))
+            level, x, y = (read_sint32(args.get(i, b"\x00")) for i in (1, 2, 3))
+            if not terrain.valid(level, x, y):
+                return enc_string("v1 none error=no%20such%20tile")
+            self.terrain_tiles += 1
+            return enc_string(terrain.synthetic_tile(body, level, x, y))
         if proc == "Throttle":
             with sim.lock:
                 return enc_float(sim.vessel.controls.throttle)
@@ -562,6 +775,8 @@ class KrpcServer:
             return None
         if proc == "StartStream":
             return None
+        if proc == "get_Paused":
+            return enc_bool(self.sim.paused)
         raise RpcFailure("kspsim does not implement KRPC.%s" % proc)
 
     def _vessel(self, args: dict, pos: int = 0) -> physics.Vessel:
@@ -672,6 +887,140 @@ class KrpcServer:
             raise RpcFailure('kspsim does not implement SpaceCenter.%s' % proc)
         return None
 
+    def contract_count(self) -> int:
+        return contracts_report(self.contracts_finished, self.contracts_ut_shift).count(" state=active")
+
+    def _world(self, proc: str, args: dict):
+        """SpaceCenter members that do not need the active vessel: UT, career values, the contract manager, the
+        Tracking Station's fleet (synthetic vessels), the bodies and their satellites, warp, the camera, the kerbal
+        on EVA. None when `proc` is not one of them."""
+        sim = self.sim
+        cls, _, member = proc.partition("_")
+        first = read_varint(args[0]) if args.get(0) is not None and cls else -1
+        if proc == "get_UT":
+            return enc_double(sim.ut)
+        if proc in ("get_Funds",):
+            return enc_double(sim.career["funds"])
+        if proc in ("get_Science", "get_Reputation"):
+            return enc_float(sim.career[proc[4:].lower()])
+        if proc == "get_ContractManager":
+            return enc_object(CONTRACT_MANAGER)
+        if proc == "ContractManager_get_ActiveContracts":
+            return enc_list([CONTRACT_BASE + i for i in range(self.contract_count())])
+        if proc == "get_Vessels":
+            own = [sim.vessel_uid * 10] if sim.scene == "flight" else []
+            return enc_list(own + [FLEET_BASE + 10 * i for i in range(len(sim.fleet))])
+        if proc == "get_WarpMode":
+            return enc_enum(0 if sim.rails_warp else 1 if sim.physics_warp else 2)
+        if proc == "get_RailsWarpFactor":
+            return enc_enum(sim.rails_warp)
+        if proc == "get_PhysicsWarpFactor":
+            return enc_enum(sim.physics_warp)
+        if proc == "get_MaximumRailsWarpFactor":
+            r = sim.reported() if sim.scene == "flight" else None
+            in_air = r is not None and r["situation"] in ("flying", "sub_orbital") and r["altitude"] < physics.ATMOSPHERE
+            return enc_enum(0 if in_air else len(RAILS_RATES) - 1)
+        if proc in ("set_RailsWarpFactor", "set_PhysicsWarpFactor"):
+            factor = read_sint32(args.get(0, b"\x00"))
+            sim.set_time_warp(**{"rails" if "Rails" in proc else "physics": factor})
+            return NULL
+        if proc == "get_Camera":
+            return enc_object(CAMERA)
+        if cls == "Camera" and first == CAMERA:
+            if member == "get_Mode":
+                return enc_enum(sim.camera_mode)
+            if member == "set_Mode":
+                sim.camera_mode = max(0, min(len(CAMERA_MODES) - 1, read_sint32(args.get(1, b"\x00"))))
+                log.info("camera %s", CAMERA_MODES[sim.camera_mode])
+                return NULL
+        if cls == "CrewMember":
+            i = first - (sim.vessel_uid * 10000 + 9000)
+            if not 0 <= i < len(sim.crew):
+                raise RpcFailure("No such crew member", "KRPC", "InvalidOperationException")
+            k = sim.crew[i]
+            if member == "get_Name":
+                return enc_string(k["name"])
+            if member == "get_Trait":
+                return enc_string(k["trait"])
+            if member == "get_Experience":
+                return enc_float(k["experience"])
+        if cls == "CelestialBody" and member == "get_Satellites":
+            return enc_list([BODY_MUN, BODY_MINMUS] if first == BODY_KERBIN else [])
+        if cls == "CelestialBody" and member == "Position" and read_varint(args.get(1, b"\x00")) == FRAME_KERBIN_INERTIAL:
+            return enc_tuple(moon_state(first, sim.ut)[0] if first in MOONS else (0.0, 0.0, 0.0))
+        if cls == "CelestialBody" and first == BODY_MINMUS or cls == "Orbit" and first == ORBIT_MINMUS:
+            return self._moon(BODY_MINMUS, cls, member, args)
+        if cls == "CelestialBody" and first == BODY_KERBIN and member != "Position":
+            values = {"get_Name": enc_string("Kerbin"), "get_EquatorialRadius": enc_double(physics.RADIUS),
+                      "get_HasAtmosphere": enc_bool(True), "get_AtmosphereDepth": enc_double(physics.ATMOSPHERE),
+                      "get_GravitationalParameter": enc_double(physics.MU), "get_ReferenceFrame": enc_object(FRAME_KERBIN),
+                      "get_NonRotatingReferenceFrame": enc_object(FRAME_KERBIN_INERTIAL),
+                      "get_SphereOfInfluence": enc_double(physics.SOI_RADIUS), "get_Orbit": NULL}
+            if member in values:
+                return values[member]
+        if sim.scene != "flight" and cls == "CelestialBody" and first == BODY_MUN:
+            return self._moon(BODY_MUN, cls, member, args)
+        if sim.scene != "flight" and cls == "Orbit" and first == ORBIT_MUN:
+            return self._moon(BODY_MUN, cls, member, args)
+        if cls in ("Vessel", "Orbit") and FLEET_BASE <= first < FLEET_BASE + 10 * len(sim.fleet) + 10:
+            return self._fleet(cls, member, first)
+        if sim.scene == "flight" and sim.vessel is not None and cls == "Vessel" and first // 10 == sim.vessel_uid:
+            if member == "get_Type":
+                return enc_enum(VESSEL_TYPES.index(sim.vessel_type))
+            if member == "get_Crew":
+                return enc_list([sim.vessel_uid * 10000 + 9000 + i for i in range(len(sim.crew))])
+            if member == "get_CrewCount":
+                return enc_enum(len(sim.crew))
+        return None
+
+    def _moon(self, body: int, cls: str, member: str, args: dict):
+        name, radius, mu, soi, orbit_radius, _, orbit = MOONS[body]
+        if cls == "CelestialBody":
+            values = {"get_Name": enc_string(name), "get_EquatorialRadius": enc_double(radius),
+                      "get_HasAtmosphere": enc_bool(False), "get_AtmosphereDepth": enc_double(0),
+                      "get_GravitationalParameter": enc_double(mu), "get_SphereOfInfluence": enc_double(soi),
+                      "get_Orbit": enc_object(orbit)}
+            if member in values:
+                return values[member]
+        else:
+            if member == "get_Body":
+                return enc_object(BODY_KERBIN)
+            if member in ("PositionAt", "VelocityAt"):
+                state = moon_state(body, struct.unpack("<d", args[1])[0])
+                return enc_tuple(state[0] if member == "PositionAt" else state[1])
+            alt = orbit_radius - physics.RADIUS
+            values = {"get_ApoapsisAltitude": alt, "get_PeriapsisAltitude": alt, "get_Eccentricity": 0.0,
+                      "get_SemiMajorAxis": orbit_radius, "get_Inclination": 0.0,
+                      "get_Period": 2 * math.pi * math.sqrt(orbit_radius ** 3 / physics.MU)}
+            if member in values:
+                return enc_double(values[member])
+        raise RpcFailure("kspsim does not implement SpaceCenter.%s_%s for %s" % (cls, member, name))
+
+    def _fleet(self, cls: str, member: str, ident: int):
+        """The Tracking Station's other vessels (scenarios.FLEET): name, type, situation, crew, an orbit."""
+        sim = self.sim
+        i, is_orbit = divmod(ident - FLEET_BASE, 10)
+        if i >= len(sim.fleet) or is_orbit > 1 or (cls == "Orbit") != bool(is_orbit):
+            raise RpcFailure("No such vessel %d" % ident, "KRPC", "InvalidOperationException")
+        v = sim.fleet[i]
+        if cls == "Vessel":
+            if member == "get_Name":
+                return enc_string(v["name"])
+            if member == "get_Type":
+                return enc_enum(VESSEL_TYPES.index(v["type"]))
+            if member == "get_Situation":
+                return enc_enum(SITUATIONS.index(v["situation"]))
+            if member == "get_CrewCount":
+                return enc_enum(v.get("crew", 0))
+            if member == "get_Orbit":
+                return enc_object(ident + 1)
+        else:
+            if member == "get_Body":
+                return enc_object({"Kerbin": BODY_KERBIN, "Mun": BODY_MUN, "Minmus": BODY_MINMUS}[v.get("body", "Kerbin")])
+            if member in ("get_ApoapsisAltitude", "get_PeriapsisAltitude"):
+                return enc_double(v["ap" if "Apo" in member else "pe"])
+        raise RpcFailure("kspsim does not implement SpaceCenter.%s_%s for a fleet vessel" % (cls, member))
+
     def _cockpit(self, proc: str, args: dict):
         """The HMI cockpit panel's procedures: Parts lists of the fitted systems, parachutes, the next stage's
         parts, Control properties without a board bit, action group levels, speed mode and the warp rate. Returns
@@ -734,14 +1083,91 @@ class KrpcServer:
                 return enc_enum(sim.speed_mode_set)
         return None
 
+    def _docking(self, proc: str, args: dict):
+        """The HMI DOCKING scene's procedures while `sim.docking_since` is set (kspsim --docking): one own port (the
+        "control from here" part) and a targeted port on "Demo Station" approaching as tools/kspsim/docking.py says,
+        in the own port's frame. Without it the vessel has no docking port (the scene says NO TARGET, or names the
+        Mun when the window targets it). Returns None when `proc` is not one of them, NULL for a null object."""
+        sim = self.sim
+        base = sim.vessel_uid * 10000 + 9000
+        first = read_varint(args[0]) if args.get(0) is not None else -1
+        if proc == 'Vessel_get_ReferenceFrame' and first // 10 == sim.vessel_uid:
+            return enc_object(base + 4)
+        if sim.docking_since is None:
+            if proc == 'Parts_get_Controlling':
+                return enc_object(sim.vessel_uid * 10000 + 5000)  # the first simulated part: not a port
+            if proc == 'Parts_get_DockingPorts':
+                return enc_list([])
+            if proc == 'Part_get_DockingPort':
+                return NULL
+            return None
+        own_port, own_part, own_frame = base + 1, base + 2, base + 3
+        target_port, target_part, target_frame, station = base + 11, base + 12, base + 13, base + 20
+        state = docking.approach(sim.ut - sim.docking_since)
+        cls, _, member = proc.partition('_')
+        if proc == 'get_TargetDockingPort':
+            return NULL if state['docked'] else enc_object(target_port)
+        if proc in ('get_TargetBody', 'get_TargetVessel'):
+            return NULL
+        if proc == 'Parts_get_Controlling':
+            return enc_object(own_part)
+        if proc == 'Parts_get_DockingPorts':
+            return enc_list([own_port])
+        if proc == 'TransformDirection' and read_varint(args[1]) == target_frame:
+            return enc_tuple(state.get('bottom', (0.0, 0.0, 1.0)))
+        if cls == 'Part' and first in (own_part, target_part):
+            if member == 'get_Title':
+                return enc_string(docking.PORT_TITLE)
+            if member == 'get_DockingPort':
+                return enc_object(own_port if first == own_part else target_port)
+            if member == 'get_Vessel':
+                return enc_object(sim.vessel_uid * 10 if first == own_part else station)
+            if member == 'Velocity':
+                return enc_tuple(state.get('velocity', (0.0, 0.0, 0.0)))
+        if cls == 'Vessel' and first == station and member == 'get_Name':
+            return enc_string(docking.STATION)
+        if cls == 'DockingPort' and first in (own_port, target_port):
+            if member == 'get_Part':
+                return enc_object(own_part if first == own_port else target_part)
+            if member == 'get_State':
+                return enc_enum(1 if state['docked'] else 0)
+            if member == 'get_DockedPart':
+                return enc_object(target_part) if state['docked'] and first == own_port else NULL
+            if member == 'get_ReferenceFrame':
+                return enc_object(own_frame if first == own_port else target_frame)
+            if first == target_port and member in ('Position', 'Direction'):
+                if state['docked']:
+                    raise RpcFailure('The docking port was docked', 'KRPC', 'InvalidOperationException')
+                # In any other frame (the NavBall's surface frame) the own frame's vector stands in.
+                return enc_tuple(state['position'] if member == 'Position' else state['facing'])
+        return None
+
+    @staticmethod
+    def _stage(r: dict, number: int) -> dict:
+        """A stage's KSP delta-v readout (Stage TWR, burn time, masses, thrust, Isp): the current stage from the
+        flight model, the ones below it full."""
+        current = number == int(r['stage_number'])
+        dv = r['stage_delta_v'] if current else physics.MAX_ACCEL * physics.BURN_TIME
+        isp = r['specific_impulse'] or 300.0
+        thrust = r['available_thrust'] if current else 160000.0
+        start = r['mass'] if current else 10000.0
+        end = start / math.exp(dv / (isp * 9.80665)) if isp > 0 else start
+        burn = (start - end) * isp * 9.80665 / thrust if thrust > 0 else 0.0
+        return {'TWR': thrust / (start * 9.80665) if start > 0 else 0.0, 'BurnTime': burn, 'StartMass': start,
+                'EndMass': end, 'Thrust': thrust, 'SpecificImpulse': isp, 'DryMass': end}
+
     def _space_center(self, proc: str, args: dict) -> bytes | None:
         sim = self.sim
         if proc == "get_ActiveVessel":  # real kRPC 0.7: null outside flight (seen at the Space Center), not an error
             return enc_object(sim.vessel_uid * 10) if sim.scene == "flight" else None
+        world = self._world(proc, args)  # the clock, career, fleet and bodies: every scene, as in kRPC
+        if world is not None:
+            return None if world is NULL else world
         if sim.scene != "flight":
             raise RpcFailure("Procedure not available in game scene '%s'" % "SpaceCenter")
-        if proc == "get_UT":
-            return enc_double(sim.ut)
+        dock = self._docking(proc, args)
+        if dock is not None:
+            return None if dock is NULL else dock
         if proc in ('get_TargetVessel', 'get_TargetDockingPort'):
             return None
         if proc == 'get_TargetBody':
@@ -776,6 +1202,9 @@ class KrpcServer:
             if proc == 'Parts_get_All':
                 count = max(0, min(100, int(r['stage_parts']))) * (max(0, int(r['stage_number'])) + 1)
                 return enc_list([sim.vessel_uid * 10000 + 5000 + i for i in range(count)])
+            if proc == 'Resources_get_Names':  # the HMI lists every resource the vessel holds (a87412f)
+                return K.List(items=[enc_string(n) for n in ('ElectricCharge', 'LiquidFuel', 'Oxidizer', 'MonoPropellant',
+                                                               'SolidFuel', 'XenonGas')]).SerializeToString()
             if proc.startswith('Resources_'):
                 data = args[1]
                 length = read_varint(data)
@@ -797,6 +1226,10 @@ class KrpcServer:
                 if proc == 'Stage_get_Parts':
                     count = max(0, min(100, int(r['stage_parts'])))
                     return enc_list([sim.vessel_uid * 10000 + 3000 + number * 100 + i for i in range(count)])
+                stage = self._stage(r, number)
+                member = proc[len('Stage_get_'):]
+                if member in stage:
+                    return enc_float(stage[member])
 
         extra = self._targets(proc, args)
         if extra is not None:

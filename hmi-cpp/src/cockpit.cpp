@@ -85,8 +85,10 @@ void sas_icon(Canvas& c, int mode, double cx, double cy, double r, Color ink) {
 RibbonLayout ribbon_layout(const Canvas& c) {
     const double u = c.u, W = c.w, m = 2.5 * u;
     RibbonLayout r;
-    r.ribbon = Rect::f(m, 12 * u, W - 2 * m, 2.8 * u);
-    const double tw = 16 * u, th = 2.2 * u, ty = r.ribbon.y + .3 * u, gap = u;
+    r.ribbon = Rect::f(m, 11.4 * u, W - 2 * m, 4.4 * u);
+    const double gap = u, th = 3.6 * u, ty = r.ribbon.y + .4 * u;
+    // Tabs as wide as the ribbon allows between its "< CTRL -" / "CTRL + >" captions, at most 17u each.
+    const double tw = std::min(17.0 * u, (r.ribbon.w - 26 * u - (FLIGHT_SCENES - 1) * gap) / FLIGHT_SCENES);
     const double x0 = W / 2 - (FLIGHT_SCENES * tw + (FLIGHT_SCENES - 1) * gap) / 2;
     for (int i = 0; i < FLIGHT_SCENES; ++i) r.tabs[size_t(i)] = Rect::f(x0 + i * (tw + gap), ty, tw, th);
     return r;
@@ -165,7 +167,7 @@ CockpitLayout cockpit_layout(const Canvas& c) {
     {
         const double ix = x1 + pad, y = T + IN;
         l.stage_readout = R(ix, y, 9 * u, 8 * u);
-        caption("CURRENT", 1.3f, ix + 4.5 * u, y + 8.5 * u, Anchor::MidTop);
+        caption("NEXT", 1.3f, ix + 4.5 * u, y + 8.5 * u, Anchor::MidTop);
         caption("NEXT STAGE", 1.4f, ix + 11 * u, y, Anchor::TopLeft);
         l.next_list = R(ix + 11 * u, y + 2.4 * u, iw - 11 * u, 8.4 * u);
         const double y2 = y + 13.6 * u, aw = iw * .27, sw = iw * .36;
@@ -269,9 +271,10 @@ void CockpitPainter::text(Canvas& c, const std::string& s, float units, Color co
     if (room > 0) {
         const int w = measure(c, s, units);
         if (w > room) size = std::max(.8f, float(units * room / std::max(1, w)));
+        while (size > .8f && measure(c, s, size) > room) size = std::max(.8f, size - .05f);
         shown = shorten_to(*this, c, s, size, room);
     }
-    c.text(shown, size, color, x, y, a);
+    c.text(shown, readable_units(size), color, x, y, a);
 }
 
 void CockpitPainter::lever(Canvas& c, const Rect& r, std::optional<bool> on, bool fitted, bool art) {
@@ -429,9 +432,12 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
               nav && nav->speed && std::isfinite(*nav->speed) ? fmt::str("%.1f", std::min(99999.9, std::fabs(*nav->speed))) : "",
               art);
 
-    // Staging: current stage, what the next one fires, ARM -> STAGE, guarded ABORT.
-    p.readout(c, l.stage_readout, "88",
-              s.systems && s.systems->current_stage ? std::to_string(std::clamp(*s.systems->current_stage, 0, 99)) : "", art);
+    // Staging: the stage STAGE fires next, what it holds, ARM -> STAGE, guarded ABORT. KSP's current stage is the
+    // last one activated (6 on the pad with stages 5..0), so the next is current - 1 and none at 0 (user, 2026-12-04:
+    // the readout said 6 for a vessel whose next stage was 5).
+    const std::optional<int> current = s.systems ? s.systems->current_stage : std::nullopt;
+    p.readout(c, l.stage_readout, "88", current ? (*current > 0 ? std::to_string(std::min(*current - 1, 99)) : "--") : "",
+              art);
     if (!art) {
         const Rect& n = l.next_list;
         const double row = n.h / 3;

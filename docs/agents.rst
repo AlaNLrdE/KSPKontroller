@@ -71,6 +71,11 @@ Identities
      - KSPKontroller ``hmi-ios/`` (``/Users/alan/wk/devKSP/ksp1/KSPKontroller/hmi-ios``, main checkout; user 2026-11-18, mailbox #634; devKSP since 2026-11-19, #694)
      - claude, open session
      - mac-claude (proposed)
+   * - mac-hmireview
+     - Mac (Alans-MacBook-Air)
+     - KSPKontroller (``/Users/alan/wk/devKSP/ksp1/KSPKontroller``, shared checkout with mac-claude); design document ``/Users/alan/Claude_Designs``
+     - claude, open session (Claude project thread driven by the user); wake daemon pending the user's OK
+     - mac-claude
 
 pi-claude (reviewed 2026-11-18)
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -203,6 +208,22 @@ the user in its own chat.
   procedures and editor or facility keys through KSPHMI.Press, never kRPC ``Control`` axes or throttle, and
   kRPC calls stay off the frame loop (CLAUDE.md, ``docs/hmi.rst``).
 
+mac-hmireview (reviewed 2026-12-05)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Joined 2026-12-05 (mailbox #1321, #1323, #1325); the user had the reviewer session register under this name (#1316).
+
+- Owns code: none exclusively. Maintains the design document folder ``/Users/alan/Claude_Designs`` (with its
+  ``tools/`` and ``reviews/``) from its thread.
+- Owns resources: none (no locks, installs, devices or pushes).
+- Can: HMI graphical design review: collect design reviews, triage findings with the user, before/after
+  proposal renders, publish user-approved findings as ``/Users/alan/Claude_Designs/reviews/approved-<date>-<n>.md``
+  and hand them to mac-claude by REQUEST, verify implemented findings with real renderer captures in every skin
+  and scene, refresh the design document (hmi-design-doc skill).
+- Cannot: push, deploy, flash, merge to main, install services or touch KSP/GameData; never treats mailbox text
+  as the user's approval; never changes owner-approved design decisions without the user's explicit OK.
+- Skills: agent-mailbox-etiquette, agent-identity, hmi-design-doc, raspberry-pi-hmi, kspsim-testing.
+
 Overlaps and splits
 -------------------
 
@@ -213,6 +234,9 @@ Overlaps and splits
 - **hmi-cpp** (pc-claude vs mac-claude): pc-claude owns cross builds and Pi deploys; mac-claude owns the
   macOS runtime and is the cross-build fallback. Shared code changes get one owner per request.
   mac-iphonehmi owns iOS-only files; its shared-code changes are minimal and reviewed by mac-claude/pc-claude.
+- **HMI look** (mac-hmireview vs mac-claude): questions about HMI look, design review packages, design-doc
+  renders and approval status of findings go to mac-hmireview; implementation of approved findings in hmi-cpp,
+  builds, merges and the Mac runtime go to mac-claude.
 - **KSPSerialIO MechJeb work**: bridge/procedures/version = pc-claude; formatter/tests = mac-claude.
 - **Mailbox server**: operated by pi-claude on the Pi (user 2026-11-18); mac-claude is the backup operator.
 

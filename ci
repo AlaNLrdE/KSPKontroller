@@ -23,7 +23,8 @@
 #   ./ci build_hmi           Build the Raspberry Pi HMI (hmi-cpp/, C++, CMake) into build/hmi-cpp; on Windows natively
 #                            with MSYS2 UCRT64 into build/hmi-cpp-win (WSL only when MSYS2 is missing)
 #   ./ci hmi [ARGS]          Build it and run it on this PC, full screen on the secondary monitor (if any, else a
-#                            window); targets the game on this PC; --demo: no KSP needed
+#                            window); targets the game on this PC; --demo: no KSP needed; output also saved to
+#                            build/hmi-logs/latest.log (and ksphmi-DATE.log)
 #   ./ci test_hmi [--sim]    Build it and run its tests (ctest); --sim also runs it against ./ci sim --no-board (WSL/Linux)
 #   ./ci test_hmi_container Run HMI tests and kspsim in Debian Bookworm, without the Pi (needs Docker)
 #   ./ci hmi_desktop        Open both HMI and simulator windows in a browser desktop at localhost:6080
@@ -36,11 +37,23 @@
 #                            the sudo password) when it changed
 #   ./ci install_hmi         On the Pi itself: build the HMI natively from this checkout into build/hmi-cpp-pi, then
 #                            the same tests, install, restart and kiosk steps as deploy_hmi, with local commands
+#   ./ci build_hmi_web       Build the HMI as WebAssembly for web browsers (Emscripten SDK in build/emsdk) into
+#                            build/hmi-cpp-web, and the page bundle into build/hmi-web (docs/hmi.rst "HMI in the browser")
+#   ./ci test_hmi_web        build_hmi_web, then the web service's tests and kspsim -> service -> wasm HMI in Node
+#   ./ci deploy_hmi_web [--install]  Copy the web bundle and ksphmi_web.py to the Pi and restart ksphmi-web.service
+#                            (HTTPS 8443) when enabled; --install installs and enables the unit. Interactive only
 #   ./ci hmi_logs [N]        Last N lines (default 60) of the HMI service log on the Pi
 #                            (build_hmi_cpp and test_hmi_cpp are old names of build_hmi and test_hmi)
+#   ./ci hmi_audio_dump      The Pi HMI's last 60 s of sound (SIGUSR2 to ksphmi) as WAV into build/audio-dumps/
+#   ./ci hmi_audio_previews  Build the HMI and render every cockpit sound, the ambient loop and a 30 s scene as WAV
+#                            into build/audio-previews/ (no device, no KSP); prints peak/RMS per file
 #   ./ci sim [ARGS]          Simulated KSP for tests without the game: drives the Arduino (KSPSerialIO protocol)
 #                            and serves the Pi HMI (kRPC protocol); --no-board, --no-krpc, --headless, --port COMx
 #   ./ci test_sim            Simulator tests, including the krpc client against the simulated kRPC server
+#   ./ci deploy_sim_web [--install]  Copy tools/kspsim and the shared fixtures to the Pi (~/.local/lib/kspsim) and
+#                            restart kspsim-web.service (control page http://<pi>:8090/, kRPC 50010/50011, context
+#                            UDP 50012; the browser HMI at https://<pi>:8443/?game=sim); --install installs and
+#                            enables the unit. Interactive only
 #   ./ci ios_build           macOS + Xcode: build the iPhone HMI (hmi-ios/) for the arm64 iOS Simulator into
 #                            build/hmi-ios (configures it once, downloading the pinned SDL2) and sign it ad hoc
 #   ./ci ios_sim [--device NAME] [--seconds N] [-- KSPSIM_ARGS]  macOS: ios_build, kspsim on 127.0.0.1 for N s
@@ -629,6 +642,14 @@ deploy_all() {
 
 sim() {
   local bin
+  # WSL2 in NAT mode hides its ports from the LAN: the Pi (and the Mac) cannot reach a simulator started here
+  # (user, 2026-12-04: "listening on 50000/50001, no client yet" while the Pi timed out on the PC's address).
+  if grep -qi microsoft /proc/version 2>/dev/null &&
+     [ "$(wslinfo --networking-mode 2>/dev/null || echo nat)" != mirrored ]; then
+    log "WARNING: kspsim runs inside WSL (NAT networking): only this PC can reach its kRPC/UDP ports, the Pi and"
+    log "         the Mac cannot. For the Pi, start it with Windows Python from PowerShell: .\\ci.cmd sim"
+    log "         (KSP closed: both use port 50000), or use the simulator service on the Pi (docs/simulator.rst)."
+  fi
   bin="$(ensure_venv "$ROOT/tools/requirements.txt")"
   cd "$ROOT/tools"
   "$bin/python" -m kspsim "$@"
@@ -825,7 +846,7 @@ HMI_CROSS_DEBS="g++-13-aarch64-linux-gnu gcc-13-aarch64-linux-gnu cpp-13-aarch64
   gcc-13-aarch64-linux-gnu-base gcc-13-cross-base binutils-aarch64-linux-gnu libstdc++-13-dev-arm64-cross
   libgcc-13-dev-arm64-cross libstdc++6-arm64-cross libgcc-s1-arm64-cross"
 # The test programs the Pi runs before a cross-built ksphmi replaces the running one (ctest's C++ tests).
-HMI_PI_TESTS="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_render_tests"
+HMI_PI_TESTS="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_audio_tests ksphmi_render_tests"
 
 hmi_ssh_client() {
   local client=ssh
@@ -934,10 +955,27 @@ build_hmi() {
 # 127.0.0.1. Under WSLg (fallback) full screen draws nothing: a plain window sized to the secondary monitor's
 # work area (KSPHMI_WSLG=1), and since WSL's NAT makes 127.0.0.1 WSL itself, without --address/--demo it targets
 # the Windows host, where KSP1's kRPC (0.0.0.0:50000/50001, UDP 50002) and the KSP2 Redux endpoint (UDP 50003) listen.
+# Runs the HMI with its output also saved to build/hmi-logs/ksphmi-DATE.log (and latest.log), so a session on the
+# Mac or Windows can be read afterwards (user, 2026-12-04: a STAGE press on the Mac could not be checked because the
+# log only lived in the Terminal). Keeps the 20 newest logs; the HMI's exit status is returned.
+hmi_logged() {
+  local dir="$BUILD/hmi-logs" file rc
+  mkdir -p "$dir"
+  file="$dir/ksphmi-$(date +%Y%m%d-%H%M%S).log"
+  log "HMI log: $file"
+  set +e
+  "$@" 2>&1 | tee "$file"
+  rc=${PIPESTATUS[0]}
+  set -e
+  cp "$file" "$dir/latest.log" 2>/dev/null || true
+  ls -1t "$dir"/ksphmi-*.log 2>/dev/null | tail -n +21 | while read -r old; do rm -f "$old"; done
+  return "$rc"
+}
+
 hmi() {
   if hmi_native_windows; then
     build_hmi_windows
-    "$BUILD/hmi-cpp-win/ksphmi.exe" --desktop "$@"
+    hmi_logged "$BUILD/hmi-cpp-win/ksphmi.exe" --desktop "$@"
     return
   fi
   if is_windows; then
@@ -963,9 +1001,9 @@ hmi() {
     export KSPHMI_REDUX_ADDRESS="${KSPHMI_REDUX_ADDRESS:-$host}"
   fi
   if [ "$(uname -s)" = Darwin ]; then
-    "$BUILD/hmi-cpp/ksphmi" "$@"
+    hmi_logged "$BUILD/hmi-cpp/ksphmi" "$@"
   else
-  "$BUILD/hmi-cpp/ksphmi" --desktop "${extra[@]}" "$@"
+    hmi_logged "$BUILD/hmi-cpp/ksphmi" --desktop ${extra[@]+"${extra[@]}"} "$@"
   fi
 }
 
@@ -973,8 +1011,7 @@ hmi() {
 hmi_sim() {
   local py out port=50300 sim_pid rc=0
   py="${KSPSIM_PYTHON:-$(ensure_venv "$ROOT/tools/requirements.txt")/python}"
-  "$py" -c "import krpc, google.protobuf" 2>/dev/null ||
-    die "tools/kspsim needs the krpc and protobuf Python packages (pip install -r tools/requirements.txt)"
+  # kspsim is standard library only (its kRPC codec is tools/kspsim/krpcproto.py): any python3 runs it.
   out="$BUILD/hmi-cpp-sim"; mkdir -p "$out"
   log "kspsim on 127.0.0.1:$port/$((port + 1)), HMI against it"
   (cd "$ROOT/tools" && exec "$py" -m kspsim --no-board --headless --seconds 40 --address 127.0.0.1 \
@@ -994,6 +1031,23 @@ hmi_sim() {
   grep -q "context skin: apollo" "$out/hmi.log" || die "the HMI never received the simulator's skin"
   grep -q "ksphmi.display: skin: apollo" "$out/hmi.log" || die "the HMI ignored the simulator's skin (context reply)"
   log "OK: followed the simulated vessel; frame saved to $out/flight.png"
+  # The DOCKING scene against kspsim --docking: the controlling port and the targeted port on Demo Station.
+  port=50310
+  (cd "$ROOT/tools" && exec "$py" -m kspsim --no-board --headless --seconds 30 --address 127.0.0.1 \
+      --rpc-port "$port" --stream-port "$((port + 1))" --docking) >"$out/kspsim-docking.log" 2>&1 &
+  sim_pid=$!
+  sleep 3
+  rc=0
+  KSPHMI_LOCAL_CONFIG=/dev/null "$BUILD/hmi-cpp/ksphmi" --address 127.0.0.1 --size 1920x1080 --seconds 8 \
+      --flight-scene docking --screenshot "$out/docking.png" \
+      --config <(printf '[krpc]\ndiscovery = false\nrpc_port = %d\nstream_port = %d\n' "$port" "$((port + 1))") \
+      >"$out/hmi-docking.log" 2>&1 || rc=$?
+  kill "$sim_pid" 2>/dev/null || true
+  wait "$sim_pid" 2>/dev/null || true
+  [ "$rc" = 0 ] || { cat "$out/hmi-docking.log"; die "HMI (docking) exited with $rc"; }
+  grep -q "docking: own Clamp-O-Tron Docking Port (control from here), target port Clamp-O-Tron Docking Port on Demo Station" \
+      "$out/hmi-docking.log" || { cat "$out/hmi-docking.log"; die "the HMI never read the simulated docking ports"; }
+  log "OK: DOCKING scene read the simulated ports; frame saved to $out/docking.png"
   "$py" "$ROOT/tools/test_editor_hmi.py" "$BUILD/hmi-cpp/ksphmi"
 }
 
@@ -1317,7 +1371,7 @@ hmi_pack_sources() {
   # "._*" files and xattr headers: "mv cpp.new/*" leaves the dot files behind and "rmdir cpp.new" then fails.
   local tar_opts=()
   [ "$(uname -s)" = Darwin ] && tar_opts=(--no-xattrs --no-mac-metadata)
-  (cd "$HMI_DIR" && COPYFILE_DISABLE=1 tar ${tar_opts[@]+"${tar_opts[@]}"} -cf - CMakeLists.txt cmake config.toml include src tests systemd assets)
+  (cd "$HMI_DIR" && COPYFILE_DISABLE=1 tar ${tar_opts[@]+"${tar_opts[@]}"} -cf - CMakeLists.txt cmake config.toml include src tests systemd assets web)
 }
 
 deploy_hmi() {
@@ -1493,6 +1547,200 @@ hmi_logs() {
   hmi_ssh "journalctl _SYSTEMD_USER_UNIT=ksphmi.service -n ${1:-60} --no-pager -o short"
 }
 
+# SIGUSR2 makes ksphmi write the exact device samples of the last 60 s to $XDG_RUNTIME_DIR/ksphmi-audio.wav
+# (docs/hmi.rst "Audio"); wait until the file stops growing, then copy it here. Read-only on the Pi otherwise.
+hmi_audio_dump() {
+  local out="$BUILD/audio-dumps" file
+  mkdir -p "$out"
+  file="$out/ksphmi-audio-$(date +%Y%m%d-%H%M%S).wav"
+  # shellcheck disable=SC2016
+  if ! hmi_ssh 'set -e
+    pid="$(systemctl --user show ksphmi.service -p MainPID --value)"
+    [ "${pid:-0}" != 0 ] || { echo "ksphmi.service is not running" >&2; exit 1; }
+    f="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/ksphmi-audio.wav"
+    rm -f "$f"; kill -USR2 "$pid"; last=-1; i=0
+    while [ $i -lt 40 ]; do
+      size="$(stat -c %s "$f" 2>/dev/null || echo 0)"
+      [ "$size" -gt 44 ] && [ "$size" = "$last" ] && break
+      last="$size"; i=$((i + 1)); sleep 0.25
+    done
+    [ "$size" -gt 44 ] || { echo "no audio dump appeared: audio off or no device (./ci hmi_logs)" >&2; exit 1; }
+    cat "$f"' </dev/null > "$file"; then
+    rm -f "$file"
+    die "audio dump from $HMI_HOST failed"
+  fi
+  log "Audio dump: $file ($(wc -c < "$file" | tr -d ' ') bytes)"
+}
+
+# Offline renders of the cockpit sounds (docs/hmi.rst "Audio"): listen without running the HMI.
+hmi_audio_previews() {
+  local out="$BUILD/audio-previews" bin
+  if hmi_native_windows; then
+    build_hmi_windows
+    bin="$BUILD/hmi-cpp-win/ksphmi_audio_preview.exe"
+  elif is_windows; then
+    hmi_in_wsl hmi_audio_previews; return
+  else
+    build_hmi
+    bin="$BUILD/hmi-cpp/ksphmi_audio_preview"
+  fi
+  mkdir -p "$out"
+  "$bin" "$out"
+  log "Audio previews: $out"
+}
+
+# ------------------------------------------------------------------ The HMI in a web browser (docs/hmi.rst)
+# WebAssembly build of ksphmi (Emscripten SDK in build/emsdk or $EMSDK), the page and the Pi's web service
+# (hmi-cpp/web/ksphmi_web.py, user unit ksphmi-web.service, HTTPS 8443, read-only unless unlocked with the PIN).
+HMI_WEB_BUILD="$BUILD/hmi-cpp-web"
+HMI_WEB_OUT="$BUILD/hmi-web"
+HMI_WEB_EMSDK_INSTALL="git clone --depth 1 https://github.com/emscripten-core/emsdk.git build/emsdk && build/emsdk/emsdk install latest && build/emsdk/emsdk activate latest"
+
+hmi_web_env() {
+  local emsdk="${EMSDK:-$BUILD/emsdk}"
+  [ -f "$emsdk/emsdk_env.sh" ] || die "no Emscripten SDK in $emsdk; install it (about 1 GB, no root): $HMI_WEB_EMSDK_INSTALL"
+  # shellcheck disable=SC1091
+  EMSDK_QUIET=1 . "$emsdk/emsdk_env.sh" >/dev/null 2>&1 || die "cannot load $emsdk/emsdk_env.sh"
+  command -v emcmake >/dev/null || die "emcmake missing after loading $emsdk/emsdk_env.sh: $HMI_WEB_EMSDK_INSTALL"
+}
+
+build_hmi_web() {
+  if is_windows; then hmi_in_wsl build_hmi_web; return; fi
+  hmi_web_env
+  local gen=() ninja font f
+  ninja="$(command -v ninja || true)"
+  [ -n "$ninja" ] || [ ! -x "$BUILD/ninja/root/usr/bin/ninja" ] || ninja="$BUILD/ninja/root/usr/bin/ninja"
+  [ -z "$ninja" ] || gen=(-G Ninja -DCMAKE_MAKE_PROGRAM="$ninja")
+  # The Pi's default font (FreeSansBold) when the Linux build unpacked it, else the bundled RobotoCondensed.
+  font="$BUILD/hmi-cpp-deps/root/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"
+  [ -f "$font" ] || font=/usr/share/fonts/truetype/freefont/FreeSansBold.ttf
+  [ -f "$font" ] || font=""
+  log "Building the browser HMI (WebAssembly) into build/hmi-cpp-web"
+  [ -f "$HMI_WEB_BUILD/CMakeCache.txt" ] ||
+    emcmake cmake -S "$HMI_DIR" -B "$HMI_WEB_BUILD" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Release >/dev/null
+  cmake -S "$HMI_DIR" -B "$HMI_WEB_BUILD" -DKSPHMI_WEB_FONT="$font" >/dev/null
+  cmake --build "$HMI_WEB_BUILD" -j"$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 2)"
+  rm -rf "$HMI_WEB_OUT"
+  mkdir -p "$HMI_WEB_OUT"
+  cp "$HMI_DIR/web/index.html" "$HMI_DIR/web/app.js" "$HMI_WEB_BUILD"/ksphmi.js "$HMI_WEB_BUILD"/ksphmi.wasm \
+    "$HMI_WEB_BUILD"/ksphmi.data "$HMI_WEB_OUT/"
+  # The service sends the .gz copy to browsers that accept gzip (the BMP assets halve).
+  for f in ksphmi.js ksphmi.wasm ksphmi.data; do gzip -9 -n -c "$HMI_WEB_OUT/$f" > "$HMI_WEB_OUT/$f.gz"; done
+  log "Web bundle in build/hmi-web (sent gzip-compressed):"
+  (cd "$HMI_WEB_OUT" && ls -l ksphmi.wasm ksphmi.data ksphmi.js ./*.gz | awk '{printf "    %-18s %6.1f MB\n", $NF, $5 / 1048576}')
+}
+
+# The service's unit tests, then kspsim -> ksphmi_web.py -> ksphmi.js in Node -> a screenshot in build/hmi-web-test.
+test_hmi_web() {
+  if is_windows; then hmi_in_wsl test_hmi_web; return; fi
+  build_hmi_web
+  local py node
+  py="$(find_python)"
+  node="$(command -v node || true)"
+  [ -n "$node" ] || node="${EMSDK_NODE:-}"
+  [ -n "$node" ] || die "no node (the Emscripten SDK brings one: EMSDK_NODE)"
+  log "Web service and browser HMI end to end (kspsim, Node $("$node" --version))"
+  mkdir -p "$BUILD/hmi-web-test"
+  (cd "$HMI_DIR/tests" && PATH="$(dirname "$node"):$PATH" KSPHMI_WEB_BUNDLE="$HMI_WEB_OUT" \
+    KSPSIM_PYTHON="${KSPSIM_PYTHON:-$(ensure_venv "$ROOT/tools/requirements.txt")/python}" \
+    KSPHMI_WEB_E2E_OUT="$BUILD/hmi-web-test" "$py" -B -W ignore test_web_service.py -v)
+  log "Screenshot and logs: build/hmi-web-test/web-e2e.png, web-e2e.log, web-e2e-service.log"
+}
+
+# Copies build/hmi-web and the service to the Pi (~/.local/share/ksphmi-web, ~/.local/lib/ksphmi-web) under the deploy
+# lock and restarts ksphmi-web.service when it is enabled; --install also installs and enables the unit (first time).
+# Interactive only: never from a headless run (CLAUDE.md, deploys).
+deploy_hmi_web() {
+  local install=0
+  [ "${1:-}" = "--install" ] && install=1
+  [ -t 0 ] && [ -t 1 ] || die "deploy_hmi_web runs only from an interactive terminal (never headless)"
+  [ -f "$HMI_WEB_OUT/ksphmi.wasm" ] || die "no web bundle: ./ci build_hmi_web first"
+  hmi_ssh true || die "cannot reach '$HMI_HOST' over SSH (docs/hmi.rst)"
+  hmi_ssh 'python3 -c "import sys; sys.exit(sys.version_info < (3, 11))" && command -v openssl >/dev/null' ||
+    die "the Pi needs python3 >= 3.11 and openssl for ksphmi_web.py"
+  hmi_deploy_lock
+  log "Copying the web bundle and ksphmi_web.py to $HMI_HOST"
+  (cd "$HMI_WEB_OUT" && COPYFILE_DISABLE=1 tar -cf - .) |
+    hmi_ssh 'set -e; rm -rf ~/.local/share/ksphmi-web.next; mkdir -p ~/.local/share/ksphmi-web.next
+      tar -xf - -C ~/.local/share/ksphmi-web.next
+      rm -rf ~/.local/share/ksphmi-web.prev
+      if [ -d ~/.local/share/ksphmi-web ]; then mv ~/.local/share/ksphmi-web ~/.local/share/ksphmi-web.prev; fi
+      mv ~/.local/share/ksphmi-web.next ~/.local/share/ksphmi-web'
+  (cd "$HMI_DIR" && COPYFILE_DISABLE=1 tar -cf - web/ksphmi_web.py systemd/ksphmi-web.service) |
+    hmi_ssh 'set -e; mkdir -p ~/.local/lib/ksphmi-web ~/.config/systemd/user; d=$(mktemp -d); tar -xf - -C $d
+      cp $d/web/ksphmi_web.py ~/.local/lib/ksphmi-web/; cp $d/systemd/ksphmi-web.service ~/.local/lib/ksphmi-web/
+      rm -rf $d'
+  if [ "$install" = 1 ]; then
+    log "Installing and enabling ksphmi-web.service (HTTPS on port 8443)"
+    hmi_ssh 'set -e; cp ~/.local/lib/ksphmi-web/ksphmi-web.service ~/.config/systemd/user/
+      systemctl --user daemon-reload; systemctl --user enable ksphmi-web.service 2>/dev/null'
+  fi
+  if hmi_ssh 'systemctl --user is-enabled ksphmi-web.service >/dev/null 2>&1'; then
+    hmi_ssh 'cmp -s ~/.local/lib/ksphmi-web/ksphmi-web.service ~/.config/systemd/user/ksphmi-web.service ||
+      { cp ~/.local/lib/ksphmi-web/ksphmi-web.service ~/.config/systemd/user/; systemctl --user daemon-reload; }
+      systemctl --user restart ksphmi-web.service'
+    sleep 4
+    local state
+    state="$(hmi_ssh 'echo "$(systemctl --user is-active ksphmi-web.service)/$(systemctl --user show ksphmi-web.service -p NRestarts --value)"' || true)"
+    hmi_ssh 'journalctl _SYSTEMD_USER_UNIT=ksphmi-web.service -n 8 --no-pager -o short' || true
+    [ "$state" = "active/0" ] || die "ksphmi-web.service is not running cleanly on $HMI_HOST (state/restarts: $state)"
+    log "Done: open https://$(hmi_ssh hostname).local:8443/ (or the Pi's address) and accept its self-signed certificate"
+  else
+    log "Copied; ksphmi-web.service is not installed: ./ci deploy_hmi_web --install (once)"
+  fi
+  hmi_deploy_unlock
+}
+
+# kspsim on the Pi (docs/simulator.rst "On the Pi"): tools/kspsim + hmi-cpp/tests/data in the repository's layout under
+# ~/.local/lib/kspsim (kspsim.next while it is checked, kspsim.prev the one before), run by the Pi's own python3 (the
+# kRPC codec is kspsim's own: no pip package). Under the deploy lock; interactive only, never headless (CLAUDE.md).
+deploy_sim_web() {
+  local install=0 state host
+  [ "${1:-}" = "--install" ] && install=1
+  [ -t 0 ] && [ -t 1 ] || die "deploy_sim_web runs only from an interactive terminal (never headless)"
+  hmi_ssh true </dev/null || die "cannot reach '$HMI_HOST' over SSH (docs/hmi.rst)"
+  hmi_ssh 'python3 -c "import sys; sys.exit(sys.version_info < (3, 9))"' </dev/null ||
+    die "the Pi needs python3 >= 3.9 for kspsim"
+  hmi_deploy_lock
+  log "Copying tools/kspsim and hmi-cpp/tests/data to $HMI_HOST:~/.local/lib/kspsim"
+  (cd "$ROOT" && COPYFILE_DISABLE=1 tar -cf - --exclude=__pycache__ --exclude='*.pyc' tools/kspsim hmi-cpp/tests/data \
+      tools/systemd/kspsim-web.service) |
+    hmi_ssh 'set -e; rm -rf ~/.local/lib/kspsim.next; mkdir -p ~/.local/lib/kspsim.next
+      tar -xf - -C ~/.local/lib/kspsim.next
+      cd ~/.local/lib/kspsim.next/tools && PYTHONDONTWRITEBYTECODE=1 python3 -I -c "import sys; sys.path.insert(0, \".\")
+import kspsim.krpcserver, kspsim.webcontrol, kspsim.scenarios
+from kspsim.sim import Simulator
+from kspsim import scenarios
+sim = Simulator()
+for name in scenarios.names(): scenarios.apply(sim, name)
+print(\"kspsim imports and every scenario load with the Pi python3\")"
+      rm -rf ~/.local/lib/kspsim.prev
+      if [ -d ~/.local/lib/kspsim ]; then mv ~/.local/lib/kspsim ~/.local/lib/kspsim.prev; fi
+      mv ~/.local/lib/kspsim.next ~/.local/lib/kspsim' || { hmi_deploy_unlock; die "kspsim does not load on $HMI_HOST (nothing replaced)"; }
+  if [ "$install" = 1 ]; then
+    log "Installing and enabling kspsim-web.service (control page on port 8090)"
+    hmi_ssh 'set -e; mkdir -p ~/.config/systemd/user
+      cp ~/.local/lib/kspsim/tools/systemd/kspsim-web.service ~/.config/systemd/user/
+      systemctl --user daemon-reload; systemctl --user enable kspsim-web.service 2>/dev/null' </dev/null
+  fi
+  if hmi_ssh 'systemctl --user is-enabled kspsim-web.service >/dev/null 2>&1' </dev/null; then
+    hmi_ssh 'cmp -s ~/.local/lib/kspsim/tools/systemd/kspsim-web.service ~/.config/systemd/user/kspsim-web.service ||
+      { cp ~/.local/lib/kspsim/tools/systemd/kspsim-web.service ~/.config/systemd/user/; systemctl --user daemon-reload; }
+      systemctl --user restart kspsim-web.service' </dev/null
+    sleep 4
+    state="$(hmi_ssh 'echo "$(systemctl --user is-active kspsim-web.service)/$(systemctl --user show kspsim-web.service -p NRestarts --value)"' </dev/null || true)"
+    hmi_ssh 'journalctl _SYSTEMD_USER_UNIT=kspsim-web.service -n 8 --no-pager -o short' </dev/null || true
+    [ "$state" = "active/0" ] || { hmi_deploy_unlock; die "kspsim-web.service is not running cleanly on $HMI_HOST (state/restarts: $state)"; }
+    hmi_ssh 'python3 -c "import json, urllib.request; s = json.load(urllib.request.urlopen(\"http://127.0.0.1:8090/api/state\", timeout=5)); print(\"control page answers: scenario\", s[\"scenario\"], \"kRPC listening\", s[\"krpc\"][\"listening\"])"' </dev/null ||
+      { hmi_deploy_unlock; die "the control page does not answer on $HMI_HOST:8090"; }
+    host="$(hmi_ssh hostname </dev/null).local"
+    log "Done: control page http://$host:8090/ ; browser HMI on the simulator https://$host:8443/?game=sim (needs ksphmi-web with ?game=sim: ./ci deploy_hmi_web)"
+  else
+    log "Copied; kspsim-web.service is not installed: ./ci deploy_sim_web --install (once)"
+  fi
+  hmi_deploy_unlock
+}
+
 clean() {
   log "Removing build outputs"
   rm -rf "$BUILD" "$PLUGIN_OUT" "$ROOT/KSPSerialIO/KSPSerialIO/obj"
@@ -1538,8 +1786,14 @@ case "${1:-help}" in
   hmi_sysroot_unpack) hmi_sysroot_unpack ;;
   hmi_cross_check)   hmi_cross_env ;;
   hmi_logs)          shift; hmi_logs "$@" ;;
+  build_hmi_web)     build_hmi_web ;;
+  test_hmi_web)      test_hmi_web ;;
+  deploy_hmi_web)    shift; deploy_hmi_web "$@" ;;
+  hmi_audio_dump)    hmi_audio_dump ;;
+  hmi_audio_previews) hmi_audio_previews ;;
   sim)               shift; sim "$@" ;;
   test_sim)          test_sim ;;
+  deploy_sim_web)    shift; deploy_sim_web "$@" ;;
   ios_build)         ios_build ;;
   ios_sim)           shift; ios_sim "$@" ;;
   clean)             clean ;;

@@ -83,6 +83,9 @@ namespace FakeMuMech
         public EditableDouble MaxDynamicPressure = new EditableDouble(20000), FlameoutSafetyPct = new EditableDouble(5),  // percent
             MaxAcceleration = new EditableDouble(40);
         public EditableDoubleMult MaxThrottle = new EditableDoubleMult(1), MinThrottle = new EditableDoubleMult(0.05);
+        public float TransSpdAct;
+        public bool TransKillH;
+        public TMode Tmode { get; set; }
     }
 
     public class MechJebModuleStagingController : ComputerModule
@@ -94,6 +97,87 @@ namespace FakeMuMech
         public EditableDoubleMult FairingMaxDynamicPressure = new EditableDoubleMult(50000),
             FairingMinAltitude = new EditableDoubleMult(50000), FairingMaxAerothermalFlux = new EditableDoubleMult(1135);
         public bool HotStaging, DropSolids, AutostagingOnce;
+    }
+
+    public enum States { WARPALIGN, LEAD, BURN, IDLE }
+    public enum TMode { OFF, KEEP_ORBITAL, KEEP_SURFACE, KEEP_VERTICAL, DIRECT }
+
+    public class MechJebModuleNodeExecutor : ComputerModule
+    {
+        public States State = States.IDLE;
+        public bool Autowarp = true, RCSOnly, KillRollRotation;
+        public EditableDouble LeadTime = new EditableDouble(3);
+    }
+
+    public class MechJebModuleLandingAutopilot : ComputerModule
+    {
+        public string Status { get { return ""; } }
+        public EditableDouble TouchdownSpeed = new EditableDouble(0.5);
+        public bool DeployGears = true, DeployChutes = true, RCSAdjustment = true;
+        public EditableInt LimitGearsStage = new EditableInt(0), LimitChutesStage = new EditableInt(0);
+    }
+
+    public class MechJebModuleRendezvousAutopilot : ComputerModule
+    {
+        public string status = "";
+        public EditableDouble desiredDistance = new EditableDouble(100), maxPhasingOrbits = new EditableDouble(5),
+            maxClosingSpeed = new EditableDouble(100);
+    }
+
+    public class MechJebModuleDockingAutopilot : ComputerModule
+    {
+        public string status = "";
+        public EditableDouble speedLimit = new EditableDouble(1), rol = new EditableDouble(0),
+            overridenSafeDistance = new EditableDouble(0), overridenTargetSize = new EditableDouble(0);
+        public bool forceRol, overrideSafeDistance, overrideTargetSize;
+    }
+
+    public class MechJebModuleTranslatron
+    {
+        public EditableDouble trans_spd = new EditableDouble(0);
+    }
+
+    public class MechJebModuleSpaceplaneAutopilot : ComputerModule
+    {
+        public bool bBreakAsSoonAsLanded;
+        public EditableDouble glideslope = new EditableDouble(3), approachSpeed = new EditableDouble(80),
+            touchdownSpeed = new EditableDouble(60), maximumSafeBankAngle = new EditableDouble(25);
+    }
+
+    public class MechJebModuleAirplaneAutopilot : ComputerModule
+    {
+        public bool RollHoldEnabled;
+        public double AltitudeTarget = 1000, HeadingTarget = 90, RollTarget = 0, SpeedTarget = 200, VertSpeedTarget = 0;
+    }
+
+    public class MechJebModuleSmartASS
+    {
+        public EditableDouble srfHdg = new EditableDouble(90), srfPit = new EditableDouble(90), srfRol = new EditableDouble(0),
+            rol = new EditableDouble(0);
+        public bool forceRol, autoDisableSmartASS;
+    }
+
+    /// <summary>Stand-ins for the bridge's own objects (MechJebInfo, MechJebPlanner, MechJebHmi use game types).</summary>
+    public class Info
+    {
+        public int NodeCount = 1;
+        public bool HasNode = true, HasTarget = true;
+        public double NextNodeIn = 754.2, NextNodeDeltaV = 212.4, TargetDistance = 152340.5, TargetSpeed = 88.2;
+        public string NextNodeBurnTime = "24s", TargetName = "Kerbin Station", AutolandStatus, RunwayName = "KSC Runway 09";
+    }
+
+    public class Planner
+    {
+        public int? Operation = 0, TimeReference = 2;
+        public string TimeReferences = "2,3,4,1", Error = "";
+        public double? LeadTime = 0, TimeAltitude = 0, NewApoapsis = 100000, NewPeriapsis = 100000, NewInclination = 0;
+    }
+
+    public class Hmi
+    {
+        public bool PositionTargetExists = true, HeadingHold, AltitudeHold, VertSpeedHold, SpeedHold;
+        public double TargetLatitude = -0.0972, TargetLongitude = -74.5577;
+        public int Runway, SmartAssTarget;
     }
 
     /// <summary>An older MechJeb without some members.</summary>
@@ -117,8 +201,7 @@ internal static partial class Program
         {
             Check(seen.Add(e.Key), "mechjeb map: duplicate " + e.Key);
             Check(MechJebFormat.Find(e.Key) != null, "mechjeb map: " + e.Key + " is not a format key");
-            Check(e.Module == MechJebMap.Ascent || e.Module == MechJebMap.Settings || e.Module == MechJebMap.Thrust ||
-                  e.Module == MechJebMap.Staging, "mechjeb map: module " + e.Module);
+            Check(Array.IndexOf(MechJebMap.Modules, e.Module) >= 0, "mechjeb map: module " + e.Module);
             Check(e.Members.Length > 0, "mechjeb map: no member for " + e.Key);
         }
         foreach (MechJebFormat.KeyInfo k in MechJebFormat.Keys)
@@ -130,7 +213,17 @@ internal static partial class Program
         var thrust = new FakeMuMech.MechJebModuleThrustController();
         var staging = new FakeMuMech.MechJebModuleStagingController();
         var modules = new Dictionary<string, object> {
-            { MechJebMap.Ascent, ap }, { MechJebMap.Settings, settings }, { MechJebMap.Thrust, thrust }, { MechJebMap.Staging, staging } };
+            { MechJebMap.Ascent, ap }, { MechJebMap.Settings, settings }, { MechJebMap.Thrust, thrust }, { MechJebMap.Staging, staging },
+            { MechJebMap.Node, new FakeMuMech.MechJebModuleNodeExecutor() },
+            { MechJebMap.Landing, new FakeMuMech.MechJebModuleLandingAutopilot() },
+            { MechJebMap.Rendezvous, new FakeMuMech.MechJebModuleRendezvousAutopilot() },
+            { MechJebMap.Docking, new FakeMuMech.MechJebModuleDockingAutopilot() },
+            { MechJebMap.Translatron, new FakeMuMech.MechJebModuleTranslatron() },
+            { MechJebMap.Spaceplane, new FakeMuMech.MechJebModuleSpaceplaneAutopilot() },
+            { MechJebMap.Airplane, new FakeMuMech.MechJebModuleAirplaneAutopilot() },
+            { MechJebMap.SmartAss, new FakeMuMech.MechJebModuleSmartASS() },
+            { MechJebMap.Info, new FakeMuMech.Info() }, { MechJebMap.Planner, new FakeMuMech.Planner() },
+            { MechJebMap.Hmi, new FakeMuMech.Hmi() } };
         var missing = new List<string>();
         Func<string, object> lookup = m => { object o; return modules.TryGetValue(m, out o) ? o : null; };
         string report = MechJebFormat.Report(42, "ok", "2.15.3.0", MechJebValues.Collect(lookup, missing.Add));

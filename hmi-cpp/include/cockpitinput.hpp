@@ -18,14 +18,38 @@
 
 namespace ksphmi {
 
-/// The three flight scenes, cycled with Ctrl+"+" / Ctrl+"-".
-enum class FlightScene { Instruments, Cockpit, MechJeb };
-constexpr int FLIGHT_SCENES = 3;
+/// The nine flight scenes, cycled with Ctrl+"+" / Ctrl+"-" (user order 2026-12-04: INSTRUMENTS, CAMERAS, COCKPIT
+/// PANEL, MECHJEB, ORBIT, DOCKING, VESSEL, CONTRACTS, MAP VIEW).
+enum class FlightScene { Instruments, Cameras, Cockpit, MechJeb, Orbit, Docking, Vessel, Contracts, Map };
+constexpr int FLIGHT_SCENES = 9;
 const char* flight_scene_name(FlightScene s);
-/// "instruments", "cockpit" ("panel" too) or "mechjeb"; nothing for any other text.
+/// "instruments", "cameras", "cockpit" ("panel" too), "mechjeb", "orbit", "docking", "vessel", "contracts" or "map";
+/// nothing for any other text.
 std::optional<FlightScene> parse_flight_scene(const std::string& name);
 /// `step` scenes forward (negative: back), cyclically.
 FlightScene step_scene(FlightScene s, int step);
+
+/// The numpad scene remote: KSP counts numpad * (+1) and / (-1) presses (Snapshot::scene_steps); this turns the
+/// count into scene steps. A sample without the count (a hiccup) keeps the last count, so presses in between still
+/// count; only after `forget` seconds without it (reconnect, scene change, older plugin) is the next count a new
+/// baseline, and presses made while the HMI was not reading are not replayed.
+/// KSPHMIFlight.RemoteKeys text, format v1: "v1 steps=N side=N system=N vessel=N" (unknown keys ignored, so a
+/// later key is no format change). Empty when the text is not v1 or has no steps.
+std::optional<RemoteKeys> parse_remote_keys(const std::string& text);
+
+struct SceneRemote {
+    std::optional<int> last;
+    double seen = -1e9;
+    double forget = 10;
+    /// Steps to take for this sample's count at time `now` (0 when unchanged, missing or a baseline).
+    int step(std::optional<int> count, double now) {
+        if (!count) return 0;
+        const bool baseline = !last || now - seen > forget;
+        const int out = baseline ? 0 : *count - *last;
+        last = count, seen = now;
+        return out;
+    }
+};
 
 /// Every clickable control of the cockpit panel.
 enum class Ctl {
@@ -37,7 +61,7 @@ enum class Ctl {
     Gear, Lights, Brakes, Solar, Antennas, Radiators, CargoBays, Intakes,
     Group1, Group2, Group3, Group4, Group5, Group6, Group7, Group8, Group9, Group10,
     ThrottleFull, ThrottleCut, WarpDown, WarpStop, WarpUp, Map, Quicksave, Quickload,
-    TabInstruments, TabCockpit, TabMechJeb,
+    TabInstruments, TabCameras, TabCockpit, TabMechJeb, TabOrbit, TabDocking, TabVessel, TabContracts, TabMap,
     Count
 };
 constexpr int CTL_COUNT = static_cast<int>(Ctl::Count);

@@ -1,6 +1,9 @@
 #include "cockpitinput.hpp"
 
 #include <algorithm>
+#include <climits>
+#include <cstdlib>
+#include <sstream>
 
 namespace ksphmi {
 
@@ -50,14 +53,57 @@ std::optional<int> observe(Ctl c, const Snapshot& s) {
 }  // namespace
 
 const char* flight_scene_name(FlightScene s) {
-    return s == FlightScene::Cockpit ? "cockpit" : s == FlightScene::MechJeb ? "mechjeb" : "instruments";
+    return s == FlightScene::Cameras   ? "cameras"
+           : s == FlightScene::Cockpit ? "cockpit"
+           : s == FlightScene::MechJeb ? "mechjeb"
+           : s == FlightScene::Orbit   ? "orbit"
+           : s == FlightScene::Docking ? "docking"
+           : s == FlightScene::Vessel  ? "vessel"
+           : s == FlightScene::Contracts ? "contracts"
+           : s == FlightScene::Map     ? "map"
+                                       : "instruments";
 }
 
 std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "instruments") return FlightScene::Instruments;
+    if (name == "cameras" || name == "camera") return FlightScene::Cameras;
     if (name == "cockpit" || name == "panel") return FlightScene::Cockpit;
     if (name == "mechjeb") return FlightScene::MechJeb;
+    if (name == "orbit") return FlightScene::Orbit;
+    if (name == "docking") return FlightScene::Docking;
+    if (name == "vessel") return FlightScene::Vessel;
+    if (name == "contracts") return FlightScene::Contracts;
+    if (name == "map" || name == "mapview") return FlightScene::Map;
     return std::nullopt;
+}
+
+std::optional<RemoteKeys> parse_remote_keys(const std::string& text) {
+    std::istringstream in(text);
+    std::string word;
+    if (!(in >> word) || word != "v1") return std::nullopt;
+    RemoteKeys k;
+    bool steps = false;
+    while (in >> word) {
+        const size_t eq = word.find('=');
+        if (eq == std::string::npos) return std::nullopt;
+        const std::string key = word.substr(0, eq), value = word.substr(eq + 1);
+        char* end = nullptr;
+        const long n = std::strtol(value.c_str(), &end, 10);
+        if (value.empty() || *end || n < INT_MIN || n > INT_MAX) return std::nullopt;
+        const int v = static_cast<int>(n);
+        if (key == "steps") k.steps = v, steps = true;
+        else if (key == "side") k.side = v;
+        else if (key == "system") k.system = v;
+        else if (key == "vessel") k.vessel = v;
+        else if (key == "skin") k.skin = v;
+        else if (key == "skins") k.skins = v;
+        else if (key == "map") k.map = v;
+        else if (key == "focus") k.focus = v;
+        else if (key == "real") k.real = v;
+        else if (key == "view") k.view = v;
+    }
+    if (!steps) return std::nullopt;
+    return k;
 }
 
 FlightScene step_scene(FlightScene s, int step) {
@@ -113,8 +159,14 @@ const char* ctl_legend(Ctl c) {
         case Ctl::Quicksave: return "QUICK SAVE";
         case Ctl::Quickload: return "QUICK LOAD";
         case Ctl::TabInstruments: return "INSTRUMENTS";
+        case Ctl::TabCameras: return "CAMERAS";
         case Ctl::TabCockpit: return "COCKPIT PANEL";
         case Ctl::TabMechJeb: return "MECHJEB";
+        case Ctl::TabOrbit: return "ORBIT";
+        case Ctl::TabDocking: return "DOCKING";
+        case Ctl::TabVessel: return "VESSEL";
+        case Ctl::TabContracts: return "CONTRACTS";
+        case Ctl::TabMap: return "MAP VIEW";
         default: return "?";
     }
 }
@@ -183,8 +235,14 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
         else pending_[c] = Pending{now, 0, true};
     };
     if (c == Ctl::TabInstruments) return r.scene = FlightScene::Instruments, r;
+    if (c == Ctl::TabCameras) return r.scene = FlightScene::Cameras, r;
     if (c == Ctl::TabCockpit) return r.scene = FlightScene::Cockpit, r;
     if (c == Ctl::TabMechJeb) return r.scene = FlightScene::MechJeb, r;
+    if (c == Ctl::TabOrbit) return r.scene = FlightScene::Orbit, r;
+    if (c == Ctl::TabDocking) return r.scene = FlightScene::Docking, r;
+    if (c == Ctl::TabVessel) return r.scene = FlightScene::Vessel, r;
+    if (c == Ctl::TabContracts) return r.scene = FlightScene::Contracts, r;
+    if (c == Ctl::TabMap) return r.scene = FlightScene::Map, r;
     if (between(c, Ctl::Mode0, Ctl::Mode9)) {
         send({Command::SasMode, SAS_MODES_HMI[ctl_offset(c, Ctl::Mode0)].krpc});
         return r;

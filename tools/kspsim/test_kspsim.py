@@ -14,8 +14,53 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path[:0] = [os.path.dirname(HERE)]
 
-from kspsim import arduino, physics  # noqa: E402
+from kspsim import arduino, physics, vesselmodel  # noqa: E402
 from kspsim.sim import Simulator  # noqa: E402
+
+
+class VesselModelTest(unittest.TestCase):
+    """The 3D model format v1: kspsim's writer agrees with the plugin's contract fixture, and the Kerbal X demo
+    model (tools/vessel_model_fixture.py) is current, complete and keyed by content."""
+
+    def test_fnv64(self):
+        self.assertEqual(vesselmodel.fnv64(b""), "cbf29ce484222325")
+        self.assertEqual(vesselmodel.fnv64(b"a"), "af63dc4c8601ec8c")
+
+    def test_contract_fixture_round_trip(self):
+        b = vesselmodel.fixture("vessel_model_v1.txt")  # written by the plugin's VesselModelFormat
+        self.assertEqual(b.missing(), [])
+        self.assertEqual(len(b.instances()), 18)
+        for text in b.meshes.values():
+            self.assertEqual(vesselmodel.mesh_text_quantized(*vesselmodel.parse_mesh_quantized(text))[1], text)
+        # The manifest from its own parsed values, through kspsim's writer.
+        tris = {k: int(vesselmodel.header(t)["tris"]) for k, t in b.meshes.items()}
+        rebuilt = vesselmodel.manifest(12, 18, [(p, k, [v / 10000.0 for v in m[:9]] + [v / 1000.0 for v in m[9:]],
+                                                 [(t, 0xC04020 if t == "-" else 0xFFFFFF) for t in mats])
+                                                for p, k, m, mats in b.instances()], tris)
+        self.assertEqual(rebuilt, b.manifest)
+
+    def test_contract_textures(self):
+        # VesselModelTests.cs TestTexture(16, 16, stripes)
+        b = vesselmodel.fixture("vessel_model_v1.txt")
+        for stripes in (True, False):
+            rgb = bytearray()
+            for y in range(16):
+                for x in range(16):
+                    dark = (y // 4) % 2 == 1 and x < 8 if stripes else ((x // 4) + (y // 4)) % 2 == 0
+                    rgb += bytes((30, 30, 30) if stripes and dark else (235, 235, 235) if stripes else
+                                 (220, 110, 30) if dark else (245, 240, 230))
+            key, text = vesselmodel.texture_text(16, 16, bytes(rgb))
+            self.assertEqual(b.textures.get(key), text)
+
+    def test_kerbal_x_demo_model(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+        import vessel_model_fixture
+        with open(os.path.join(vesselmodel.FIXTURES, "vessel_model_kerbal_x_v1.txt"), encoding="ascii") as f:
+            self.assertEqual(f.read(), vessel_model_fixture.build(), "rerun tools/vessel_model_fixture.py")
+        b = vesselmodel.fixture()
+        self.assertEqual(b.missing(), [])
+        self.assertTrue(b.manifest.startswith("v=1 rev=1 parts=64 "))
+        self.assertLess(len(b.meshes), len(b.instances()))  # symmetric parts share meshes
 
 
 class KeplerTest(unittest.TestCase):
@@ -561,6 +606,102 @@ class KrpcTest(unittest.TestCase):
             conn.close()
             server.stop()
 
+    def test_descent_map_terrain_tiles(self):
+        """The DESCENT ground map (docs/hmi.rst "DESCENT view"): the tile format reproduces the shared fixture the
+        plugin's TerrainFormat writes, the Descent fixture carries its sites= word, and the server answers
+        KSPHMIFlight.TerrainTile with synthetic ground and Descent with the fixture (none: an older plugin)."""
+        import krpc
+        from kspsim import terrain
+        from kspsim.krpcserver import KrpcServer, descent_fixture
+
+        data = os.path.join(ROOT, "hmi-cpp", "tests", "data")
+        with open(os.path.join(data, "terrain_tile_v1.txt"), encoding="utf-8") as f:
+            self.assertEqual(terrain.sample_tile(), f.read().strip())
+        sites = [("ksc", -0.0972077, -74.5576778, "KSC"), ("site", -6.5603, -143.95, "Desert Launch Site"),
+                 ("waypoint", 2.55, 47.25, "Site Alpha-7")]
+        self.assertIn(" sites=" + terrain.sites_text(sites) + " ", descent_fixture())
+        self.assertEqual(terrain.cell(0, 0, 0, 64, 0, 0), (90 - 180 / 128, -180 + 180 / 128))
+        self.assertTrue(terrain.valid(11, 4095, 2047) and not terrain.valid(12, 0, 0) and not terrain.valid(0, 2, 0))
+
+        sim = Simulator("orbit")
+        server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        server.start()
+        conn = krpc.connect(name="test", address="127.0.0.1", rpc_port=server.rpc_port, stream_port=server.stream_port)
+        try:
+            with self.assertRaises(Exception):  # like a plugin older than 0.19.8.5: the HMI's sea-level conic
+                conn.ksphmi_flight.descent()
+            server.descent_report = descent_fixture()
+            self.assertEqual(conn.ksphmi_flight.descent(), descent_fixture())
+            text = conn.ksphmi_flight.terrain_tile("Kerbin", 7, 66, 63)
+            self.assertTrue(text.startswith("v1 tile body=Kerbin level=7 x=66 y=63 size=64 sig=51a51a51 ocean=1 "))
+            self.assertEqual(text, terrain.synthetic_tile("Kerbin", 7, 66, 63))
+            self.assertTrue(conn.ksphmi_flight.terrain_tile("Kerbin", 2, 8, 0).startswith("v1 none"))
+            self.assertEqual(server.terrain_tiles, 1)
+        finally:
+            conn.close()
+            server.stop()
+
+    def test_docking_procedures(self):
+        """The HMI DOCKING scene's reads (hmi-cpp/src/telemetry.cpp DockingStreams): without --docking a vessel with
+        no port and no target; with it, the controlling port, the targeted port on Demo Station and the approach of
+        kspsim/docking.py in the own port's frame, then docked."""
+        import krpc
+        from kspsim import docking
+        from kspsim.krpcserver import KrpcServer
+
+        sim = Simulator("orbit")
+        server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        server.start()
+        conn = krpc.connect(name="test", address="127.0.0.1", rpc_port=server.rpc_port, stream_port=server.stream_port)
+        try:
+            sc = conn.space_center
+            vessel = sc.active_vessel
+            self.assertEqual(vessel.parts.docking_ports, [])
+            self.assertIsNone(vessel.parts.controlling.docking_port)
+            self.assertIsNone(sc.target_docking_port)
+            with sim.lock:
+                sim.docking_since = sim.ut
+            port = sc.target_docking_port
+            self.assertIsNotNone(port)
+            self.assertIsNone(sc.target_vessel)
+            own = vessel.parts.controlling.docking_port
+            self.assertEqual(vessel.parts.docking_ports, [own])
+            self.assertEqual(own.part.title, docking.PORT_TITLE)
+            self.assertEqual(port.part.vessel.name, docking.STATION)
+            self.assertEqual(port.state, port.state.__class__.ready)
+            self.assertIsNone(own.docked_part)
+            frame = own.reference_frame
+            with sim.lock:
+                expected = docking.approach(sim.ut - sim.docking_since)
+            for got, want in ((port.position(frame), expected["position"]), (port.direction(frame), expected["facing"]),
+                              (port.part.velocity(frame), expected["velocity"]),
+                              (sc.transform_direction((0, 0, 1), port.reference_frame, frame), expected["bottom"])):
+                for g, w in zip(got, want):
+                    self.assertAlmostEqual(g, w, delta=.5)  # the clock moves between the calls
+            self.assertGreater(expected["position"][1], 0)
+            with sim.lock:
+                sim.docking_since = sim.ut - 88  # the last part of the loop: docked
+            self.assertEqual(own.state, own.state.__class__.docked)
+            self.assertEqual(own.docked_part.title, docking.PORT_TITLE)
+            self.assertIsNone(sc.target_docking_port)
+        finally:
+            conn.close()
+            server.stop()
+
+    def test_docking_approach_closes_then_docks(self):
+        from kspsim import docking
+        last = 1e9
+        for t in range(0, 85, 5):
+            a = docking.approach(t)
+            self.assertFalse(a["docked"])
+            d = math.dist(a["position"], (0, 0, 0))
+            self.assertLess(d, last)
+            last = d
+        self.assertTrue(docking.approach(90)["docked"])
+        self.assertFalse(docking.approach(150)["docked"])
+        # The same numbers as hmi-cpp's demo_docking (src/docking.cpp) at t = 0: 25.2 m ahead.
+        self.assertAlmostEqual(docking.approach(0)["position"][1], 60 * (1 - 50 / 135) ** 1.6, places=9)
+
     def test_mechjeb_procedures(self):
         """The HMI MechJeb scene's procedures (hmi-cpp/src/telemetry.cpp MechJebPoller, send_mechjeb): the report
         starts as the shared fixture, MechJebSet validates like the plugin, actions change ascent.enabled/status."""
@@ -582,6 +723,23 @@ class KrpcTest(unittest.TestCase):
             with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "mechjeb_report_v1.txt"), encoding="utf-8") as f:
                 fixture = f.read().replace("\r\n", "\n")
             self.assertEqual(call("MechJebReport"), fixture)  # byte for byte at start
+            with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "contracts_report_v1.txt"), encoding="utf-8") as f:
+                fixture_contracts = f.read().replace("\r\n", "\n")
+            self.assertEqual(conn.ksphmi_flight.contracts(), fixture_contracts)  # CONTRACTS scene
+            server.finish_contract("2104", "completed")  # Explore Duna: the Pi's CONTRACT COMPLETED popup
+            done = conn.ksphmi_flight.contracts()
+            self.assertIn(" id=2104 state=completed finished=5012346.67\n", done)
+            self.assertIn("\nut=5012346.67\n", done)
+            self.assertEqual(done.count("state=active"), 3)
+            server.contracts_finished.clear()
+            server.contracts_ut_shift = 0.0
+            self.assertEqual(conn.ksphmi_flight.contracts(), fixture_contracts)
+            with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "map_view_v1.txt"), encoding="utf-8") as f:
+                fixture_map = f.read().replace("\r\n", "\n")
+            self.assertEqual(conn.ksphmi_flight.map_view(), fixture_map)  # MAP VIEW scene, byte for byte
+            camera = conn.ksphmi_flight.map_camera()
+            self.assertTrue(camera.startswith("v=1 ut=1000000\ncamera focus=Kerbal%20X kind=vessel map=1 "))
+            self.assertIn(camera.split("\n")[1] + "\n", fixture_map)
             self.assertNotIn("ascent.t_minus", fixture)  # idle vessel: no timed launch armed
             self.assertEqual(fixture_values()[1]["ascent.status"], "Awaiting liftoff")
             rev = call("MechJebRevision")
@@ -611,6 +769,34 @@ class KrpcTest(unittest.TestCase):
             self.assertEqual(call("MechJebSet", "ascent.t_minus", "5"), "read only")
             self.assertIn("\nthrust.flameout_safety_pct=0.05\n", call("MechJebReport"))  # a fraction
             self.assertEqual(call("MechJebAction", "ascent.fly_me_to_the_mun"), "unknown key")
+            # Phase 2 modules: the plugin's checks and effects on the report.
+            self.assertEqual(call("MechJebSet", "maneuver.operation", "4"), "ok")
+            self.assertIn("\nmaneuver.time_refs=5%2C6%2C11%2C10%2C1\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebSet", "maneuver.time_ref", "2"), "invalid value")  # not offered
+            self.assertEqual(call("MechJebSet", "maneuver.time_ref", "6"), "ok")
+            self.assertEqual(call("MechJebAction", "maneuver.create"), "ok")
+            self.assertIn("\nnode.count=2\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebAction", "maneuver.remove_all"), "ok")
+            report = call("MechJebReport")
+            self.assertIn("\nnode.count=0\n", report)
+            self.assertNotIn("node.next_in", report)
+            self.assertEqual(call("MechJebAction", "node.execute_one"), "unavailable")  # no node
+            self.assertEqual(call("MechJebAction", "maneuver.create"), "ok")
+            self.assertLess(call("MechJebReport").index("node.next_in"), call("MechJebReport").index("maneuver."))
+            self.assertEqual(call("MechJebSet", "landing.target_lat", "91"), "invalid value")
+            self.assertEqual(call("MechJebAction", "landing.land_target"), "ok")
+            self.assertIn("\nlanding.enabled=1\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebAction", "translatron.keep_vertical"), "ok")
+            self.assertIn("\ntranslatron.mode=3\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebSet", "translatron.mode", "1"), "read only")  # modes are actions
+            self.assertEqual(call("MechJebSet", "spaceplane.runway", "1"), "ok")
+            self.assertIn("\nspaceplane.runway_name=Island%20Airfield%2009\n", call("MechJebReport"))
+            self.assertEqual(call("MechJebSet", "smartass.target", "4"), "ok")
+            self.assertEqual(call("MechJebSet", "smartass.target", "23"), "invalid value")
+            self.assertEqual(call("MechJebAction", "all.disengage"), "ok")
+            report = call("MechJebReport")
+            for line in ("landing.enabled=0", "translatron.mode=0", "smartass.target=0", "ascent.enabled=0"):
+                self.assertIn("\n%s\n" % line, report)
             sim.mechjeb.set_state("nocore")
             self.assertEqual(call("MechJebReport"), "v=1 rev=%d mj=nocore version=2.15.3.0\n" % sim.mechjeb.revision)
             self.assertEqual(call("MechJebSet", "ascent.altitude", "80000"), "unavailable")
@@ -895,6 +1081,22 @@ class ShipReportTest(unittest.TestCase):
                 self.assertAlmostEqual(sim.manual.throttle, 0.75, places=5)
                 self.assertTrue(flight.vessel_shape().startswith("v=1 rev=12 parts=3\n"))  # the shared fixture
                 self.assertEqual(flight.vessel_state(), "v=1 rev=12\ns=-1:30,48:20,-1:93\n")
+                # The wireframe (plugin 0.19.10.0): the Kerbal X fixture, the HMI's --demo vessel, byte for byte.
+                data = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hmi-cpp", "tests", "data")
+                with open(os.path.join(data, "vessel_wire_kerbal_x_v1.txt"), encoding="utf-8") as f:
+                    self.assertEqual(flight.vessel_wire(), f.read().replace("\r\n", "\n"))
+                wire_state = flight.vessel_wire_state()
+                self.assertTrue(wire_state.startswith("v=1 rev=1 parts=64 engines=8\ns="), wire_state[:40])
+                # The 3D model (plugin 0.19.13.0): the manifest, then every key it names; "" for an unknown key.
+                manifest = flight.vessel_model()
+                self.assertTrue(manifest.startswith("v=1 rev=1 parts=64 instances="), manifest[:60])
+                bundle = vesselmodel.fixture()
+                for _, key, _, textures in bundle.instances()[:3]:
+                    self.assertEqual(flight.vessel_model_mesh(key), bundle.meshes[key])
+                    for t in textures:
+                        if t != "-":
+                            self.assertEqual(flight.vessel_model_texture(t), bundle.textures[t])
+                self.assertEqual(flight.vessel_model_mesh("0123456789abcdef"), "")
                 sim.set_scene("sph")
                 self.assertEqual(conn.ksphmi.revision(), rev + 4)
                 conn.ksphmi.press("SAS")  # the SPH ignores presses, like KSPSerialIO.Hmi
@@ -1123,5 +1325,418 @@ class ReduxOrbitTest(unittest.TestCase):
             server.stop()
 
 
+class CameraChannelTest(unittest.TestCase):
+    """The camera channel stand-in (tools/kspsim/cameras.py): its texts equal the plugin's fixture, and a client gets
+    the list, then frames of the asked camera, size and format only after asking."""
+
+    def test_fixture(self):
+        from kspsim import cameras
+        with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "camera_stream_v1.txt"), encoding="utf-8") as f:
+            fixture = f.read().replace("\r\n", "\n")
+        text = (cameras.list_text("Kerbal X", cameras.SAMPLE)
+                + cameras.frame_header("4100200300:dock:0", 7, 4, 2, False, 1.25, 12, 16) + "\n"
+                + "hex " + cameras.colour_bar_hex() + "\n"
+                + cameras.status("paused", "not in flight") + "\n")
+        self.assertEqual(text, fixture)
+        r = cameras.parse_request("v1 want id=4100200300%3Adock%3A0 fps=60 w=5000 h=7 z=0")
+        self.assertEqual((r["id"], r["fps"], r["w"], r["h"], r["z"]), ("4100200300:dock:0", 15, 960, 36, False))
+        self.assertTrue(cameras.parse_request("v1 stop")["stop"])
+        self.assertIsNone(cameras.parse_request("v2 want"))
+
+    def test_stream(self):
+        import socket
+        import struct
+        import zlib
+        from kspsim import cameras
+        server = cameras.CameraServer("127.0.0.1", 0)
+        server.start()
+        try:
+            c = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+            buf = b""
+
+            def message():
+                nonlocal buf
+                while True:
+                    if len(buf) >= 7:
+                        n = struct.unpack("<I", buf[3:7])[0]
+                        if len(buf) >= 7 + n:
+                            kind, payload, buf = buf[2:3].decode(), buf[7:7 + n], buf[7 + n:]
+                            return kind, payload
+                    data = c.recv(65536)
+                    self.assertTrue(data)
+                    buf += data
+
+            kind, payload = message()
+            self.assertEqual(kind, "L")
+            self.assertTrue(payload.decode().startswith("v1 cameras=3 vessel=Kerbal%20X\n"))
+            self.assertEqual(message(), ("S", b"v1 status idle"))
+            c.sendall(b"v1 want id=4100200301%3Aclaw%3A0 fps=15 w=160 h=90 z=1\n")
+            while True:
+                kind, payload = message()
+                if kind == "F":
+                    break
+            head, _, pixels = payload.partition(b"\n")
+            words = dict(w.split("=", 1) for w in head.decode().split()[2:])
+            self.assertEqual((words["id"], words["w"], words["h"], words["fmt"]), ("4100200301%3Aclaw%3A0", "160", "90", "rgb565z"))
+            self.assertEqual(int(words["bytes"]), len(pixels))
+            self.assertEqual(len(zlib.decompress(pixels)), 160 * 90 * 2)
+            c.close()
+            # Two HMIs at once (the Pi and the Mac): both get the list.
+            a = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+            b = socket.create_connection(("127.0.0.1", server.port), timeout=5)
+            for s in (a, b):
+                head = s.recv(7)
+                self.assertEqual(head[:3], b"KCL")
+                s.close()
+        finally:
+            server.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
+
+
+def _free_ports(n: int, udp_too: bool = False) -> list:
+    """n consecutive-free-looking ports from the OS (bound and released; good enough for local tests)."""
+    import socket
+    socks, ports = [], []
+    for _ in range(n):
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        socks.append(s)
+        ports.append(s.getsockname()[1])
+    for s in socks:
+        s.close()
+    return ports
+
+
+class KrpcProtoTest(unittest.TestCase):
+    """kspsim's stdlib kRPC codec (krpcproto.py) writes what the generated KRPC_pb2 writes and reads it back."""
+
+    def test_round_trips_and_generated_bytes(self):
+        from kspsim.krpcproto import K
+        from kspsim.krpcserver import services_message
+        r = K.Response()
+        r.results.add(value=b"\x01")
+        r.results.add().error.CopyFrom(K.Error(service="S", name="N", description="d"))
+        r.results.add(is_null=True)
+        back = K.Response()
+        back.ParseFromString(r.SerializeToString())
+        self.assertEqual(back, r)
+        self.assertTrue(back.results[1].HasField("error") and not back.results[0].HasField("error"))
+        self.assertEqual(back.results[1].error.description, "d")
+        call = K.ProcedureCall(service="SpaceCenter", procedure="get_UT")
+        call.arguments.add(position=1, value=b"ab")
+        parsed = K.ProcedureCall()
+        parsed.ParseFromString(call.SerializeToString())
+        self.assertEqual((parsed.procedure, parsed.arguments[0].position, parsed.arguments[0].value), ("get_UT", 1, b"ab"))
+        try:
+            from krpc.schema import KRPC_pb2 as G  # the generated classes, where krpc is installed (the venv)
+        except ImportError:
+            self.skipTest("no krpc package to compare with")
+        for msg, typ in ((services_message(True), G.Services), (r, G.Response), (call, G.ProcedureCall)):
+            g = typ()
+            g.ParseFromString(msg.SerializeToString())
+            self.assertEqual(g.SerializeToString(), msg.SerializeToString(), typ.__name__)
+        u = K.StreamUpdate()
+        u.results.add(id=7).result.CopyFrom(K.ProcedureResult(value=b"zz"))
+        g = G.StreamUpdate()
+        g.ParseFromString(u.SerializeToString())
+        self.assertEqual((g.results[0].id, g.results[0].result.value), (7, b"zz"))
+        s = G.Procedure(name="P", game_scenes=[1, 2])
+        k = K.Procedure()
+        k.ParseFromString(s.SerializeToString())
+        self.assertEqual(list(k.game_scenes), [1, 2])
+
+
+class BodiesTest(unittest.TestCase):
+    """KSPHMIBodies from the HMI's own bundled art, in the plugin's formats (hmi-cpp's parsers' rules)."""
+
+    bodies = None
+
+    @classmethod
+    def setUpClass(cls):
+        from kspsim import bodies
+        cls.b = bodies.Bodies()  # the shared store: made once (or read from the disk cache)
+        assert cls.b.wait(120), "the looks were not ready in time"
+
+    def test_formats(self):
+        import base64
+        from kspsim import bodies
+        b = self.b
+        words = b.list().split()
+        self.assertEqual(words[:3], ["v1", "512", "256"])
+        self.assertEqual([w.partition("=")[0] for w in words[3:]], ["Kerbin", "Mun", "Minmus", "Sun"])
+        for item in words[3:]:
+            name, _, hash_ = item.rpartition("=")
+            look = b.look(name).split()
+            self.assertEqual((look[0], look[3]), ("v1", hash_))
+            self.assertEqual(len(base64.b64decode(look[4])), 512 * 256 * 3)
+        self.assertEqual(b.look("Jool"), "")
+        names = []
+        for item in b.details().split()[1:]:
+            name, _, info = item.rpartition("=")
+            name = name.replace("%23", "#").replace("%3A", ":")
+            names.append(name)
+            size, hash_, total = info.split(":")
+            data = b""
+            while len(data) < int(total):
+                part = b.detail_part(name, hash_, len(data)).split()
+                self.assertEqual((part[0], part[1], int(part[2]), int(part[3])), ("v2", hash_, int(total), len(data)), name)
+                data += base64.b64decode(part[4])
+            self.assertEqual(bodies.fnv1a(data), hash_)
+            self.assertTrue(data.startswith(b"\x89PNG"))
+            self.assertEqual(size, "1024x512" if "#" not in name else "512x256")
+        self.assertIn("Kerbin#normal", names)
+        self.assertFalse(any("#clouds" in n for n in names))  # the illustrations carry their clouds
+        self.assertEqual(b.detail_part("Kerbin", "00000000", 0), "")
+        relief = b.relief("Mun").split()
+        self.assertEqual(relief[:4], ["v1", "relief", "Mun", "256"])
+        self.assertEqual(len(base64.b64decode(relief[7])), 256 * 128 * 2)
+        self.assertEqual(b.relief("Sun"), "v1 none")
+        self.assertEqual(b.clouds(10.0), "v1 clouds 10\n")
+        art = b.game_art()
+        atlas = next(line.split() for line in art.splitlines() if line.startswith("atlas "))
+        part = b.game_art_part(atlas[1], atlas[4], 0).split()
+        self.assertEqual(len(base64.b64decode(part[4])), int(atlas[5]))
+
+    def test_the_look_is_the_bundled_illustration(self):
+        """The served Kerbin is hmi-cpp/assets/bodies/kerbin.bmp unwrapped: at longitude 0 / latitude 0 the map shows
+        the disc's centre, and the small look matches the illustration over the front hemisphere (no noise planet)."""
+        import base64
+        from kspsim import bodies
+        sw, sh, src = bodies.read_bmp(os.path.join(bodies.ART, "kerbin.bmp"))
+        rgb = base64.b64decode(self.b.look("Kerbin").split()[4])
+        w, h = bodies.LOOK_W, bodies.LOOK_H
+        errors = []
+        for lat in range(-40, 41, 10):
+            for lon in range(-60, 61, 10):
+                x, y = int((lon + 180) / 360 * w), int((90 - lat) / 180 * h)
+                px = math.cos(math.radians(lat)) * math.sin(math.radians(lon) * 0.7) * 0.92
+                py = math.sin(math.radians(lat) * 0.9) * 0.92
+                sx, sy = int((0.5 + 0.466 * px) * sw), int((0.5 - 0.466 * py) * sh)
+                a, b = (y * w + x) * 3, (sy * sw + sx) * 3
+                # same hue family: compare chromaticity, the brightness carries the illustration's light taken out
+                ca, cb = rgb[a:a + 3], src[b:b + 3]
+                errors.append(sum(abs(ca[k] / (sum(ca) + 1) - cb[k] / (sum(cb) + 1)) for k in range(3)))
+        self.assertLess(sorted(errors)[len(errors) // 2], 0.06)
+        # oceans and land both present, and the sea is glossy in the RGBA detail PNG
+        blue = sum(1 for i in range(0, len(rgb), 3) if rgb[i + 2] > rgb[i] + 35)
+        self.assertTrue(0.3 < blue / (w * h) < 0.85, blue / (w * h))
+        info = dict(item.rpartition("=")[::2] for item in self.b.details().split()[1:])
+        hash_ = info["Kerbin"].split(":")[1]
+        head = base64.b64decode(self.b.detail_part("Kerbin", hash_, 0).split()[4])
+        self.assertEqual(head[25], 6)  # PNG colour type RGBA: the gloss mask
+
+    def test_relief_follows_the_art(self):
+        """Kerbin's relief: sea floor under the art's open sea, land above 0 under its continents."""
+        import base64
+        import struct as st
+        from kspsim import bodies
+        words = self.b.relief("Kerbin").split()
+        w, hgt = int(words[3]), int(words[4])
+        heights = st.unpack("<%dh" % (w * hgt), base64.b64decode(words[7]))
+        rgb = base64.b64decode(self.b.look("Kerbin").split()[4])
+        sea = bodies.water_mask(rgb)
+        agree = n = 0
+        for y in range(10, hgt - 10):
+            for x in range(w):
+                i = (y * 2 * bodies.LOOK_W + x * 2)
+                if sea[i]:
+                    n += 1
+                    agree += heights[y * w + x] < 0
+        self.assertGreater(agree / n, 0.85)
+
+
+class ScenarioTest(unittest.TestCase):
+    """Every registered scenario loads, and the ones with a feature set it up."""
+
+    def test_every_scenario(self):
+        from kspsim import scenarios
+        from kspsim.krpcserver import KrpcServer, path_events
+        sim = Simulator("orbit")
+        sim.server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        for name in scenarios.names():
+            scenarios.apply(sim, name)
+            self.assertEqual(sim.scenario_name, name)
+        self.assertIn("docking", scenarios.HOOKS)
+        scenarios.apply(sim, "mun_transfer")
+        r = sim.reported()
+        self.assertTrue(r["node_enabled"] and r["target_enabled"])
+        pos, vel = physics.maneuver_state(r)
+        self.assertIn("soi", path_events(sim.ut + r["node_time"], pos, vel))
+        scenarios.apply(sim, "descent")
+        self.assertTrue(scenarios.descent_text(sim).startswith("v1 source=path "))
+        self.assertIn(" terrain=51a51a51 ", scenarios.descent_text(sim))
+        scenarios.apply(sim, "eva")
+        self.assertEqual(sim.vessel_type, "eva")
+        scenarios.apply(sim, "contracts")
+        self.assertEqual([label for _, label in sim.pending_events()],
+                         ["contract 2101 completed", "contract 2103 failed"])
+        scenarios.apply(sim, "tracking_station")
+        self.assertEqual((sim.scene, len(sim.fleet), sim.pending_events()), ("tracking_station", 6, []))
+        with self.assertRaises(ValueError):
+            scenarios.apply(sim, "no_such")
+
+
+class PiScreenSwitchTest(unittest.TestCase):
+    """The control page's "Pi screen: GAME / SIMULATOR" switch (--pi-source-file): it writes ksphmi's source.toml
+    over HTTP and shows what ksphmi applied (source.applied, written here as ksphmi would)."""
+
+    def test_page_button_writes_the_choice_and_reads_back_the_hmi(self):
+        import json
+        import shutil
+        import tempfile
+        import urllib.error
+        import urllib.request
+        from kspsim.webcontrol import PAGE, WebControl
+        tmp = tempfile.mkdtemp(prefix="kspsim-pi-screen-")
+        self.addCleanup(shutil.rmtree, tmp, True)
+        control_file = os.path.join(tmp, "ksphmi", "source.toml")
+        web = WebControl(Simulator("orbit"), None, "127.0.0.1", 0, pi_source_file=control_file)
+        web.start()
+        self.addCleanup(web.stop)
+        base = "http://127.0.0.1:%d" % web.port
+
+        def state():
+            with urllib.request.urlopen(base + "/api/state", timeout=5) as r:
+                return json.load(r)["pi_screen"]
+
+        def post(value):
+            req = urllib.request.Request(base + "/api/action", json.dumps({"action": "pi_screen", "value": value}).encode(),
+                                         {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        self.assertIn('data-piscreen="sim"', PAGE)
+        self.assertIn('data-piscreen="game"', PAGE)
+        first = state()
+        self.assertEqual((first["available"], first["requested"], first["applied"]), (True, "game", ""))
+        self.assertFalse(os.path.exists(control_file))  # nothing chosen yet: ksphmi's default, the game
+
+        status, reply = post("sim")
+        self.assertEqual(status, 200, reply)
+        self.assertIn("SIMULATOR", reply["message"])
+        with open(control_file, encoding="utf-8") as f:
+            self.assertIn('source = "sim"', f.read())
+        self.assertEqual((state()["requested"], state()["applied"]), ("sim", ""))  # ksphmi has not answered
+        with open(os.path.join(tmp, "ksphmi", "source.applied"), "w", encoding="utf-8") as f:
+            f.write('# written by ksphmi\nsource = "sim"\napplied = 1764870000\npid = 4242\n')
+        s = state()
+        self.assertEqual((s["requested"], s["applied"], s["applied_at"], s["pid"]), ("sim", "sim", 1764870000.0, "4242"))
+
+        self.assertEqual(post("game")[0], 200)
+        with open(control_file, encoding="utf-8") as f:
+            self.assertIn('source = "game"', f.read())
+        self.assertEqual(state()["requested"], "game")
+        self.assertEqual(post("both")[0], 400)
+        self.assertEqual(state()["requested"], "game")
+        self.assertFalse(os.path.exists(control_file + ".tmp"))
+
+    def test_without_the_option_the_page_has_no_pi_screen_switch(self):
+        from kspsim.webcontrol import Control
+        control = Control(Simulator("orbit"))
+        self.assertEqual(control.state()["pi_screen"], {"available": False})
+        with self.assertRaises(ValueError):
+            control.act({"action": "pi_screen", "value": "sim"})
+
+
+class WebControlTest(unittest.TestCase):
+    """kspsim headless with its web control page, as kspsim-web.service runs it on the Pi: a separate python
+    WITHOUT site-packages (-S: no krpc / protobuf, as on the Pi), driven over HTTP; the stock krpc client checks
+    what the scenario switch changed in the kRPC answers and the UDP context."""
+
+    def test_headless_kspsim_switches_scenarios_from_the_web(self):
+        import json
+        import socket
+        import subprocess
+        import tempfile
+        import urllib.error
+        import urllib.request
+        try:
+            import krpc
+        except ImportError:
+            self.skipTest("needs the krpc client (the venv)")
+        rpc, stream, context, web = _free_ports(4)
+        tmp = tempfile.mkdtemp(prefix="kspsim-web-")
+        proc = subprocess.Popen(
+            [sys.executable, "-S", "-m", "kspsim", "--no-board", "--headless", "--seconds", "60", "--status-period", "30",
+             "--address", "127.0.0.1", "--rpc-port", str(rpc), "--stream-port", str(stream), "--context-port",
+             str(context), "--web-port", str(web), "--web-host", "127.0.0.1", "--scenario", "orbit"],
+            cwd=os.path.dirname(HERE), env=dict(os.environ, KSPSIM_LOG=os.path.join(tmp, "kspsim.log")),
+            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        base = "http://127.0.0.1:%d" % web
+
+        def state():
+            with urllib.request.urlopen(base + "/api/state", timeout=5) as r:
+                return json.load(r)
+
+        def post(body, headers=None):
+            req = urllib.request.Request(base + "/api/action", json.dumps(body).encode(),
+                                         dict({"Content-Type": "application/json"}, **(headers or {})))
+            try:
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    return r.status, json.load(r)
+            except urllib.error.HTTPError as e:
+                return e.code, json.load(e)
+
+        def context_reply():
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+                s.settimeout(2)
+                s.sendto(b"KSPHMI/1", ("127.0.0.1", context))
+                return s.recvfrom(256)[0].decode()
+
+        conn = None
+        try:
+            for _ in range(100):
+                try:
+                    first = state()
+                    break
+                except OSError:
+                    if proc.poll() is not None:
+                        self.fail("kspsim exited: " + proc.stderr.read().decode()[-2000:])
+                    time.sleep(0.1)
+            else:
+                self.fail("the control page never answered")
+            self.assertEqual((first["scenario"], first["krpc"]["rpc_port"]), ("orbit", rpc))
+            with urllib.request.urlopen(base + "/", timeout=5) as r:
+                self.assertIn(b"kspsim control", r.read())
+            conn = krpc.connect(name="web-test", address="127.0.0.1", rpc_port=rpc, stream_port=stream)
+            self.assertEqual(conn.space_center.active_vessel.name, "Orbiter")
+
+            self.assertEqual(post({"action": "scenario", "value": "mun_transfer"})[0], 200)
+            s = state()
+            self.assertEqual((s["scenario"], s["target"], s["node"] is not None), ("mun_transfer", True, True))
+            self.assertEqual(conn.space_center.active_vessel.name, "Mun Lander")
+            self.assertEqual(conn.space_center.target_body.name, "Mun")
+            self.assertEqual(len(conn.space_center.active_vessel.control.nodes), 1)
+            self.assertEqual(post({"action": "remote", "key": "steps", "value": 1})[0], 200)
+            self.assertTrue(conn.ksphmi_flight.remote_keys().startswith("v1 steps=1 "))
+            self.assertEqual(post({"action": "contract", "id": "2102", "value": "failed"})[0], 200)
+            self.assertIn(" id=2102 state=failed ", conn.ksphmi_flight.contracts())
+
+            self.assertEqual(post({"action": "scenario", "value": "tracking_station"})[0], 200)
+            self.assertEqual(context_reply(), "KSPHMI/1 tracking_station")
+            self.assertEqual(len(conn.space_center.vessels), 6)
+            names = [row["name"] for row in state()["served"]]
+            self.assertIn("KSPHMIFlight.RemoteKeys", names)
+            self.assertIn("web-test", [c["name"] for c in state()["clients"]])
+
+            self.assertEqual(post({"action": "scenario", "value": "nope"})[0], 400)
+            self.assertEqual(post({"action": "pause", "value": True}, {"Origin": "http://evil.example"})[0], 403)
+            self.assertEqual(post({"action": "pause", "value": True}, {"Content-Type": "text/plain"})[0], 415)
+            self.assertFalse(state()["paused"])
+            self.assertEqual(post({"action": "pause", "value": True})[0], 200)
+            self.assertTrue(conn.krpc.paused)
+        finally:
+            if conn is not None:
+                conn.close()
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+            proc.stderr.close()

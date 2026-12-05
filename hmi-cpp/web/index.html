@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<title>KSP HMI</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; height: 100%; background: #000; color: #cfd8dc; overflow: hidden;
+               font: 14px/1.4 system-ui, sans-serif; }
+  #hmi { position: absolute; display: block; touch-action: none; outline: none; image-rendering: auto; }
+  #status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+            text-align: center; padding: 16px; white-space: pre-line; }
+  #lock { position: absolute; bottom: 8px; right: 8px; z-index: 2; padding: 4px 10px; border-radius: 4px;
+          border: 1px solid #455a64; background: rgba(0,0,0,.65); color: #b0bec5; cursor: pointer;
+          font: 600 12px system-ui, sans-serif; letter-spacing: .05em; opacity: .55; }
+  #lock:hover, #lock:focus { opacity: 1; }
+  #lock.control { color: #ffcc80; border-color: #ef6c00; opacity: .9; }
+  #pinbox { position: absolute; inset: 0; z-index: 3; display: none; align-items: center; justify-content: center;
+            background: rgba(0,0,0,.6); }
+  #pinbox form { background: #111; border: 1px solid #455a64; border-radius: 6px; padding: 16px; width: 260px; }
+  #pinbox input { width: 100%; box-sizing: border-box; font-size: 20px; padding: 6px; margin: 8px 0;
+                  background: #000; color: #fff; border: 1px solid #607d8b; border-radius: 4px; letter-spacing: .3em; }
+  #pinbox button { padding: 6px 12px; margin-right: 6px; }
+  #pinerr { color: #ef9a9a; min-height: 1.4em; }
+  #error { position: absolute; left: 8px; right: 8px; bottom: 44px; z-index: 2; display: none; padding: 8px 12px;
+           border: 1px solid #c62828; border-radius: 4px; background: rgba(40,0,0,.9); color: #ffcdd2;
+           font: 13px/1.4 ui-monospace, monospace; white-space: pre-wrap; max-height: 30%; overflow: auto; }
+</style>
+</head>
+<body>
+<canvas id="hmi" tabindex="0"></canvas>
+<div id="status">Loading the KSP HMI...</div>
+<div id="error" title="Click to hide"></div>
+<button id="lock" type="button" title="Read-only: the game cannot be controlled from this page">READ-ONLY</button>
+<div id="pinbox">
+  <form id="pinform" autocomplete="off">
+    <div>Unlock control of the game for this page</div>
+    <input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">
+    <div id="pinerr"></div>
+    <button type="submit">Unlock</button><button type="button" id="pincancel">Cancel</button>
+  </form>
+</div>
+<script src="app.js"></script>
+</body>
+</html>

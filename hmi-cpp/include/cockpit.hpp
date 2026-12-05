@@ -6,6 +6,8 @@
 // values and click feedback.
 #pragma once
 
+#include <algorithm>
+
 #include <array>
 #include <optional>
 #include <string>
@@ -50,6 +52,14 @@ std::optional<Ctl> cockpit_hit(const CockpitLayout& l, int x, int y);
 
 enum class Lamp { Off, Green, White, Amber, Red };
 
+/// The size the scene painters really letter `units` at (user, 2026-12-03: the scenes' small print could not be
+/// read from the seat, only INSTRUMENTS): everything under 2.8u is 40 % larger, at least 1.95u and at most 2.8u.
+/// Every painter's text() and measure() apply it, so callers keep their order of sizes and room fitting stays
+/// exact (text with a room still shrinks to fit it).
+inline float readable_units(float units) {
+    return units < 2.8f ? std::min(2.8f, std::max(1.95f, units * 1.4f)) : units;
+}
+
 /// A skin's materials for the panel. The defaults are plain shapes in the painter's colours; skins override what
 /// they have (Apollo lamps and segment windows, KSP buttons ...).
 class CockpitPainter {
@@ -75,7 +85,9 @@ public:
     virtual void text(Canvas& c, const std::string& s, float units, Color color, double x, double y, Anchor a,
                       double room = 0);
     /// Width in pixels of `s` at `units` exactly as text() draws it (letter spacing, typeface).
-    virtual int measure(Canvas& c, const std::string& s, float units) { return c.text_width(c.font(units), s); }
+    virtual int measure(Canvas& c, const std::string& s, float units) {
+        return c.text_width(c.font(readable_units(units)), s);
+    }
     /// A backlit lamp or push button: art draws the housing and unlit legend, live the lit face (when `lit` is
     /// not Off) with its legend. The legend is fitted inside the face.
     virtual void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) = 0;

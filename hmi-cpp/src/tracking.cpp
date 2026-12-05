@@ -1,0 +1,233 @@
+#include "tracking.hpp"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <string>
+
+#include "fmt.hpp"
+#include "glyphs.hpp"
+#include "theme.hpp"
+
+namespace ksphmi {
+namespace {
+
+std::string upper(std::string text) {
+    for (char& ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return text;
+}
+
+Color with_alpha(Color c, double a) {
+    c.a = static_cast<uint8_t>(std::clamp(a, 0.0, 1.0) * 255);
+    return c;
+}
+
+// Planet colours for the map (KSP's own map tints, roughly); other bodies a neutral grey.
+Color stock_planet_color(const std::string& name) {
+    static const std::map<std::string, Color> colors = {
+        {"Moho", {170, 120, 90}}, {"Eve", {150, 100, 200}},  {"Kerbin", {80, 150, 230}}, {"Duna", {215, 95, 55}},
+        {"Dres", {160, 150, 140}}, {"Jool", {120, 200, 80}}, {"Eeloo", {215, 225, 235}}, {"Plock", {170, 160, 190}}};
+    auto it = colors.find(name);
+    return it != colors.end() ? it->second : Color{150, 150, 140};
+}
+
+// The game's own colours when KSPHMIBodies sent the body's look (themes included), else the stock tint.
+Color planet_color(const Snapshot& s, const std::string& name) {
+    if (s.body_looks) {
+        auto it = s.body_looks->find(name);
+        if (it != s.body_looks->end()) {
+            const uint8_t* a = it->second->average;
+            const double boost = 1.25;  // a map's average is darker than the lit side the eye remembers
+            auto lift = [&](uint8_t v) { return uint8_t(std::min(255.0, v * boost + 12)); };
+            return {lift(a[0]), lift(a[1]), lift(a[2])};
+        }
+    }
+    return stock_planet_color(name);
+}
+
+std::string short_situation(const std::string& s) {
+    if (s == "orbiting") return "ORBIT";
+    if (s == "sub_orbital") return "SUB-ORB";
+    if (s == "escaping") return "ESCAPE";
+    if (s == "flying") return "FLYING";
+    if (s == "landed") return "LANDED";
+    if (s == "splashed") return "SPLASHED";
+    if (s == "pre_launch") return "PAD";
+    if (s == "docked") return "DOCKED";
+    return upper(s);
+}
+
+bool on_ground(const FleetVessel& v) {
+    return v.situation == "landed" || v.situation == "splashed" || v.situation == "pre_launch";
+}
+
+std::string apsides(const FleetVessel& v) {
+    if (on_ground(v)) return "";
+    if (v.situation == "escaping" || !(v.apoapsis >= 0) || !std::isfinite(v.apoapsis)) return "Pe " + fmt::distance(v.periapsis);
+    return fmt::distance(v.apoapsis) + " x " + fmt::distance(v.periapsis);
+}
+
+// The skin's surface: Apollo's and Steampunk's painted metal is light, the others dark. Status colours are
+// darkened on a light surface so they stay readable; the radar scope is always a dark well.
+struct Inks {
+    Color value, accent, warn, good;
+};
+Inks inks_for(CockpitPainter& p) {
+    const Color ink = p.ink();
+    const bool light = ink.r * .3 + ink.g * .59 + ink.b * .11 < 110;  // dark lettering: light panel
+    if (light) return {ink, Color{18, 84, 140}, Color{168, 86, 0}, Color{20, 112, 50}};
+    return {theme::VALUE, theme::ACCENT, theme::WARN, theme::GOOD};
+}
+
+
+}  // namespace
+
+TrackingLayout tracking_layout(const Canvas& c, double top) {
+    const double u = c.u, W = c.w, H = c.h, m = 2.5 * u, gap = 1.6 * u;
+    TrackingLayout l;
+    l.status = Rect::f(m, top, W - 2 * m, 10.0 * u);
+    const double y = l.status.bottom() + gap, h = H - 2 * u - y;
+    const double map_w = std::min(h * 1.05, (W - 2 * m - gap) * .5);
+    l.map = Rect::f(m, y, map_w, h);
+    l.fleet = Rect::f(l.map.right() + gap, y, W - 2 * m - gap - map_w, h);
+    return l;
+}
+
+void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, double now, double top) {
+    const TrackingLayout l = tracking_layout(c, top);
+    const double u = c.u;
+    if (art) {
+        p.frame(c, l.status, "SPACE PROGRAM");
+        p.frame(c, l.map, "KERBOL SYSTEM");
+        p.frame(c, l.fleet, "FLEET");
+        return;
+    }
+    if (!s.fleet) return;
+    const Fleet& f = *s.fleet;
+    const Inks k = inks_for(p);
+
+    // ---- the program strip: one label / value cell per known figure ----
+    {
+        int kerbals = 0;
+        for (const FleetVessel& v : f.vessels) kerbals += v.crew;
+        std::vector<std::pair<std::string, std::string>> cells = {{"DATE", fmt::clock(f.ut)}};
+        if (f.funds) cells.push_back({"FUNDS", program_value(*f.funds)});
+        if (f.science) cells.push_back({"SCIENCE", program_value(*f.science)});
+        if (f.reputation) cells.push_back({"REPUTATION", program_value(*f.reputation)});
+        if (f.contracts) cells.push_back({"CONTRACTS", std::to_string(*f.contracts)});
+        cells.push_back({"VESSELS", std::to_string(f.vessels.size())});
+        cells.push_back({"CREW IN FLIGHT", std::to_string(kerbals)});
+        const double inner = l.status.w - 2.4 * u, cw = inner / double(cells.size());
+        for (size_t i = 0; i < cells.size(); ++i) {
+            const double x = l.status.x + 1.2 * u + cw * double(i);
+            p.text(c, cells[i].first, 1.5f, p.dim_ink(), x + .6 * u, l.status.y + 5.4 * u, Anchor::MidLeft, cw - 1.2 * u);
+            p.text(c, cells[i].second, 2.2f, i == 0 ? k.accent : k.value, x + .6 * u, l.status.y + 8.0 * u,
+                   Anchor::MidLeft, cw - 1.2 * u);
+        }
+    }
+
+    // ---- the system map: a radar scope with Kerbol in the middle ----
+    std::map<std::string, int> at_planet;  // vessels at each planet or its moons
+    int at_star = 0;
+    for (const FleetVessel& v : f.vessels) {
+        const std::string planet = f.planet_of(v.body);
+        if (planet.empty()) ++at_star;
+        else ++at_planet[planet];
+    }
+    {
+        const Rect inner = Rect::f(l.map.x + 1.2 * u, l.map.y + 3.6 * u, l.map.w - 2.4 * u, l.map.h - 4.8 * u);
+        const float cx = float(inner.x + inner.w / 2.0), cy = float(inner.y + inner.h / 2.0);
+        const double R = std::min(inner.w, inner.h) / 2.0 - 1.2 * u;
+        c.rounded_rect(inner, float(.8 * u), p.well());
+        const Color grid = with_alpha(theme::ACCENT, .16);
+        for (int i = 1; i <= 4; ++i) c.ring(cx, cy, float(R * i / 4), float(std::max(1.0, .08 * u)), grid);
+        c.line({float(cx - R), cy}, {float(cx + R), cy}, float(std::max(1.0, .08 * u)), grid);
+        c.line({cx, float(cy - R)}, {cx, float(cy + R)}, float(std::max(1.0, .08 * u)), grid);
+
+        // The sweep: one turn every 6 s, a fading wedge behind it.
+        constexpr double TURN = 6.0;
+        const double sweep = std::fmod(now, TURN) / TURN * 2 * PI;
+        constexpr int TRAIL = 24;
+        for (int i = 0; i < TRAIL; ++i) {
+            const double a0 = sweep - (i + 1) * (PI / 3) / TRAIL, a1 = sweep - i * (PI / 3) / TRAIL;
+            c.polygon({{cx, cy},
+                       {float(cx + R * std::cos(a0)), float(cy + R * std::sin(a0))},
+                       {float(cx + R * std::cos(a1)), float(cy + R * std::sin(a1))}},
+                      with_alpha(theme::GOOD, .22 * (1 - double(i) / TRAIL)), false);
+        }
+        c.line({cx, cy}, {float(cx + R * std::cos(sweep)), float(cy + R * std::sin(sweep))},
+               float(std::max(1.5, .18 * u)), with_alpha(theme::GOOD, .85));
+
+        // Planets on square-root distances, so Moho and Eeloo both fit; the map's y is the screen's down.
+        double farthest = 0;
+        for (const FleetBody& b : f.bodies)
+            if (b.parent.empty()) farthest = std::max(farthest, b.distance);
+        const double star_r = 1.4 * u;
+        c.circle(cx, cy, float(star_r * 1.6), with_alpha(theme::GOLD, .25));
+        c.circle(cx, cy, float(star_r), theme::GOLD);
+        p.text(c, at_star ? "KERBOL  " + std::to_string(at_star) : std::string("KERBOL"), 1.4f, theme::GOLD, cx,
+               float(cy + 2.8 * u), Anchor::Center);
+        if (farthest > 0)
+            for (const FleetBody& b : f.bodies) {
+                if (!b.parent.empty()) continue;
+                const double r = star_r * 2.5 + (R - star_r * 2.5) * std::sqrt(b.distance / farthest);
+                c.ring(cx, cy, float(r), float(std::max(1.0, .1 * u)), with_alpha(planet_color(s, b.name), .35));
+                const float px = float(cx + r * std::cos(b.angle)), py = float(cy - r * std::sin(b.angle));
+                const auto count = at_planet.find(b.name);
+                const int n = count == at_planet.end() ? 0 : count->second;
+                if (n) {
+                    // A blip: bright when the sweep has just passed it, fading over the rest of the turn.
+                    double since = std::fmod(sweep - std::atan2(py - cy, px - cx) + 4 * PI, 2 * PI) / (2 * PI);
+                    const double glow = std::exp(-since * 4.0);
+                    c.circle(px, py, float(1.6 * u + glow * 1.2 * u), with_alpha(theme::GOOD, .15 + .45 * glow));
+                }
+                c.circle(px, py, float(.85 * u), planet_color(s, b.name));
+                const Color label = n ? theme::VALUE : theme::LABEL;  // the scope is dark in every skin
+                const std::string text = n ? upper(b.name) + "  " + std::to_string(n) : upper(b.name);
+                p.text(c, text, n ? 1.5f : 1.3f, label, px, float(py + 2.4 * u), Anchor::Center);
+            }
+    }
+
+    // ---- the fleet list, paged every 8 s when it does not fit ----
+    {
+        const std::vector<FleetRow> rows = fleet_rows(f);
+        const double row_h = 2.75 * u, y0 = l.fleet.y + 4.6 * u, bottom = l.fleet.bottom() - 3.2 * u;
+        const size_t per_page = std::max<size_t>(1, size_t((bottom - y0) / row_h));
+        const size_t pages = rows.empty() ? 1 : (rows.size() + per_page - 1) / per_page;
+        const size_t page = pages > 1 ? size_t(std::fmod(now / 8.0, double(pages))) : 0;
+        const double x = l.fleet.x + 1.4 * u, right = l.fleet.right() - 1.4 * u;
+        const double name_x = x + 3.4 * u, info_x = right - (l.fleet.w * .36), crew_x = info_x - 1.2 * u;
+        double y = y0;
+        if (rows.empty())
+            p.text(c, "NO VESSELS IN FLIGHT", 1.8f, p.dim_ink(), l.fleet.centerx(), l.fleet.centery(), Anchor::Center);
+        const size_t first = page * per_page, last = std::min(rows.size(), first + per_page);
+        for (size_t i = first; i < last; ++i) {
+            const FleetRow& r = rows[i];
+            const float cy = float(y + row_h / 2);
+            if (r.kind == FleetRow::Heading) {
+                const Color ink = r.text == "COMING DOWN" ? k.warn : k.accent;
+                p.text(c, r.text + "  \xC2\xB7  " + std::to_string(r.count), 1.6f, ink, x, cy, Anchor::MidLeft, right - x);
+                c.line({float(x), float(y + row_h - .2 * u)}, {float(right), float(y + row_h - .2 * u)},
+                       float(std::max(1.0, .08 * u)), with_alpha(ink, .35));
+            } else {
+                const FleetVessel& v = *r.vessel;
+                const bool alert = r.kind == FleetRow::Alert;
+                const Color ink = alert ? k.warn : v.crew > 0 ? k.value : dimmed(v) ? p.dim_ink() : p.ink();
+                vessel_glyph(c, Pt{float(x + 1.3 * u), cy}, v.type, .9 * u, ink);
+                std::string info = alert ? "Pe " + fmt::distance(v.periapsis) + "  " + upper(v.body)
+                                         : short_situation(v.situation);
+                if (!alert && !on_ground(v)) info += "  " + apsides(v);
+                p.text(c, v.name, 1.7f, ink, name_x, cy, Anchor::MidLeft, (v.crew > 0 ? crew_x - 5 * u : info_x - u) - name_x);
+                if (v.crew > 0)
+                    p.text(c, std::to_string(v.crew) + " CREW", 1.4f, k.good, info_x - 1.2 * u, cy, Anchor::MidRight);
+                p.text(c, info, 1.5f, alert ? k.warn : p.dim_ink(), info_x, cy, Anchor::MidLeft, right - info_x);
+            }
+            y += row_h;
+        }
+        if (pages > 1)
+            p.text(c, fmt::str("PAGE %zu / %zu", page + 1, pages), 1.4f, p.dim_ink(), right, float(l.fleet.bottom() - 1.6 * u),
+                   Anchor::MidRight);
+    }
+}
+
+}  // namespace ksphmi

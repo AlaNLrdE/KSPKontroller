@@ -3,6 +3,7 @@
 // ramp). No SDL here: main.cpp maps SDL key codes to Key, so the mapping is unit tested without a display.
 #pragma once
 
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -13,7 +14,7 @@ namespace ksphmi {
 enum class Key {
     Unknown,
     T, R, F, Z, X, G, U, B,                 // SAS, RCS, SAS hold, throttle full / cut, gear, lights, brakes (held)
-    M,                                      // map view toggle
+    M,                                      // map view toggle; Ctrl+M mutes the HMI sounds
     Space, Backspace,                       // stage, abort
     Comma, Period, Slash,                   // time warp down / up / stop
     F5, F9,                                 // quicksave, quickload (held 1 s)
@@ -80,13 +81,21 @@ struct Held {
     bool operator!=(const Held& o) const { return !(*this == o); }
 };
 
-/// What a key event asks for: game commands, a skin ("classic" / "apollo"), the VESSEL view switch (Ctrl+0),
-/// a flight scene step (Ctrl+"+" = +1, Ctrl+"-" = -1) and/or quitting.
+/// What a key event asks for: game commands, a skin ("classic" / "apollo"), the VESSEL mode step (Ctrl+0),
+/// a flight scene step (Ctrl+"+" = +1, Ctrl+"-" = -1), muting (Ctrl+M) and/or quitting.
 struct KeyResult {
     std::vector<Command> commands;
     std::string skin;
-    bool vessel_mode = false;
+    int vessel_mode = 0;               ///< Ctrl+0 / numpad 0: steps through REAL, WIRE, FUEL, HEAT, STATE
+    int vessel_real = 0;               ///< Ctrl+"." / numpad ".": presses of "REAL, again: the mode before"
+    std::optional<int> vessel_pick;    ///< a click on a VESSEL mode button: that VesselMode
+    bool vessel_view = false;          ///< Ctrl+7, numpad Enter or the VESSEL scene's 3D button: 3D <-> wireframe (data modes)
+    bool orbit_side = false, orbit_system = false;  ///< Ctrl+8 / Ctrl+9: toggle ORBIT's side view / system zoom
+    bool map_follow = false;  ///< Ctrl+6: MAP VIEW's FOLLOW GAME / FREE camera
+    int map_focus = 0;        ///< Ctrl+7: steps MAP VIEW's focus (vessel, body, target)
+    int camera_back = 0;      ///< numpad 6 presses beyond the first one on CAMERAS (each one steps a camera back)
     int flight_scene = 0;
+    bool toggle_mute = false;  ///< Ctrl+M: the HMI's cockpit sounds on / off (consumed, never sent to KSP)
     bool quit = false;
 };
 
@@ -109,7 +118,7 @@ public:
 private:
     std::set<Key> down_;
     double ctrl_since_ = -1;
-    bool ctrl_used_ = false;  ///< a Ctrl+digit or Ctrl+"+"/"-" chord: this Ctrl press never ramps the throttle
+    bool ctrl_used_ = false;  ///< a Ctrl+digit, Ctrl+M or Ctrl+"+"/"-" chord: this Ctrl press never ramps the throttle
     double f9_since_ = -1;
     bool f9_fired_ = false;
 };

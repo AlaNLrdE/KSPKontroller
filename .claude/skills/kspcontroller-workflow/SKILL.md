@@ -52,6 +52,14 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
 
 ## Facts learned (with where)
 
+- `~/dev` is a `repo` workspace (2026-11-22, mailbox #1109): a `repo init -g` with a bad group list
+  (`default/ksp2,...`, slash instead of comma) followed by `repo sync` rewrote every checkout. The git stores in
+  `~/dev/.repo/projects` + `project-objects` (branches, unpushed commits, `.claude/worktrees`) survived, but the
+  ignored `build/` (venv, builds, perf, worktree-archive, mailbox configs/history) was lost and each checkout was
+  left detached at the manifest revision. Recover: `git checkout main`, `python3 -m venv build/venv` +
+  `pip install -r tools/requirements.txt -r docs/requirements.txt`, recreate the mailbox configs. Always pass groups
+  comma-separated and including `default`; check `git -C ~/dev/.repo/manifests config --get manifest.groups`.
+
 - A serial write blocked the main thread ~20 ms five times a second; moved to a background writer thread (0.19.3.4).
 - The UNO R4 only transmits while the host asserts DTR, and only answers at 115200 baud (0.19.3.1).
 - The board froze three times with USB still enumerated and Windows seeing COM5; once the staging was *not* the
@@ -136,6 +144,33 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
   does not prove the ESP32-S3 bridge or the 60-frame abrupt-close stress case is fixed: repeat hardware runs.
   When extending the hardware suite, update `verify.check_board` too and propagate a nonzero test-process
   exit code: otherwise its older passing cases can hide a failure of the new case.
+
+## Parallel agents changing the plugin (2026-12-04)
+
+- The harness refused `isolation: worktree` here (".git entry belongs to the folder" check under the repo tool):
+  create `git worktree add .claude/worktrees/NAME -b agent/NAME main` yourself and brief the agent with absolute
+  paths and the main checkout's `build/hmi-cpp-deps` / `build/venv` (read-only). Remove a stopped agent's empty
+  worktree with `git worktree remove` + `git branch -d`.
+- Give each parallel plugin change its own version up front (0.19.10, .11, .12, ...): merges then conflict only on
+  `AssemblyInfo.cs` (take the highest) and `CHANGELOG.md` (keep every entry, newest first). Expect the same
+  "one line lists every procedure" conflicts in `tools/kspsim/krpcserver.py` (service declaration loop, imports)
+  and the summary line of `tools/plugin-shipreport-tests/Program.cs`: union them. `git rerere` records each
+  resolution.
+- After each merge run, from the main checkout: plugin build, plugin tests, kspsim tests (venv), `./ci test_hmi`,
+  `verify.py --docs-only`; then `deploy_hmi` (Pi-only, no OK needed). `merge_agent.py`'s full verify FAILs on
+  `ship report: installed` until the new plugin is installed with KSP closed: expected, not a merge problem.
+- Mailbox waits from a tool shell: run `agent_mailbox.py ... watch --once` as a background task and re-arm it; never
+  `pkill -f "agent_mailbox.py ... watch"` in the same command line (the pattern matches the shell itself: exit 144).
+  A headless peer answers "needs user" for anything visual; ask the user to open that agent's interactive session.
+- Merging an agent branch that conflicts in many files (two new scenes in the same lists): abort and ask the agent
+  to `git merge main` in its worktree and resolve; it knows both sides. Tests appended at the same spot of
+  test_core/test_render: take ours and append the branch's added block (git diff merge-base..branch).
+- Never edit `ci` while a `./ci` run (deploy_hmi, test_hmi) is still going: bash reads the script as it runs, so the
+  running copy hit `syntax error near unexpected token` after its work was done (2026-12-04) and skipped its INFO.
+- An HMI feature that needs a newer plugin must say so on screen when the procedure is missing (2026-12-04: STAGE /
+  STATE silently drew the FUEL side view on plugin 0.19.9 and the user thought it was broken).
+- kRPC from WSL: the game PC is the default gateway (`ip route | awk '/default/{print $3}'`); kRPC 0.7's Python
+  `Module` objects expose `field_list` / `event_list` (each `.name` / `.value`), not `fields`.
 
 ## Never call Debug.Log from a worker thread
 

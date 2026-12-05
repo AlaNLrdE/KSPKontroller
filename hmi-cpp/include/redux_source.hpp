@@ -114,6 +114,12 @@ public:
     void command(const Command& c) override;
     void hold(const Held& h) override;
     void set_cockpit(bool shown) override;
+    void set_mechjeb(bool shown) override;
+    void set_contracts(bool shown) override;
+    void set_map(bool shown) override;
+    void set_docking(bool shown) override;
+    /// The kRPC fallback's address (KSP 1): the CAMERAS channel's host; "" without the fallback.
+    std::string game_address() override;
 
 protected:
     void run() override;
@@ -126,6 +132,10 @@ private:
     bool linked_ = false;                 ///< Redux answering (input_mutex_)
     KrpcSource* krpc_ = nullptr;          ///< the fallback while it runs (input_mutex_)
     bool cockpit_ = false;                ///< the cockpit panel is shown; passed to a fallback (input_mutex_)
+    bool mechjeb_ = false;                ///< the MechJeb scene is shown; passed to a fallback (input_mutex_)
+    bool map_ = false;                    ///< the MAP VIEW scene is shown; passed to a fallback (input_mutex_)
+    bool contracts_ = false;              ///< the CONTRACTS scene is shown; passed to a fallback (input_mutex_)
+    bool docking_ = false;                ///< the DOCKING scene is shown; passed to a fallback (input_mutex_)
     std::vector<Command> commands_;       ///< keyboard commands for the Redux thread (input_mutex_)
     Held held_;                           ///< held keys as the display thread last saw them (input_mutex_)
     Held sent_;                           ///< held keys last sent (Redux thread)

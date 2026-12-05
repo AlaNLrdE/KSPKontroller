@@ -49,4 +49,8 @@ std::vector<size_t> vessel_draw_order(const VesselView& view);
 /// convex, empty when the polygon is entirely above it.
 std::vector<Point2> clip_below(const std::vector<Point2>& polygon, double level);
 
+/// The part of a convex polygon between the vertical lines x = left and x = right: still convex, empty when
+/// nothing of it lies there (the shaded side view draws each part in vertical strips).
+std::vector<Point2> clip_between_x(const std::vector<Point2>& polygon, double left, double right);
+
 }  // namespace ksphmi

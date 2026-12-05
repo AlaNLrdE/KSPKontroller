@@ -172,7 +172,7 @@ std::optional<std::string> percent_decode(const std::string& s) {
 }
 
 std::string destination_label(const std::string& key) {
-    std::string out = key;
+    std::string out = key == "sun" ? "kerbol" : key;  // KSP's internal name for Kerbol
     for (char& c : out) c = c == '_' ? ' ' : static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
     return out;
 }

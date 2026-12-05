@@ -23,16 +23,37 @@ fps = 30                 # 30 with the Pi's GPU (~11 ms per frame); the NavBall 
 layer_cache = "off"      # on = NavBall-only frames over a cached screen; auto = with a GPU renderer. Off: on the Pi 4
                          # V3D (2026-11-14, --bench 300) it cost more than it saved: full redraw 2.8 ms draw + 11.8 ms
                          # present (3.7 ms CPU); cached NavBall frames 5.3 + 20.5 ms (1.4 ms CPU), full cached 10.5 + 32.7 ms
+vessel_3d = "auto"       # the VESSEL drawing's real 3D vessel (plugin 0.19.13.0): auto = with a GPU renderer only,
+                         # on = also in software (slow), off = the wireframe only
+vessel_view = "3d"       # 3d | wire: the VESSEL view shown first when 3D is available (Ctrl+7 switches)
+vessel_depth = "zbuffer" # the 3D view's hidden surfaces: zbuffer = CPU depth buffer (right for fairings, interstages,
+                         # engine mounts); painter = the old painter's sort (GPU triangles, wrong for shells)
 fullscreen = true
 width = 0                # 0 = the monitor's own resolution
 height = 0
 monitor = "auto"         # auto = the last display when several are connected (the game keeps display 0); or "0", "1"...
 skin = "auto"           # auto (default) = ksp1 (Stock) with KSP 1, ksp2 (Redux) with KSP2 Redux; or apollo | classic |
                          # steampunk | ksp1 | ksp2 always
-flight_scene = "instruments"  # first flight scene: instruments | cockpit (the clickable panel); Ctrl+"+"/"-" switch
+flight_scene = "instruments"  # first flight scene: instruments | cameras | cockpit | mechjeb | orbit | docking | vessel | contracts | map; Ctrl+"+"/"-" switch
+
+[cameras]                # the CAMERAS scene's picture (docs/hmi.rst "CAMERAS scene"): every frame is an extra render of
+fps = 8                  # the game scene on the PC, only while the scene shows; the plugin clamps to 1-15 fps
+width = 960              # and 64x36 .. 960x540; under load the plugin sends 640 x 360 by itself (0.19.30.0)
+height = 540
+port = 50004             # KSPSerialIO.Hmi's camera channel (TCP, on the kRPC host)
 
 [format]
 day_hours = 6            # KSP calendar (6 h days); 24 if the game uses Earth time
+
+[audio]                  # cockpit sounds (docs/hmi.rst "Audio"); Ctrl+M mutes, --no-audio turns them off
+enabled = true
+volume = 0.6             # master gain, 0..1
+alerts = 1.0             # link lost
+feedback = 0.8           # radar ping, lamp click
+events = 0.7             # link acquired
+ambient = 0.5            # the cabin ambience (fans, pumps, 400 Hz hum)
+device = ""              # SDL output device name; "" = the system default
+dump_dir = ""            # a directory: every run records its whole session there as WAV ("" = none)
 
 [vab]
 target = "mun_landing"   # destination highlighted while KSP's delta-v app shows Kerbin; another body picks its own

@@ -253,6 +253,14 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - SDL's **software** renderer rasterises each blended triangle through a temporary surface: opaque untextured
   batches must use `SDL_BLENDMODE_NONE`, rectangles `SDL_RenderFillRect`, glyphs `SDL_RenderCopy` (40 -> 9 ms
   per 2520x1680 frame on the PC). The GPU path keeps batched `SDL_RenderGeometry` with feathered edges.
+- **Draw blend mode leaks (2026-12-04)**: untextured `SDL_RenderGeometry` / `RenderFillRect` take the renderer's
+  draw blend mode. A raw `SDL_SetRenderDrawBlendMode(NONE)` left set (VESSEL 3D target clear, MAP VIEW sphere cache)
+  made every later translucent shape opaque on the GPU only (Pi and Mac alike, once that scene had been shown: a
+  solid Tracking Station sweep hiding the orbits); the software path reset it on its next opaque batch. `Canvas::flush`
+  and `fill_rect` now set the mode on every batch from `Canvas::set_blend` (default BLEND; NONE only to paint onto a
+  transparent cache). Never change the renderer's draw blend mode around the Canvas; use `set_blend`. Check: the
+  popup shadow beside a contract popup in VESSEL is (10,11,12), not (0,0,0), under `SDL_RENDER_DRIVER=opengl`;
+  render test `translucent_shapes_stay_translucent_whatever_blend_mode_was_left_on_the_renderer` (anti-aliased Canvas).
 - Never type `cat > file` without a heredoc in a Bash call: it waits on stdin until the tool times out.
 - `hmi-cpp/` is LF (`.gitattributes`): it is built on the Pi; the kiosk script and the unit must stay LF.
 - Measure on the Pi GPU before keeping a render optimisation: the layer cache (render target + NavBall-only
@@ -351,6 +359,41 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   forward axis when wider, and skips meshes far outside their part's colliders: struts and fuel lines are
   skipped that way by design (`vessel view: skipped mesh` in KSP.log names each one with its shader).
   Render a dumped shape with a stdlib PNG rasterizer to look at it before asking the user.
+- `deploy_hmi` from WSL hung once (2026-12-04, 15+ min) on its last step, the Windows `ssh.exe ... journalctl -n 15`
+  print, after the install and restart had worked. Check the Pi directly (`systemctl --user status ksphmi`, the
+  binary's mtime, the perf line in the journal); if the new HMI is running, kill only that ssh process and send
+  the INFO by hand (the script exits 143 and skips it). Run long deploys with `run_in_background`.
+- Checking what the user sees (2026-12-04): Pi live screenshot `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat
+  $XDG_RUNTIME_DIR/ksphmi-shot.png' > F` (2520x1680; downscale with `convert -resize 1260x840`, crop details); the Pi
+  journal's perf line now carries `textures N, MB M (peak, target sizes, failed)`, and GPU memory per process is in
+  `/proc/$(pgrep -x ksphmi)/fdinfo/*` (`drm-total-memory`; v3d BOs count as "shared" RAM in `free`). Live game data:
+  the venv krpc client at the WSL default gateway (`ip route | awk '/default/{print $3}'`), read-only; dump
+  `conn.ksphmi_flight.map_view()` etc. into the scratchpad for offline replays (`ksphmi --map-report FILE`).
+- The browser HMI in a REAL browser from WSL: Windows Chrome headless, `"/mnt/c/Program Files/Google/Chrome/
+  Application/chrome.exe" --headless=new --ignore-certificate-errors --enable-logging=stderr --v=0
+  --user-data-dir='C:\Temp\X' --screenshot='C:\Temp\x.png' --window-size=1280,800 https://<pi>:8443/`; console
+  lines appear as INFO:CONSOLE in stderr. Node-only tests missed both web bugs of 2026-12-04 (IDBFS lookup,
+  WebSocket GUID).
+- Desktop HMI logs (2026-12-04): `./ci hmi` tees to build/hmi-logs/ksphmi-DATE.log and latest.log (Mac, Windows,
+  WSL); ask the Mac agent for that file instead of the Terminal scrollback. The Pi: journalctl _SYSTEMD_USER_UNIT=ksphmi.service.
+- Which build runs where (2026-12-04): the waiting / LINK SEARCH screen of every skin shows "KSP KONTROLLER HMI build
+  <hash>[+] <date>" and the start log line has it too (`build_id()`, generated at build time by
+  hmi-cpp/cmake/buildinfo.cmake; "+" = built with uncommitted hmi-cpp changes; "unknown" without git, e.g. hmi-ios).
+- Resources on kRPC (2026-12-04): `SystemsStreams` streams the six fixed slots (RESOURCE_NAMES) plus every other
+  name from `Resources_get_Names` read at each topology change (LqdMethane and mod propellants were invisible
+  before); `hmi_resource_names` appends them after the six, `hmi_resource_label` splits CamelCase
+  ("LQD METHANE"). Check a live vessel's names with the venv krpc client before assuming a resource is absent.
+  A bump on one part that the game does not show (2026-12-03, Tundra Rodan pod's nose shroud drawn open): the
+  shape was measured on the scene's first frames, in the model's rest pose, before KSP applied the part's
+  animation (read `ModuleAnimateGeneric` fields with kRPC: `m.field_list`, each `f.name` / `f.value`;
+  `animTime` vs the cfg's `closedPosition`). The address from WSL is the default gateway
+  (`ip route | awk '/default/{print $3}'`), not 127.0.0.1. Since 0.19.9.0 the shape is measured again 1 s and 4 s
+  after each rebuild; a part animated later (shroud, panels) only updates on the next vessel change.
+  Game freezes of seconds on staging / action groups (0.19.30.0, 2026-12-04): `vessel view rev N ... T ms` lines of
+  4-6 s were the wireframe built on Unity's thread, three times per change. Since 0.19.32.0 the line splits
+  `Unity's thread U ms over F frames (busiest B ms ...)` from `pool thread W ms`: a busiest over ~4 ms is a
+  regression; re-measures log `re-measure unchanged (signature ...)` when they skip. Benchmarks run offline:
+  `tools/plugin-shipreport-tests` prints `vessel wire: ... ms (0.19.30.0: ... ms)` and `camera encode 960x540: ...`.
 - ORBIT target / encounter (2026-11-16): this install's kRPC has no `Orbit.time_of_closest_approach` or
   `distance_at_closest_approach`; use `Orbit.next_closest_approach(target_orbit)` (a `ClosestApproach` object:
   `ut`, `distance`, `position(frame)`, `target_position(frame)`; C++ `Orbit_NextClosestApproach`,
@@ -417,6 +460,30 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   `TMinus` is a countdown only while `AP.TimedLaunch` is true (set by StartCountdown): the bridge omits
   `ascent.t_minus` otherwise. `TC.FlameoutSafetyPct` is a percent (5), the report a fraction (0.05):
   `MechJebMap.Entry.Divisor` converts both ways; check each `*Pct` member's unit before mapping it.
+- Reading a managed DLL's members and calls (2026-12-02): `tools/managed-inspect/` (`members` = fields/properties/
+  methods, `il` = only call/field/ldstr/ldc.i4 operands as `Type::Member`; README there). This is how the MechJeb
+  2.15.3 phase 2 members and each window's engage calls were read. Copy the DLL to a scratch folder first.
+- MechJeb 2.15.3 phase 2 (2026-12-02): core fields `Attitude`, `Thrust`, `Target`, `Node`, `Landing`, `Airplane`;
+  others via `core.GetComputerModule("MechJebModuleX")`. Autopilots engage with `module.Users.Add(window)` and
+  disengage with `Users.Remove(window)` (window = its display module): Rendezvous ->
+  MechJebModuleRendezvousAutopilotWindow, Docking -> MechJebModuleDockingGuidance, Airplane ->
+  MechJebModuleAirplaneGuidance. Node executor: `Node.ExecuteOneNode(controller)` / `ExecuteAllNodes(controller)` /
+  `Abort()` (controller = the Maneuver Planner module). Landing: `Landing.LandAtPositionTarget(guidance)`,
+  `LandUntargeted(guidance)`, `StopLanding()`, `SetTargetKSC(core)`; target via `Target.SetPositionTarget(body, lat,
+  lon)`; `targetLatitude/Longitude` are EditableAngle (implicit to double). Translatron: `SetMode(TMode)` (OFF,
+  KEEP_ORBITAL, KEEP_SURFACE, KEEP_VERTICAL, DIRECT), EXEC = `Thrust.TransSpdAct = trans_spd.Val`, `PanicSwitch()`
+  (stages away). Smart A.S.S.: set `target` (Target enum 0-22) then `Engage(true)`; `mode` follows
+  `Target2Mode[target]`. Spaceplane: `autoland.runway = runways[guidance.runwayIndex]` then `Autoland(guidance)`,
+  `AutopilotOff()`; airplane holds via `EnableHeadingHold()`/`Disable...` etc.
+- MechJeb Maneuver Planner (2026-12-02): static `MechJebModuleManeuverPlanner._operation` (Operation instances
+  shared with its window), chosen `_operationId`; each operation's static `_timeSelector` has private
+  `_allowedTimeRef` (TimeReference values) and `_currentTimeRef` (an index into it), `LeadTime`,
+  `CircularizeAltitude`. `MakeNodes(orbit, UT, core.Target)` returns ManeuverParameters (dV, UT), placed with
+  `VesselExtensions.PlaceManeuverNode(vessel, orbit, dV, UT)`; Create appends after the last node (its nextPatch
+  and UT), Change replaces it.
+- MechJeb report contract (2026-12-02): fixture `hmi-cpp/tests/data/mechjeb_report_v1.txt`; keep four copies in step
+  (plugin MechJebFormat/MechJebMap, hmi-cpp, kspsim, fixture). The plugin test builds the report from fake classes
+  named like MechJeb's members and must match the fixture byte for byte: adding keys means adding fake members too.
 - A new member of an aggregate such as `Command` or `MjControl` needs a default initializer (`std::string key{};`):
   clang's -Wmissing-field-initializers otherwise warns at every `{Command::Kind, value}` brace in the code base.
 - Apollo/Steampunk frame titles sit on the frame line, a few pixels above the frame rect: an overlay (the MechJeb
@@ -428,3 +495,494 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Daemon for another repo (2026-11-18, mailbox #378/#380/#381): keep the *tools home* (KSPKontroller: venv, agent_daemon.py, agent_mailbox.py, configs) apart from the *work repo* (claude -p cwd, Edit and git -C root). `agent_daemon_install.py --repo <work> [--tools-dir <KSPKontroller>]`; foreign repos get the `foreign` profile and run tests only if `<work>/.claude/agent-daemon.json` declares them. Mailbox rules and the prompt use absolute tools-home paths. In Git Bash, `/Users/...` arguments to a Windows python are rewritten to `C:/Program Files/Git/Users/...`: prefix `MSYS_NO_PATHCONV=1` for macOS dry runs.
 - Stale daemon pause (2026-11-21, mailbox #673): `pause` records the holder (nearest claude/codex ancestor PID + start time) and the daemon clears the pause when it exits, its PID is reused or the lease is idle >10 min. On Windows the venv `python.exe` is a launcher that starts the real interpreter as a child: `os.getppid()` of the script is that short-lived launcher, never the session, so walk ancestors (ctypes Toolhelp32 + GetProcessTimes) and skip python names. A Windows PPID can point at a reused PID: a parent younger than its child is not the parent. Unreadable process tables or an unreachable server must keep the pause (unknown, not gone).
 - Running cross-built tests on the Pi without a deploy (2026-11-21, #622): stage with `git archive HEAD hmi-cpp | tar -x --strip-components=1`, never `git archive HEAD:hmi-cpp` (a subtree archive loses the `hmi-cpp/** eol=lf` attribute and CRLF fixtures fail 5 ksphmi_tests checks); copy build/hmi-cpp-pi/ksphmi_* into build/, `chmod +x` them on the Pi (exec bits are lost from Windows), run under the pi-deploy lock in /tmp and remove it; Git Bash tar needs `--force-local` for C:/ paths. WSL `E_FAIL` at start: the user runs `wsl --shutdown`.
+- SSH from WSL (2026-11-22, #1062): the `ksphmi` alias exists only in Windows OpenSSH's config; WSL's `ssh` says "Could not resolve hostname ksphmi". Use `/mnt/c/Windows/System32/OpenSSH/ssh.exe ksphmi ...`, and for git `GIT_SSH_COMMAND=/mnt/c/Windows/System32/OpenSSH/ssh.exe git push ksphmi:dev/run/xfer/KSPKontroller.git ...` (the Mac<->PC transfer repo on the Pi). Verify with `git ls-remote` afterwards.
+- Kerbal on EVA (2026-12-01, docs/hmi.rst "Kerbal on EVA"): kRPC's vessel axes on a kerbal put the nose at its head and the belly at its face, so Flight.Pitch reads +90 while it stands; re-base with `kerbal_attitude` (quarter turn about the right axis) and `euler`. Draw only what a kerbal has: no stages, side view, SAS/RCS/throttle/node; resources by native name (EVA Propellant). Every skin's static art cache must key on `s.eva()`. `--demo-eva` / `demo_eva()` is the fixture. The live game is read-only for agents: a background `krpc` poll that waits for `VesselType.eva` can capture real data without touching the game.
+
+## VESSEL wireframe (2026-12-04, plugin 0.19.10.0, docs/hmi.rst "VESSEL wireframe")
+
+- Vessel Viewer's look: `src/vesselwire.cpp` (core: parser, VV colour rules, spin/tilt projection, `WireRaster` 1 px
+  Bresenham into an ARGB buffer) and `Display::vessel_wire` (streaming texture, redrawn at most 15 Hz or on a data /
+  mode / size change). Spin and cone pulse come from `Display::draw`'s `now`: frames drawn at different times differ,
+  so test `Screen` calls `hold_vessel_spin(30)` (the layer-cache pixel tests failed by thousands of pixels without
+  it). `c_.flush()` before `SDL_UpdateTexture`: the batch may still hold the previous copy of the texture.
+- Modes: `VesselMode` (REAL, WIRE, FUEL, HEAT, STATE; `VESSEL_MODES` = 5, STAGE removed 2026-12-04, the wire
+  format still carries `p=stage,root` and `stages=`, parsed and unused); `KeyResult::vessel_mode` is a step count
+  (Ctrl+0 = 1, numpad 0 = presses since the last sample), `vessel_pick` a clicked button. `--vessel-mode M`
+  (`parse_vessel_mode`, any case; `stage` logs a warning and starts on REAL); `--vessel-heat` still works. There is no
+  `[display] vessel_mode` config key (only `vessel_3d` and `vessel_view`).
+- Fixtures: `vessel_wire_v1.txt` + state = the contract (synthetic rocket generated in
+  tools/plugin-shipreport-tests/VesselWireTests.cs; `KSPHMI_WRITE_FIXTURES=1` rewrites; also embedded in
+  src/vesselwire_fixture.cpp, test_core compares). `vessel_wire_kerbal_x_*v1.txt` = the `--demo` vessel and kspsim's,
+  read from `find_app_dir()/tests/data` (embedded fixture as fallback): regenerate with `tools/craft_wire.py` +
+  `PluginShipReport.Tests.dll --wire-dump` (commands in docs/hmi.rst).
+- `.mu` gotchas met writing tools/craft_wire.py: KSP replaces a model's root transform (Size1Tank_03.mu's root sits at
+  (24, 7.5, 13): tanks scattered until it was ignored); old models carry stray 4-byte values after the root transform
+  (skip unknown entry ints, as the reference importer does); the Mainsail v1 (`liquidEngine1-2`, used by the stock
+  Kerbal X) exists only under Squad/zDeprecated, whose other parts reuse current names (prefer current ones); a legacy
+  `mesh = model.mu` may name no file (KSP takes the folder's .mu); variants hide `GAMEOBJECTS`, ModuleJettison hides
+  the shroud with nothing on its bottom node. In Python `self.pos += 4 * self.int()` loses the advance made inside
+  `int()` (the target is read first): read into a variable first.
+- Cost (PC, WSL): 0.6-0.8 ms per raster for 16 000 edges; the 1920x1080 VESSEL scene 2.7 ms per frame (old shaded
+  side view 4.9 ms). Pi frame rate with a full-budget live vessel not yet measured.
+
+## MAP VIEW scene (2026-12-04, plugin 0.19.14.0 / 0.19.16.0, docs/hmi.rst "MAP VIEW scene")
+
+- Files: `mapview.hpp/.cpp` (core: report parser, `MapOrbit` Kepler propagation, `map_from_snapshot` kRPC
+  fallback, `MapControl` FOLLOW GAME / FREE camera, `MapProjector` perspective + ray-sphere occlusion),
+  `mapview_fixture.cpp` (embedded fixture), `mapscene.hpp/.cpp` (layout, hits, `MapRenderer`: stars, UV spheres via
+  `Canvas::triangles`, halos, lines, markers). Plugin `MapViewFormat.cs` (plain) + `MapViewReport.cs` (game).
+- Frame: KSP's inertial frame = `Planetarium.Zup.LocalToWorld(world.xzy)` (read from `Orbit.getPositionFromTrueAnomaly`
+  IL with `tools/managed-inspect` il: it adds `Zup.WorldToLocal(OrbitFrame vector).xzy` to the body's position).
+  Orbits travel as elements plus `OrbitFrame.X` / `Y` (p, q), so the Pi never needs KSP's angle conventions.
+  kRPC's body frame is left-handed with y north: swap y and z for the map's frame.
+- Patches not around the vessel's current body must be anchored relative to that body (`here(t) + B(start) -
+  here(start)`): absolute heliocentric positions put the Mun flyby 200,000 km off (Kerbin moves ~9 km/s).
+- The fixture's game is computed by `tools/plugin-shipreport-tests/map_scenario.py` (writes `MapViewSample.cs`);
+  `KSPHMI_WRITE_FIXTURES=1` on the plugin tests rewrites `map_view_v1.txt`; then copy it into
+  `src/mapview_fixture.cpp` (test_core compares). A grazing flyby needs the transfer apoapsis well past the moon's
+  orbit (12.8 Mm for the Mun) or the flyby is almost radial (e ~ 1.0005, through the Mun).
+- Software renderer cost: a textured sphere and its translucent halo over a quarter of a 2520x1680 screen cost
+  ~15 ms per frame on the PC; a scaled blended `RenderCopy` is just as slow. Large spheres go through a cached
+  texture at screen size (only the part inside the view, copied 1:1) redrawn when a quantised key (view, turn,
+  light, screen position) changes. Render targets: save `SDL_GetRenderTarget` and the canvas clip, set the clip to
+  the whole canvas before `set_target` (it re-applies the clip on the new target), restore both after.
+- **GPU texture leak (2026-12-04)**: never size a render target by something that changes per frame (zoom, camera,
+  sphere square). SDL 2's GL renderers keep one FBO per target size and never detach; a deleted texture stays
+  attached and allocated. MAP VIEW's sphere caches pinned 4 GB of v3d buffers in 50 min, then Mesa logged
+  `Failed to allocate device memory for BO` and the KSP1 skin kept stale MAP VIEW art under "waiting for game"
+  (SDL hands back a texture without storage: no SDL error). Rules: every texture through `gpu::create` /
+  `gpu::from_surface` / `gpu::destroy` (`gputextures.hpp`: counts, glGetError check, FBO detach); full-screen art
+  builds draw a plain background and retry each second on failure. Watch it on the Pi:
+  `for f in /proc/$(pgrep -x ksphmi)/fdinfo/*; do grep -h drm-total-memory $f; done` (a healthy HMI holds ~85 MB)
+  and the perf line's `textures N, MB M (... target sizes T, failed F)`. v3d buffers are shmem: they show as
+  "shared" RAM in `free`/`/proc/meminfo` Shmem, not in the process RSS; CmaFree is not the limit.
+- Reproduce GL leaks on x86 without the Pi: `LIBGL_ALWAYS_SOFTWARE=1 SDL_RENDER_DRIVER=opengl` (llvmpipe keeps
+  textures in process RAM, so VmRSS shows them); WSLg's default d3d12 driver hides them in Windows GPU memory.
+- Screenshots: `ksphmi --demo --flight-scene map --map-camera free,-120,20,30000,body --size 1920x1080
+  --screenshot F` (follow is the default); `--bench 60 --offscreen` for costs. Markers behind a planet are hidden
+  (the follow fixture view hides the node: test markers on the FREE transfer view).
+- Live game report into a file and onto the demo (2026-12-04, plugin 0.19.16.0): `build/venv/bin/python` with
+  `krpc.connect(address=<WSL default gateway>)`, `conn.ksphmi_flight.map_view()` / `.map_camera()`; then
+  `ksphmi --demo --flight-scene map --map-report FILE --map-camera ...`. Never commit the user's vessel names:
+  fixtures `map_view_suborbital_v1.txt` / `map_view_pad_v1.txt` were made from such a dump (stock bodies only,
+  vessels renamed, Kerbin moved along its orbit so the Sun lights the pad).
+- Outside KSP's map, `PlanetariumCamera`'s transform follows the flight camera (|eye| ~ 50 m) while its
+  `Distance` / `camHdg` / `camPitch` keep the map's values: the plugin rebuilds the pose the map opens with from
+  `MapView`'s saved private `camHdg/camPitch/camDistance/camFocusTarget` (`enterMapView` restores them) and
+  `LateUpdate`'s rotation (`AngleAxis(hdg + Planetarium.InverseRotAngle, up) * AngleAxis(pitch, right)`, from
+  `tools/managed-inspect` il with `IL_ALL=1`). `framing=map` on the camera line says so; without it (older plugin)
+  the HMI uses `distance x 6000` and the pitch from above the vessel's longitude. Not yet checked against the map
+  KSP really opens (press M right after reading `map_camera()` and compare).
+- FREE yaw/pitch are inertial (z north), not local: `free,-60,10,50,vessel` on a KSC vessel put the eye inside
+  Kerbin (nothing drawn). Pick the yaw near the vessel's own longitude (`atan2(pos.y, pos.x)`) for close views.
+- Bodies within two radii of the eye (or centre behind it) are ray-cast (`ray_cast_sphere`, streaming texture,
+  `MapRenderer::RayCache`, key quantised to about a pixel at the surface): a UV mesh skipped the whole sphere when
+  any vertex was behind the eye (the "no Kerbin" bug), its faces sag 1.3 km at 24x48 and an off-axis limb is an
+  ellipse, not the halo's circle (black ring). 8 ms per redraw on the PC at 2520x1680. A conic with periapsis
+  under the surface ends at `surface_crossing` (IMPACT ring); `Frame::hidden` hides points inside a body.
+  KSP's map draws no orbit for landed/splashed/prelaunch vessels.
+- KSP's map rules read from the IL (2026-12-04, plugin 0.19.18.0): `MapNode.NodeUpdate` raycasts every icon against
+  "Scaled Scenery" and fades it to `GameSettings.MAPNODE_BEHINDBODY_OPACITY` (0.5) behind a body: icons are never
+  hidden by a planet (`Frame::marker` sets `dim`, draw with `f.k(colour)`); lines are. On the pad KSP's framing (and
+  its live map camera after M) often looks at the vessel through Kerbin: that was "no vessel in MAP VIEW".
+  `OrbitRendererBase.SplineOpacityUpdate` shows an orbit only while `PlanetariumCamera.Distance * ScaleFactor / |sma|`
+  lies in (lowerCamVsSmaRatio 0.03, upperCamVsSmaRatio 25): without it the outer planets' orbits crossed the view as
+  straight lines near Kerbin. `OrbitDriver.orbitColor` is always grey; the colours are the renderer's `nodeColor`
+  (from `PSystemManager.OrbitRendererDataCache`), line = nodeColor x 0.5 (`SetColor`). Vessel renderers are grey 0.71.
+- Framing check (2026-12-04): a poll of `map_camera()` across the M press showed the framed pose and KSP's live pose
+  agree (a few degrees: the live camera was still lerping in). Unity `Space.World` is 0, `Space.Self` 1 in IL.
+- Patch placement = KSP's PatchRendering, CONIC_PATCH_DRAW_MODE 3 (settings.cfg; IL of `PatchRendering.UpdatePR`,
+  `GetScaledSpacePointFromTA`, `Trajectory.ConvertPointToRelative`): LOCAL around the body now when the patch body is
+  the vessel's body, its ancestor, the camera focus's reference body (`MapObject.GetReferenceBody`: a body itself, a
+  vessel's main body) or holds it; FINAL patches at SOI entry; else RELATIVE per point
+  (`point + B(ut) - B.parent(ut) + B.parent(now)`). Test: `map_scene_draws_the_encounter_patch_where_ksp_does`.
+- MAP VIEW redraws every tick (main.cpp `map_due = map`): the old "full frame when 50 ms passed" skipped every other
+  33 ms tick and held the Pi at 20 fps.
+- `build/managed-inspect/il` may predate `IL_ALL`: rebuild it into the scratchpad
+  (`dotnet build -c Release -o $SCRATCH/il tools/managed-inspect/il`) when IL_ALL prints no arithmetic.
+- **Body looks in MAP VIEW (2026-12-04, plugin 0.19.20.0)**. A blurry Kerbin smeared into mirrored horizontal bands is
+  NOT a UV bug: it is the stock-illustration fallback (`equirect_from_disc`, the disc's limb stretched) because the
+  game sent no Kerbin look. Check what the game serves with the venv krpc client (address = WSL default gateway):
+  `c.ksphmi_bodies.list()`, `.look(name)` (v1 RGB, save it as a PNG to look at it), `.details()`,
+  `.detail_part(name, hash, offset)`; KSP.log `body look of X` lines (captured, placeholder, no colour map + the
+  shader's texture properties). Parallax Continued / Kopernicus load a scaled colour map only while the body is in
+  view (`ScaledSpaceOnDemand`; a 4x4 `white.dds` otherwise): a body gets its look the first time the game's own map
+  view shows it, then PluginData keeps it. Live mapping: Kerbin `u0=0.25 u90=1` (KSP's column 1 - (lon - 90)/360);
+  the map fixture's `u90=0.5` is synthetic. Pi: journal `body detail look of X: WxH ... from the game|the disk cache`,
+  cache `~/.cache/ksphmi/looks/<name>-<hash>.png`. Offscreen renders use SDL's software renderer, which samples
+  geometry textures nearest (blocky); the Pi's GL renderer filters them linearly (blurry at 512 px). Before/after
+  frames: `KSPHMI_SHOTS=DIR ksphmi_render_tests map_view_draws` (synthetic planet, never game textures).
+- **Off-axis spheres (2026-12-04, Minmus)**: in perspective a sphere off the view's axis projects to an ellipse
+  larger than `f * R / sqrt(D^2 - R^2)` (8 % at 60 degrees' field): anything drawn as a circle of that radius (rim,
+  halo, the cached square) sits inside the mesh or clips it. Use the projected limb circle (centre at
+  `C + axis * R^2 / D`, radius `R * sqrt(1 - R^2 / D^2)`). Reproduce a Pi screenshot offline with the live dump:
+  `ksphmi --demo --map-report DUMP --flight-scene map --size 1920x1080 --seconds 2 --screenshot X.png` (dump with
+  `c.ksphmi_flight.map_view()`; the Pi's size matters: smaller spheres are not cached).
+- **Orientation check against the game (0.19.21.0)**: dump `map_view()` twice some seconds apart with kRPC's
+  `vessel.flight(body.reference_frame).latitude / longitude` at each; the vessel's direction against the report's
+  `lon0 / lon90 / north` must give the game's latitude / longitude, and `MapBody::axes(dt)` must turn the first
+  dump's axes onto the second's (`map_view_turns_the_bodies_as_the_game_does`). Relief: `c.ksphmi_bodies.relief(name)`
+  (`v1 pending` while sampled), KSP.log `relief of X` and `map view texture mapping of X: ... v ... at the north pole`.
+
+- **"Ship over the sea" (2026-12-04, plugin 0.19.22.0)**: check what texture the Pi really drew before suspecting
+  UVs. KSP.log `body look of Kerbin: _MainTex on Custom/ParallaxScaled is a ... placeholder` and no `Kerbin
+  captured` + `ksphmi_bodies.list()` without Kerbin = the Pi drew the stock illustration (invented continents).
+  Parallax's scaled shader samples `_ColorMap`/`_BumpMap` (source: GitHub Gameslinx/Parallax-Continued
+  `Assets/Shaders/Scaled/ParallaxScaled.shader`: mesh `uv`, `UnpackScaleNormal(_BumpMap)` with a TBN from mesh
+  tangents) and keeps `_MainTex` white. Geometry check from a dump: vessel `pos` against `lon0/lon90/north` must give
+  kRPC's lat/lon; `u = u0 + lon/90deg * remainder(u90 - u0, 1)` (Kerbin 0.25 - lon/360 = KSP's `1 - (lon-90)/360`).
+  The Pi's cached relief (`~/.cache/ksphmi/looks/Kerbin-relief.txt`, game-derived: scratchpad only) shows the true
+  coast: KSC (-0.097, -74.56) is land at 156 m, sea from about -73.5. Offline Pi frame from live files:
+  `KSPHMI_SHOTS=D KSPHMI_LIVE_MAP=dump KSPHMI_LIVE_RELIEF=relief.txt [KSPHMI_LIVE_LOOK=png KSPHMI_LIVE_NORMAL=png]
+  ksphmi_render_tests map_view_live_dump_shot` (needs `LD_LIBRARY_PATH` = build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu
+  and its pulseaudio dir, `SDL_VIDEODRIVER=dummy`): same framing and icons as the Pi's 1260x840 screenshot.
+  Normal looks travel as detail looks named `BODY#normal` (R east, G north, B up); the detail poller takes two bodies
+  plus their normals, the relief poller ignores `#` names.
+- **EVE clouds in MAP VIEW (2026-12-04, plugin 0.19.24.0)**. The install runs EVE Redux 3.2.2 (LGhassen, assembly
+  `Atmosphere`) + StockVolumetricClouds (`GameData/StockVolumetricClouds/Clouds/clouds.cfg`: only OBJECTs with a
+  `layer2D` node show in map view; Kerbin base 2.2 km `_Color` 512 = 2.0, cumulonimbus 10 km; textures 16384 x 8192
+  DXT5). EVE source to read the maths: GitHub LGhassen/EnvironmentalVisualEnhancements branch
+  `raymarched-volumetrics` (`Atmosphere/CloudsPQS.cs` Update, `Clouds2D.cs` SetRotations, `Assets/Shaders/
+  SphereCloud.shader`, `cubeMap.cginc` GetEquirectangularUV: `u = .5 + atan2(x, z) / 2pi`, `v = acos(y) / pi`, so
+  texture v = 0 is the layer's north; map view uses `scaledCelestialTransform.worldToLocalMatrix` as World2Planet).
+  Rotation: `mainPeriod = -speed / (2 pi r)` (r = radius for LinearSurface, radius + altitude for Linear), angle
+  `frac(ut * period) * 360 + offset`, `killBodyRotation` adds the body's angle; public
+  `CloudsPQS.GetMainRotationAtUT(ut, bodyAngle, out QuaternionD, out Matrix4x4)` does it all. Members checked with
+  tools/managed-inspect on a scratch copy of `EnvironmentalVisualEnhancements/Plugins/Atmosphere.dll`. EVE loads a
+  body's layers only near the camera (CelestialBodyCloudsHandler): `c.ksphmi_bodies.clouds()` lists only loaded ones.
+  Check live: `clouds()` (v1 text), `details()` (`Kerbin%23clouds%3A...` entries), KSP.log `clouds: N EVE map-view
+  layers loaded`, `body look of Kerbin#clouds:... captured`; Pi journal `clouds: N EVE layers from the game`, `body
+  detail look of Kerbin#clouds:...`. Frames: `KSPHMI_SHOTS=D ksphmi_render_tests map_view_draws_the_games_cloud`
+  (synthetic layer; `map_clouds_off_*` / `map_clouds_on_*`). Never commit a captured cloud texture.
+- **Banded globe (2026-12-04, plugin 0.19.27.0)**: horizontal bands with hard seams in the surface and clouds were the
+  plugin's strip readback (D3D `ReadPixels` rect y from the top: strips stored in reverse order), visible only on maps
+  read in several strips (2048 x 1024). Check a captured PNG for seams before touching the renderer: row-to-row
+  differences that jump at multiples of 8 rows (strip heights 8-256) = readback bug. Offline replay of a live frame:
+  dump `ksphmi_bodies.clouds()`, `details()` + `detail_part()` PNGs, `relief()`, `ksphmi_flight.map_view()` into the
+  scratchpad, then `KSPHMI_SHOTS=D KSPHMI_LIVE_SIZE=2520x1680 KSPHMI_LIVE_MAP=.. KSPHMI_LIVE_RELIEF=.. KSPHMI_LIVE_LOOK=..
+  KSPHMI_LIVE_NORMAL=.. KSPHMI_LIVE_CLOUDS=clouds.txt KSPHMI_LIVE_CLOUD_PNGS=base.png,top.png ksphmi_render_tests
+  map_view_live_dump_shot` (prints the view's cached and redrawn ms). A banded capture can be repaired for the replay
+  only by reordering its strips (DP over strip heights minimising seams), never in the HMI.
+
+- **Game icons for ksp1 (2026-12-04, plugin 0.19.23.0, docs/hmi.rst "The game's own icons")**. Plugin `GameArt` finds
+  the textures through live objects (`MapView.UINodePrefab` -> `MapNode.iconSprites` = `OrbitIcons` sheet; index per
+  type from the game's `MapNode.GetIconIndex`, KSP 1.12 table in `GameArtFormat.KspIconIndex`; FinePrint
+  `ContractDefs.sprites._sprites`; `NavBall.*Vector` / `progradeWaypoint` (target) / `NavBallBurnVector.vectorProgr` /
+  `NavBallCursor`), blits + strip read-back, PNG atlases in PluginData/GameArt. Check what the game serves:
+  `c.ksphmi_bodies.game_art()` (description), `.game_art_part(name, hash, 0)`; KSP.log `game art X captured`, `no
+  texture found for navball.X` (then look at that transform's components). Pi: journal `game art: ... from the game|
+  the disk cache`, cache `~/.cache/ksphmi/gameart` (game-derived: never copy it into the repo; scratchpad only). Only
+  `Display::game_icons()` decides (ksp1 + art); every drawing site falls back to its glyph when `draw()` returns
+  false. NavBall markers are coloured sprites (drawn untinted), map icons white (tinted). The synthetic atlas is
+  `tools/gameart/synthetic_atlas.py` -> `tests/data/game_art_v1.txt` (`--check`, `--png DIR`); demo frames with it:
+  `KSPHMI_GAME_ART=hmi-cpp/tests/data/game_art_v1.txt ksphmi --demo --skin ksp1 ...`.
+- **Map sites (0.19.23.0)**: launch sites, runway, KSC and contract waypoints are all `FinePrint.WaypointManager`
+  waypoints in KSP (`SiteNode.SetupWaypoint` ids `launchsite` / `runway` / `ksc`): the report's `site` lines.
+  Drawn only while their body is >= 2.5u across and `shown`. Read the IL of a switch with the rebuilt
+  `tools/managed-inspect/il` (`IL_ALL=1` prints `switch 0:IL_x 1:IL_y` and branch targets): that is how
+  `GetIconIndex`'s enum-to-index table was read. Installing pip packages (UnityPy) is denied here: locate asset names
+  with `grep -a -o` over `KSP_x64_Data/sharedassets*.assets` (`OrbitIcons_*`, `navBall_vectors`, `NavBallVector*`).
+
+## Cockpit audio (2026-11-21, phase 1, docs/hmi.rst "Audio")
+
+- Logic in `src/audio.cpp` (core, no SDL: AudioDirector, synthesis, Mixer, WAV, SampleRing); the device in
+  `src/audioout.cpp` (SDL2 core audio, no SDL2_mixer, so no new Pi sysroot package). The radar ping uses the
+  painters' own `waiting_sweep_angle(skin, now)` / `waiting_lamp_lit(now)`: change a scan rate there, never
+  inline in a skin, or the ping drifts from the dot.
+- Log lines: `audio: device "NAME" (driver D), 48000 Hz, 2 ch, 512 samples`, `audio: no output device ...:
+  silent`, `audio: off ...`, `audio: muted (Ctrl+M)`, `audio dump: PATH`. Ctrl+M is consumed by the HMI; plain M
+  stays the map key.
+- Hear what the Pi played without being there: `./ci hmi_audio_dump` (SIGUSR2, waits for the file to stop
+  growing, copies `$XDG_RUNTIME_DIR/ksphmi-audio.wav` into `build/audio-dumps/`). Whole sessions: `[audio]
+  dump_dir` in `~/dev/run/ksphmi/config.local.toml`.
+- Tests: `ksphmi_audio_tests` sets `SDL_AUDIODRIVER=dummy`, which runs the callback on its own thread with no
+  sound card (it produced ~4% more samples than wall time under WSL: never time things by dump length).
+  `SDL_AUDIODRIVER=no-such-driver` checks the silent path. Locally under WSL run the HMI binaries through
+  `./ci test_hmi` (or with its `hmi_env` LD_LIBRARY_PATH): the unpacked SDL debs need libpulse from
+  `build/hmi-cpp-deps`.
+- Sound genre (user, 2026-11-21): Apollo spacecraft / Mission Control for every skin, never video-game blips
+  (no pure sine/square cue; Quindar tones 2525/2475 Hz live inside loop static). All synthesized at startup in
+  `src/audio.cpp` (noise, RBJ biquads, voice-loop channel, cabin reverb, a 16 s seamless ambient loop whose
+  periodic parts are whole cycles per loop); `LinkLost` plays only on the edge into Connecting, never when
+  flight is left for KSC/VAB with the link up.
+- Listen without the HMI: `./ci hmi_audio_previews` writes each cue, `ambient-loop` and a 30 s
+  `telemetry-link-scene` to `build/audio-previews/` and prints peak/RMS (fails at -1 dBFS or clipping; also the
+  `audio_preview` ctest). Measure tones with Goertzel (`tone_share` in tests/test_audio.cpp): a Goertzel bin is
+  1/window Hz wide, so a falling carrier (the ping, 1180 Hz) shows almost nothing 10 Hz off.
+- Signalling a local test instance: `pkill -USR2 -f build/hmi-cpp/ksphmi` also matches the Bash tool's own
+  shell (its command line contains the pattern) and kills it; use `pkill -USR2 -x ksphmi`.
+
+## VESSEL 3D model (2026-12-04, plugin 0.19.13.0 / 0.19.15.0, docs/hmi.rst "VESSEL 3D model")
+
+- Real meshes exported by the plugin (`VesselModelExport`, 4 ms per frame), drawn by `Display::draw_model` with a CPU
+  z-buffer (below) or, as the painter's fallback, ONE
+  textured `SDL_RenderGeometry` call: CPU projection/light/cull/painter sort in `src/vesselmodel.cpp` (core, no SDL,
+  `ModelVertex` has SDL_Vertex's layout, static_assert in display.cpp), all textures in one atlas so the sort is
+  never broken by texture switches. SDL >= 2.0.18 suffices (PC deps 2.30, Pi sysroot 2.32): no raw GL path needed.
+- Gate: `[display] vessel_3d = auto` (GPU renderer only), `on` (software too: render tests and `--screenshot` need
+  `--vessel-3d on`, offscreen frames are software), `off`. The 3D switch (Ctrl+7 outside MAP VIEW, numpad Enter through
+  the numpad remote = plugin 0.19.17.0 `view=N`, the scene's 3D button; `--vessel-view` / `[display] vessel_view` the
+  first state, nothing persisted) picks 3D or wire for FUEL / HEAT / STATE only: in REAL / WIRE main.cpp ignores it
+  (INFO log) and `Display::vessel_view_lamp` returns nullopt (lamp dark), the corner `3D`/`WIRE` tag shows only in data
+  modes. KeypadEnter is unbound in KSP 1 (install `settings.cfg`); numpad "." is KSP's NAVBALL_TOGGLE. The model is drawn only when its revision equals the wireframe's (part order for the
+  tints). Modes (user 2026-12-04, `VESSEL_MODES` = 5): REAL (default, always 3D, untinted, no legend; the wireframe
+  with a one-line note without a model), WIRE (wireframe only, neutral lines), FUEL, HEAT, STATE (3D or wire
+  per the 3D switch). Ctrl+"." (HMI keyboard only) jumps to REAL and back; numpad "." is KSP's NAVBALL_TOGGLE, so the remote dropped it
+  (0.19.17.0, `real=` stays 0). Check `settings.cfg` before giving any game-PC key a new job.
+- docs/hmi.rst: subsections under a `^^^` level-3 section use `^` too; a `~~~` title there made Sphinx fail with
+  "Inconsistent title style" (fixed 2026-12-04). Bare `:ref:` to those labels also failed: give the link text.
+- Unity front faces are clockwise on screen: with y-down pixels keep `cross > 0`; a negative-determinant instance
+  turns its winding. Fixtures: `vessel_model_v1.txt` (plugin tests write it, `KSPHMI_WRITE_FIXTURES=1`) and
+  `vessel_model_kerbal_x_v1.txt` (`python3 tools/vessel_model_fixture.py`, synthetic solids from the Kerbal X wire).
+- Disk cache `$KSPHMI_MODEL_CACHE` / `$XDG_CACHE_HOME/ksphmi/models` / `~/.cache/ksphmi/models`, files checked
+  against their FNV key on read. Measured (WSL x86): projection 0.7 ms (Kerbal X, 20k tris), 1.5-1.8 ms (60k budget);
+  VESSEL scene 0.6 ms draw on WSLg OpenGL, 4.8 ms in software. Pi numbers still to measure with `--bench`.
+- C++17 gotcha met here: `map[m->key] = make_shared<T>(std::move(*m));` evaluates (and moves) the right side first,
+  so the key was empty and the bundle "did not parse". Copy the key into a local first.
+- Render tests: `ksphmi_render_tests` needs `LD_LIBRARY_PATH=<deps lib>:<deps lib>/pulseaudio` and `KSPHMI_FONT`
+  when run by hand under WSL (or use `./ci test_hmi`); a worktree can symlink `build/hmi-cpp-deps` (and
+  `build/venv`) to the main checkout's (ignored paths). Symlink those two only, never `build` itself: `./ci build_hmi`
+  would then build into the main checkout's `build/hmi-cpp`.
+- Live vessel offline (2026-12-04, 0.19.15.0): dump read-only over kRPC from WSL (`krpc.connect(address=<default
+  gateway>)`, `conn.ksphmi_flight.vessel_wire()`, `vessel_wire_state()`, `vessel_model()` and each key's
+  `vessel_model_mesh(k)` / `vessel_model_texture(k)`) into the scratchpad as `vessel_wire.txt`,
+  `vessel_wire_state.txt`, `vessel_model.txt` (manifest + every text) and run `KSPHMI_DEMO_VESSEL=DIR ksphmi --demo
+  --flight-scene vessel --vessel-3d on ...` (`--screenshot`, or `--bench N --windowed` for WSLg GL numbers). Never
+  commit game-derived data. Before/after binaries: `git worktree add --detach <scratch>/before HEAD` and build there.
+- Artifacts 2026-12-04 (0.19.19.0, docs/hmi.rst "Artifacts found on a live vessel"): a flat WHITE patch = a depth
+  mask (`ModuleDepthMask`, shader `DepthMask`: no `_MainTex`/`_Color`, draws nothing in game) exported as a mesh; a
+  manifest material `-/ffffff` on a chute or engine part is the clue, `.mu` files list the mask transform
+  (`*_MASK`, `*_DEPTHMASK`) and the cfg names it. Skipped since 0.19.19.0 (needs a re-export). "Transparent" bands /
+  interior over hull = painter's sort: sort by the nearest corner (not the centre); splitting big triangles fixed it
+  but zigzagged coplanar ribs/pipes, so it was dropped. WIRE missing an engine bell = edge ranking by angle only
+  (bolts won); now angle x length. Offline tools: `--vessel-spin DEG` holds the angle; isolate parts by filtering
+  the manifest's `i=` lines; rebuild a dumped vessel's wire from its model meshes with VesselWireFormat in a scratch
+  dotnet project to try ranking changes without the game.
+- Black patches = decimation, not the HMI: vertex clustering kept the cell's first UV, so decimated triangles spanned
+  KSP's texture atlases (black gaps). Check a dumped mesh's `u=` against its `p=`: a tank side whose vertices all share
+  one u is broken. Fixed in the plugin (UV squares in the cluster key, 0.19.15.0) and needs a new export in the game;
+  the HMI separately cuts triangles across whole-number UVs (atlas cells cannot tile).
+- Pi frame count in flight: frames are drawn only on new samples (`rate_hz` = 10) unless something animates; the
+  VESSEL drawing now sets `Display::vessel_spinning()` so main.cpp draws every tick, and the 3D model renders into a
+  cached target texture at `VESSEL_MODEL_HZ` (15). A perf line of ~600 frames/min means "drawn only on samples", not
+  necessarily a slow draw: compare draw + present with 33 ms. The perf line adds `vessel 3D N renders, project X ms,
+  submit Y ms`.
+- **Depth buffer (2026-12-04, `[display] vessel_depth`, `--vessel-depth zbuffer|painter`)**: black triangles across an
+  interstage/fairing cone, green/dark fragments around engine mounts = the painter's sort, which can never order a
+  shell around another part (live "Orion": the ICPS decoupler cone around the DHSS stage). Default now a CPU z-buffer:
+  `rasterize_model` (core; visibility pass = depth + triangle id, then shading each pixel once; two-sided lighting,
+  back faces +0.5 px depth) run by `ModelRenderer` on its own thread; the UI thread uploads only `ModelRaster::dirty`
+  into a streaming texture. Painter's stays the fallback. No GPU depth: SDL_Renderer has none and a raw GL path would
+  miss Metal (Mac/iOS) and WebGL. Cost: `KSPHMI_DEMO_VESSEL=<dump> ksphmi_tests vessel_model_projection_cost` prints
+  `VESSEL_MODEL_ZBUFFER_MS` (Orion 53k tris: 7.5 ms raster on the PC; Pi ~3x slower). Perf gotchas met: std::floor/ceil
+  are libm calls on x86-64 without SSE4.1 (use `ifloor`/`iceil`), a branchy pixel test mispredicts (select instead),
+  span rows from the edge crossings with 0.01 px slack (1 px slack doubled the tests). Render tests set
+  `set_vessel_render_thread(false)` (Screen helper) so a draw() finishes its render; don't leave `KSPHMI_DEMO_VESSEL`
+  exported when running `./ci test_hmi` (the wire fixture test then reads the dump and fails).
+- Isolating parts offline: a scratch script that keeps only some `i=PART,...` manifest lines (and fixes `instances=`)
+  plus kRPC `space_center.active_vessel.parts.all` names/modules (same order as the wire's parts, clamps skipped) told
+  which part was which. Decimation check (plugin < 0.19.31.0): the largest `tris=` of the dump's meshes is the
+  per-mesh cap (Orion: ~518). From 0.19.31.0 read the `vessel model budgets` lines in KSP.log instead.
+- Mesh budget offline (0.19.31.0): the plugin exports only decimated meshes, but the ORIGINALS are in the install's
+  `.mu` files. Map part names (`space_center.active_vessel.parts`, or the wire's order) to cfg PART blocks
+  (`model =` / `mesh =`, names with `.` are `_` in cfg) by one walk over GameData (~50 s on /mnt/d), read the
+  `.mu` with a Python mu reader (Taniwha's io_object_mu `mu.py`: it swaps y/z and reverses winding for Blender,
+  undo both) and match each dumped mesh to the part's .mu mesh with the nearest bounds (clustered dumps shrink
+  bounds by up to ~12 %). A scratch dotnet tool linking VesselModelFormat.cs + VesselModelSimplify.cs then rebuilds
+  the bundle through any pipeline (old cap + `Cluster`, new `Allocate` + `Decimate`, or none) for `KSPHMI_DEMO_VESSEL`
+  renders. Scratchpad only: never commit .mu-derived meshes. The white dotted ring on the Orion's core tank is in
+  the undecimated original too (not decimation).
+- Simplifier gotchas: weld keys must fold -0 into 0 (a lathe's seam column at sin(2 pi) is -2e-16); pick each
+  vertex's cheapest VALID collapse (try a few neighbours), or skinny strips stall the passes; a test mesh with
+  inconsistent winding locks its vertices (directed edge used twice) and falls back to clustering.
+- Plugin export: decimation/encoding run on a pool thread (`ModelJob`, copies only); Unity's thread does mesh array
+  copies and GPU read-backs. The finish line names the slowest step of each kind; a single read-back or array copy is
+  the floor of the busiest frame.
+
+## Adding a flight scene (CONTRACTS, VESSEL, MAP VIEW, DOCKING; 2026-12-03/04)
+
+A new scene (CONTRACTS, VESSEL, MAP VIEW, CAMERAS) in the Ctrl+"+"/"-" / numpad `*` `/` cycle touches, in order: `FlightScene` + `FLIGHT_SCENES` and
+`Ctl::Tab*` (cockpitinput.hpp/.cpp: name, parse, legend, press), `ribbon_layout` (tabs are computed from
+`FLIGHT_SCENES`), a `paint_X_scene(art, live)` + layout + hit file, `Display::X_scene/X_shown/X_hit`, the Classic
+draw branch, `GameSkin` (art key + paint branch), `ApolloSkin` (`Screen` enum, `key_for`, both build/draw branches
+and every `screen == ORBIT` header test), the click branch in main.cpp, `--flight-scene` usage text and the
+`[display] flight_scene` comment. The enum order is the cycle order; the `Ctl::Tab*` order must match it
+(`ctl_at(Ctl::TabInstruments, i)`). Also a new scene's kRPC reads go into the web service allowlist. Existing tests pin the cycle (`step_scene` checks in test_core, the tab list in
+the cockpit layout render test): update them.
+- Data polled only while the scene shows goes through a `Source::set_X(bool)` virtual: `KrpcSource` (atomic +
+  wake) AND `ReduxSource` (store + forward to `krpc_`, also when the fallback is created). `tools/verify.py`
+  `check_hmi_source_forwarding` fails if Redux does not forward it (the MechJeb "no data" bug of 2026-12-02).
+- Plugin data = a text report with a shared fixture in `hmi-cpp/tests/data/` (plain-C# formatter tested in
+  `tools/plugin-shipreport-tests`, HMI parser test, demo text, kspsim). Generate the fixture from the C# test's
+  output once the design is right, then all copies must match it byte for byte.
+- A poller that keeps the last report through errors must also clear `problem()` when the same text comes back
+  (the first ContractsPoller kept the old error forever).
+- Overlays over every flight scene (contract popups, 2026-12-04): each skin's draw() ends with
+  `d_.contract_popup(c, painter, s, now)` using its own painter (GameSkin::draw, ApolloSkin::draw, the Classic
+  branch of Display::draw_screen); a new skin must too. Anything drawn after the art cache must keep
+  `Display::animate()` off (it redraws the NavBall globe over the layer) and force full frames in main.cpp
+  (`popup_busy()`), including the one frame after it vanishes. Popup events come from a watcher whose first report
+  is a baseline: reset it on reconnect and on leaving flight, never on a vessel/SOI change (follow() re-enters).
+- Transitions for a popup: `--demo` scripts them in time (contracts.hpp `DEMO_PARAM_AT` / `DEMO_DONE_AT`;
+  `--seconds 3` / `9` screenshots); kspsim `KrpcServer.finish_contract(id, state)` changes the served report.
+- A painter's lamp legend is tiny in apollo/steampunk (`r.h * .5`, steampunk letters beside a bulb): for a
+  badge, fill `p.lamp_color(lit)` yourself and letter it with `p.text(..., p.lit_ink())`.
+- Render captures: `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests <filter>` or
+  `ksphmi --demo --skin S --flight-scene X --size 1260x840 --screenshot F` with
+  `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu{,/pulseaudio}` in WSL.
+- Render tests with `on_text` only see live-pass text: GameSkin/Apollo bake frame titles into cached art, so
+  assert on rows drawn every frame. EVA is `Snapshot::vessel_type == "eva"` (`eva()`), not `nav->eva`.
+- Flight cautions (2026-12-05): one order for every skin's single caution window lives in `include/cautions.hpp`
+  (`caution_flags`, `top_caution`, `other_cautions`, `caution_text`, `periapsis_level`, `resource_level`); never
+  re-derive a priority in a skin. Fit tests: Steampunk/Apollo `label()` draws one glyph per `c.text`, so `on_text`
+  sees single characters (gather them by x, spaces are skipped); FlightDeck/GameSkin/Classic report the whole
+  string, and GameSkin ellipsizes ("PE SURFAC...") when the fitted text is still too wide, so assert the exact
+  string, not only the rect. To test cached lamp art, call `FlightDeck(display).draw(canvas, true, snap, 0)` on the
+  test canvas with `on_text` set. Mutation-check fit tests (widen the room): 1.8u legends fit without shrinking at
+  most sizes, so a passing test may be measuring nothing.
+- A drawing placed on a light painted panel (Apollo) needs its own dark well (`p.well()` in the art pass), and
+  the style's text colour must be light on it.
+- Scene text size is not set per call: `readable_units()` in cockpit.hpp scales every CockpitPainter text()/
+  measure() (floor 1.95u). Three implementations must apply it: base CockpitPainter, GameCockpitPainter
+  (gameskin.cpp, `Paint::text`) and InstrumentCockpitPainter (apollo.cpp, plus its lamp legends). Check the
+  result with screenshots at 1260x840 of cockpit, mechjeb, orbit, contracts in ksp1 and apollo.
+- MechJeb scene (2026-12-03): MODULES menu on the left, the module page flows its groups (`Flow::add` builds a
+  group where it would go, measures it, then moves it or drops it if it lands on another sheet) with PAGE n/m.
+  New groups go into `page_groups`, the ARM / ENGAGE group first. Any rect a group sets (arm_text, status,
+  notice, flight) must be restored when the group lands on another sheet; Flow does this for those four.
+
+## CAMERAS scene (2026-12-04, plugin 0.19.26.0, docs/hmi.rst "CAMERAS scene")
+
+- Files: `camerafeed.hpp/.cpp` (core: format v1 parsers, RGB565/zlib decode, `CameraSelection` by id, `TcpCameraFeed`
+  thread, `DemoCameraFeed`, `synthetic_camera_frame`), `camerascene.hpp/.cpp` (layout, hits, painter), plugin
+  `CameraFormat.cs` (plain) + `CameraStream.cs` (`CameraServer` TCP 50004 + `CameraStreamer`), kspsim `cameras.py`.
+  Four copies of the format: plugin, HMI, kspsim, fixture `tests/data/camera_stream_v1.txt`
+  (`KSPHMI_WRITE_FIXTURES=1` on the plugin tests rewrites it).
+- Its own TCP channel, not kRPC and not the telemetry thread: `main.cpp` owns the feed, `set_active(scene shown)` every
+  tick; the feed connects only then (host = `Source::game_address()`: KrpcSource `target()`, Redux forwards to its kRPC
+  fallback). The Display gets `set_cameras(feed->latest())`; one streaming ARGB8888 texture (`camera_image`), uploaded
+  only when the `shared_ptr` frame changes, freed by `release_unused`. Frames drawn per new picture + 4 Hz, not every tick.
+- Keys: on CAMERAS Ctrl+6 / Ctrl+7 and numpad 6 / 7 (the remote's `map=` / `focus=` counts) step the camera; no numpad
+  key was free (install `settings.cfg`: + - . are KSP's; * / 0-9 Enter are the remote's), so no plugin key change.
+- kRPC `DockingCamera` (GameData/kRPC/KRPC.DockingCamera.dll) only wraps the DockingCamKURS / OLDD mod
+  (`OLDD_camera_.API`, strings in the DLL): `Available` is false without it. RPM's camera recipe read with
+  `build/managed-inspect` (`JSI.FlyingCamera.*`: camera names GalaxyCamera, Camera ScaledSpace, Camera VE Underlay /
+  Overlay, Camera 01 (skipped on D3D from KSP 1.9), Camera 00, FXCamera; culling mask & ~(1<<16|1<<20)).
+- Which part is "a camera" on a save: grep the vessel's block in `saves/<game>/persistent.sfs` for `MODULE name`
+  (the user's "Elios light" has only a claw: ModuleGrappleNode). Game-side cost: KSP.log `cameras perf:` line.
+  The HMI SIZE row reads `640x360 OF 960x540` while the plugin's fallback is on (`cameras: falling back to 640 px
+  wide (game frame +X ms per render ...)` in KSP.log: since 0.19.32.0 only above 35 ms per render). `pipeline up to
+  D frames, full P times` in the perf line: P large means the GPU read-back or the encoder is the limit.
+- Offline checks: `ksphmi --demo --flight-scene cameras [--demo-cameras 0]`; end to end against kspsim on spare ports
+  (other agents' kspsim may hold 50000/50004): `python -m kspsim --headless --no-board --address 127.0.0.1 --rpc-port
+  50120 --stream-port 50121 --camera-port 50124` and a `--config` TOML with `[krpc]` those ports, `discovery = false`
+  and `[cameras] port = 50124`. A `timeout`-wrapped kspsim keeps its ports until it exits: pick new ports per run.
+- Live lessons (0.19.28.0): two HMIs (Pi + Mac) on a one-client server kick each other out every 3 s (KSP.log
+  `cameras: client` alternating): serve several. `Camera.CopyFrom` copies custom view / projection matrices (scatterer,
+  Deferred): reset them or the copy's background follows the flight camera. `Camera.allCameras` lists only enabled
+  cameras (Camera 00 is off in IVA): find by name among `Resources.FindObjectsOfTypeAll<Camera>()` in a valid scene.
+  A new RenderTexture is not cleared: clear it, or uncovered pixels show GPU leftovers. Colour mix-ups: the perf line's
+  mean colour and the setup line's target format; the fixture's colour bar pins the RGB565 path end to end.
+  Live Pi screenshot (read only): `ssh ksphmi 'pkill -USR1 -x ksphmi; sleep 1; cat $XDG_RUNTIME_DIR/ksphmi-shot.png'`.
+- Scatterer / EVE / TUFX hook only the game's own cameras (scatterer IL: `SkySphereLocalRenderer.OnWillRenderObject`
+  compares `Camera.current` with its near camera; strings `Camera 00`, `Camera ScaledSpace`, `TRReflectionCamera`):
+  copies get no sky. 0.19.30.0 draws a fallback sky (GL quads) and logs `cameras: layers alone` (coverage per layer,
+  components / command buffers on the game's cameras); read it before trying to hook scatterer. Inspect a mod DLL
+  with `build/managed-inspect` (copy it to the scratchpad first) and `strings -e l` for its camera names.
+- Measured offline (two real KSP screenshots scaled): RGB565 640x360 = 450 KB, zlib-1 83-157 KB (CPython deflate
+  2.5-4.7 ms, inflate 1.1-1.6 ms); 480x270 48-94 KB. The plugin's game-frame cost is not measured yet.
+## DOCKING scene (2026-12-04, docs/hmi.rst "DOCKING scene")
+
+- DPAI's concept (NavyFish's mod, not installed: never copy its code or art) between ORBIT and VESSEL. Core
+  `docking.hpp/.cpp` (`Docking` sample, `solve_docking`, `docking_scale`, `docking_speed_limit`, `demo_docking`),
+  scene `dockingscene.hpp/.cpp`, kRPC reads `DockingStreams` in telemetry.cpp (no plugin change; read only).
+- Frame: everything in the own port's `DockingPort.ReferenceFrame` (x right, y out, z out of the bottom); screen up is
+  -z. Roll needs the target port's z axis: `TransformDirection((0,0,1), target frame, own frame)` (unambiguous, unlike
+  `DockingPort.Rotation`'s convention). Velocity = `Part_Velocity(target part, own frame)`.
+- Port choice = synchronous calls (titles and frames cached); keep it off the per-sample path: it runs when the 2 Hz key
+  streams change, or every 5 s while automatic. Log line `docking: own ..., target ...` on each change (`./ci test_hmi
+  --sim` greps it against `kspsim --docking`).
+- kspsim: `tools/kspsim/docking.py` mirrors `demo_docking` (same numbers; keep both in step). Without `--docking` it
+  answers `Parts.Controlling` (a non-port part), `Parts.DockingPorts` = [] and `Vessel.ReferenceFrame`, so the scene
+  shows NO TARGET instead of a kRPC error. A new kRPC read also goes into `READ_ONLY_METHODS` (web service).
+- Signs of pitch / yaw / roll not yet checked against a live approach (game was closed): compare with KSP's view
+  (or DPAI's) on the first real docking and fix `solve_docking` + its test together.
+- Captures: `KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests docking` (contract popups cover --demo screenshots
+  for the first ~15 s; the render tests have none).
+
+## DESCENT ground map (2026-12-04, docs/hmi.rst "DESCENT view")
+
+- Terrain comes from `KSPHMIFlight.TerrainTile(body, level, x, y)` (plugin `TerrainTiles`, format v1, fixture
+  `terrain_tile_v1.txt`; four copies: TerrainFormat.cs, terrain.cpp, tools/kspsim/terrain.py, fixture). Never commit
+  game-derived tiles or images; fixtures and `--demo-descent` (demo_terrain_tile) are synthetic.
+- Stock/modded terrain is procedural: the faithful source is the live PQS (`GetSurfaceHeight` + every PQS mod's
+  `OnVertexBuild` on the static `PQS.vbData` the height pass leaves, read by reflection). Read the game's managed
+  members with tools/managed-inspect (`members Assembly-CSharp.dll PQS`, `il ... PQS.Mod_OnVertexBuild`).
+- Parallax Continued replaces every stock body's scaled material with one whose colour map is `_ColorMap`, not
+  `_MainTex`: that is why Kerbin had no body look (only OPM bodies on Kopernicus had one) until 0.19.12.0, and again
+  until 0.19.22.0 (`_MainTex` was tried first, found a 4x4 placeholder and the search stopped).
+- Check what the live game says at a point without touching it (read-only kRPC from WSL, address = default gateway):
+  `body.biome_at(lat, lon)`, `body.surface_height` (clamped to sea level) vs `body.bedrock_height` (below 0 = water).
+  Kerbin 1.33N 60.57E: bedrock -79 m, biome Grasslands: KSP's biome map is coarse; the plugin's water flag was right.
+- The map texture is built once per window / terrain revision / look / colour mode at half the map size
+  (`descent_map_key_`); labels are lettered with `c_.text` in the skin's face (not the `orbit_label` hook, whose
+  sizes differ per skin) so their dark backings measure exactly; Apollo/Steampunk text is not seen by `on_text` when
+  it goes through the hook. Capture: `--demo-descent --skin S --flight-scene orbit --size 1260x840 --seconds 3`.
+- `TerrainPoller` tests need a temp cache dir; on the Pi the cache is `~/.cache/ksphmi/terrain` (or
+  `$KSPHMI_TERRAIN_CACHE`). Measure the tile cost in the game from KSP.log (`terrain tile ... us per cell`).
+- `--screenshot` always draws off-screen with SDL's software renderer. To capture what the GPU renderer (Metal on
+  macOS) really drew, run the full-screen HMI with `XDG_RUNTIME_DIR=DIR` and `kill -USR1 <pid>`: the next frame goes
+  to `DIR/ksphmi-shot.png` (log line `live screenshot:`). Compare it with a `--screenshot --size WxH` render to tell
+  renderer differences from drawing differences (2026-12-04: the Tracking sweep was translucent in both on the Mac).
+- clang (macOS, iOS) rejects int -> double narrowing in braced initializers (`Point2{rect.x, y}`,
+  `-Wc++11-narrowing`); GCC (PC, Pi, cross builds) only warns, so a PC-built commit can break the Mac build.
+  Write `double(rect.x)`. From the Mac, reach the Pi as `ssh ksphmi` (its alias sets the Pi's user), never the
+  bare `kspKontrollerPi.local`, which logs in with the Mac's user and is refused.
+
+## HMI in the browser (2026-12-04, docs/hmi.rst "HMI in the browser")
+
+- WebAssembly build of hmi-cpp (Emscripten, SDL2/SDL2_ttf ports) served by the Pi's `ksphmi-web.service`
+  (`hmi-cpp/web/ksphmi_web.py`, stdlib only, HTTPS 8443, self-signed cert in `~/dev/run/ksphmi/web`), which bridges
+  WebSockets to kRPC TCP 50000/50001 and UDP 50002. Read-only unless the page unlocks with `[web] pin` from
+  `~/dev/run/ksphmi/config.local.toml`; refused calls are logged in `journalctl _SYSTEMD_USER_UNIT=ksphmi-web.service`.
+- emsdk lives in `build/emsdk` (in a worktree: symlink it from the main checkout's build/). `./ci build_hmi_web`,
+  `./ci test_hmi_web` (service tests + kspsim -> service -> ksphmi.js in Node -> `build/hmi-web-test/web-e2e.png`),
+  `./ci deploy_hmi_web [--install]` (interactive only, deploy lock).
+- `?game=sim` (2026-12-04): ksphmi_web.py bridges `/ws/sim/tcp|udp/PORT` to kspsim on the Pi (`--sim-address`,
+  `--sim-ports 50010,50011,50012`, `--no-sim`), control without the PIN there only; `kspsim-web.service` comes from
+  `./ci deploy_sim_web --install` (docs/simulator.rst "On the Pi"). app.js changes need `./ci deploy_hmi_web` too.
+- A new kRPC procedure the HMI calls must be added to the service's read-only allowlist (`READ_ONLY_METHODS` in
+  ksphmi_web.py) when it only reads, or the browser HMI shows it missing; `test_web_service.py` lists both kinds.
+- All socket calls go through `net.hpp` (`connect_to`, `send_to`, `recv_from`, `pending_error`, ...): a raw
+  `connect()`/`sendto()` elsewhere compiles but bypasses `src/webnet.cpp` in the browser.
+- Gotchas found: exceptions need `-fwasm-exceptions` (else `Aborted` at the first throw); `target_link_options`
+  dedups repeated `--preload-file`: use `"SHELL:--preload-file A@B"`; with PROXY_TO_PTHREAD the pthread's JS `ENV` is
+  its own copy, so the page's settings paths are imported with `setenv` (`web::import_environment`); in Node,
+  `require('ksphmi.js')` ignores a global `Module` (the script declares its own `var Module`): evaluate it with
+  `vm.runInThisContext` (`web/node_run.js`) and Node reads the HMI's arguments from that Module only then.
+- The RFC 6455 GUID is `258EAFA5-E914-47DA-95CA-C5AB0DC85B11`: a mistyped one (2026-12-04) passed our own Python
+  tests but Chrome ("Incorrect 'Sec-WebSocket-Accept' header value") and Node ("The operation was aborted") refused
+  every upgrade. `test_websocket_accept_matches_rfc6455` checks the RFC's own example.
+- Real Chrome from WSL: headless `--screenshot` shows nothing useful (no console). Drive Windows Chrome over CDP with
+  the Windows Python (`--remote-debugging-port` listens on Windows' 127.0.0.1 only, not reachable from WSL):
+  console lines, exceptions, `Module.ksphmiFrames` and a `Page.captureScreenshot` (see the hmi.rst section).
+- Frames: software renderer, 6-24 ms per 1280x800-2560x1600 frame in wasm on the PC; no browser on the PC to test
+  the page itself (no Chromium/Firefox installed): check the page on the LAN after a deploy.
+- Pi screen GAME / SIMULATOR (user, 2026-12-04; docs/hmi.rst "Pi screen source"): `ksphmi.service` sets
+  `KSPHMI_SOURCE_FILE=%h/dev/run/ksphmi/source.toml`; `SwitchSource` (src/sourceswitch.cpp) reads it every 0.5 s and
+  switches live between the usual source and kspsim at 127.0.0.1:50010/50011 (context 50012, no discovery), then
+  writes `source.applied` next to it. kspsim's page (:8090, `--pi-source-file`) writes the file. Diagnose with
+  `cat ~/dev/run/ksphmi/source.{toml,applied}` and `journalctl --user -u ksphmi | grep "Pi screen source"`. On SIM
+  every skin shows an amber SIMULATOR badge and the waiting screen's server line starts with SIMULATOR. A switch stops
+  the old target after starting the new one (its queued commands die with it), so commands never cross over.
+  Deploy both sides: `./ci deploy_hmi` (unit + binary) and `./ci deploy_sim_web` (unit + page). `--address` runs and
+  `KSPHMI_LOCAL_CONFIG=/dev/null` (tests) never create the switch.
+- Art per source (2026-12-04: after a SIM visit the simulator's noise Kerbin stayed on the game's LINK SEARCH screen,
+  because Display kept looks "while a sample lacks them" across the switch). `HeldLooks` (bodylooks.hpp) drops looks,
+  details, reliefs and game art when `Snapshot::source_label` changes (journal `body looks and game art dropped: the
+  source is now ...`); the sim target caches in `~/.cache/ksphmi/{looks,terrain,gameart,models}-sim`
+  (`KrpcSource::Options::cache_scope`, `scoped_cache_dir`). Reliefs are read from disk "at once" by name, so a shared
+  dir WOULD leak across sources. Offline repro of a switch: kspsim headless on 50010/50011/50012 + `ksphmi --config F`
+  (`[krpc]` a closed port, `discovery = false`) with `KSPHMI_SOURCE_FILE=T` and `XDG_CACHE_HOME=scratch`; write
+  `source = "sim"`, then `"game"` from a background `sleep 20`, `--screenshot X --seconds 32` lands on the waiting
+  screen. Start kspsim with `exec` in its subshell or `kill $!` leaves python running on the ports.

@@ -1,5 +1,9 @@
+#include "cautions.hpp"
+#include "buildinfo.hpp"
 #include "display.hpp"
+#include "gputextures.hpp"
 
+#include "audio.hpp"
 #include "cockpit.hpp"
 #include "mechjebpage.hpp"
 #include "gameskin.hpp"
@@ -7,10 +11,14 @@
 #include "resource_ui.hpp"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cmath>
+#include <cstddef>
 #include <initializer_list>
 
 #include "apollo.hpp"
+#include "glyphs.hpp"
+#include "tracking.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
 #include "log.hpp"
@@ -129,6 +137,11 @@ Display::Display(const Config& cfg, Canvas& canvas)
       skin_(config_skin_ == "auto" ? auto_skin("") : config_skin_) {
     orbit_art_ = std::make_unique<OrbitArt>();
     target_art_ = std::make_unique<OrbitArt>();
+    if (const char* file = std::getenv("KSPHMI_GAME_ART"); file && *file) {  // --demo / screenshots: a synthetic atlas
+        std::string why;
+        game_art_ = fixed_game_art_ = load_game_art_file(file, &why);
+        log::info("ksphmi.display", game_art_ ? std::string("game art from ") + file : "KSPHMI_GAME_ART " + std::string(file) + ": " + why);
+    }
     if (!known_skin(cfg.display.skin) && cfg.display.skin != "auto")
         log::warning("ksphmi.display", "unknown skin '" + cfg.display.skin + "', using auto");
     log::info("ksphmi.display", "skin: " + skin_ + (config_skin_ == "auto" ? " (auto until a game answers)" : " (config)"));
@@ -174,6 +187,18 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
 namespace {
 
 /// Blue (cold) to green, yellow, orange and red at the part's maximum temperature.
+// Largest size (0.05 unit steps, at most `units`, at least `least`) at which `s` fits in `room` pixels.
+float fit_units(Canvas& c, const std::string& s, float units, double room, float least = 1.2f) {
+    float size = units;
+    while (size > least && c.text_width(c.font(size), s) > room) size = std::max(least, size - .05f);
+    return size;
+}
+
+std::string upper_text(std::string text) {
+    for (char& ch : text) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return text;
+}
+
 Color heat_color(int percent) {
     static const std::pair<double, Color> stops[] = {
         {0, {40, 90, 220}}, {.4, {60, 200, 120}}, {.65, {240, 220, 60}}, {.85, {250, 140, 40}}, {1, {235, 40, 40}}};
@@ -189,41 +214,435 @@ Color heat_color(int percent) {
     return stops[std::size(stops) - 1].second;
 }
 
+/// `c` lit like a vertical cylinder at `t` across it (-1 left edge, +1 right edge): light from the upper left, a
+/// highlight a third of the way in, dark edges. `dim` darkens the whole part (depth).
+Color cylinder_shade(Color c, double t, double dim) {
+    t = std::clamp(t, -1.0, 1.0);
+    const double n = std::sqrt(std::max(0.0, 1 - t * t));
+    double f = .38 + .78 * std::max(0.0, -.42 * t + .91 * n);
+    f *= dim;
+    const double spec = .38 * std::exp(-std::pow((t + .38) / .2, 2)) * dim;
+    auto ch = [&](uint8_t v) { return uint8_t(std::clamp(v * f + 255 * spec, 0.0, 255.0)); };
+    return Color{ch(c.r), ch(c.g), ch(c.b), c.a};
+}
+
 }  // namespace
+
+void Display::shaded(const std::vector<Point2>& polygon, Color base, double dim) {
+    if (polygon.size() < 3) return;
+    double l = 1e18, r = -1e18;
+    for (const Point2& q : polygon) l = std::min(l, q.first), r = std::max(r, q.first);
+    const double w = r - l;
+    if (w < 1.5) {  // a sliver: one colour
+        std::vector<Pt> pts;
+        for (const Point2& q : polygon) pts.push_back(Pt{float(q.first), float(q.second)});
+        c_.polygon(pts, cylinder_shade(base, 0, dim));
+        return;
+    }
+    // Vertical strips, each coloured at its points, so the shade runs smoothly across the part.
+    const int strips = std::clamp(int(w / 4), 2, 12);
+    for (int i = 0; i < strips; ++i) {
+        const auto strip = clip_between_x(polygon, l + w * i / strips, l + w * (i + 1) / strips);
+        if (strip.empty()) continue;
+        std::vector<Pt> pts;
+        std::vector<Color> colors;
+        for (const Point2& q : strip) {
+            pts.push_back(Pt{float(q.first), float(q.second)});
+            colors.push_back(cylinder_shade(base, (q.first - l) / w * 2 - 1, dim));
+        }
+        c_.gradient_polygon(pts, colors);
+    }
+}
 
 void Display::vessel(const Rect& rect, const Snapshot& s) {
     const double u = c_.u;
     panel(c_, rect);
-    c_.text("VESSEL", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
-    const double bw = 5.6 * u, bh = 2.3 * u, gap = .5 * u;
-    const double bx = rect.right() - 1.8 * u - 2 * bw - gap, by = rect.y + 1.7 * u;
-    for (int i = 0; i < 2; ++i) {
-        const bool on = (i == 1) == vessel_heat_;
-        const Rect r = Rect::f(bx + i * (bw + gap), by, bw, bh);
-        c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : Color{36, 44, 58});
-        c_.text(i ? "HEAT" : "FUEL", 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
+    c_.text(s.eva() ? "KERBAL" : "VESSEL", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
+    if (s.eva()) {  // no side view, so no FUEL / HEAT switch
+        vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u), s,
+                        VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
+        return;
     }
-    vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u), s,
+    // REAL / WIRE / FUEL / HEAT / STATE: a row of buttons under the title, the chosen one lit.
+    const auto cells = vessel_mode_cells(Rect::f(rect.x + 1.2 * u, rect.y + 4.6 * u, rect.w - 2.4 * u, 2.3 * u), .5 * u);
+    for (int i = 0; i < VESSEL_MODES; ++i) {
+        const bool on = static_cast<int>(vessel_mode_) == i;
+        const Rect& r = cells[size_t(i)];
+        c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : Color{36, 44, 58});
+        c_.text(vessel_mode_name(static_cast<VesselMode>(i)), 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
+    }
+    vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 7.5 * u, rect.w - 2.4 * u, rect.h - 8.7 * u), s,
                     VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
+}
+
+std::array<Rect, VESSEL_MODES> Display::vessel_mode_cells(const Rect& r, double gap) {
+    std::array<Rect, VESSEL_MODES> cells;
+    const double w = (r.w - gap * (VESSEL_MODES - 1)) / VESSEL_MODES;
+    for (int i = 0; i < VESSEL_MODES; ++i) cells[size_t(i)] = Rect::f(r.x + i * (w + gap), r.y, w, r.h);
+    return cells;
+}
+
+std::optional<bool> Display::vessel_view_lamp(const Snapshot& s) const {
+    // REAL is always the model and WIRE always lines: the switch is for the data modes only, dark otherwise.
+    if (vessel_mode_plain(vessel_mode_) || !model_allowed_ || !s.vessel_model || !s.vessel_wire || s.vessel_model->revision() != s.vessel_wire->revision)
+        return std::nullopt;
+    return model_chosen_;
+}
+
+static_assert(sizeof(ModelVertex) == sizeof(SDL_Vertex) && offsetof(ModelVertex, r) == offsetof(SDL_Vertex, color) &&
+                  offsetof(ModelVertex, u) == offsetof(SDL_Vertex, tex_coord),
+              "ModelVertex must match SDL_Vertex");
+
+bool Display::model_ready(const std::shared_ptr<const VesselModel>& model) {
+    if (model_built_ == model) return !model_failed_ && model_atlas_;
+    model_built_ = model;
+    model_failed_ = false;
+    c_.flush();  // the batch may still use the previous atlas
+    if (model_atlas_) gpu::destroy(model_atlas_), model_atlas_ = nullptr;
+    const double t0 = monotonic();
+    SDL_RendererInfo info{};
+    int max_side = 2048;
+    if (SDL_GetRendererInfo(c_.renderer(), &info) == 0 && info.max_texture_width > 0)
+        max_side = std::min({4096, info.max_texture_width, info.max_texture_height > 0 ? info.max_texture_height : 4096});
+    auto g = std::make_shared<ModelGeometry>(build_model_geometry(*model, max_side));
+    const int size = g->atlas_size;
+    model_atlas_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, size, size);
+    if (!model_atlas_ || SDL_UpdateTexture(model_atlas_, nullptr, g->atlas.data(), size * 4) != 0) {
+        log::warning("ksphmi.display", fmt::str("vessel 3D: atlas %dx%d upload failed (%s): wireframe instead", size, size, SDL_GetError()));
+        if (model_atlas_) gpu::destroy(model_atlas_), model_atlas_ = nullptr;
+        model_failed_ = true;
+        model_geometry_.reset();
+        return false;
+    }
+    SDL_SetTextureBlendMode(model_atlas_, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(model_atlas_, SDL_ScaleModeLinear);
+    if (!model_zbuffer_) {  // the depth-buffered rasterizer samples the atlas on the CPU; the painter's does not
+        g->atlas.clear();
+        g->atlas.shrink_to_fit();
+    }
+    model_geometry_ = g;  // a render still running keeps the previous one alive
+    model_wire_ = nullptr;  // project again
+    model_shown_ = false;
+    log::info("ksphmi.display", fmt::str("vessel 3D: %zu vertices, %zu triangles, atlas %dx%d (%zu textures, %d px cells), built in %.1f ms",
+                                  g->pos.size(), g->tris.size() / 3, size, size, g->textures, g->atlas_cell, (monotonic() - t0) * 1000));
+    return true;
+}
+
+void Display::draw_model(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker) {
+    model_target_used_ = true;
+    const ModelGeometry& geometry = *model_geometry_;
+    // The model goes into a plot-sized texture at VESSEL_MODEL_HZ: tens of thousands of triangles are projected and
+    // drawn 15 times a second, and every frame in between copies one texture (on the Pi a 51 000 triangle vessel
+    // submitted every frame cost 10 ms of draw and 5 ms of present, 2026-12-04).
+    // Depth-buffered (default, docs/hmi.rst "VESSEL 3D model"): projected and rasterized with a z-buffer on the CPU by
+    // model_renderer_'s thread, then only the changed rectangle is uploaded into a streaming texture. The painter's
+    // fallback ([display] vessel_depth = "painter", or no streaming texture) submits sorted triangles into a target
+    // texture: wrong wherever a part encloses another (interstages, fairings, engine mounts: black triangles).
+    const bool zbuffer = model_zbuffer_ && !geometry.atlas.empty() && !model_stream_failed_;
+    if (model_target_ && model_target_stream_ != zbuffer) c_.flush(), gpu::destroy(model_target_), model_target_ = nullptr;
+    if (!(zbuffer ? model_stream_failed_ : model_target_failed_) && (!model_target_ || model_tw_ != plot.w || model_th_ != plot.h)) {
+        c_.flush();  // the batch may still use the old target
+        if (model_target_) gpu::destroy(model_target_), model_target_ = nullptr;
+        model_target_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888,
+                                    zbuffer ? SDL_TEXTUREACCESS_STREAMING : SDL_TEXTUREACCESS_TARGET, plot.w, plot.h);
+        model_target_stream_ = zbuffer;
+        if (model_target_) {
+            SDL_SetTextureBlendMode(model_target_, SDL_BLENDMODE_NONE);  // opaque: the plot's own black is inside it
+        } else if (zbuffer) {
+            log::warning("ksphmi.display", fmt::str("vessel 3D: no %dx%d streaming texture (%s): painter's sort instead",
+                                                    plot.w, plot.h, SDL_GetError()));
+            model_stream_failed_ = true;
+        } else {
+            log::warning("ksphmi.display", fmt::str("vessel 3D: no %dx%d target texture (%s): the model is drawn every frame",
+                                                    plot.w, plot.h, SDL_GetError()));
+            model_target_failed_ = true;
+        }
+        model_tw_ = plot.w, model_th_ = plot.h;
+        model_wire_ = nullptr;  // render it again
+        model_shown_ = false;
+    }
+    if (zbuffer && model_target_) {
+        draw_model_depth_buffered(plot, wire, spin, pulse, marker);
+    } else {
+        const bool changed = model_wire_ != &wire || model_mode_ != vessel_mode_ || !(model_plot_ == plot) ||
+                             (spin_hold_ && spin != model_spin_);
+        const bool due = changed || model_wire_ == nullptr || now_ - model_at_ >= 1.0 / VESSEL_MODEL_HZ || now_ < model_at_;
+        if (due) {
+            const double t0 = monotonic();
+            // Projected in the texture's own pixels when there is one; the overlay is in screen pixels.
+            const Rect into = model_target_ ? Rect(0, 0, plot.w, plot.h) : plot;
+            const WireProjection proj = fit_vessel_wire(wire, into.x, into.y, into.w, into.h, spin);
+            project_model(geometry, wire, vessel_mode_, proj, model_frame_);
+            WireProjection screen = proj;
+            screen.ox += plot.x - into.x, screen.oy += plot.y - into.y;
+            model_overlay_ = vessel_overlay(wire, screen, pulse, marker);
+            ++model_projections_;
+            model_wire_ = &wire, model_mode_ = vessel_mode_, model_plot_ = plot, model_at_ = now_, model_spin_ = spin;
+            const double t1 = monotonic();
+            ++model_stats_.renders;
+            model_stats_.project_ms += (t1 - t0) * 1000;
+            if (model_target_) {
+                SDL_Texture* previous = SDL_GetRenderTarget(c_.renderer());
+                const Rect keep = c_.clip();
+                c_.set_clip(Rect(0, 0, c_.w, c_.h));
+                c_.set_target(model_target_);
+                SDL_SetRenderDrawColor(c_.renderer(), 0, 0, 0, 255);
+                SDL_RenderClear(c_.renderer());  // a clear never blends: no draw blend mode to set (or leak)
+                if (!model_frame_.indices.empty())
+                    SDL_RenderGeometry(c_.renderer(), model_atlas_, reinterpret_cast<const SDL_Vertex*>(model_frame_.verts.data()),
+                                       int(model_frame_.verts.size()), model_frame_.indices.data(), int(model_frame_.indices.size()));
+                c_.set_target(previous);
+                c_.set_clip(keep);
+                model_stats_.render_ms += (monotonic() - t1) * 1000;
+            }
+        }
+        c_.flush();
+        if (model_target_) {
+            c_.image(model_target_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+        } else if (!model_frame_.indices.empty()) {
+            SDL_RenderGeometry(c_.renderer(), model_atlas_, reinterpret_cast<const SDL_Vertex*>(model_frame_.verts.data()),
+                               int(model_frame_.verts.size()), model_frame_.indices.data(), int(model_frame_.indices.size()));
+        }
+    }
+    for (const WireSegment& l : model_overlay_.lines) {
+        const Color c{uint8_t(l.argb >> 16), uint8_t(l.argb >> 8), uint8_t(l.argb), 255};
+        if (l.black_box)
+            c_.fill_rect(float(l.a.first), float(l.a.second), float(l.b.first - l.a.first), float(l.b.second - l.a.second), c);
+        else
+            c_.line(Pt{float(l.a.first), float(l.a.second)}, Pt{float(l.b.first), float(l.b.second)}, std::max(1.0f, float(c_.u * .12)), c);
+    }
+}
+
+void Display::draw_model_depth_buffered(const Rect& plot, const VesselWire& wire, double spin, double pulse, double marker) {
+    // What the shown image depends on besides the spin: a new mode, plot or held angle is rendered at once on this
+    // thread (one slow frame on a button press); the spin, new fuel states and the like go through the render thread,
+    // whose result is shown one render later.
+    const bool now = !model_shown_ || model_mode_ != vessel_mode_ || !(model_plot_ == plot) || (spin_hold_ && spin != model_spin_);
+    const bool due = now || model_wire_ != &wire || now_ - model_at_ >= 1.0 / VESSEL_MODEL_HZ || now_ < model_at_;
+    auto job = [&] {
+        ModelRenderer::Job j;
+        j.geometry = model_geometry_;
+        j.tint = model_part_tints(wire, vessel_mode_);
+        j.proj = fit_vessel_wire(wire, 0, 0, plot.w, plot.h, spin);
+        j.w = plot.w, j.h = plot.h;
+        model_wire_ = &wire, model_mode_ = vessel_mode_, model_plot_ = plot, model_at_ = now_, model_spin_ = spin;
+        return j;
+    };
+    if (now) model_renderer_->render_now(job());
+    else if (due && model_renderer_->idle()) model_renderer_->start(job());
+    if (model_renderer_->ready()) {  // upload the finished render: the rectangle it changed
+        const double t0 = monotonic();
+        ModelRaster& r = model_renderer_->raster();
+        const ModelRaster::Box d = r.dirty;
+        if (!d.empty() && r.w == plot.w && r.h == plot.h) {
+            c_.flush();  // the batch may still copy the texture's previous contents
+            const SDL_Rect rect{d.x0, d.y0, d.x1 - d.x0, d.y1 - d.y0};
+            SDL_UpdateTexture(model_target_, &rect, r.color.data() + size_t(d.y0) * size_t(r.w) + size_t(d.x0), r.w * 4);
+        }
+        r.dirty = {};
+        WireProjection screen = model_renderer_->job().proj;
+        screen.ox += plot.x, screen.oy += plot.y;
+        model_overlay_ = vessel_overlay(wire, screen, pulse, marker);
+        ++model_projections_;
+        ++model_stats_.renders;
+        model_stats_.project_ms += model_renderer_->ms();  // the render thread's projection and z-buffer
+        model_stats_.render_ms += (monotonic() - t0) * 1000;  // this thread's upload
+        model_renderer_->take();
+        model_shown_ = true;
+    }
+    c_.flush();
+    c_.image(model_target_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+}
+
+void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::shared_ptr<const VesselModel>& model) {
+    const double u = c_.u;
+    c_.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), Color{0, 0, 0});  // Vessel Viewer's black
+    const double legend_h = 4.0 * u;
+    const Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
+    const bool offer_3d = model_allowed_ && model && model->revision() == wire.revision;
+    model_drawn_ = false;
+    if (plot.w > 4 && plot.h > 4) {
+        vessel_spinning_ = !spin_hold_;
+        const double spin = spin_hold_ ? *spin_hold_ : std::fmod(now_ * VESSEL_SPIN_DEG_PER_S, 360.0);
+        const double pulse = spin_hold_ ? .25 : now_ / VESSEL_PULSE_SECONDS;  // a held frame holds the pulse
+        const double marker = std::clamp(std::min(plot.w, plot.h) * .022, 2.0, std::max(2.0, .75 * u));
+        // REAL is the 3D model whatever the 3D switch says, WIRE always the wireframe, the data modes follow the switch
+        // (Ctrl+7, numpad Enter, the VESSEL scene's 3D button).
+        const bool want_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
+        if (offer_3d && want_3d && model_ready(model)) {
+            draw_model(plot, wire, spin, pulse, marker);
+            model_drawn_ = true;
+        } else {
+            const bool changed = wire_drawn_ != &wire || wire_mode_ != vessel_mode_ || plot.w != wire_raster_.width() ||
+                                 plot.h != wire_raster_.height() || (spin_hold_ && spin != wire_spin_);
+            if (changed || now_ - wire_at_ >= 1.0 / VESSEL_WIRE_HZ || now_ < wire_at_) {
+                if (plot.w != wire_raster_.width() || plot.h != wire_raster_.height()) wire_raster_.resize(plot.w, plot.h);
+                wire_lines_ = draw_vessel_wire(wire_raster_, wire, vessel_mode_, spin, pulse, marker);
+                ++wire_rasters_;
+                wire_drawn_ = &wire, wire_mode_ = vessel_mode_, wire_at_ = now_, wire_spin_ = spin;
+                c_.flush();  // the batch may still hold last frame's copy of the texture
+                if (!wire_texture_ || wire_tw_ != plot.w || wire_th_ != plot.h) {
+                    if (wire_texture_) gpu::destroy(wire_texture_);
+                    wire_texture_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING,
+                                                      plot.w, plot.h);
+                    if (wire_texture_) SDL_SetTextureBlendMode(wire_texture_, SDL_BLENDMODE_NONE);
+                    wire_tw_ = plot.w, wire_th_ = plot.h;
+                }
+                if (wire_texture_) SDL_UpdateTexture(wire_texture_, nullptr, wire_raster_.pixels(), plot.w * 4);
+            }
+            if (wire_texture_) c_.image(wire_texture_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+        }
+        if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
+            const std::string tag = model_drawn_ ? "3D" : "WIRE";
+            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+        } else if (vessel_mode_ == VesselMode::Real && !model_drawn_) {  // REAL without a model: the wireframe, and why
+            const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
+            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+        }
+    }
+    // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
+    const Color ink{196, 200, 204}, dim{120, 126, 132};
+    const double ly = area.bottom() - legend_h + .2 * u, lx = area.x + 1.2 * u, lr = area.right() - 1.2 * u;
+    const double bar_h = 1.0 * u, label_y = ly + bar_h + .35 * u;
+    auto swatch = [&](double x, Rgb rgb, const std::string& name, double cell) {
+        const double sw = std::min(1.6 * u, cell * .25);
+        c_.fill_rect(float(x), float(ly), float(sw), float(bar_h), Color{rgb.r, rgb.g, rgb.b});
+        c_.text(name, fit_units(c_, name, 1.5f, cell - sw - .8 * u, .9f), ink, x + sw + .4 * u, ly + bar_h / 2, Anchor::MidLeft);
+    };
+    auto gradient_bar = [&](double x0, double x1, const std::function<Rgb(double)>& color) {
+        const int steps = 32;
+        const double step = (x1 - x0) / steps;
+        for (int i = 0; i < steps; ++i) {
+            const Rgb c = color(i / double(steps - 1));
+            c_.fill_rect(float(x0 + i * step), float(ly), float(step + 1), float(bar_h), Color{c.r, c.g, c.b});
+        }
+    };
+    switch (vessel_mode_) {
+        case VesselMode::Real:
+        case VesselMode::Wire: break;  // the vessel's own look: nothing to explain
+        case VesselMode::Fuel: {
+            const double split = lx + (lr - lx) * .26;
+            swatch(lx, vv_fuel_color(-1), "NONE", split - lx);
+            gradient_bar(split, lr, [](double f) { return vv_fraction_color(f); });
+            const float units = fit_units(c_, "EMPTY  RESOURCES  FULL", 1.5f, lr - split);
+            c_.text("EMPTY", units, dim, split, label_y);
+            c_.text("RESOURCES", units, ink, (split + lr) / 2, label_y, Anchor::MidTop);
+            c_.text("FULL", units, dim, lr, label_y, Anchor::TopRight);
+            break;
+        }
+        case VesselMode::Heat: {
+            gradient_bar(lx, lr, [](double f) { return vv_heat_color(int(std::lround(f * 1000))); });
+            const float units = fit_units(c_, "100  % OF MAX TEMP  100", 1.5f, lr - lx);
+            c_.text("0", units, dim, lx, label_y);
+            c_.text("% OF MAX TEMP", units, ink, (lx + lr) / 2, label_y, Anchor::MidTop);
+            c_.text("100", units, dim, lr, label_y, Anchor::TopRight);
+            break;
+        }
+        case VesselMode::State: {
+            static const char* const names[] = {"ROOT", "ACTIVE", "IDLE", "OFF", "DEAD"};
+            const Rgb colors[] = {vv_state_color(true, 'i'), vv_state_color(false, 'a'), vv_state_color(false, 'i'),
+                                  vv_state_color(false, 'd'), vv_state_color(false, 'x')};
+            const double cell = (lr - lx) / 5;
+            for (int i = 0; i < 5; ++i) swatch(lx + i * cell, colors[i], names[i], cell);
+            break;
+        }
+    }
+}
+
+void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle& style) {
+    // A kerbal on EVA has no parts to draw: who it is instead (name, trait, experience level), with a helmet badge.
+    const double u = c_.u, cx = area.centerx(), room = area.w - 2 * u;
+    const double badge = std::min(area.w * .16, area.h * .17), by = area.y + area.h * .26;
+    const float line = std::max(1.0f, float(.25 * u));
+    c_.circle(float(cx), float(by), float(badge), style.empty);
+    c_.ring(float(cx), float(by), float(badge), line, style.outline);
+    const Rect visor = Rect::f(cx - badge * .62, by - badge * .38, badge * 1.24, badge * .78);
+    c_.rounded_rect(visor, float(badge * .3), style.fuel);
+    c_.rounded_rect(visor.inflate(-std::max(2.0, badge * .1), -std::max(2.0, badge * .1)), float(badge * .22),
+                    style.background);
+    double y = by + badge + 1.4 * u;
+    const std::string name = upper_text(s.vessel.empty() ? "Kerbal" : s.vessel);
+    y = c_.text(name, fit_units(c_, name, 2.6f, room), style.text, cx, y, Anchor::MidTop).bottom() + .6 * u;
+    if (s.kerbal && !s.kerbal->trait.empty()) {
+        const std::string trait = upper_text(s.kerbal->trait);
+        y = c_.text(trait, fit_units(c_, trait, 2.0f, room), style.fuel, cx, y, Anchor::MidTop).bottom() + .9 * u;
+    }
+    if (s.kerbal && s.kerbal->level) {  // five diamonds, the level's lit (KSP's stars)
+        const int level = std::clamp(*s.kerbal->level, 0, 5);
+        const double d = std::min(1.0 * u, room / 14), step = 3.2 * d;
+        for (int i = 0; i < 5; ++i) {
+            const float x = float(cx + (i - 2) * step), yy = float(y + d);
+            const std::vector<Pt> diamond = {{x, float(yy - d)}, {float(x + d), yy}, {x, float(yy + d)}, {float(x - d), yy}};
+            c_.polygon(diamond, i < level ? style.fuel : style.empty);
+            c_.polyline(diamond, true, std::max(1.0f, float(.12 * u)), style.outline);
+        }
+        y += 2 * d + .5 * u;
+        c_.text(fmt::str("LEVEL %d", level), 1.4, style.text, cx, y, Anchor::MidTop);
+    }
 }
 
 void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselStyle& style) {
     const double u = c_.u;
     const Rect previous_clip = c_.clip();
     c_.set_clip(previous_clip.clip(area));
+    if (s.eva()) {
+        kerbal_card(area, s, style);
+        c_.set_clip(previous_clip);
+        return;
+    }
+    if (s.vessel_wire) {
+        vessel_wire(area, *s.vessel_wire, s.vessel_model);
+        c_.set_clip(previous_clip);
+        return;
+    }
+    if (vessel_mode_ == VesselMode::State) {
+        // The older side view has fuel and heat only: say so instead of repeating FUEL (user, 2026-12-04).
+        c_.text("STATE VIEW NEEDS KSPSERIALIO 0.19.11",
+                1.6, style.text, area.centerx(), area.centery() - 1.2 * u, Anchor::Center);
+        c_.text("INSTALL THE NEW PLUGIN IN GAMEDATA", 1.2, style.text, area.centerx(), area.centery() + 1.4 * u, Anchor::Center);
+        c_.set_clip(previous_clip);
+        return;
+    }
+    const bool heat = vessel_mode_ == VesselMode::Heat;  // the side view has fuel and heat only
     const double legend_h = 3.4 * u;
     const Rect plot = Rect::f(area.x + .6 * u, area.y + .6 * u, area.w - 1.2 * u, area.h - legend_h - 1.2 * u);
     const VesselView* view = s.vessel_view.get();
+    // Derived materials: bare metal between the well and the outline colour, tank walls a little darker, edges
+    // halfway to the background, so every skin's palette (the green CRT too) keeps its own hue.
+    const Color metal = mix(style.empty, style.outline, .42), tank = mix(style.empty, style.outline, .22);
+    const Color edge = mix(style.outline, style.background, .5), grid = mix(style.background, style.outline, .09);
     if (!view || view->parts.empty()) {
         c_.text("NO VESSEL DATA", 1.5, style.text, plot.centerx(), plot.centery(), Anchor::Center);
     } else {
-        double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18;
-        for (const VesselPart& p : view->parts)
+        double x0 = 1e18, x1 = -1e18, y0 = 1e18, y1 = -1e18, d0 = 1e18, d1 = -1e18;
+        for (const VesselPart& p : view->parts) {
             for (const Point2& q : p.hull)
                 x0 = std::min(x0, q.first), x1 = std::max(x1, q.first), y0 = std::min(y0, q.second), y1 = std::max(y1, q.second);
-        const double scale = std::min(plot.w / std::max(x1 - x0, .01), plot.h / std::max(y1 - y0, .01));
-        const double cx = plot.x + plot.w / 2.0, cy = plot.y + plot.h / 2.0, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
-        const float lw = std::max(1.0f, float(.15 * u));
+            d0 = std::min(d0, p.depth), d1 = std::max(d1, p.depth);
+        }
+        const double inner_w = plot.w - 1.0 * u, inner_h = plot.h - 2.6 * u;  // room for the scale bar
+        const double scale = std::min(inner_w / std::max(x1 - x0, .01), inner_h / std::max(y1 - y0, .01));
+        const double cx = plot.x + plot.w / 2.0, cy = plot.y + inner_h / 2.0 + .3 * u, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+        // A faint grid every `step` metres (1, 2, 5, 10, ...) and a scale bar of one step.
+        const double target = 4.5 * u / scale;  // metres between lines, about 4.5u apart
+        double step = 0.5;
+        for (double decade = .1; step < target && decade < 1e5; decade *= 10)
+            for (double k : {1.0, 2.0, 5.0})
+                if (step < target) step = k * decade;
+        const double pitch = step * scale;
+        if (pitch >= 6) {
+            const float gw = std::max(1.0f, float(.08 * u));
+            for (double gx = cx - std::floor((cx - plot.x) / pitch) * pitch; gx <= plot.right(); gx += pitch)
+                c_.line({float(gx), float(plot.y)}, {float(gx), float(plot.bottom())}, gw, grid);
+            for (double gy = cy - std::floor((cy - plot.y) / pitch) * pitch; gy <= plot.bottom(); gy += pitch)
+                c_.line({float(plot.x), float(gy)}, {float(plot.right()), float(gy)}, gw, grid);
+            const float sx = float(plot.x + .8 * u), sy = float(plot.bottom() - .9 * u), lw2 = std::max(1.0f, float(.14 * u));
+            c_.line({sx, sy}, {float(sx + pitch), sy}, lw2, style.text);
+            c_.line({sx, sy - float(.4 * u)}, {sx, sy + float(.4 * u)}, lw2, style.text);
+            c_.line({float(sx + pitch), sy - float(.4 * u)}, {float(sx + pitch), sy + float(.4 * u)}, lw2, style.text);
+            c_.text(fmt::str("%g m", step), 1.1, style.text, sx + pitch + .6 * u, sy, Anchor::MidLeft);
+        }
+        const float lw = std::max(1.0f, float(.1 * u));
         for (size_t index : vessel_draw_order(*view)) {
             const VesselPart& part = view->parts[index];
             std::vector<Point2> screen;
@@ -232,27 +651,38 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
                 screen.push_back({cx + (q.first - mx) * scale, cy - (q.second - my) * scale});
                 pts.push_back(Pt{float(screen.back().first), float(screen.back().second)});
             }
-            if (vessel_heat_) {
-                c_.polygon(pts, heat_color(part.heat));
+            // Farther parts (radial ones behind the stack) a little darker: depth without a 3D model.
+            const double far = d1 - d0 > 1e-3 ? (part.depth - d0) / (d1 - d0) : 0;
+            const double dim = 1 - .28 * far;
+            if (heat) {
+                shaded(screen, heat_color(part.heat), dim);
+                if (part.heat >= 85) c_.polyline(pts, true, float(.35 * u), Color{255, 80, 40, 150});  // glowing hot
                 c_.polyline(pts, true, lw, style.heat_outline);
                 continue;
             }
-            c_.polygon(pts, part.fuel >= 0 ? style.empty : style.background);
+            shaded(screen, part.fuel >= 0 ? tank : metal, dim);
             if (part.fuel > 0) {
                 double top = 1e18, bottom = -1e18;
                 for (const Point2& q : screen) top = std::min(top, q.second), bottom = std::max(bottom, q.second);
-                std::vector<Pt> fill;
-                for (const Point2& q : clip_below(screen, bottom - (bottom - top) * part.fuel / 100.0))
-                    fill.push_back(Pt{float(q.first), float(q.second)});
-                if (fill.size() >= 3) c_.polygon(fill, style.fuel);
+                const double level = bottom - (bottom - top) * part.fuel / 100.0;
+                const auto fill = clip_below(screen, level);
+                if (fill.size() >= 3) {
+                    shaded(fill, style.fuel, dim);
+                    double l = 1e18, r = -1e18;  // the surface: a bright line across the tank at the level
+                    for (const Point2& q : fill)
+                        if (std::fabs(q.second - level) < .5) l = std::min(l, q.first), r = std::max(r, q.first);
+                    if (part.fuel < 100 && r > l)
+                        c_.line({float(l), float(level)}, {float(r), float(level)}, std::max(1.0f, float(.14 * u)),
+                                mix(style.fuel, Color{255, 255, 255}, .55));
+                }
             }
-            c_.polyline(pts, true, lw, style.outline);
+            c_.polyline(pts, true, lw, edge);
         }
     }
-    // legend
-    const double lx = area.x + 1.5 * u, lr = area.right() - 1.5 * u, ly = area.bottom() - legend_h;
+    // legend: swatches drawn like the parts
+    const double ly = area.bottom() - legend_h + .4 * u, lx = area.x + 1.5 * u, lr = area.right() - 1.5 * u;
     const double bar_h = 1.0 * u;
-    if (vessel_heat_) {
+    if (heat) {
         const int steps = 40;
         const double step = (lr - lx) / steps;
         for (int i = 0; i < steps; ++i)
@@ -261,11 +691,14 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
         c_.text("% OF MAX TEMP", 1.1, style.text, (lx + lr) / 2, ly + bar_h + .3 * u, Anchor::MidTop);
         c_.text("100", 1.1, style.text, lr, ly + bar_h + .3 * u, Anchor::TopRight);
     } else {
-        const double mid = (lx + lr) / 2;
-        c_.fill_rect(float(lx), float(ly), float(mid - lx - u), float(bar_h), style.fuel);
-        c_.fill_rect(float(mid + u), float(ly), float(lr - mid - u), float(bar_h), style.empty);
-        c_.text("FUEL", 1.1, style.text, (lx + mid - u) / 2, ly + bar_h + .3 * u, Anchor::MidTop);
-        c_.text("EMPTY", 1.1, style.text, (mid + u + lr) / 2, ly + bar_h + .3 * u, Anchor::MidTop);
+        static const char* const names[] = {"FUEL", "EMPTY", "NO TANK"};
+        const Color colors[] = {style.fuel, tank, metal};
+        const double cell = (lr - lx) / 3, sw = std::min(2.4 * u, cell * .3);
+        for (int i = 0; i < 3; ++i) {
+            const double x = lx + i * cell;
+            shaded({{x, ly}, {x + sw, ly}, {x + sw, ly + bar_h * 1.3}, {x, ly + bar_h * 1.3}}, colors[i], 1);
+            c_.text(names[i], 1.1, style.text, x + sw + .5 * u, ly + bar_h * .65, Anchor::MidLeft);
+        }
     }
     c_.set_clip(previous_clip);
 }
@@ -281,13 +714,18 @@ Rect Display::orbit_text(const std::string& s, float units, Color color, double 
 }
 
 Display::~Display() {
-    for (auto& [key, texture] : gauge_faces_) SDL_DestroyTexture(texture);
+    for (auto& [key, texture] : gauge_faces_) gpu::destroy(texture);
+    if (descent_map_) gpu::destroy(descent_map_);
+    if (wire_texture_) gpu::destroy(wire_texture_);
+    if (camera_texture_) gpu::destroy(camera_texture_);
+    if (model_atlas_) gpu::destroy(model_atlas_);
+    if (model_target_) gpu::destroy(model_target_);
     free_layer();
 }
 
 void Display::free_layer() {
-    if (layer_) SDL_DestroyTexture(layer_), layer_ = nullptr;
-    if (under_) SDL_DestroyTexture(under_), under_ = nullptr;
+    if (layer_) gpu::destroy(layer_), layer_ = nullptr;
+    if (under_) gpu::destroy(under_), under_ = nullptr;
     under_w_ = under_h_ = 0;
     layer_valid_ = false;
 }
@@ -298,10 +736,45 @@ bool Display::set_layer_cache(bool on) {
     return layer_cache_;
 }
 
+void Display::release_unused() {
+    // Per-scene GPU textures go with their scene: MAP VIEW's sphere caches (up to a view-sized target per body) and
+    // the VESSEL 3D render target are made again, once, when the scene is shown again.
+    if (!map_drawn_ && map_renderer_) c_.flush(), map_renderer_.reset();
+    if (!model_target_used_ && model_target_) {
+        c_.flush();
+        gpu::destroy(model_target_), model_target_ = nullptr;
+        model_tw_ = model_th_ = 0;
+        model_wire_ = nullptr;  // render it again
+        model_shown_ = false;
+    }
+    if (!camera_drawn_ && camera_texture_) {
+        c_.flush();
+        gpu::destroy(camera_texture_), camera_texture_ = nullptr;
+        camera_tw_ = camera_th_ = 0;
+        camera_uploaded_ = nullptr;
+    }
+    map_drawn_ = model_target_used_ = camera_drawn_ = false;
+}
+
 void Display::draw(const Snapshot& snap, double now) {
+    now_ = now;
+    release_unused();
+    vessel_spinning_ = false;
+    // The source's art is kept while a sample lacks it, but never shown for another source: a switch between the
+    // game and the simulator drops it, and the screens draw the bundled illustrations until the new source sends its
+    // own (user, 2026-12-04: the simulator's Kerbin stayed on the game's LINK SEARCH screen).
+    if (held_art_.take(snap.source_label, snap.body_looks, snap.body_details, snap.body_reliefs, snap.game_art)) {
+        log::info("ksphmi.display", "body looks and game art dropped: the source is now " +
+                                         (snap.source_label.empty() ? std::string("the game") : snap.source_label));
+        OrbitArt::set_looks(nullptr), OrbitArt::set_details(nullptr), OrbitArt::set_reliefs(nullptr);
+        game_art_ = fixed_game_art_;
+    }
+    if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);
+    if (snap.body_details) OrbitArt::set_details(snap.body_details);
+    if (snap.body_reliefs) OrbitArt::set_reliefs(snap.body_reliefs);
     layer_valid_ = false;
     if (layer_cache_ && !layer_) {
-        layer_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, c_.w, c_.h);
+        layer_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, c_.w, c_.h);
         if (layer_) {
             SDL_SetTextureBlendMode(layer_, SDL_BLENDMODE_NONE);
         } else {
@@ -325,8 +798,8 @@ void Display::capture_under_globe(const Rect& square) {
     const Rect s = Rect(0, 0, c_.w, c_.h).clip(square);
     if (s.w <= 0 || s.h <= 0) return;
     if (!under_ || under_w_ != s.w || under_h_ != s.h) {
-        if (under_) SDL_DestroyTexture(under_);
-        under_ = SDL_CreateTexture(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, s.w, s.h);
+        if (under_) gpu::destroy(under_);
+        under_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, s.w, s.h);
         under_w_ = under_ ? s.w : 0, under_h_ = under_ ? s.h : 0;
         if (!under_) return;
         SDL_SetTextureBlendMode(under_, SDL_BLENDMODE_NONE);
@@ -339,7 +812,7 @@ void Display::capture_under_globe(const Rect& square) {
 }
 
 bool Display::animate() {
-    if (!layer_cache_ || !layer_valid_) return false;
+    if (!layer_cache_ || !layer_valid_ || popup_rect_.w > 0) return false;
     c_.blit(layer_, Rect(0, 0, c_.w, c_.h), Rect(0, 0, c_.w, c_.h));
     c_.blit(under_, Rect(0, 0, under_rect_.w, under_rect_.h), under_rect_);
     const Rect keep = c_.clip();
@@ -351,6 +824,25 @@ bool Display::animate() {
 }
 
 void Display::draw_screen(const Snapshot& snap, double now) {
+    draw_scene(snap, now);
+    if (!snap.source_label.empty()) {
+        source_badge(snap.source_label);
+        c_.flush();
+    }
+}
+
+void Display::source_badge(const std::string& label) {
+    const double u = c_.u;
+    Font& f = c_.font(2.6f, true);
+    const double pad = 1.4 * u;
+    const double w = c_.text_width(f, label) + 2 * pad, h = f.height() + 0.6 * u;
+    const Rect box = Rect::f(c_.w / 2.0 - w / 2, 0.6 * u, w, h);
+    c_.rounded_rect(box.inflate(0.5 * u, 0.5 * u), static_cast<float>(0.9 * u), Color{30, 18, 0, 255});
+    c_.rounded_rect(box, static_cast<float>(0.8 * u), Color{255, 176, 40, 255});
+    c_.text(label, 2.6f, Color{20, 14, 0, 255}, c_.w / 2.0, box.centery(), Anchor::Center);
+}
+
+void Display::draw_scene(const Snapshot& snap, double now) {
     // A keyboard choice wins; then the simulator's context reply; otherwise the [display] setting, where "auto"
     // follows the game that answers (ksp1 for KSP 1 over kRPC, ksp2 for KSP2 Redux; user 2026-11-16). Each skin keeps
     // its own caches (built lazily, released with the Display), so switching back and forth costs nothing after
@@ -359,10 +851,20 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
     else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
     else set_skin(config_skin_, "config");
+    popup_rect_ = Rect();
     cockpit_shown_ = cockpit_scene(snap);
     mechjeb_shown_ = mechjeb_scene(snap);
+    orbit_scene_shown_ = orbit_scene(snap);
+    contracts_shown_ = contracts_scene(snap);
+    docking_shown_ = docking_scene(snap);
+    vessel_scene_shown_ = vessel_scene(snap);
+    map_shown_ = map_scene(snap);
+    cameras_shown_ = cameras_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
+    if (snap.game_art) game_art_ = snap.game_art;  // kept while a sample lacks it (dropped on a source switch: draw())
+    icons_.set(c_, game_art_);
+    navball_.icons = game_icons();
     if (skin_ == "ksp1" || skin_ == "ksp2") {
         auto& skin=skin_=="ksp2"?ksp2_:ksp1_;
         if(!skin)skin=std::make_unique<GameSkin>(*this,skin_=="ksp2");
@@ -382,10 +884,34 @@ void Display::draw_screen(const Snapshot& snap, double now) {
     header(snap, now);
     if (cockpit_shown_) cockpit(snap, now);
     else if (mechjeb_shown_) mechjeb(snap, now);
+    else if (orbit_scene_shown_) orbit_scene_classic(snap);
+    else if (contracts_shown_) contracts_classic(snap, now);
+    else if (docking_shown_) docking_classic(snap);
+    else if (vessel_scene_shown_) vessel_scene_classic(snap);
+    else if (map_shown_) map_scene_classic(snap, now);
+    else if (cameras_shown_) cameras_classic(snap, now);
     else if (snap.state == State::Flight) flight(snap);
-    else if (snap.state == State::NoVessel && find_view(snap.scene)) facility(snap);
+    else if (tracking_shown(snap)) {
+        ClassicCockpitPainter painter;
+        paint_tracking_station(c_, true, snap, painter, now, 12.0 * c_.u);
+        paint_tracking_station(c_, false, snap, painter, now, 12.0 * c_.u);
+    } else if (snap.state == State::NoVessel && find_view(snap.scene)) facility(snap);
     else waiting(snap, now);
+    ClassicCockpitPainter painter;
+    contract_popup(c_, painter, snap, now);
     c_.flush();
+}
+
+void Display::contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, double now) {
+    popups_.feed(s.contract_events.get(), now);
+    const ContractEvent* e = popups_.current(now);
+    if (!e || s.state != State::Flight) return;
+    popup_rect_ = paint_contract_popup(c, p, *e, popups_.age(now), popups_.waiting());
+}
+
+bool Display::popup_hit(int x, int y) const {
+    const Rect& r = popup_rect_;
+    return r.w > 0 && x >= r.x && x < r.right() && y >= r.y && y < r.bottom();
 }
 
 std::optional<Ctl> Display::cockpit_hit(int x, int y) const {
@@ -402,9 +928,10 @@ void Display::cockpit(const Snapshot& s, double now) {
 
 std::optional<MjControl> Display::mechjeb_hit(int x, int y) const {
     if (!mechjeb_shown_) return std::nullopt;
-    const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Menu;
+    const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Ascent;
     const bool pad = mechjeb_input_ && mechjeb_input_->keypad().is_open();
-    return ksphmi::mechjeb_hit(mechjeb_layout(c_, page, mechjeb_path_), pad, keypad_layout(c_), x, y);
+    const int sheet = mechjeb_input_ ? mechjeb_input_->sheet() : 0;
+    return ksphmi::mechjeb_hit(mechjeb_layout(c_, page, mechjeb_path_, sheet), pad, keypad_layout(c_), x, y);
 }
 
 void Display::mechjeb(const Snapshot& s, double now) {
@@ -414,9 +941,123 @@ void Display::mechjeb(const Snapshot& s, double now) {
     paint_mechjeb(c_, false, s, view, painter);
 }
 
+std::optional<OrbitHit> Display::orbit_hit(int x, int y) const {
+    if (!orbit_scene_shown_) return std::nullopt;
+    return orbit_scene_hit(orbit_scene_layout(c_), x, y);
+}
+
+void Display::orbit_scene_classic(const Snapshot& s) {
+    ClassicCockpitPainter painter;
+    auto draw = [&](const Rect& r) {
+        const bool titles = panel_titles;
+        panel_titles = false;  // the painter drew the frame and its title
+        orbit(Rect::f(r.x, r.y + 2.0 * c_.u, r.w, r.h - 2.0 * c_.u), s);
+        panel_titles = titles;
+    };
+    paint_orbit_scene(c_, true, s, *this, painter, draw);
+    paint_orbit_scene(c_, false, s, *this, painter, draw);
+}
+
+std::optional<VesselHit> Display::vessel_hit(int x, int y) const {
+    if (!vessel_scene_shown_) return std::nullopt;
+    return vessel_scene_hit(vessel_scene_layout(c_), x, y);
+}
+
+void Display::vessel_scene_classic(const Snapshot& s) {
+    ClassicCockpitPainter painter;
+    auto draw = [&](const Rect& r) { vessel_contents(r, s, VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL}); };
+    paint_vessel_scene(c_, true, s, painter, vessel_mode_, draw, vessel_view_lamp(s));
+    paint_vessel_scene(c_, false, s, painter, vessel_mode_, draw, vessel_view_lamp(s));
+}
+
+std::optional<MapHit> Display::map_hit(int x, int y) const {
+    if (!map_shown_) return std::nullopt;
+    return map_scene_hit(map_scene_layout(c_), x, y);
+}
+
+MapFrameInfo Display::map_view(const Rect& area, const Snapshot& s, double now) {
+    map_drawn_ = true;
+    if (!map_renderer_) map_renderer_ = std::make_unique<MapRenderer>();
+    map_renderer_->icons = game_icons();
+    last_map_ = map_renderer_->draw(c_, area, s, map_control(), now);
+    return last_map_;
+}
+
+void Display::map_scene_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    auto draw = [&](const Rect& r) { return map_view(r, s, now); };
+    paint_map_scene(c_, true, s, painter, &map_control(), draw);
+    paint_map_scene(c_, false, s, painter, &map_control(), draw);
+}
+
+std::optional<CamerasHit> Display::cameras_hit(int x, int y) const {
+    if (!cameras_shown_) return std::nullopt;
+    return cameras_scene_hit(cameras_scene_layout(c_), cameras_.get(), x, y);
+}
+
+void Display::camera_image(const Rect& viewport) {
+    const std::shared_ptr<const CameraFrame> f = cameras_ ? cameras_->frame : nullptr;
+    if (!f || f->w <= 0 || f->h <= 0 || f->pixels.size() != size_t(f->w) * size_t(f->h)) return;
+    camera_drawn_ = true;
+    if (!camera_texture_ || camera_tw_ != f->w || camera_th_ != f->h) {
+        if (now_ - camera_failed_at_ < 1.0 && now_ >= camera_failed_at_) return;  // a failed GPU allocation: once a second
+        c_.flush();
+        if (camera_texture_) gpu::destroy(camera_texture_);
+        camera_texture_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, f->w, f->h);
+        camera_tw_ = f->w, camera_th_ = f->h, camera_uploaded_ = nullptr;
+        if (!camera_texture_) {
+            log::warning("ksphmi.display", fmt::str("camera texture %dx%d not created: ", f->w, f->h) + SDL_GetError());
+            camera_failed_at_ = now_, camera_tw_ = camera_th_ = 0;
+            return;
+        }
+        SDL_SetTextureBlendMode(camera_texture_, SDL_BLENDMODE_NONE);
+        SDL_SetTextureScaleMode(camera_texture_, SDL_ScaleModeLinear);
+    }
+    if (camera_uploaded_ != f) {
+        c_.flush();  // the batch may still hold a copy of the previous frame
+        SDL_UpdateTexture(camera_texture_, nullptr, f->pixels.data(), f->w * 4);
+        camera_uploaded_ = f;
+        ++camera_uploads_;
+    }
+    const Rect r = letterbox(viewport, double(f->w) / f->h);
+    c_.image(camera_texture_, float(r.x), float(r.y), float(r.w), float(r.h));
+}
+
+void Display::cameras_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    auto image = [&](const Rect& r) { camera_image(r); };
+    paint_cameras_scene(c_, true, s, painter, cameras_.get(), now, image);
+    paint_cameras_scene(c_, false, s, painter, cameras_.get(), now, image);
+}
+
+std::optional<DockingHit> Display::docking_hit(int x, int y) const {
+    if (!docking_shown_) return std::nullopt;
+    return docking_scene_hit(docking_scene_layout(c_), x, y);
+}
+
+void Display::docking_classic(const Snapshot& s) {
+    ClassicCockpitPainter painter;
+    paint_docking_scene(c_, true, s, painter);
+    paint_docking_scene(c_, false, s, painter);
+}
+
+std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {
+    if (!contracts_shown_) return std::nullopt;
+    return contracts_scene_hit(contracts_scene_layout(c_), x, y);
+}
+
+void Display::contracts_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    paint_contracts_scene(c_, true, s, painter, now, contracts_page_);
+    paint_contracts_scene(c_, false, s, painter, now, contracts_page_);
+}
+
 std::string Display::mechjeb_key(const Snapshot& s) const {
-    const MjPage page = mechjeb_input_ ? mechjeb_input_->page() : MjPage::Menu;
-    return std::string(page == MjPage::Ascent ? "ascent" : "menu") + ":" + std::to_string(mechjeb_path(s));
+    const MjPage page = mechjeb_input_ && mechjeb_input_->page() != MjPage::Menu ? mechjeb_input_->page() : MjPage::Ascent;
+    const int path = page == MjPage::Ascent ? mechjeb_path(s) : -1;
+    // the art holds the page, its path's rows and the sheet's groups (PAGE n/m)
+    const int sheet = mechjeb_layout(c_, page, path, mechjeb_input_ ? mechjeb_input_->sheet() : 0).sheet;
+    return std::string(mj_page_name(page)) + ":" + std::to_string(path) + ":" + std::to_string(sheet);
 }
 
 void Display::header(const Snapshot& snap, double now) {
@@ -438,9 +1079,18 @@ void Display::header(const Snapshot& snap, double now) {
     std::string status;
     Color color;
     if (stale(snap, now)) {
-        status = fmt::str("NO DATA %ds", static_cast<int>(now - snap.received)), color = WARN;
+        const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
+        status = caution_text(fmt::str("NO DATA %ds", static_cast<int>(now - snap.received)), other_cautions(flags)),
+        color = WARN;
     } else if (snap.state == State::Flight) {
-        status = "LIVE", color = GOOD;
+        // The top caution of the shared order replaces LIVE (owner, 2026-12-05), PE SURF red, with the count of the
+        // other active ones; the tiles keep their own colours and notes.
+        const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
+        const Caution top = top_caution(flags);
+        if (top == Caution::None)
+            status = "LIVE", color = GOOD;
+        else
+            status = caution_text(caution_legend(top), other_cautions(flags)), color = caution_red(top) ? BAD : WARN;
     } else if (snap.state == State::NoVessel) {
         status = "CONNECTED", color = GOOD;  // the link is up; the centre of the screen says not in flight
     } else {
@@ -457,31 +1107,28 @@ void Display::waiting(const Snapshot& snap, double now) {
     const double cx = c_.w / 2.0, cy = c_.h * 0.5;
     // A small moon circling a planet, so a frozen screen is easy to tell from a waiting one.
     orbit_art_->body(c_, "Kerbin", cx, cy-12*u, 6*u, false);
-    double ang = now * 1.2;
+    double ang = waiting_sweep_angle("classic", now);  // the radar ping follows it
     c_.ring(static_cast<float>(cx), static_cast<float>(cy - 12 * u), static_cast<float>(11 * u),
             std::max(1.0f, static_cast<float>(static_cast<int>(0.25 * u))), GRID);
     c_.circle(static_cast<float>(cx + 11 * u * std::cos(ang)), static_cast<float>(cy - 12 * u + 11 * u * std::sin(ang)),
               static_cast<float>(1.2 * u), ACCENT);
     bool no_vessel = snap.state == State::NoVessel;
-    c_.text(no_vessel ? "Not in flight" : "Waiting for KSP", 8, VALUE, cx, cy + 4 * u, Anchor::MidTop);
+    const bool sim = !snap.source_label.empty();
+    c_.text(no_vessel ? "Not in flight" : sim ? "Waiting for the simulator" : "Waiting for KSP", 8, VALUE, cx, cy + 4 * u,
+            Anchor::MidTop);
     c_.text(no_vessel ? "Launch or switch to a vessel to see its orbit"
+            : sim     ? "This screen follows kspsim on this Pi (kRPC 50010): GAME / SIMULATOR on its page :8090"
                       : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)",
             3.4, LABEL, cx, cy + 13 * u, Anchor::MidTop);
     if (!snap.detail.empty()) c_.text(clip_utf8(snap.detail, 110), 2.8, MUTED, cx, cy + 19 * u, Anchor::MidTop);
     // Where to find this display (SSH, deploys) and where it looks for the game.
+    c_.text(std::string("KSP KONTROLLER HMI build ") + build_id(), 2.6, MUTED, cx, c_.h - 13.5 * u, Anchor::MidTop);
     c_.text(net_.line(), 3.4, VALUE, cx, c_.h - 9.5 * u, Anchor::MidTop);
     c_.text(snap.server.empty() ? server_text_ : snap.server, 3.0, LABEL, cx, c_.h - 5 * u, Anchor::MidTop);
 }
 
 // ------------------------------------------------------------------------------------------- VAB ship report
 namespace {
-// Largest size (0.05 unit steps, at most `units`, at least `least`) at which `s` fits in `room` pixels.
-float fit_units(Canvas& c, const std::string& s, float units, double room, float least = 1.2f) {
-    float size = units;
-    while (size > least && c.text_width(c.font(size), s) > room) size = std::max(least, size - .05f);
-    return size;
-}
-
 std::string dv_text(double v) { return std::isfinite(v) ? fmt::str("%.0f m/s", v) : "--"; }
 
 // Stage colours of the stacked bar, cycled from the launch stage up.
@@ -736,11 +1383,13 @@ void Display::flight(const Snapshot& s) {
 
     // Compact Ap / Pe row keeps the countdowns in the label line.
     const double big_h = 7 * u;
-    Color pe_color = s.periapsis < 0 ? BAD : s.periapsis < s.atmosphere_depth ? WARN : ACCENT;
+    const Level pe_level = periapsis_level(s);  // like the cautions: no periapsis colour on the ground
+    Color pe_color = pe_level == Level::Bad ? BAD : pe_level == Level::Warn ? WARN : ACCENT;
     bool hyperbolic = s.eccentricity >= 1;
     tile(Rect::f(x0, top, col_w, big_h), "APOAPSIS", hyperbolic ? "Escape" : fmt::distance(s.apoapsis), GOOD,
          hyperbolic ? "" : "T " + fmt::duration(s.time_to_apoapsis, day_hours_));
-    std::string pe_note = s.periapsis < 0 ? "below the surface"
+    std::string pe_note = s.on_ground()              ? ""
+                          : s.periapsis < 0                ? "below the surface"
                           : s.periapsis < s.atmosphere_depth ? "inside the atmosphere" : "";
     tile(Rect::f(x0 + col_w + metric_gap, top, col_w, big_h), "PERIAPSIS", fmt::distance(s.periapsis), pe_color,
          "T " + fmt::duration(s.time_to_periapsis, day_hours_));
@@ -773,8 +1422,12 @@ void Display::flight(const Snapshot& s) {
         for (char& ch : upper) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
         c_.text("PERIAPSIS: " + upper, 1.8, pe_color, x0 + u, y - .3 * u);
     }
-    resources(Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
-    staging(Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+    if (s.eva()) {  // a kerbal has no stages: its resources take the staging panel's place
+        resources(Rect::f(x0, 54 * u, left_w - x0, bottom - 54 * u), s);
+    } else {
+        resources(Rect::f(x0, 54 * u, left_w - x0, 25 * u), s);
+        staging(Rect::f(x0, 80.6 * u, left_w - x0, bottom - 80.6 * u), s);
+    }
 
     const FlightLayout layout = flight_layout(c_);
     orbit(layout.orbit, s);
@@ -800,7 +1453,10 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
     const auto resource_names = hmi_resource_names(snap);
     const auto resource_labels = hmi_resource_labels(snap, RESOURCE_LABELS.data());
     const bool native = snap.systems && snap.systems->native_resources;
-    c_.text(native ? "VESSEL TOTALS \xC2\xB7 NATIVE UNITS" : "VESSEL TOTALS \xC2\xB7 KSP UNITS", 1.7, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);
+    c_.text(snap.eva()  ? "CARRIED BY THE KERBAL \xC2\xB7 KSP UNITS"
+            : native ? "VESSEL TOTALS \xC2\xB7 NATIVE UNITS"
+                     : "VESSEL TOTALS \xC2\xB7 KSP UNITS",
+            1.7, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);
     if (!snap.systems) {
         c_.text("Resource data unavailable", 2.4, MUTED, rect.centerx(), rect.centery(), Anchor::Center);
         return;
@@ -812,7 +1468,10 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
             if (r.name == resource_names[i]) found = &r;  // last one wins, as a dict built from the tuple
         if (found && (i < 4 || found->capacity.value_or(0) > 0)) visible.emplace_back(i, found);
     }
-    if (visible.empty()) return;
+    if (visible.empty()) {  // a kerbal without a jetpack carries nothing; a vessel always has some slot
+        if (snap.eva()) c_.text("No propellant carried", 2.4, MUTED, rect.centerx(), rect.centery(), Anchor::Center);
+        return;
+    }
     std::vector<int> names;
     for (const auto& v : visible) names.push_back(v.first);
     if (!gauge_layout_ || !(gauge_layout_->rect == rect) || gauge_layout_->names != names ||
@@ -848,7 +1507,7 @@ SDL_Texture* Display::gauge_face(int radius, int state, const std::string& name)
     auto found = gauge_faces_.find(key);
     if (found != gauge_faces_.end()) return found->second;
     if (gauge_faces_.size() > 40) {
-        for (auto& [k, texture] : gauge_faces_) SDL_DestroyTexture(texture);
+        for (auto& [k, texture] : gauge_faces_) gpu::destroy(texture);
         gauge_faces_.clear();
     }
     int side = 2 * radius + 4, big = 2 * side;
@@ -911,14 +1570,14 @@ SDL_Texture* Display::gauge_face(int radius, int state, const std::string& name)
         }
         SDL_RenderPresent(renderer);
         if (SDL_SoftStretchLinear(hi, nullptr, lo, nullptr) == 0) {
-            texture = SDL_CreateTextureFromSurface(c_.renderer(), lo);
+            texture = gpu::from_surface(c_.renderer(), lo);
             if (texture) SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
         }
     }
     if (renderer) SDL_DestroyRenderer(renderer);
     if (lo) SDL_FreeSurface(lo);
     if (hi) SDL_FreeSurface(hi);
-    gauge_faces_[key] = texture;
+    if (texture) gauge_faces_[key] = texture;  // a failed upload is tried again on a later frame
     return texture;
 }
 
@@ -995,6 +1654,136 @@ int Display::apsis_label_width() {
     return std::max(c_.text_width(f, "Ap"), c_.text_width(f, "Pe"));
 }
 
+namespace {
+// Nice spacing of ORBIT's time ticks: about `want` seconds, rounded to a readable step.
+double tick_step(double want) {
+    static const double steps[] = {10,    30,    60,     120,    300,    600,    900,    1800,    3600,    7200,
+                                   10800, 21600, 43200,  86400,  172800, 432000, 864000, 2160000, 4320000, 8640000,
+                                   21600000, 43200000, 86400000, 216000000};
+    for (double step : steps)
+        if (step >= want) return step;
+    return steps[sizeof steps / sizeof steps[0] - 1];
+}
+std::string tick_text(double t) {
+    const long long s = std::llround(t);
+    if (s % 86400 == 0 && s >= 86400) return fmt::str("+%lldd", s / 86400);
+    if (s % 3600 == 0) return fmt::str("+%lldh", s / 3600);
+    if (s >= 3600) return fmt::str("+%lldh%02lld", s / 3600, (s % 3600) / 60);
+    if (s % 60 == 0) return fmt::str("+%lldm", s / 60);
+    return fmt::str("+%llds", s);
+}
+// A readable length near `want` metres: 1, 2 or 5 times a power of ten.
+double nice_length(double want) {
+    if (!(want > 0) || !std::isfinite(want)) return 0;
+    const double p = std::pow(10, std::floor(std::log10(want)));
+    for (double k : {5.0, 2.0, 1.0})
+        if (k * p <= want) return k * p;
+    return p;
+}
+Axes side_axes(const Axes& top) {
+    const Vec3 north{0, 1, 0};  // kRPC's body non-rotating frame: y towards the north pole
+    auto x = unit(top.x - north * dot(top.x, north));
+    return Axes{x ? *x : Vec3{1, 0, 0}, north};
+}
+std::string degrees(double radians) { return fmt::str("%.1f°", radians * 180 / PI); }
+}  // namespace
+
+bool Display::label_free(const Rect& r) const {
+    for (const Rect& o : orbit_labels_)
+        if (o.collides(r)) return false;
+    return true;
+}
+
+bool Display::behind_body(const OrbitState& state, const Vec3& v, double radius) const {
+    if (!orbit_side) return false;
+    const Vec3 toward = cross(state.axes.x, state.axes.y);  // x right, y up: z out of the screen
+    auto [x, y] = state.project(v);
+    return dot(v, toward) < 0 && std::hypot(x, y) < radius;
+}
+
+Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
+    const double u = c_.u;
+    // ksp1 with the game's art: KSP's own Ap / Pe / AN / DN icon with its caption beside it (MapNode.AttachLabel).
+    const std::string key = legend == "Ap" ? "map.ap" : legend == "Pe" ? "map.pe" : legend == "AN" ? "map.an" : legend == "DN" ? "map.dn" : "";
+    if (const GameIcons* gi = game_icons(); gi && !orbit_crt && !key.empty()) {
+        const float size = float((orbit_detail ? 2.6 : 2.2) * u);
+        if (gi->draw(c_, key, p.x, p.y, size, fill)) {
+            const double half = size / 2.0;
+            const Rect box = Rect::f(p.x - half, p.y - half, 2 * half, 2 * half);
+            const float units = orbit_detail ? 1.7f : 1.4f;
+            const double x = dir == 1 || legend == "AN" ? p.x + half + .2 * u : legend == "DN" ? p.x - half - .2 * u : p.x;
+            const double y = legend == "Ap" || legend == "Pe" ? p.y - half - .7 * u : p.y;
+            const Anchor a = legend == "AN" ? Anchor::MidLeft : legend == "DN" ? Anchor::MidRight : Anchor::Center;
+            orbit_text(legend, units, fill, x, y, a);
+            orbit_labels_.push_back(box);
+            return box;
+        }
+    }
+    const float units = orbit_detail ? 2.0f : 1.7f;
+    const double w = c_.text_width(c_.font(units), legend) + 1.0 * u, h = 2.3 * u, tip = .75 * u;
+    Rect box;
+    std::vector<Pt> shape;
+    auto P = [](double x, double y) { return Pt{static_cast<float>(x), static_cast<float>(y)}; };
+    if (dir == 0) {
+        box = Rect::f(p.x - w / 2, p.y - tip - h, w, h);
+        shape = {P(box.x, box.y), P(box.right(), box.y), P(box.right(), box.bottom()), P(p.x + tip, box.bottom()),
+                 P(p.x, p.y), P(p.x - tip, box.bottom()), P(box.x, box.bottom())};
+    } else if (dir == 1) {
+        box = Rect::f(p.x + tip, p.y - h / 2, w, h);
+        shape = {P(p.x, p.y), P(box.x, box.y), P(box.right(), box.y), P(box.right(), box.bottom()), P(box.x, box.bottom())};
+    } else {
+        box = Rect::f(p.x - tip - w, p.y - h / 2, w, h);
+        shape = {P(box.x, box.y), P(box.right(), box.y), P(p.x, p.y), P(box.right(), box.bottom()), P(box.x, box.bottom())};
+    }
+    std::vector<Pt> rim;  // a dark rim keeps the pin readable over the orbit lines and the planet
+    const double cx = box.x + box.w / 2.0, cy = box.y + box.h / 2.0;
+    for (const Pt& q : shape) {
+        const double dx = q.x - cx, dy = q.y - cy, k = std::hypot(dx, dy);
+        rim.push_back(P(q.x + (k > 0 ? dx / k : 0) * .18 * u, q.y + (k > 0 ? dy / k : 0) * .18 * u));
+    }
+    c_.polygon(rim, orbit_ink(BG));
+    c_.polygon(shape, orbit_ink(fill));
+    orbit_text(legend, units, VALUE, cx, cy, Anchor::Center);
+    orbit_labels_.push_back(box);
+    return box;
+}
+
+void Display::pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink) {
+    const double u = c_.u;
+    const float big = orbit_detail ? 2.0f : 1.6f, small = orbit_detail ? 1.7f : 1.4f;
+    const double w = std::max(c_.text_width(c_.font(big), top), bottom.empty() ? 0 : c_.text_width(c_.font(small), bottom));
+    const double h = (bottom.empty() ? 1.1 * big : 1.1 * big + 1.2 * small) * u;
+    const double cy = box.y + box.h / 2.0, gap = .5 * u;
+    // Candidates: away from the body first, then the other side, below and above the pin.
+    const bool right_first = box.x + box.w / 2.0 >= away_from;
+    const Rect right = Rect::f(box.right() + gap, cy - h / 2, w, h), left = Rect::f(box.x - gap - w, cy - h / 2, w, h);
+    const Rect below = Rect::f(box.x + box.w / 2.0 - w / 2, box.bottom() + gap, w, h);
+    const Rect above = Rect::f(box.x + box.w / 2.0 - w / 2, box.y - gap - h, w, h);
+    const Rect options[] = {right_first ? right : left, right_first ? left : right, below, above};
+    Rect at = options[0];
+    for (const Rect& r : options)
+        if (label_free(r)) {
+            at = r;
+            break;
+        }
+    orbit_labels_.push_back(at);
+    if (bottom.empty()) {
+        orbit_text(top, big, ink, at.x, at.y + at.h / 2.0, Anchor::MidLeft);
+        return;
+    }
+    orbit_text(top, big, ink, at.x, at.y + .55 * big * u, Anchor::MidLeft);
+    orbit_text(bottom, small, MUTED, at.x, at.bottom() - .6 * small * u, Anchor::MidLeft);
+}
+
+void Display::vessel_icon(Pt p, const std::string& type) {
+    const double u = c_.u, k = orbit_detail ? 1.25 : 1.0;
+    if (const GameIcons* gi = game_icons(); gi && !orbit_crt && gi->draw(c_, game_art_vessel_key(type), p.x, p.y, float(2.8 * u * k), VALUE))
+        return;
+    c_.circle(p.x, p.y, static_cast<float>(1.55 * u * k), orbit_ink(BG));
+    c_.ring(p.x, p.y, static_cast<float>(1.55 * u * k), static_cast<float>(std::max(1.0, .12 * u)), orbit_ink(MUTED));
+    vessel_glyph(c_, p, type, u * k, orbit_ink(VALUE));
+}
+
 Color Display::orbit_ink(Color original) const {
     if (!orbit_crt) return original;
     if (original == BG) return Color{0,8,3};
@@ -1016,15 +1805,29 @@ void Display::orbit_line(const std::vector<Pt>& points, bool closed, float width
 void Display::orbit(const Rect& rect, const Snapshot& s) {
     const double u = c_.u;
     if (panel_titles) panel(c_, rect);
-    if (panel_titles) c_.text("ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
-    if (s.orbit_state && panel_titles) c_.text("INERTIAL", 1.8, MUTED, rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
+    last_descent = descent(s, descent_active_);
+    descent_active_ = last_descent.has_value();
+    last_descent_map = false;
+    const bool descending = last_descent && !orbit_system;
+    if (panel_titles) c_.text(descending ? "DESCENT" : "ORBIT", 2.6, LABEL, rect.x + 1.8 * u, rect.y + 1.8 * u);
+    if (s.orbit_state && panel_titles)
+        c_.text(descending ? (last_descent->terrain ? "TERRAIN, NO DRAG" : "SEA LEVEL, NO DRAG") : "INERTIAL", 1.8, MUTED,
+                rect.right() - 1.8 * u, rect.y + 1.8 * u, Anchor::TopRight);
     // Escape trajectories are unbounded: contain every primitive, including off-screen vessel markers, without
     // covering the panel title, and always give the caller its clip back.
     const Rect previous_clip = c_.clip();
     Rect plot = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
     c_.set_clip(previous_clip.clip(plot));
     try {
-        orbit_contents(rect, s);
+        if (last_descent && !orbit_system) {  // coming down: the DESCENT view (Ctrl+9 still shows the system)
+            descent_view(rect, s, *last_descent);
+        } else if (orbit_side && s.orbit_state) {  // the same drawing, seen from the equatorial plane, north up
+            Snapshot side = s;
+            side.orbit_state->axes = side_axes(s.orbit_state->axes);
+            orbit_contents(rect, side);
+        } else {
+            orbit_contents(rect, s);
+        }
     } catch (...) {
         c_.set_clip(previous_clip);
         throw;
@@ -1081,22 +1884,15 @@ void Display::orbit_contents(const Rect& rect, const Snapshot& s) {
     if(orbit_body) orbit_text(s.body, 2.8, VALUE, fx, fy, Anchor::Center);
     else orbit_text(s.body, 1.8, VALUE, rect.right()-2*u, rect.y+6*u, Anchor::MidRight);
 
-    float marker = static_cast<float>(0.8 * u);
-    if (elliptic) {
-        Pt ap = to_screen(a * (1 + e), PI);
-        c_.circle(ap.x, ap.y, marker, orbit_ink(GOOD));
-        orbit_text("Ap", 2.8, GOOD, ap.x - 1.4 * u, ap.y, Anchor::MidRight);
-    }
-    Pt pe = to_screen(rp, 0.0);
-    c_.circle(pe.x, pe.y, marker, orbit_ink(s.periapsis < s.atmosphere_depth ? WARN : ACCENT));
-    orbit_text("Pe", 2.8, VALUE, pe.x + 1.4 * u, pe.y, Anchor::MidLeft);
+    if (elliptic) pin_value(orbit_pin(to_screen(a * (1 + e), PI), "Ap", orbit_style.apsis, 0), fx, fmt::distance(s.apoapsis), "", VALUE);
+    const Color pe_fill = s.periapsis < 0 ? BAD : s.periapsis < s.atmosphere_depth ? WARN : orbit_style.apsis;
+    pin_value(orbit_pin(to_screen(rp, 0.0), "Pe", pe_fill, 0), fx, fmt::distance(s.periapsis), "", VALUE);
 
     double denom = 1 + e * std::cos(s.true_anomaly);
     double r_now = denom > 1e-3 ? p / denom : 0;
     if (r_now > 0) {
         Pt v = to_screen(r_now, s.true_anomaly);
-        c_.circle(v.x, v.y, static_cast<float>(1.3 * u), orbit_ink(VALUE));
-        c_.circle(v.x, v.y, static_cast<float>(0.6 * u), orbit_ink(BG));
+        vessel_icon(v, s.vessel_type);
         last_vessel_marker = v;
     }
 }
@@ -1114,7 +1910,9 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     else if (conic->apoapsis()) reach = std::max(atmo, *conic->apoapsis());
     else reach = std::max(4 * atmo, 2.5 * conic->periapsis());
     const double base = reach;  // the current orbit alone
-    const double cap = 20 * base;  // optional content (planned orbit, target, encounters) widens the view at most 20 times
+    // Optional content (planned orbit, target, encounters) widens the view at most 20 times; the system zoom has
+    // no cap: it frames the moons (or planets) and their spheres of influence.
+    const double cap = orbit_system ? 1e300 : 20 * base;
     // The post-burn orbit shares the frame and the view axes; widen the view to show it.
     std::optional<Conic> next;
     std::optional<ConicSpan> next_span;
@@ -1147,7 +1945,8 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // Fit what is drawn (body and atmosphere, vessel, current conic, planned orbit, target, encounters) to the
     // drawable area, using its full width and height. The view axes stay fixed: only the scale and the offset follow.
     double margin = apsis_label_width() + 2.6 * u;  // Ap/Pe labels sit beside their markers
-    Rect area = Rect::f(rect.x + margin, rect.y + 6.5 * u, rect.w - 2 * margin, rect.h - 9.3 * u);
+    // Room above for the pins (box and point stand about 3u over their apsis).
+    Rect area = Rect::f(rect.x + margin, rect.y + 9.0 * u, rect.w - 2 * margin, rect.h - 11.8 * u);
     double x0 = -atmo, x1 = atmo, y0 = -atmo, y1 = atmo;
     auto include = [&](double x, double y, double rx, double ry) {
         if (!std::isfinite(x + y + rx + ry)) return;
@@ -1175,6 +1974,12 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     for (const Encounter* e : {current_encounter, planned_encounter})
         if (e) include_point(e->center, std::min(e->soi, cap));
     if (s.approach) include_point(s.approach->vessel, 0), include_point(s.approach->target, 0);
+    if (orbit_system)
+        for (const SystemBody& b : s.satellites) {
+            if (!b.position.finite() || !b.velocity.finite()) continue;
+            if (auto bc = b.conic(state); !(bc && bc->apoapsis() && ellipse(*bc, cap))) include_point(b.position, 0);
+            include_point(b.position, b.soi > 0 && std::isfinite(b.soi) ? b.soi : b.radius);
+        }
     auto [vx, vy] = state.vessel_point();
     include(vx, vy, 0, 0);
     // Optional data that appears and disappears (a node, a target, an encounter) must not make the scale jump:
@@ -1182,14 +1987,14 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     {
         ViewFit& f = view_fit_;
         const bool same = f.valid && f.body == s.body && f.mu == state.mu && f.axis_x == state.axes.x &&
-                          f.axis_y == state.axes.y && f.w == area.w && f.h == area.h;
+                          f.axis_y == state.axes.y && f.w == area.w && f.h == area.h && f.system == orbit_system;
         const double t = s.received;
         auto fit_scale = [&](double a0, double a1, double b0, double b1) {
             return std::min(area.w / (a1 - a0), area.h / (b1 - b0));
         };
         const bool inside = same && x0 >= f.x0 && x1 <= f.x1 && y0 >= f.y0 && y1 <= f.y1;
         if (!same) {
-            f = ViewFit{true, s.body, state.mu, state.axes.x, state.axes.y, area.w, area.h, x0, x1, y0, y1, t, false};
+            f = ViewFit{true, s.body, state.mu, state.axes.x, state.axes.y, area.w, area.h, x0, x1, y0, y1, t, false, orbit_system};
         } else if (!inside) {  // content left the view: grow at once to hold both
             f.x0 = std::min(f.x0, x0), f.x1 = std::max(f.x1, x1), f.y0 = std::min(f.y0, y0), f.y1 = std::max(f.y1, y1);
             f.shrinking = false;
@@ -1206,13 +2011,41 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // Quantise the scale (0.5 % steps) so the cached dashes survive small changes of reach.
     if (scale > 0 && std::isfinite(scale)) scale = std::exp(std::round(std::log(scale) * 200) / 200);
     last_orbit_scale = scale;
+    orbit_labels_.clear();
+    orbit_tiny_ = orbit_system && base * scale < 9 * u;  // only the system zoom shrinks an orbit that far on purpose
+    // Hidden: behind the body in the side view, or under its surface (never reached: the impact comes first).
+    auto hidden = [&](const Vec3& v) { return behind_body(state, v, radius) || dot(v, v) < radius * radius; };
     double cx = area.x + area.w / 2.0 - (x0 + x1) / 2 * scale, cy = area.y + area.h / 2.0 + (y0 + y1) / 2 * scale;
     auto point = [&](const Vec3& v) {
         auto [x, y] = state.project(v);
         return Pt{static_cast<float>(cx + x * scale), static_cast<float>(cy - y * scale)};
     };
-    if (s.atmosphere_depth > 0)
-        c_.circle(static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(std::max(3.0, atmo * scale)), (orbit_crt ? orbit_ink(ATMOSPHERE) : OrbitArt::atmosphere_color(s.body)));
+    {
+        const Pt v = point(state.position);
+        const double k = (orbit_detail ? 1.25 : 1.0) * 1.6 * u;
+        orbit_labels_.push_back(Rect::f(v.x - k, v.y - k, 2 * k, 2 * k));  // the vessel icon, drawn last
+    }
+    if (s.atmosphere_depth > 0) {
+        const double ar = std::max(3.0, atmo * scale);
+        c_.circle(static_cast<float>(cx), static_cast<float>(cy), static_cast<float>(ar), (orbit_crt ? orbit_ink(ATMOSPHERE) : OrbitArt::atmosphere_color(s.body)));
+        // The atmosphere's top as a dotted ring, as an entry line to aim at.
+        if (ar > 4 * u) {
+            std::vector<Point2> ring;
+            for (int i = 0; i <= 180; ++i) ring.push_back({cx + ar * std::cos(i * PI / 90), cy + ar * std::sin(i * PI / 90)});
+            for (const auto& d : dash_polyline(ring, .45 * u, .55 * u))
+                orbit_line({{static_cast<float>(d.front().first), static_cast<float>(d.front().second)},
+                            {static_cast<float>(d.back().first), static_cast<float>(d.back().second)}},
+                           false, static_cast<float>(std::max(1.0, .1 * u)), mix(OrbitArt::atmosphere_color(s.body), VALUE, .45));
+        }
+    }
+    // Side view: the equator, edge-on through the body.
+    if (orbit_side) {
+        std::vector<Point2> eq{{double(rect.x), cy}, {double(rect.right()), cy}};  // clang: no int -> double narrowing
+        for (const auto& d : dash_polyline(eq, .8 * u, .6 * u))
+            orbit_line({{static_cast<float>(d.front().first), static_cast<float>(d.front().second)},
+                        {static_cast<float>(d.back().first), static_cast<float>(d.back().second)}},
+                       false, static_cast<float>(std::max(1.0, .1 * u)), MUTED);
+    }
     const float orbit_width = static_cast<float>(std::max(1.5, .14 * u));  // as the dashed orbit
     // Like KSP's map view, an orbit line is brightest and widest just behind its body or vessel (the path it has
     // just travelled) and fades and thins towards where it is going (user, 2026-11-16). `here` is the object's true
@@ -1254,15 +2087,69 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
         }
         flush();
     };
+    // Moons (or planets): their orbits faint under everything else; a body that is the target is drawn as one.
+    auto is_target_body = [&](const SystemBody& b) {
+        return s.target_orbit && s.target_orbit->body && s.target_orbit->name == b.name;
+    };
+    for (const SystemBody& b : s.satellites)
+        if (!is_target_body(b) && b.position.finite() && b.velocity.finite())
+            if (auto bc = b.conic(state)) {
+                std::optional<double> at = anomaly_of(*bc, b.position);
+                solid(*bc, -PI, PI, mix(BG, orbit_style.satellite, .7), orbit_width * .6f, Vec3{}, at);
+            }
     if (target) {
         std::optional<double> at;
         if (s.target_orbit) at = anomaly_of(*target, s.target_orbit->position);
         solid(*target, -PI, PI, orbit_style.target, orbit_width * .85f, Vec3{}, at);
     }
+    const double now_anomaly = conic ? anomaly_of(*conic, state.position) : 0;
     if (conic) {
         double from = current_span ? current_span->from : -PI, to = current_span ? current_span->to : PI;
-        solid(*conic, from, to, orbit_body ? Color{155, 242, 139} : ACCENT, orbit_width, Vec3{},
-              anomaly_of(*conic, state.position));
+        solid(*conic, from, to, orbit_body ? Color{155, 242, 139} : ACCENT, orbit_width, Vec3{}, now_anomaly);
+    }
+    // The burn: where the engine runs, centred on the node, as a thick arc on the current orbit.
+    if (conic && !orbit_tiny_ && next && s.nav && s.nav->burn_seconds && *s.nav->burn_seconds > 0 && std::isfinite(*s.nav->burn_seconds)) {
+        const double at = anomaly_of(*conic, s.maneuver_orbit->position), half = *s.nav->burn_seconds / 2;
+        auto a0 = anomaly_after(*conic, state.mu, at, -half), a1 = anomaly_after(*conic, state.mu, at, half);
+        if (a0 && a1) {
+            double from = *a0, to = *a1;
+            if (to < from) to += 2 * PI;
+            if (to - from < 2 * PI) solid(*conic, from, to, MANEUVER, orbit_width * 2.4f, Vec3{}, std::nullopt);
+        }
+    }
+    // Time marks ahead on the current orbit: one period (open: until it leaves the view), about eight of them.
+    if (conic && !orbit_tiny_ && mean_motion(*conic, state.mu)) {
+        const double n = *mean_motion(*conic, state.mu);
+        std::optional<double> horizon;
+        if (conic->apoapsis()) horizon = 2 * PI / n;
+        else if (double k = (conic->p / (1.2 * reach) - 1) / conic->eccentricity; k > -1 && k < 1)
+            horizon = seconds_between(*conic, state.mu, now_anomaly, std::acos(k));
+        if (current_span && !current_span->closed)
+            if (auto end = seconds_between(*conic, state.mu, now_anomaly, current_span->to); end && (!horizon || *end < *horizon))
+                horizon = end;
+        if (horizon && *horizon > 0) {
+            const double step = tick_step(*horizon / 8);
+            const Color tick = mix(BG, VALUE, .55);
+            for (int k = 1; k <= 24 && k * step < *horizon - .3 * step; ++k) {
+                auto an = anomaly_after(*conic, state.mu, now_anomaly, k * step);
+                if (!an) break;
+                auto here = conic->position(*an), before = conic->position(*an - .01), after = conic->position(*an + .01);
+                if (!here || !before || !after || hidden(*here)) continue;
+                const Pt p = point(*here), a = point(*before), b = point(*after);
+                double dx = b.x - a.x, dy = b.y - a.y, length = std::hypot(dx, dy);
+                if (!(length > 0)) continue;
+                dx /= length, dy /= length;
+                const double half = (orbit_detail ? .85 : .6) * u;
+                orbit_line({{static_cast<float>(p.x - dy * half), static_cast<float>(p.y + dx * half)},
+                            {static_cast<float>(p.x + dy * half), static_cast<float>(p.y - dx * half)}},
+                           false, static_cast<float>(std::max(1.0, .14 * u)), tick);
+                if (orbit_detail) {
+                    double ox = p.x - cx, oy = p.y - cy, ol = std::hypot(ox, oy);
+                    if (ol > 0) ox /= ol, oy /= ol;
+                    orbit_text(tick_text(k * step), 1.45f, MUTED, p.x + ox * 2.2 * u, p.y + oy * 1.6 * u, Anchor::Center);
+                }
+            }
+        }
     }
     last_node_marker.reset();
     if (next && next_span) maneuver_orbit(s, *next, *next_span, scale, reach, cx, cy, rect, false);
@@ -1274,17 +2161,78 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     else orbit_art_->body(c_, s.body, cx, cy, shown, orbit_crt);
     if(orbit_body) orbit_text(s.body, 2.8, VALUE, cx, cy, Anchor::Center);
     else orbit_text(s.body, 1.8, VALUE, rect.right()-2*u, rect.y+6*u, Anchor::MidRight);
-    // At zero eccentricity the apsides have no unique direction: do not invent one.
-    if (conic && conic->eccentricity > 1e-5) {
-        if (auto position = conic->position(PI); position && (!current_span || span_contains(*current_span, PI))) {
-            Pt ap = point(*position);
-            c_.circle(ap.x, ap.y, static_cast<float>(.8 * u), orbit_ink(GOOD));
-            orbit_text("Ap", 2.8, GOOD, ap.x - 1.4 * u, ap.y, Anchor::MidRight);
+    // Moons (or planets) where they are now, with a faint sphere of influence and their name.
+    for (const SystemBody& b : s.satellites) {
+        if (is_target_body(b) || !b.position.finite()) continue;
+        const Pt p = point(b.position);
+        const double r = std::max(b.radius * scale, .55 * u);
+        if (!rect.inflate(-3 * u, -3 * u).contains(Rect::f(p.x - r, p.y - r, 2 * r, 2 * r))) {  // out of the view
+            if (b.soi > 0 && std::isfinite(b.soi) && b.soi * scale > r + 2 * u && b.soi * scale < 4 * std::max(rect.w, rect.h))
+                c_.ring(p.x, p.y, static_cast<float>(b.soi * scale), static_cast<float>(std::max(1.0, .08 * u)),
+                        orbit_ink(mix(BG, orbit_style.satellite, .35)));
+            continue;
         }
-        if (!current_span || span_contains(*current_span, 0)) {
-            Pt pe = point(*conic->position(0));
-            c_.circle(pe.x, pe.y, static_cast<float>(.8 * u), orbit_ink(s.periapsis < s.atmosphere_depth ? WARN : ACCENT));
-            orbit_text("Pe", 2.8, VALUE, pe.x + 1.4 * u, pe.y, Anchor::MidLeft);
+        if (b.soi > 0 && std::isfinite(b.soi) && b.soi * scale > r + 2 * u && b.soi * scale < 4 * std::max(rect.w, rect.h))
+            c_.ring(p.x, p.y, static_cast<float>(b.soi * scale), static_cast<float>(std::max(1.0, .08 * u)),
+                    orbit_ink(mix(BG, orbit_style.satellite, .35)));
+        auto& art = satellite_art_[b.name];
+        if (!art) art = std::make_unique<OrbitArt>();
+        if (orbit_crt) c_.circle(p.x, p.y, static_cast<float>(r), orbit_ink(BODY));
+        else art->body(c_, b.name, p.x, p.y, r, false);
+        orbit_text(b.name, orbit_detail ? 1.8f : 1.5f, MUTED, p.x, p.y + r + .5 * u, Anchor::MidTop);
+    }
+    // Atmosphere entry and impact on a descending conic (no drag, no terrain), as NEXT EVENTS lists them.
+    if (conic && !orbit_tiny_ && s.altitude > 0) {
+        auto mark = [&](double r, const char* legend, Color fill) {
+            auto an = inbound_anomaly(*conic, r);
+            if (!an || (current_span && !span_contains(*current_span, *an))) return;
+            if (std::sqrt(dot(state.position, state.position)) <= r) return;  // already inside
+            if (auto v = conic->position(*an); v && !hidden(*v)) orbit_pin(point(*v), legend, fill, 0);
+        };
+        if (s.atmosphere_depth > 0 && s.periapsis < s.atmosphere_depth) mark(atmo, "ATM", WARN);
+        if (s.periapsis < 0) mark(radius, "IMPACT", BAD);
+    }
+    // KSP's apsis pins with height and time. At zero eccentricity the apsides have no unique direction: none.
+    if (conic && !orbit_tiny_ && conic->eccentricity > 1e-5) {
+        if (auto position = conic->position(PI); position && !hidden(*position) && (!current_span || span_contains(*current_span, PI))) {
+            const Rect box = orbit_pin(point(*position), "Ap", orbit_style.apsis, 0);
+            pin_value(box, cx, fmt::distance(s.apoapsis),
+                      std::isfinite(s.time_to_apoapsis) && s.time_to_apoapsis >= 0 ? "T-" + fmt::duration(s.time_to_apoapsis) : "",
+                      VALUE);
+        }
+        if ((!current_span || span_contains(*current_span, 0)) && !hidden(*conic->position(0))) {
+            const Color fill = s.periapsis < 0 ? BAD : s.periapsis < s.atmosphere_depth ? WARN : orbit_style.apsis;
+            const Rect box = orbit_pin(point(*conic->position(0)), "Pe", fill, 0);
+            pin_value(box, cx, fmt::distance(s.periapsis),
+                      std::isfinite(s.time_to_periapsis) && s.time_to_periapsis >= 0 ? "T-" + fmt::duration(s.time_to_periapsis) : "",
+                      s.periapsis < 0 ? BAD : s.periapsis < s.atmosphere_depth ? WARN : VALUE);
+        }
+    }
+    // The target's own apsides (a vessel, as KSP shows them) and the relative AN / DN on the current orbit.
+    last_an_marker.reset(), last_dn_marker.reset();
+    // (only in the ORBIT scene: the small panel has no room for a second pair of apsides)
+    if (target && orbit_detail && !orbit_tiny_ && s.target_orbit && !s.target_orbit->body && target->eccentricity > 1e-5) {
+        if (auto ap = target->position(PI); ap && !hidden(*ap)) orbit_pin(point(*ap), "Ap", orbit_style.target_apsis, 0);
+        if (auto pe = target->position(0); pe && !hidden(*pe)) orbit_pin(point(*pe), "Pe", orbit_style.target_apsis, 0);
+    }
+    if (target && conic && !orbit_tiny_ && s.target_orbit && s.game != "ksp2") {
+        if (auto nodes = relative_nodes(*conic, state.position, state.velocity, s.target_orbit->position, s.target_orbit->velocity)) {
+            for (int i = 0; i < 2; ++i) {
+                const double an = i == 0 ? nodes->an : nodes->dn;
+                if (current_span && !span_contains(*current_span, an)) continue;
+                auto v = conic->position(an);
+                if (!v || hidden(*v)) continue;
+                const Pt p = point(*v);
+                const Rect box = orbit_pin(p, i == 0 ? "AN" : "DN", orbit_style.nodes, i == 0 ? 1 : 2);
+                std::string when;
+                if (orbit_detail)
+                    if (auto t = seconds_between(*conic, state.mu, now_anomaly, an)) when = "T-" + fmt::duration(*t);
+                const bool right = i == 0;
+                const double x = right ? box.right() + .5 * u : box.x - .5 * u;
+                orbit_text(degrees(nodes->inclination) + (when.empty() ? "" : "  " + when), orbit_detail ? 1.8f : 1.5f,
+                           VALUE, x, box.y + box.h / 2.0, right ? Anchor::MidLeft : Anchor::MidRight);
+                (i == 0 ? last_an_marker : last_dn_marker) = p;
+            }
         }
     }
     if (next && next_span) maneuver_orbit(s, *next, *next_span, scale, reach, cx, cy, rect, true);
@@ -1295,9 +2243,72 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // The white ring followed during docking: never from true anomaly, attitude, target velocity, or the changing
     // periapsis direction.
     Pt position = point(state.position);
-    c_.circle(position.x, position.y, static_cast<float>(1.3 * u), orbit_ink(VALUE));
-    c_.circle(position.x, position.y, static_cast<float>(.6 * u), orbit_ink(BG));
+    vessel_icon(position, s.vessel_type);
     last_vessel_marker = position;
+
+    // Overlays in the plot's corners: rendezvous block (top left), scale bar (bottom left), view mode (bottom right),
+    // the Sun's direction on the plot's edge.
+    const Rect plot = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
+    const float small = orbit_detail ? 1.9f : 1.5f;
+    if (target && conic && s.target_orbit && !orbit_detail) {  // the ORBIT scene lists it in its data column
+        const Vec3 gap = s.target_orbit->position - state.position;
+        std::string line = "SEP " + fmt::distance(std::sqrt(dot(gap, gap)));
+        if (auto nodes = relative_nodes(*conic, state.position, state.velocity, s.target_orbit->position, s.target_orbit->velocity))
+            line += "   REL INC " + degrees(nodes->inclination);  // an angle: right in either handedness
+        if (auto phase = phase_angle(state.position, state.velocity, s.target_orbit->position)) line += "   PHASE " + degrees(*phase);
+        const double lw = c_.text_width(c_.font(small), line), lh = small * 1.1 * u;
+        const Rect where = Rect::f(plot.x + plot.w / 2.0 - lw / 2, plot.bottom() - 1.0 * u - lh / 2, lw, lh);
+        if (label_free(where)) orbit_text(line, small, VALUE, plot.x + plot.w / 2.0, plot.bottom() - 1.0 * u, Anchor::Center);
+    }
+    {
+        const double length = nice_length(plot.w * .22 / scale);
+        if (length > 0) {
+            const float px = static_cast<float>(length * scale);
+            const float x = static_cast<float>(plot.x + .8 * u), y = static_cast<float>(plot.bottom() - 1.0 * u);
+            const float w = static_cast<float>(std::max(1.0, .14 * u)), tick = static_cast<float>(.5 * u);
+            c_.line({x, y}, {x + px, y}, w, orbit_ink(MUTED));
+            c_.line({x, y - tick}, {x, y + tick}, w, orbit_ink(MUTED));
+            c_.line({x + px, y - tick}, {x + px, y + tick}, w, orbit_ink(MUTED));
+            std::string text = fmt::distance(length);  // "500.0 km" -> "500 km"
+            for (const char* zero : {".00 ", ".0 "})
+                if (auto at = text.find(zero); at != std::string::npos) text.erase(at, std::string(zero).size() - 1);
+            orbit_text(text, small, MUTED, x + px / 2, y - .9 * u, Anchor::Center);
+        }
+        std::string mode = std::string(orbit_side ? "SIDE VIEW" : "") + (orbit_side && orbit_system ? "  " : "") +
+                           (orbit_system ? "SYSTEM" : "");
+        if (!mode.empty()) orbit_text(mode, small, MUTED, plot.right() - .8 * u, plot.bottom() - 1.0 * u, Anchor::MidRight);
+    }
+    last_sun_marker.reset();
+    if (s.sun_direction) {
+        auto [dx, dy] = state.project(*s.sun_direction);
+        const double length = std::hypot(dx, dy);
+        if (length > .15) {  // the Sun nearly along the view axis has no useful direction on the plot
+            dx /= length, dy /= length;
+            const double margin = 2.2 * u, hx = plot.w / 2.0 - margin, hy = plot.h / 2.0 - margin;
+            const double k = std::min(std::fabs(dx) > 1e-9 ? hx / std::fabs(dx) : 1e300, std::fabs(dy) > 1e-9 ? hy / std::fabs(dy) : 1e300);
+            const Pt p{static_cast<float>(plot.x + plot.w / 2.0 + dx * k), static_cast<float>(plot.y + plot.h / 2.0 - dy * k)};
+            const Color sun = orbit_ink(Color{255, 206, 84});
+            const float r = static_cast<float>(.55 * u);
+            c_.circle(p.x, p.y, r, sun);
+            for (int i = 0; i < 8; ++i) {
+                const double a = i * PI / 4;
+                c_.line({static_cast<float>(p.x + std::cos(a) * .85 * u), static_cast<float>(p.y + std::sin(a) * .85 * u)},
+                        {static_cast<float>(p.x + std::cos(a) * 1.3 * u), static_cast<float>(p.y + std::sin(a) * 1.3 * u)},
+                        static_cast<float>(std::max(1.0, .14 * u)), sun);
+            }
+            const double tw = c_.text_width(c_.font(small), "KERBOL"), th = small * 1.1 * u;
+            const Pt spots[] = {{static_cast<float>(p.x - dx * (1.8 * u + tw / 2)), static_cast<float>(p.y + dy * 2.8 * u)},
+                                {p.x, static_cast<float>(p.y + 2.4 * u)}, {p.x, static_cast<float>(p.y - 2.4 * u)}};
+            Pt at = spots[0];
+            for (const Pt& q : spots)
+                if (label_free(Rect::f(q.x - tw / 2, q.y - th / 2, tw, th))) {
+                    at = q;
+                    break;
+                }
+            orbit_text("KERBOL", small, Color{255, 206, 84}, at.x, at.y, Anchor::Center);
+            last_sun_marker = p;
+        }
+    }
 }
 
 void Display::encounter_patch(const Encounter& e, const std::function<Pt(const Vec3&)>& point, double scale,
@@ -1383,29 +2394,35 @@ void Display::target_marks(const Snapshot& s, const std::function<Pt(const Vec3&
     if (s.approach && !encounter && s.approach->vessel.finite() && s.approach->target.finite()) {
         const ClosestApproach& a = *s.approach;
         Pt v = point(a.vessel), t = point(a.target);
-        // The two chevrons point at each other's orbit: the vessel's from above, the target's from below.
-        auto chevron = [&](Pt p, bool down, Color color) {
-            const float h = static_cast<float>(1.5 * u), w = static_cast<float>(.85 * u), gap = static_cast<float>(.25 * u);
-            const float k = down ? -1.f : 1.f;
-            c_.polygon({{p.x, p.y + k * gap}, {p.x - w, p.y + k * (gap + h)}, {p.x + w, p.y + k * (gap + h)}},
-                       orbit_ink(BG));
-            const float in = static_cast<float>(.25 * u);
-            c_.polygon({{p.x, p.y + k * (gap + in)}, {p.x - w + in, p.y + k * (gap + h - in * .5f)},
-                        {p.x + w - in, p.y + k * (gap + h - in * .5f)}},
-                       orbit_ink(color));
+        // KSP's closest approach: an hourglass on each orbit (the vessel's orange, the target's magenta) and a dotted
+        // line between them, each half in its marker's colour.
+        auto hourglass = [&](Pt p, Color color) {
+            if (const GameIcons* gi = game_icons(); gi && !orbit_crt &&
+                gi->draw(c_, color == orbit_style.approach_target ? "map.approach_target" : "map.approach", p.x, p.y, float(2.4 * u), color))
+                return;
+            const float h = static_cast<float>(1.1 * u), w = static_cast<float>(.7 * u), o = static_cast<float>(.2 * u);
+            c_.polygon({{p.x - w - o, p.y - h - o}, {p.x + w + o, p.y - h - o}, {p.x, p.y}}, orbit_ink(BG));
+            c_.polygon({{p.x, p.y}, {p.x + w + o, p.y + h + o}, {p.x - w - o, p.y + h + o}}, orbit_ink(BG));
+            c_.polygon({{p.x - w, p.y - h}, {p.x + w, p.y - h}, {p.x, p.y}}, orbit_ink(color));
+            c_.polygon({{p.x, p.y}, {p.x + w, p.y + h}, {p.x - w, p.y + h}}, orbit_ink(color));
         };
+        const Color vessel_ink = a.planned ? MANEUVER : orbit_style.approach_vessel;
         if (std::hypot(v.x - t.x, v.y - t.y) > 1.5 * u) {
-            std::vector<Point2> link{{v.x, v.y}, {t.x, t.y}};
-            for (const auto& d : dash_polyline(link, .5 * u, .5 * u))
-                orbit_line({{static_cast<float>(d.front().first), static_cast<float>(d.front().second)},
-                            {static_cast<float>(d.back().first), static_cast<float>(d.back().second)}},
-                           false, static_cast<float>(std::max(1.0, .1 * u)), MUTED);
+            const Point2 mid{(v.x + t.x) / 2.0, (v.y + t.y) / 2.0};
+            for (int half = 0; half < 2; ++half) {
+                std::vector<Point2> link{half ? mid : Point2{v.x, v.y}, half ? Point2{t.x, t.y} : mid};
+                for (const auto& d : dash_polyline(link, .3 * u, .45 * u))
+                    orbit_line({{static_cast<float>(d.front().first), static_cast<float>(d.front().second)},
+                                {static_cast<float>(d.back().first), static_cast<float>(d.back().second)}},
+                               false, static_cast<float>(std::max(1.5, .16 * u)), half ? orbit_style.approach_target : vessel_ink);
+            }
         }
-        chevron(v, true, a.planned ? MANEUVER : ACCENT);
-        chevron(t, false, ink);
+        hourglass(t, orbit_style.approach_target);
+        hourglass(v, vessel_ink);
         const std::string label = fmt::distance(a.distance());
-        if (v.x >= cx) orbit_text(label, 2.2, VALUE, v.x + 1.3 * u, v.y - 1.2 * u, Anchor::MidLeft);
-        else orbit_text(label, 2.2, VALUE, v.x - 1.3 * u, v.y - 1.2 * u, Anchor::MidRight);
+        const std::string when = std::isfinite(s.ut) && a.ut > s.ut ? "T-" + fmt::duration(a.ut - s.ut) : "";
+        const Rect box = Rect::f(v.x - 1.0 * u, v.y - 1.3 * u, 2.0 * u, 2.6 * u);
+        pin_value(box, cx, label, when, VALUE);
         last_approach_marker = v;
     }
     if (!s.target_orbit || !s.target_orbit->position.finite()) return;
@@ -1429,8 +2446,7 @@ void Display::target_marks(const Snapshot& s, const std::function<Pt(const Vec3&
                 {static_cast<float>(p.x + dx * (ring + .6 * u)), static_cast<float>(p.y + dy * (ring + .6 * u))}, width,
                 orbit_ink(ink));
     }
-    if (p.x >= cx) orbit_text(target.name, 2.0, ink, p.x + ring + 1.0 * u, p.y + ring * .6, Anchor::MidLeft);
-    else orbit_text(target.name, 2.0, ink, p.x - ring - 1.0 * u, p.y + ring * .6, Anchor::MidRight);
+    pin_value(Rect::f(p.x - ring - .6 * u, p.y - ring - .6 * u, 2 * ring + 1.2 * u, 2 * ring + 1.2 * u), cx, target.name, "", ink);
     last_target_marker = p;
 }
 
@@ -1478,23 +2494,44 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
     }
     // Own Ap/Pe and the node. Labels sit beside the marker, away from the body (the side margins are reserved
     // for apsis labels), so they never cover the body or the vessel.
-    const float marker = static_cast<float>(.6 * u);
-    auto apsis = [&](const char* label, const Vec3& where) {
-        Pt p = point(where);
-        c_.circle(p.x, p.y, marker, orbit_ink(MANEUVER));
-        if (p.x >= cx) orbit_text(label, 2.4, MANEUVER, p.x + 1.1 * u, p.y, Anchor::MidLeft);
-        else orbit_text(label, 2.4, MANEUVER, p.x - 1.1 * u, p.y, Anchor::MidRight);
+    const double radius = std::max(s.body_radius, 1.0);
+    const double at_node = anomaly_of(next, m.position);
+    const std::optional<double> node_in = s.nav && s.nav->node_time && std::isfinite(*s.nav->node_time)
+                                              ? s.nav->node_time : std::nullopt;
+    const double size = (next.apoapsis() && span.closed ? *next.apoapsis() : 2.5 * next.periapsis()) * scale;
+    if (orbit_system && size < 9 * u) {  // a few pixels across (system zoom): the node mark alone
+        Pt node = point(m.position);
+        c_.circle(node.x, node.y, static_cast<float>(.35 * u), orbit_ink(MANEUVER));
+        last_node_marker = node;
+        return;
+    }
+    auto apsis = [&](const char* label, double anomaly) {
+        auto where = next.position(anomaly);
+        const double body = std::max(s.body_radius, 1.0);
+        if (!where || behind_body(state, *where, body) || dot(*where, *where) < body * body) return;
+        const Rect box = orbit_pin(point(*where), label, MANEUVER, 0);
+        const double height = std::sqrt(dot(*where, *where)) - radius;
+        std::string when;  // the small panel shows the height only
+        if (node_in && orbit_detail)
+            if (auto t = seconds_between(next, state.mu, at_node, anomaly)) when = "T-" + fmt::duration(*node_in + *t);
+        pin_value(box, cx, fmt::distance(height), when, height < 0 ? BAD : MANEUVER);
     };
     if (next.eccentricity > 1e-5) {
-        if (span_contains(span, PI)) {
-            if (auto position = next.position(PI)) apsis("Ap", *position);
-        }
-        if (span_contains(span, 0)) apsis("Pe", *next.position(0));
+        if (span_contains(span, PI)) apsis("Ap", PI);
+        if (span_contains(span, 0)) apsis("Pe", 0);
     }
+    // KSP's node: a ring with a dot, its delta-v and countdown beside it.
     Pt node = point(m.position);
-    const float d = static_cast<float>(1.0 * u), inner = static_cast<float>(.45 * u);
-    c_.polygon({{node.x, node.y - d}, {node.x + d, node.y}, {node.x, node.y + d}, {node.x - d, node.y}}, orbit_ink(MANEUVER));
-    c_.polygon({{node.x, node.y - inner}, {node.x + inner, node.y}, {node.x, node.y + inner}, {node.x - inner, node.y}}, orbit_ink(BG));
+    c_.circle(node.x, node.y, static_cast<float>(1.05 * u), orbit_ink(BG));
+    c_.ring(node.x, node.y, static_cast<float>(.85 * u), static_cast<float>(std::max(1.5, .3 * u)), orbit_ink(MANEUVER));
+    c_.circle(node.x, node.y, static_cast<float>(.3 * u), orbit_ink(MANEUVER));
+    if (s.nav) {
+        const std::optional<double> dv = s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv;
+        if (dv && std::isfinite(*dv)) {
+            const Rect box = Rect::f(node.x - 1.1 * u, node.y - 1.1 * u, 2.2 * u, 2.2 * u);
+            pin_value(box, cx, "DV " + fmt::speed(std::max(0.0, *dv)), node_in ? "T-" + fmt::duration(*node_in) : "", MANEUVER);
+        }
+    }
     last_node_marker = node;
 }
 
