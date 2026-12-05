@@ -47,6 +47,10 @@ Never commit renders to the repo: they are large, and some states may carry game
   ksp1 `KSPHMI_GAME_ART` block when "no game art" must also exclude the synthetic atlas. Build out of tree with
   `-DKSPHMI_HIDE_ADDRESSES=ON` so waiting/no-vessel frames carry no address (no redaction step needed).
   ~480 images, ~680 MB, about 6 min at JOBS=7. Output is `OUT/full/<skin>/` + `OUT/preview/<skin>/`.
+* A short re-render of a few scenes (2026-12-05, P2 on 8ac8d8e, `proposals/p2/onmain2/`): `proposals/p2/tools/render_onmain2.py WORKTREE OUT` renders INSTRUMENTS, ORBIT, MAP VIEW (follow), DESCENT and
+  DESCENT in ORBIT for 5 skins x 2520x1680 / 1920x1080 / 1600x1200 (75 PNGs, 83 MB, ~4 min at 6 jobs) straight into
+  `OUT/<skin>/<screen>-<size>.png` + manifest.json, from the worktree's own `build/hmi-cpp/ksphmi` (no address
+  screens, so no hidden-address build), temp files removed as it goes. `timeout` does not exist on macOS.
 * On the Mac, `python3 tools/verify.py` FAILs `sim: tests` with "module 'krpc' has no attribute 'connect'" when the
   system Python lacks the kRPC client: an environment gap, not the branch (all `./ci test_hmi` ctests still pass).
 
