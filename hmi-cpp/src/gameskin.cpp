@@ -127,7 +127,9 @@ struct Paint {
         text(label, std::min(3.0f, float(r.h / u * .68)), active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
              r.centerx(), r.centery(), Anchor::Center, r.w - .7 * u);
     }
-    void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art) {
+    /// `unit_split`: KSP2 draws a short last word ("120 km") as a small cyan unit; off for words ("LINK LOST").
+    void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art,
+                bool unit_split = true) {
         if (art) {
             box(r, true);
             Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
@@ -136,7 +138,7 @@ struct Paint {
             text(label, 2.7f, WHITE, r.centerx(), r.y + 1.85 * u, Anchor::Center, r.w - 1.0 * u);
         } else {
             const auto split = value.find_last_of(' ');
-            if (redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
+            if (unit_split && redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
                 number(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
                 text(value.substr(split + 1), 2.3f, CYAN, r.centerx(), r.bottom() - 1.2 * u, Anchor::Center, r.w - u);
             } else
@@ -518,11 +520,12 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         }
     const CautionFlags flags = caution_flags(s, now, ff);
     const Caution top = top_caution(flags);
+    // The shared link vocabulary (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, CONNECTED green.
     std::string status = "CONNECTED";
     Color ink = p.green;
     switch (top) {
-        case Caution::NoLink: status = "SEARCHING", ink = AMBER; break;
-        case Caution::NoData: status = "NO DATA", ink = AMBER; break;
+        case Caution::NoLink: status = caution_legend(top, flags.link_lost), ink = flags.link_lost ? RED : AMBER; break;
+        case Caution::NoData: status = link_status_text(LinkStatus::NoData, s, now), ink = AMBER; break;
         case Caution::PeSurf: status = "PE SURFACE", ink = RED; break;
         case Caution::PeAtmo: status = "PE ATMO", ink = AMBER; break;
         case Caution::LowPower: status = "LOW POWER", ink = AMBER; break;
@@ -896,11 +899,16 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     const std::string endpoint =
         shown_address(s.server.empty() ? d_.config().krpc.address : s.server, {d_.config().krpc.address});
     const char* labels[] = {"STATUS", "GAME PC", "SOURCE"};
-    const std::string values[] = {s.state == State::Connecting ? "SEARCHING" : "CONNECTED", endpoint,
-                                  upper(d_.config().source)};
+    // The shared link vocabulary (R-007): SEARCHING amber, LINK LOST red, CONNECTED green.
+    const LinkStatus link = link_status(s, now);
+    const Level level = link_status_level(link);
+    const std::string values[] = {link == LinkStatus::Searching || link == LinkStatus::LinkLost
+                                      ? link_status_text(link, s, 0)
+                                      : std::string("CONNECTED"),
+                                  endpoint, upper(d_.config().source)};
     for (int i = 0; i < 3; ++i)
         p.metric(Rect::f(right.x + u, right.y + (7 + i * 16) * u, right.w - 2 * u, 12 * u), labels[i], values[i],
-                 i == 0 ? (s.state == State::Connecting ? AMBER : p.green) : WHITE, art);
+                 i == 0 ? (level == Level::Bad ? RED : level == Level::Warn ? AMBER : p.green) : WHITE, art, i != 0);
 }
 void GameSkin::facility(Canvas& c, bool art, const Snapshot& s) {
     Paint p(c, redux_);

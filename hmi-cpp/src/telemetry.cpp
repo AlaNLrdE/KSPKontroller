@@ -59,8 +59,10 @@ std::shared_ptr<const Snapshot> Source::latest() const {
 }
 
 void Source::publish(Snapshot snap) {
-    auto p = std::make_shared<const Snapshot>(std::move(snap));
     std::lock_guard<std::mutex> lock(mutex_);
+    if (snap.state != State::Connecting) linked_ = true;
+    snap.link_lost = snap.state == State::Connecting && linked_;
+    auto p = std::make_shared<const Snapshot>(std::move(snap));
     latest_ = std::move(p);
 }
 

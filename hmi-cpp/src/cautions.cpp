@@ -30,6 +30,7 @@ CautionFlags caution_flags(const Snapshot& s, double now, std::optional<double> 
     const bool flight = s.state == State::Flight, orbit = flight && !s.on_ground();
     const auto power = resource_fraction(s, "ElectricCharge");
     f.no_link = s.state == State::Connecting;
+    f.link_lost = f.no_link && s.link_lost;
     f.no_data = stale(s, now);
     f.pe_surf = orbit && s.periapsis < 0;
     f.pe_atmo = orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth;
@@ -65,11 +66,11 @@ Level resource_level(std::optional<double> fraction) {
     return *fraction <= gauges::BAD_BELOW ? Level::Bad : *fraction <= gauges::WARN_BELOW ? Level::Warn : Level::Normal;
 }
 
-bool caution_red(Caution c) { return c == Caution::NoLink || c == Caution::PeSurf; }
+bool caution_red(Caution c, bool link_lost) { return (c == Caution::NoLink && link_lost) || c == Caution::PeSurf; }
 
-const char* caution_legend(Caution c) {
+const char* caution_legend(Caution c, bool link_lost) {
     switch (c) {
-        case Caution::NoLink: return "NO LINK";
+        case Caution::NoLink: return link_lost ? "LINK LOST" : "SEARCHING";
         case Caution::NoData: return "NO DATA";
         case Caution::PeSurf: return "PE SURF";
         case Caution::PeAtmo: return "PE ATMO";
@@ -79,6 +80,34 @@ const char* caution_legend(Caution c) {
         case Caution::None: break;
     }
     return "";
+}
+
+LinkStatus link_status(const Snapshot& s, double now) {
+    if (s.state == State::Connecting) return s.link_lost ? LinkStatus::LinkLost : LinkStatus::Searching;
+    if (stale(s, now)) return LinkStatus::NoData;
+    return s.state == State::Flight ? LinkStatus::Live : LinkStatus::Connected;
+}
+
+std::string link_status_text(LinkStatus st, const Snapshot& s, double now) {
+    switch (st) {
+        case LinkStatus::Searching: return "SEARCHING";
+        case LinkStatus::LinkLost: return "LINK LOST";
+        case LinkStatus::NoData: return "NO DATA " + std::to_string(static_cast<int>(now - s.received)) + "s";
+        case LinkStatus::Live: return "LIVE";
+        case LinkStatus::Connected: return "CONNECTED";
+    }
+    return "";
+}
+
+Level link_status_level(LinkStatus st) {
+    switch (st) {
+        case LinkStatus::Searching:
+        case LinkStatus::NoData: return Level::Warn;
+        case LinkStatus::LinkLost: return Level::Bad;
+        case LinkStatus::Live:
+        case LinkStatus::Connected: break;
+    }
+    return Level::Normal;
 }
 
 }  // namespace ksphmi

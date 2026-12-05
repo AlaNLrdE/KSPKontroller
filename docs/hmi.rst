@@ -248,16 +248,20 @@ that all use KSP's Space Center scene. Deploy both the plugin and HMI to enable 
 blocked port falls back to the generic waiting screen; flight telemetry still uses kRPC unchanged.
 The simulator serves the same context protocol and offers all buildings in its scene selector.
 
-The header shows ``LIVE``, ``CONNECTED`` (outside flight), ``OFFLINE`` (no kRPC) or ``NO DATA``
-(connected, but no new sample for 3 s: the game froze or the link stalled). A periapsis inside the atmosphere is
+Every skin uses one link vocabulary (R-007, ``link_status()`` in ``include/cautions.hpp``): ``SEARCHING`` in amber
+before the first link, ``LINK LOST`` in red only after a link dropped (``Snapshot::link_lost``, set by
+``Source::publish``; the link-lost sound plays then), ``NO DATA 10s`` in amber (connected, but no new sample for
+3 s: the game froze or the link stalled), ``LIVE`` in green in flight and ``CONNECTED`` in green outside flight.
+Apollo's engraved ``NO LINK`` lamp lights amber while searching and red only for a lost link. A periapsis inside the atmosphere is
 orange and one below the surface red (plain on the ground).
 
 Every skin has one caution window (owner, 2026-12-05): Apollo's fourth header lamp (unlit it reads ``CAUTION``),
 Steampunk's CAUTION jewel, the KSP1/KSP2 status button and, in Classic, the header word, which shows the top
 caution in place of ``LIVE``. All follow one order (``include/cautions.hpp``): NO LINK > NO DATA > PE SURF >
-PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK and PE SURF are red, the rest amber; the periapsis cautions are off
+PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK reads SEARCHING (amber) or LINK LOST (red), PE SURF is red, the
+rest amber; the periapsis cautions are off
 on the ground. The legend carries the count of the other active cautions (``NO DATA +3``), shrunk to fit its
-window. Each skin keeps its own words (KSP1/KSP2: SEARCHING, PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
+window. Each skin keeps its own words (KSP1/KSP2: PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
 the lowest native propellant, the others LiquidFuel). PERIAPSIS readouts are amber inside the atmosphere and red
 below the surface in every skin; Apollo and Steampunk resource readouts take their threshold colour; Steampunk's
 lit UPLINK/SAS/RCS jewels are green, amber and red belong to the caution jewel.

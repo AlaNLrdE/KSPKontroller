@@ -1243,7 +1243,7 @@ TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
         const char *instrument, *game, *classic;
     };
     const Case cases[] = {
-        {true, 40000, .05, .18, "NO DATA +4", "NO DATA +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
+        {true, 40000, .05, .18, "NO DATA +4", "NO DATA 10s +4", "NO DATA 10s +4"},  // + PE ATMO, LOW PWR, LOW FUEL, ESCAPE
         {false, -50000, .05, .18, "PE SURF +3", "PE SURFACE +3", "PE SURF +3"},
         {false, 250000, .05, .18, "LOW PWR +2", "LOW POWER +2", "LOW PWR +2"},
         {false, 250000, 1, .18, "LOW FUEL +1", "LOW FUEL +1", "LOW FUEL +1"},
@@ -1380,7 +1380,7 @@ TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
         {false, 40000, 1, 1, .1, "PE ATMO", "PE ATMO", 0xFFBA48, 0xF8C72F},
         {false, 250000, .05, 1, .1, "LOW PWR", "LOW POWER", 0xFFBA48, 0xF8C72F},
         {false, 250000, 1, 1, 1.2, "ESCAPE", "ESCAPE", 0xFFBA48, 0xF8C72F},
-        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA", 0xFFBA48, 0xF8C72F},
+        {true, 250000, 1, 1, .1, "NO DATA 10s", "NO DATA 10s", 0xFFBA48, 0xF8C72F},
     };
     for (const char* skin : {"classic", "ksp1", "ksp2"}) {
         const bool classic = std::string(skin) == "classic";
@@ -1780,6 +1780,53 @@ TEST(waiting_and_no_vessel_use_the_same_planet_material_as_their_flight_theme) {
     }
 }
 
+// R-007 (owner, 2026-12-05): before the first link every skin says SEARCHING in amber; LINK LOST in red only after
+// a link dropped. Classic: header word and dot (WARN #FFBA48 / BAD #FF5C5C); KSP1/KSP2: status button (#F8C72F /
+// #F85543); Apollo: the NO LINK lamp lights amber, red only for LINK LOST.
+TEST(link_status_reads_searching_amber_then_link_lost_red_in_every_skin) {
+    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo"}) {
+        const std::string name = skin;
+        Screen s(2520, 1680, skin);
+        const double u = s.canvas->u, w = s.canvas->w;
+        std::map<std::string, Rect> texts;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (r.y < 7 * u) texts[t] = r;
+        };
+        std::map<std::string, Color> lamps;
+        for (const bool lost : {false, true}) {
+            Snapshot snap;
+            snap.link_lost = lost;
+            texts.clear(), lamps.clear();
+            s.display->draw(snap, 100.2);
+            if (name == "apollo") {
+                s.display->apollo()->on_lamp = [&](const std::string& legend, const Color* lit) {
+                    if (lit) lamps[legend] = *lit;
+                };
+                s.display->draw(snap, 100.2);
+                s.display->apollo()->on_lamp = nullptr;
+                CHECK(lamps.count("NO LINK") == 1);
+                CHECK(lamps["NO LINK"] == (lost ? Color{246, 66, 48} : Color{255, 178, 42}));
+                CHECK(lamps.count("UPLINK") == 0);
+                continue;
+            }
+            const std::string want = lost ? "LINK LOST" : "SEARCHING";
+            CHECK(texts.count(want) == 1);
+            if (!texts.count(want)) {
+                std::fprintf(stderr, "  %s: '%s' not drawn\n", skin, want.c_str());
+                continue;
+            }
+            const Rect r = texts[want];
+            const Rect button = Rect::f(w * .86, 1.0 * u, w * .13 - 1.2 * u, 4.3 * u);
+            const uint32_t got = name == "classic" ? s.pixel(int(r.x - 1.6 * u), r.centery())
+                                                   : s.pixel(int(button.x + .1 * u), button.centery());
+            const uint32_t expected =
+                name == "classic" ? (lost ? 0xFF5C5C : 0xFFBA48) : (lost ? 0xF85543 : 0xF8C72F);
+            if (got != expected) std::fprintf(stderr, "  %s '%s': colour %06X\n", skin, want.c_str(), got);
+            CHECK(got == expected);
+        }
+    }
+}
+
 TEST(steampunk_alert_legends_replace_caution_and_facility_cards_use_dark_materials) {
     Screen screen(1260, 840, "steampunk");
     const double u = screen.canvas->u;
@@ -1789,7 +1836,11 @@ TEST(steampunk_alert_legends_replace_caution_and_facility_cards_use_dark_materia
     };
     Snapshot connecting;
     screen.display->draw(connecting, 100.2);
-    CHECK_EQ(legend, "NOLINK"); // CAUTION must not remain beneath the changing warning
+    CHECK_EQ(legend, "SEARCHING"); // CAUTION must not remain beneath the changing warning (R-007 wording)
+    connecting.link_lost = true;
+    legend.clear();
+    screen.display->draw(connecting, 100.2);
+    CHECK_EQ(legend, "LINKLOST");
     for (const auto& view : views()) {
         Snapshot facility; facility.state=State::NoVessel; facility.scene=view.key; facility.received=100.2;
         legend.clear();

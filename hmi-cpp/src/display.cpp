@@ -1244,25 +1244,21 @@ void Display::header(const Snapshot& snap, double now) {
         c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
         c_.text(find_view(snap.scene)->subtitle, 3.0, LABEL, 2.5 * u, top + 5.4 * u);
     }
-    std::string status;
-    Color color;
-    if (stale(snap, now)) {
+    // One link vocabulary in every skin (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, LIVE / CONNECTED.
+    const LinkStatus link = link_status(snap, now);
+    const Level level = link_status_level(link);
+    std::string status = link_status_text(link, snap, now);
+    Color color = level == Level::Bad ? BAD : level == Level::Warn ? WARN : GOOD;
+    if (link == LinkStatus::NoData) {
         const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
-        status = caution_text(fmt::str("NO DATA %ds", static_cast<int>(now - snap.received)), other_cautions(flags)),
-        color = WARN;
-    } else if (snap.state == State::Flight) {
+        status = caution_text(status, other_cautions(flags));
+    } else if (link == LinkStatus::Live) {
         // The top caution of the shared order replaces LIVE (owner, 2026-12-05), PE SURF red, with the count of the
         // other active ones; the tiles keep their own colours and notes.
         const CautionFlags flags = caution_flags(snap, now, resource_fraction(snap, "LiquidFuel"));
         const Caution top = top_caution(flags);
-        if (top == Caution::None)
-            status = "LIVE", color = GOOD;
-        else
+        if (top != Caution::None)
             status = caution_text(caution_legend(top), other_cautions(flags)), color = caution_red(top) ? BAD : WARN;
-    } else if (snap.state == State::NoVessel) {
-        status = "CONNECTED", color = GOOD;  // the link is up; the centre of the screen says not in flight
-    } else {
-        status = "OFFLINE", color = BAD;
     }
     Rect r = c_.text(status, 3.4, color, w - 2.5 * u, top + 0.6 * u, Anchor::TopRight);
     c_.circle(static_cast<float>(r.x - 1.6 * u), static_cast<float>(r.centery()), static_cast<float>(0.9 * u), color);

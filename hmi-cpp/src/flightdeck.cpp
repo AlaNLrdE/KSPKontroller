@@ -189,18 +189,20 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const CautionFlags flags = caution_flags(s, now, resource_fraction(s, "LiquidFuel"));
     const Caution top = top_caution(flags);
     const std::string caution =
-        top == Caution::None ? std::string("CAUTION") : caution_text(caution_legend(top), other_cautions(flags));
+        top == Caution::None ? std::string("CAUTION")
+                             : caution_text(caution_legend(top, flags.link_lost), other_cautions(flags));
     const bool lit[] = {!stale(s, now), s.nav && s.nav->sas, s.nav && s.nav->rcs, top != Caution::None};
     for (int i = 0; i < 4; ++i) {
         if ((i == 1 || i == 2) && s.eva()) continue;  // a kerbal on EVA has no SAS or RCS
         const Rect r = Rect::f(w * .79 + i * (w * .205 / 4), 1.2 * u, w * .205 / 4 - .55 * u, 3.7 * u);
         annunciator(c, r, i == 3 && !art ? caution.c_str() : lamps[i], art, art ? false : lit[i],
-                    i < 3 ? GREEN : caution_red(top) ? RED : AMBER);
+                    i < 3 ? GREEN : caution_red(top, flags.link_lost) ? RED : AMBER);
         if (!art && on_lamp && i < 3) on_lamp(lamps[i], lit[i] ? &GREEN : nullptr);
     }
     if (!art && on_lamp)
         for (Caution k : CAUTION_ORDER)
-            on_lamp(caution_legend(k), flags.active(k) ? caution_red(k) ? &RED : &AMBER : nullptr);
+            on_lamp(caution_legend(k, flags.link_lost),
+                    flags.active(k) ? caution_red(k, flags.link_lost) ? &RED : &AMBER : nullptr);
     const double gap = .8 * u, tw = (left - 1.4 * u - 4 * gap) / 5, th = 12.4 * u;
     struct Metric {
         const char* label;
