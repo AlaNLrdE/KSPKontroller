@@ -794,10 +794,11 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     d_.orbit_label = [&](const std::string& value, float size, Color ink, double x, double y, Anchor a) {
         if (value == s.body) return Rect();
         if (ink == theme::MUTED) ink = Color{124, 134, 160};  // S-003: #7C86A0 caption, 5.1:1 on KSP2's well, 4.7:1 on KSP1's
-        return c.text(value, std::min(VALUE_FLOOR, size), ink, x, y, a);  // R-006: values arrive at the floor
+        // R-006: the inset's values arrive at the floor; the ORBIT scene keeps its larger plot sizes (S-016).
+        return c.text(value, d_.orbit_detail ? size : std::min(VALUE_FLOOR, size), ink, x, y, a);
     };
     d_.orbit(Rect::f(r.x + .5 * c.u, r.y, r.w - c.u, r.h - 1.0 * c.u), s);
-    p.text(s.body, 1.7f, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
+    p.text(s.body, VALUE_FLOOR, redux_ ? CYAN : AMBER, r.right() - c.u, r.y + 5.3 * c.u, Anchor::MidRight, r.w * .7);
 }
 // NEXT EVENTS: what happens to the vessel next and when (apsides, node, atmosphere, surface, SOI, closest
 // approach), soonest first. Replaced the altitude/speed history (user, 2026-12-01): the plot repeated the

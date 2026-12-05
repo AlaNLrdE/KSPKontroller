@@ -1983,11 +1983,11 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bo
     const std::string key = legend == "Ap" ? "map.ap" : legend == "Pe" ? "map.pe" : legend == "AN" ? "map.an" : legend == "DN" ? "map.dn" : "";
     // A planned (hollow) pin is always the drawn one: the game's icon has no hollow form.
     if (const GameIcons* gi = game_icons(); gi && !orbit_crt && !key.empty() && !hollow) {
-        const float size = float((orbit_detail ? 2.6 : 2.2) * u);
+        const float size = float((orbit_detail ? 3.4 : 2.2) * u);  // S-016: the scene's pins 3.0u+
         if (gi->draw(c_, key, p.x, p.y, size, fill)) {
             const double half = size / 2.0;
             const Rect box = Rect::f(p.x - half, p.y - half, 2 * half, 2 * half);
-            const float units = orbit_detail ? 1.7f : 1.4f;
+            const float units = orbit_detail ? 2.4f : 1.4f;
             const double x = dir == 1 || legend == "AN" ? p.x + half + .2 * u : legend == "DN" ? p.x - half - .2 * u : p.x;
             const double y = legend == "Ap" || legend == "Pe" ? p.y - half - .7 * u : p.y;
             const Anchor a = legend == "AN" ? Anchor::MidLeft : legend == "DN" ? Anchor::MidRight : Anchor::Center;
@@ -1996,8 +1996,10 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bo
             return box;
         }
     }
-    const float units = orbit_detail ? 2.0f : 1.7f;
-    const double w = c_.text_width(c_.font(units), legend) + 1.0 * u, h = 2.3 * u, tip = .75 * u;
+    // S-016: the ORBIT scene's 68u plot letters its pins at 3.0u (the 30u inset keeps 1.7u).
+    const float units = orbit_detail ? 3.0f : 1.7f;
+    const double w = c_.text_width(c_.font(units), legend) + 1.0 * u, h = (orbit_detail ? 3.4 : 2.3) * u,
+                 tip = (orbit_detail ? 1.0 : .75) * u;
     Rect box;
     std::vector<Pt> shape;
     auto P = [](double x, double y) { return Pt{static_cast<float>(x), static_cast<float>(y)}; };
@@ -2055,7 +2057,9 @@ void Display::place_orbit_tags() {
     // no orbit line, pin or other label crosses it. A label is never hidden.
     const double u = c_.u;
     // R-006: in the INSTRUMENTS inset both lines carry values (distances, T- times): the 2.2u value floor.
-    const float big = orbit_detail ? 2.0f : VALUE_FLOOR, small = orbit_detail ? 1.7f : VALUE_FLOOR;
+    // S-016: the ORBIT scene's labels scale with its plot: values 2.4u, countdowns 2.2u in MUTED (S-003, 4.6:1).
+    const float big = orbit_detail ? 2.4f : VALUE_FLOOR, small = VALUE_FLOOR;
+    const Color when_ink = orbit_detail ? MUTED : LABEL;
     const int pad = std::max(1, static_cast<int>(std::lround(.3 * u))), gap = std::max(1, static_cast<int>(std::lround(.3 * u)));
     for (const OrbitTag& t : orbit_tags_) orbit_labels_.reserve(t.anchor);
     struct Placed {
@@ -2069,7 +2073,7 @@ void Display::place_orbit_tags() {
         {
             const Canvas::Measure measure(c_);  // through the skin's lettering hook: its size, case and spacing
             if (!t.top.empty()) a = orbit_text(t.top, t.units > 0 ? t.units : big, t.ink, 0, 0, Anchor::TopLeft);
-            if (!t.bottom.empty()) b = orbit_text(t.bottom, small, LABEL, 0, 0, Anchor::TopLeft);
+            if (!t.bottom.empty()) b = orbit_text(t.bottom, small, when_ink, 0, 0, Anchor::TopLeft);
         }
         const int w = std::max(a.w, b.w) + 2 * pad, h = a.h + b.h + 2 * pad;
         placed.push_back({orbit_labels_.place(t.anchor, w, h, gap), a.h});
@@ -2082,7 +2086,7 @@ void Display::place_orbit_tags() {
         const OrbitTag& t = orbit_tags_[i];
         const Rect& r = placed[i].plate;
         if (!t.top.empty()) orbit_text(t.top, t.units > 0 ? t.units : big, t.ink, r.x + pad, r.y + pad, Anchor::TopLeft);
-        if (!t.bottom.empty()) orbit_text(t.bottom, small, LABEL, r.x + pad, r.y + pad + placed[i].top_h, Anchor::TopLeft);
+        if (!t.bottom.empty()) orbit_text(t.bottom, small, when_ink, r.x + pad, r.y + pad + placed[i].top_h, Anchor::TopLeft);
     }
     orbit_tags_.clear();
 }
@@ -2555,7 +2559,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
         if (!art) art = std::make_unique<OrbitArt>();
         if (orbit_crt) c_.circle(p.x, p.y, static_cast<float>(r), orbit_ink(BODY));
         else art->body(c_, b.name, p.x, p.y, r, false);
-        orbit_text(b.name, orbit_detail ? 1.8f : 1.5f, MUTED, p.x, p.y + r + .5 * u, Anchor::MidTop);
+        orbit_text(b.name, orbit_detail ? 2.2f : 1.5f, MUTED, p.x, p.y + r + .5 * u, Anchor::MidTop);
     }
     // Atmosphere entry and impact on a descending conic (no drag, no terrain), as NEXT EVENTS lists them.
     if (conic && !orbit_tiny_ && s.altitude > 0) {
@@ -2636,7 +2640,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // Overlays in the plot's corners: rendezvous block (top left), scale bar (bottom left), view mode (bottom right),
     // the Sun's direction on the plot's edge.
     const Rect plot = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
-    const float small = orbit_detail ? 1.9f : 1.5f;
+    const float small = orbit_detail ? 2.2f : 1.5f;
     const float value_small = orbit_detail ? small : VALUE_FLOOR;  // R-006: SEP / scale bar carry values
     if (target && conic && s.target_orbit && !orbit_detail) {  // the ORBIT scene lists it in its data column
         const Vec3 gap = s.target_orbit->position - state.position;
