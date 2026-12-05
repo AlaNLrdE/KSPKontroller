@@ -215,8 +215,10 @@ DockingSceneLayout docking_scene_layout(const Canvas& c) {
     l.approach = Rect::f(x, l.ports.bottom() + 1.4 * u, w, 23.0 * u);
     l.alignment = Rect::f(x, l.approach.bottom() + 1.4 * u, w, 17.0 * u);
     const double lamps_y = l.alignment.bottom() + 1.6 * u, lh = std::min(5.0 * u, bottom - lamps_y);
-    const double lw = (w - 4 * .8 * u) / 5;
-    for (size_t i = 0; i < l.lamps.size(); ++i) l.lamps[i] = Rect::f(x + double(i) * (lw + .8 * u), lamps_y, lw, lh);
+    // R-032: the four "good" lamps side by side, then a 2u gap before the red TOO FAST lamp.
+    const double lgap = .8 * u, warn_gap = 2.0 * u, lw = (w - 3 * lgap - warn_gap) / 5;
+    for (size_t i = 0; i < l.lamps.size(); ++i)
+        l.lamps[i] = Rect::f(x + double(i) * (lw + lgap) + (i == 4 ? warn_gap - lgap : 0), lamps_y, lw, lh);
     return l;
 }
 
@@ -230,7 +232,7 @@ std::optional<DockingHit> docking_scene_hit(const DockingSceneLayout& l, int x, 
 void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p) {
     const DockingSceneLayout l = docking_scene_layout(c);
     const double u = c.u;
-    static const char* const lamps[] = {"ALIGNED", "ON AXIS", "ROLL", "TOO FAST", "DOCKED"};
+    static const char* const lamps[] = {"ALIGNED", "ON AXIS", "ROLL OK", "DOCKED", "TOO FAST"};
     static const char* const approach[] = {"DISTANCE", "CLOSURE", "SAFE SPEED", "AHEAD", "LATERAL X / Y", "DRIFT X / Y"};
     static const char* const alignment[] = {"PITCH", "YAW", "ROLL", "OFF AXIS"};
     paint_ribbon(c, art, FlightScene::Docking, p);
@@ -293,15 +295,16 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         value(l.approach, 4, docking_metres(sol->x, true) + " / " + docking_metres(sol->y, true), k.text);
         auto drift = [](double v) { return std::fabs(v) < .005 ? std::string("0.00") : fmt::str("%+.2f", v); };
         value(l.approach, 5, drift(sol->vx) + " / " + drift(sol->vy) + " m/s", k.text);
+        // R-032: an error out of the lamps' tolerance is amber, inside it green.
         const auto ang = [&](std::optional<double> v, double limit) {
-            return !v ? k.dim : std::fabs(*v) < limit ? k.good : k.text;
+            return !v ? k.dim : std::fabs(*v) < limit ? k.good : k.warn;
         };
         value(l.alignment, 0, degrees(sol->pitch), ang(sol->pitch, DOCKING_ALIGN_DEGREES));
         value(l.alignment, 1, degrees(sol->yaw), ang(sol->yaw, DOCKING_ALIGN_DEGREES));
         value(l.alignment, 2, degrees(sol->roll), ang(sol->roll, DOCKING_ROLL_DEGREES));
         value(l.alignment, 3,
               sol->off_axis ? docking_metres(*sol->off_axis) + fmt::str("  %.1f\xC2\xB0", *sol->cone) : "--",
-              sol->on_axis ? k.good : sol->cone ? k.text : k.dim);
+              sol->on_axis ? k.good : sol->cone ? k.warn : k.dim);
     } else {
         for (int i = 0; i < 6; ++i) value(l.approach, i, "--", k.dim);
         for (int i = 0; i < 4; ++i) value(l.alignment, i, "--", k.dim);
@@ -312,8 +315,8 @@ void paint_docking_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     p.lamp(c, l.lamps[0], lamps[0], sol && sol->aligned ? Lamp::Green : Lamp::Off, false);
     p.lamp(c, l.lamps[1], lamps[1], sol && sol->on_axis ? Lamp::Green : Lamp::Off, false);
     p.lamp(c, l.lamps[2], lamps[2], roll_ok ? Lamp::Green : Lamp::Off, false);
-    p.lamp(c, l.lamps[3], lamps[3], sol && sol->too_fast ? Lamp::Red : Lamp::Off, false);
-    p.lamp(c, l.lamps[4], lamps[4], docked ? Lamp::Green : Lamp::Off, false);
+    p.lamp(c, l.lamps[3], lamps[3], docked ? Lamp::Green : Lamp::Off, false);
+    p.lamp(c, l.lamps[4], lamps[4], sol && sol->too_fast ? Lamp::Red : Lamp::Off, false);
     // The indicator, or why there is none.
     if (sol && notice.headline.empty()) {
         const Rect keep = c.clip();

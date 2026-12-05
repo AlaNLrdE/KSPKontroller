@@ -571,6 +571,11 @@ Docking, Translatron, Spaceplane, Smart A.S.S. last. Phase 2 was implemented on 
 the MechJeb screen"; plugin 0.19.8.6): every menu tile opens its page, described under *Phase 2 pages* below. It has
 not been tried in the game yet.
 
+**Engaged autopilot** (R-031, owner 2026-12-05). While a module flies the ship (``mj_module_flying``: engaged,
+MANEUVER PLANNER's planned nodes never count) a white lit chip ``AUTOPILOT ENGAGED  ·  ASCENT`` (3u, several modules
+joined with ``+``) replaces the version string on the page bar, that module's menu row gets a 0.8u green bar at its
+left and its running dot grows to a 1.6u ring. Option buttons keep their green fill.
+
 **Menu beside the module** (user, 2026-12-03: "replace the three left rectangles with a menu like MechJeb's to pick
 ASCENT GUIDANCE or DOCKING, and show the chosen one's options where the middle and right rectangles are"). The
 scene is no longer a grid of tiles with pages behind it: the left third is a MODULES group with the nine modules
@@ -1260,8 +1265,10 @@ out of the port. Lateral offset = (x, -z) of the target; closure = the range rat
 Alignment: the target's axis reversed should be our +y; ``yaw = atan2(a.x, a.y)``, ``pitch = atan2(-a.z, a.y)``
 with ``a = -direction`` tell where to steer. Roll brings the two ports' tops (-z) together. The approach cone is
 the angle of our port off the target port's axis. Lamps: **ALIGNED** pitch and yaw under 2 degrees, **ON AXIS**
-inside a 3 degree cone or within 0.15 m of the axis, **ROLL** under 5 degrees, **TOO FAST** closing faster than
-``docking_speed_limit`` (a tenth of the distance per second, 0.2 to 5 m/s), **DOCKED** the own port docked.
+inside a 3 degree cone or within 0.15 m of the axis, **ROLL OK** under 5 degrees, **DOCKED** the own port docked
+and, 2u apart from these four good lamps (R-032), the red **TOO FAST** closing faster than ``docking_speed_limit``
+(a tenth of the distance per second, 0.2 to 5 m/s). An ALIGNMENT ERRORS value outside its lamp's tolerance (pitch
+or yaw 2 degrees, roll 5 degrees, off axis 3 degrees and 0.15 m) is amber, inside it green.
 
 **Screen** (``docking_scene_layout`` / ``paint_docking_scene``, one layout for every skin with its
 ``CockpitPainter``). The ALIGNMENT frame holds a dark well (light drawing in every skin): crosshair, half and full
@@ -1439,12 +1446,19 @@ revert) or of another game mode announces nothing either. Events carry rising se
 seen and shows them one after another over whatever flight scene is up, in every skin, drawn last with the skin's
 ``CockpitPainter`` (frame, lettering at ``readable_units``): a contract for 10 s, a requirement for 5 s, a bar
 along the bottom emptying meanwhile and ``+N MORE`` while others wait (at most 12; a burst drops the oldest
-waiting requirement notices first). The popup sits centred below the ribbon (``contract_popup_rect``). A click or
+waiting requirement notices first). The popup docks over the VESSEL panel (R-013, owner 2026-12-05:
+``contract_popup_rect`` takes ``flight_layout()``'s VESSEL rectangle in the skin's profile), the least critical live
+panel, so it never covers the metric tiles: headline on two lines, title and requirement wrapped (the last line ends
+with ``...``), one reward per line. Queued popups are **held** while the throttle is above 0 or a maneuver node is
+less than 60 s away (``contract_popups_held``; not for a kerbal on EVA): nothing shows or expires then, and the
+popup that waited gets its full time once the burn is over. A click or
 touch on it dismisses it and goes no further; a click elsewhere reaches the scene as usual, and once the popup is
 gone it blocks nothing. While a popup is up (and for the frame after it) every frame is drawn in full, since a
 NavBall-only frame would paint the globe over it. ``--demo`` shows one: two seconds in the rescue contract's last
 requirement is met, at four seconds the contract completes (``DEMO_PARAM_AT`` / ``DEMO_DONE_AT``), so
-``--screenshot`` with ``--seconds 3`` shows ``REQUIREMENT MET`` and ``--seconds 9`` ``CONTRACT COMPLETED``.
+``--screenshot`` with ``--seconds 3`` shows ``REQUIREMENT MET`` and ``--seconds 9`` ``CONTRACT COMPLETED`` when the
+demo's throttle is closed; the demo flies at 42 % throttle, so its popups are held (the render test
+``contract_popups_show_over_every_flight_scene_and_go`` captures them with the throttle at 0).
 
 ``hmi-cpp/tests/data/contracts_report_v1.txt`` is the shared fixture: the plugin's formatter writes it exactly
 (``tools/plugin-shipreport-tests``), the HMI parses it (``contracts_report_v1_parses_the_shared_fixture``), the
@@ -1857,8 +1871,8 @@ kerbal has. What it cannot have is not drawn at all, never as a placeholder (``-
 * **Resources** are what the kerbal carries, by the game's own names (``Systems::native_resources``, read from
   ``Resources.Names`` again every 5 s because picking up a jetpack changes them): the jetpack's EVA Propellant, or
   ``No propellant carried`` (classic) without one. The four KSP 1 slots it never has are not shown.
-* **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2), the resources (classic) or the flight history (Apollo,
-  Steampunk) take its height. The art caches key on EVA, so the static art switches with the vessel.
+* **Staging** is not drawn: NEXT EVENTS (KSP1/KSP2, Apollo, Steampunk) or the resources (classic) take its
+  height. The art caches key on EVA, so the static art switches with the vessel.
 * **On the ground** (``on_ground()``: landed, splashed or pre-launch, for a kerbal and for any vessel alike) the
   "orbit" is the ballistic arc of the planet's rotation, so the PE SURF / PE ATMO cautions, the classic periapsis
   note and the APOAPSIS / PERIAPSIS / ATMOSPHERE / SURFACE events are dropped. The orbit tiles and ORBIT still show
@@ -2355,6 +2369,11 @@ sample: apsides and node from kRPC's own times, atmosphere/surface crossings fro
 conic (the period for closed orbits, ``mu`` for open ones), SOI and approach from their UT. A periapsis under the
 surface is not listed: SURFACE comes first. Events within max(2 s, 1 %, warp/4) of each other (a node on an
 apsis) keep their listing order instead of swapping rows between samples.
+Apollo and Steampunk show the same list (R-017, owner 2026-12-05, extending the 2026-12-01 decision) in place of
+their FLIGHT HISTORY: Apollo's glass well letters the names in the panel's legend face and the countdown in
+seven-segment digits (``H:MM:SS``, ``D:HH:MM`` with a ``D:H:M`` tag past 999 hours; windows and ghost segments are
+cached art), Steampunk the names in Cinzel and the ``T-`` times in 3.1u Crimson Pro. Details appear where they fit
+whole at 2.2u.
 
 **STAGING / READ ONLY** (user, 2026-12-01) is split in two. The left half details the stage that burns now:
 delta-v, burn time, TWR (amber under 1 on the active stage), Isp, thrust and full > empty mass, from kRPC's

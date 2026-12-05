@@ -5,6 +5,8 @@
 #include "display.hpp"
 #include "fmt.hpp"
 #include "cautions.hpp"
+#include "events.hpp"
+#include "theme.hpp"
 #include "gauges.hpp"
 #include "navball.hpp"
 #include "resource_ui.hpp"
@@ -306,13 +308,13 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                 text(c, tag, VALUE_FLOOR, color, bar.right() - .8 * u, bar.centery(), Anchor::MidRight, bar.w * .6);
         }
     }
-    // A kerbal on EVA has no stages: the flight history takes the staging panel's place.
+    // NEXT EVENTS (R-017); a kerbal on EVA has no stages: it takes the staging panel's place.
     const Rect hist = Rect::f(1.4 * u, 57.3 * u, left - 1.4 * u, s.eva() ? c.h - 58.7 * u : 24 * u);
     if (art) {
-        group(c, *assets, hist, "FLIGHT HISTORY");
+        group(c, *assets, hist, "NEXT EVENTS");
         glass(c, Rect::f(hist.x + 1.5 * u, hist.y + 4 * u, hist.w - 3 * u, hist.h - 5.2 * u));
     }
-    history(c, art, hist, s);
+    events(c, art, hist, s);
     const Rect stages = Rect::f(1.4 * u, 82.6 * u, left - 1.4 * u, c.h - 84 * u);
     if (!art) {
         d_.left_panel(hist);
@@ -529,53 +531,61 @@ void FlightDeck::orbit_scene_view(Canvas& c, const Rect& view, const Snapshot& s
     scene_art_.glass(c, view);  // the scanline mask, baked once at the scene's size
 }
 
-void FlightDeck::history(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
+namespace {
+constexpr const char* EVENT_PATTERN = "888:88:88";
+/// A NEXT EVENTS countdown for the seven-segment window: H:MM:SS, or D:HH:MM past 999 hours (`days` set then).
+std::string event_clock(double seconds, int day_hours, bool& days) {
+    const long long t = std::llround(std::min(std::max(0.0, seconds), 1e15));
+    days = t / 3600 > 999;
+    if (!days) return fmt::str("%lld:%02lld:%02lld", t / 3600, t / 60 % 60, t % 60);
+    const long long day = std::max(1, day_hours) * 3600LL;
+    return fmt::str("%lld:%02lld:%02lld", std::min(999LL, t / day), t % day / 3600, t % 3600 / 60);
+}
+}  // namespace
+
+// NEXT EVENTS (R-017, owner 2026-12-05, extending the 2026-12-01 KSP skins' decision): flight_events() as the KSP
+// skins list them, in the glass well: names in the panel's legend lettering, "T-" and a seven-segment countdown
+// (3u digits; windows and ghost segments are cached art), the detail where it fits at 2.2u.
+void FlightDeck::events(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
     const double u = c.u;
-    const Rect plot = Rect::f(rect.x + 4.5 * u, rect.y + 6 * u, rect.w - 10 * u, rect.h - 10 * u);
+    const Rect well = Rect::f(rect.x + 1.5 * u, rect.y + 4 * u, rect.w - 3 * u, rect.h - 5.2 * u);
+    // Rows at least 5.4u apart (a 3u-digit window is about 4.4u tall), spread over the well's height.
+    const double top = well.y + .3 * u, avail = well.bottom() - .3 * u - top;
+    const int rows = std::max(1, int(avail / (5.4 * u)));
+    const double row = avail / rows;
+    const seg::Layout l = seg::layout(EVENT_PATTERN, float(3.0 * u));
+    const double name_x = well.x + 1.2 * u, name_w = well.w * .30, t_x = name_x + name_w + .8 * u,
+                 win_x = t_x + 3.2 * u, detail_x = win_x + l.w + 1.4 * u;
     if (art) {
-        for (int i = 0; i <= 4; ++i) {
-            const float y = float(plot.y + i * plot.h / 4.0);
-            c.line({float(plot.x), y}, {float(plot.right()), y}, 1, GRID);
+        for (int i = 0; i < rows; ++i) {
+            const double y = top + (i + .5) * row;
+            if (i) c.line({float(well.x + u), float(top + i * row)}, {float(well.right() - u), float(top + i * row)}, 1, GRID);
+            text(c, "T-", 2.4f, DIM, t_x, y, Anchor::MidLeft, 3 * u);
+            seg::window(c, float(win_x), float(y - l.h / 2), l);
         }
-        for (int i = 0; i <= 6; ++i) {
-            const float x = float(plot.x + i * plot.w / 6.0);
-            c.line({x, float(plot.y)}, {x, float(plot.bottom())}, 1, GRID);
-        }
-        text(c, "ALTITUDE (km)", 1.6f, GREEN, plot.x, rect.y + 4.8 * u, Anchor::MidLeft, plot.w * .4);
-        text(c, "SPEED (m/s)", 1.6f, AMBER, plot.right(), rect.y + 4.8 * u, Anchor::MidRight, plot.w * .4);
-        text(c, "LAST 180 SECONDS", 1.6f, WHITE, plot.centerx(), rect.bottom() - 1.9 * u, Anchor::Center, plot.w);
         return;
     }
-    if (!std::isfinite(s.ut) || !std::isfinite(s.altitude) || !std::isfinite(s.orbital_speed)) return;
-    const std::string key = s.vessel + "@" + s.body;
-    if (vessel_ != key || (!history_.empty() && s.ut < history_.back().ut)) history_.clear();
-    vessel_ = key;
-    if (history_.empty() || s.ut > history_.back().ut + .2) history_.push_back({s.ut, s.altitude, s.orbital_speed});
-    while (history_.size() > 1 && (history_.size() > 900 || history_.front().ut < s.ut - 180))
-        history_.erase(history_.begin());
-    if (history_.size() < 2) {
-        text(c, "COLLECTING FLIGHT DATA", 2, WHITE, plot.centerx(), plot.centery(), Anchor::Center, plot.w);
+    const std::vector<FlightEvent> list = flight_events(s);
+    if (list.empty()) {
+        text(c, "NO UPCOMING EVENTS", 2.6f, WHITE, name_x, top + .5 * row, Anchor::MidLeft, name_w + 3 * u);
         return;
     }
-    double altitude = 1, speed = 1;
-    for (const auto& sample : history_)
-        altitude = std::max(altitude, sample.altitude), speed = std::max(speed, sample.speed);
-    for (int i = 0; i <= 4; ++i) {
-        const double y = plot.bottom() - i * plot.h / 4.0;
-        // R-006: the scale values at the floor; the plot's margins (4.5u left, 5.5u right) hold four digits.
-        text(c, number(altitude / 1000 * i / 4, 0), VALUE_FLOOR, GREEN, plot.x - .5 * u, y, Anchor::MidRight, 3.8 * u);
-        text(c, number(speed * i / 4, 0), VALUE_FLOOR, AMBER, plot.right() + .5 * u, y, Anchor::MidLeft, 4.8 * u);
+    const int day_hours = d_.config().format.day_hours;
+    for (int i = 0; i < rows && i < int(list.size()); ++i) {
+        const FlightEvent& ev = list[size_t(i)];
+        const double y = top + (i + .5) * row;
+        const Color ink = ev.warning ? (ev.label == "SURFACE" ? RED : AMBER) : ev.planned ? theme::CYAN : WHITE;
+        text(c, ev.planned ? ev.label + " (PLAN)" : ev.label, 2.6f, ink, name_x, y, Anchor::MidLeft, name_w);
+        bool days = false;
+        seg::draw(c, float(win_x), float(y - l.h / 2), l, event_clock(ev.seconds, day_hours, days),
+                  ev.warning ? (ev.label == "SURFACE" ? seg::RED : seg::AMBER) : seg::GREEN);
+        double dx = detail_x;
+        if (days) {
+            text(c, "D:H:M", 2.2f, DIM, dx, y, Anchor::MidLeft, 8 * u);
+            dx += c.text_width(c.font(2.2f), "D:H:M") + 1.2 * u;
+        }
+        if (!ev.detail.empty() && c.text_width(c.font(2.2f), ev.detail) <= well.right() - u - dx)
+            c.text(ev.detail, 2.2f, DIM, dx, y, Anchor::MidLeft);
     }
-    const Rect previous = c.clip();
-    c.set_clip(previous.clip(plot));
-    for (int series = 0; series < 2; ++series) {
-        std::vector<Pt> points;
-        for (const auto& sample : history_)
-            points.push_back(
-                {float(plot.right() - (s.ut - sample.ut) / 180 * plot.w),
-                 float(plot.bottom() - (series ? sample.speed / speed : sample.altitude / altitude) * plot.h)});
-        c.polyline(points, false, float(.18 * u), series ? AMBER : GREEN);
-    }
-    c.set_clip(previous);
 }
 }  // namespace ksphmi

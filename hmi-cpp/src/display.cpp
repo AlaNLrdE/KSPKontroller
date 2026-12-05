@@ -1063,10 +1063,13 @@ void Display::draw_skin(const Snapshot& snap, double now) {
 
 void Display::contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, double now) {
     popups_.feed(s.contract_events.get(), now);
-    const ContractEvent* e = popups_.current(now);
+    // R-013: queued popups wait while the throttle is open or a node is less than 60 s away.
+    const ContractEvent* e = popups_.current(now, s.state == State::Flight && contract_popups_held(s));
     if (!e || s.state != State::Flight) return;
-    popup_rect_ = paint_contract_popup(c, p, *e, popups_.age(now), popups_.waiting());
+    popup_rect_ = paint_contract_popup(c, p, *e, popups_.age(now), popups_.waiting(), popup_flight_deck());
 }
+
+bool Display::popup_flight_deck() const { return skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2"; }
 
 bool Display::popup_hit(int x, int y) const {
     const Rect& r = popup_rect_;

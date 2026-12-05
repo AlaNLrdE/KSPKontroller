@@ -1003,3 +1003,20 @@ the cockpit layout render test): update them.
   (`[krpc]` a closed port, `discovery = false`) with `KSPHMI_SOURCE_FILE=T` and `XDG_CACHE_HOME=scratch`; write
   `source = "sim"`, then `"game"` from a background `sleep 20`, `--screenshot X --seconds 32` lands on the waiting
   screen. Start kspsim with `exec` in its subshell or `kill $!` leaves python running on the ports.
+
+## Contract popups, scene text sizes and out-of-tree ctest (2026-12-05, P2 R-013/R-017/R-031/R-032)
+
+- `ctest` with a build dir outside `hmi-cpp/` (e.g. `~/wk/devKSP/p2-builds/X`) cannot find `assets/` ("font not
+  found"): export `KSPHMI_APP_DIR=<worktree>/hmi-cpp` for the run. Running a test binary directly from `hmi-cpp/`
+  works without it. The full suite takes ~2 min when the Mac is idle, but ~90 min under heavy parallel
+  load, when `tcp_camera_feed_reports_a_refused_channel` (core) failed once on timing; it passes alone.
+- Scene painters (`CockpitPainter::text`/`measure`) apply `readable_units`: anything under 2.8u is drawn 1.4x larger
+  (max 2.8u). Budget rows for the drawn size, and measure with `p.measure` (never `c.text_width`) when wrapping.
+- Contract popups dock over `flight_layout(c, popup_flight_deck()).vessel` and are HELD while
+  `contract_popups_held(s)` (throttle > 0 or node < 60 s). `--demo` flies at throttle 0.42, so the CLI demo at
+  `--seconds 3/9` shows NO popup; capture popups with the render test `contract_popups_show` (throttle set to 0),
+  which saves `<skin>_contract_popup[_2520].png` and `<skin>_contract_popup_requirement_2520.png`.
+- Apollo flight = `FlightDeck` (flightdeck.cpp); Steampunk flight = `ApolloSkin` with `brass` (apollo.cpp). Both
+  lower-left panels are NEXT EVENTS from `flight_events()` (Apollo: seven-segment `888:88:88` windows cached in art).
+- MechJeb: `mj_module_flying` (engaged, MANEUVER PLANNER excluded) drives the page-bar chip, the 0.8u row bar and
+  the 1.6u ring. DOCKING lamps order: ALIGNED, ON AXIS, ROLL OK, DOCKED, gap 2u, TOO FAST.
