@@ -260,6 +260,13 @@ Navball::Globe Navball::globe_geometry(const Canvas& c, const Rect& rect, bool c
     return g;
 }
 
+Rect Navball::sas_gadget(const Canvas& c, const Rect& rect, int i) {
+    const double u = c.u, gap = .4 * u, y = rect.bottom() - 8.5 * u;
+    const double width = std::min(6.1 * u, (rect.w - 4 * u - 9 * gap) / 10);
+    const double start = rect.centerx() - (10 * width + 9 * gap) / 2;
+    return Rect::f(start + i * (width + gap), y, width, 2.7 * u);
+}
+
 const std::vector<std::pair<const char*, const char*>>& Navball::sas_modes() {
     static const std::vector<std::pair<const char*, const char*>> modes = {
         {"stability_assist", "HOLD"}, {"prograde", "PRO"}, {"retrograde", "RET"}, {"normal", "N+"},
@@ -549,15 +556,13 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         c.polyline(std::vector<Pt>(arc.end() - count - 1, arc.end()), false, std::max(2.0f, rnd(.4 * u)), GREEN);
         c.text(fmt::speed(remaining), 2, GREEN, cx + r + 7 * u, cy - r - 3 * u, Anchor::Center);
     }
-    // SAS mode gadgets: read-only indicators following the game's selected mode. A kerbal on EVA has no SAS and
-    // cannot plan maneuvers: neither the gadgets nor "NO MANEUVER NODE" are shown.
+    // SAS mode gadgets follow the game's selected mode; a click picks that mode as COCKPIT's buttons do (R-010,
+    // instrument_buttons()). A kerbal on EVA has no SAS and cannot plan maneuvers: neither the gadgets nor
+    // "NO MANEUVER NODE" are shown.
     if (n.eva && !n.node_remaining && !n.node_dv) return;
     const auto& modes = sas_modes();
-    double y = rect.bottom() - 8.5 * u, gap = .4 * u;
-    double width = std::min(6.1 * u, (rect.w - 4 * u - 9 * gap) / 10);
-    double start = rect.centerx() - (10 * width + 9 * gap) / 2;
     for (int i = 0; i < 10 && !n.eva; ++i) {
-        Rect button = Rect::f(start + i * (width + gap), y, width, 2.7 * u);
+        const Rect button = sas_gadget(c, rect, i);
         bool active = n.sas && n.sas_mode == modes[i].first;
         c.rounded_rect(button, std::max(1.0f, rnd(.3 * u)), active ? Color{62, 91, 63} : Color{37, 46, 54});
         c.text(modes[i].second, 1.6, active ? GREEN : INK, button.centerx(), button.centery(), Anchor::Center);

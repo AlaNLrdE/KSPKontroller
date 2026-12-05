@@ -527,6 +527,13 @@ shows ARM's pattern (R-027): a solid plate in the skin's key cap colour 0.8u ins
 (QUICK LOAD reads LOAD over its F9 cap) and the cover's glint only across the plate's top-left corner. The keys
 (``Space``, ``Backspace``, ``F9``) act exactly as in KSP.
 
+**INSTRUMENTS buttons (R-010, owner 2026-12-05).** The INSTRUMENTS rows drawn as buttons act like the panel's
+controls: KSP1 / KSP2's SAS RCS ORBIT SURFACE TARGET row (4u tall, the node windows above moved up 1.4u) and HOLD ...
+NODE row, the Classic and Apollo SAS mode rows, Steampunk's SAS MODE and SPEED REF jewels. ``instrument_buttons()``
+(``src/display.cpp``) places them for every skin from ``flight_layout()``; the skins draw them there and
+``Display::instruments_hit`` gives the clicked control to the same ``CockpitInput::press`` and command queue. They
+stay lit from the game's reported state only.
+
 **Data only while shown, never blocking.** ``Source::set_cockpit`` tells the telemetry thread whether the panel is
 on screen; ``CockpitStreams`` (``src/telemetry.cpp``) exist only then. Everything read per sample is a stream:
 switch states, groups, abort, stage lock, warp rate, the part lists (which systems are fitted, the parachutes, all

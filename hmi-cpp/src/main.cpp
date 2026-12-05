@@ -912,6 +912,16 @@ int run(int argc, char** argv) {
                             last = nullptr;
                             continue;
                         }
+                        // INSTRUMENTS' button rows act like COCKPIT's controls (R-010): same Command, same queue.
+                        if (const auto ib = right ? std::nullopt : display->instruments_hit(x, y)) {
+                            if (shown) {
+                                const CockpitPress press = cockpit_input.press(*ib, *shown, tick);
+                                log::info(LOG, std::string("click: instruments ") + ctl_legend(*ib));
+                                send(press.commands);
+                            }
+                            last = nullptr;
+                            continue;
+                        }
                         if (const auto oh = right ? std::nullopt : display->orbit_hit(x, y)) {
                             if (oh->kind == OrbitHit::Tab) {
                                 log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(oh->index)));

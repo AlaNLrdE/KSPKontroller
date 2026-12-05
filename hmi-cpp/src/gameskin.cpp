@@ -685,8 +685,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                                        s.nav && s.nav->burn_seconds ? fmt::duration(*s.nav->burn_seconds) : "--"};
     const char* node_labels[] = {"NODE DELTA-V", "TIME TO NODE", "BURN TIME"};
     for (int i = 0; i < 3 && !s.eva(); ++i) {  // a kerbal on EVA cannot plan maneuvers
-        const Rect r =
-            Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - 11 * u, (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
+        const Rect r = Rect::f(nav.x + u + i * (nav.w - 2 * u) / 3, nav.bottom() - GAME_NODE_WINDOWS_UP * u,
+                               (nav.w - 2 * u) / 3 - .6 * u, 3.8 * u);
         if (art) {
             p.box(r, true);
             p.text(node_labels[i], 1.25f, p.muted, r.x + .5 * u, r.y + .7 * u, Anchor::MidLeft, r.w - u);
@@ -694,23 +694,22 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             p.text(node_values[i], 2.0f, p.green, r.right() - .5 * u, r.y + 2.4 * u, Anchor::MidRight, r.w - u);
     }
     if (!art) {
+        // Clickable as COCKPIT's controls (R-010): instrument_buttons() places them, lit from the game's state only.
+        const auto buttons = instrument_buttons(c, redux_ ? "ksp2" : "ksp1", s.eva());
         for (int i = s.eva() ? 2 : 0; i < 5; ++i) {  // a kerbal on EVA has no SAS or RCS, only the speed modes
             const char* modes[] = {"SAS", "RCS", "ORBIT", "SURFACE", "TARGET"};
+            const Ctl ctl[] = {Ctl::Sas, Ctl::Rcs, Ctl::RefOrbit, Ctl::RefSurface, Ctl::RefTarget};
             bool on = s.nav && (i == 0   ? s.nav->sas
                                 : i == 1 ? s.nav->rcs
                                          : s.nav->speed_mode == (i == 2   ? "orbit"
                                                                  : i == 3 ? "surface"
                                                                           : "target"));
-            const int column = s.eva() ? i - 1 : i;  // EVA: the three speed modes, centred
-            p.button(Rect::f(nav.x + u + column * (nav.w - 2 * u) / 5, nav.bottom() - 6.5 * u,
-                             (nav.w - 2 * u) / 5 - .6 * u, 2.6 * u),
-                     modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
+            p.button(instrument_face(buttons, ctl[i]), modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
         }
         const auto& modes = Navball::sas_modes();
         for (int i = 0; i < int(modes.size()) && !s.eva(); ++i)
-            p.button(Rect::f(nav.x + u + i * (nav.w - 2 * u) / 10, nav.bottom() - 3.2 * u,
-                             (nav.w - 2 * u) / 10 - .5 * u, 2.6 * u),
-                     modes[i].second, s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
+            p.button(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second,
+                     s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
         auto& n = d_.navball();
         const bool chrome = n.chrome;
         n.chrome = false;

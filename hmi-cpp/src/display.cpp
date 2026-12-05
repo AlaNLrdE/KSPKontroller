@@ -218,6 +218,55 @@ std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x
     return std::nullopt;
 }
 
+std::vector<InstrumentButton> instrument_buttons(const Canvas& c, const std::string& skin, bool eva) {
+    const double u = c.u;
+    std::vector<InstrumentButton> out;
+    // hx / hy: the whole margin added around a face (half on each side), its share of the gaps between buttons.
+    auto add = [&](Ctl ctl, const Rect& face, double hx, double hy) { out.push_back({ctl, face, face.inflate(hx, hy)}); };
+    if (skin == "ksp1" || skin == "ksp2") {
+        const Rect nav = flight_layout(c, true).navball;
+        // SAS RCS ORBIT SURFACE TARGET: 4u tall (R-010), 1.4u taken from the node windows above (moved up by 1.4u).
+        // A kerbal on EVA has no SAS or RCS: the three speed modes, centred.
+        const Ctl row[5] = {Ctl::Sas, Ctl::Rcs, Ctl::RefOrbit, Ctl::RefSurface, Ctl::RefTarget};
+        for (int i = eva ? 2 : 0; i < 5; ++i) {
+            const int column = eva ? i - 1 : i;
+            add(row[i], Rect::f(nav.x + u + column * (nav.w - 2 * u) / 5, nav.bottom() - 8.0 * u, (nav.w - 2 * u) / 5 - .6 * u, 4.0 * u),
+                .6 * u, .7 * u);
+        }
+        for (int i = 0; i < 10 && !eva; ++i)
+            add(ctl_at(Ctl::Mode0, i),
+                Rect::f(nav.x + u + i * (nav.w - 2 * u) / 10, nav.bottom() - 3.2 * u, (nav.w - 2 * u) / 10 - .5 * u, 2.6 * u),
+                .5 * u, .7 * u);
+    } else if (skin == "apollo") {
+        const Rect nav = flight_layout(c, true).navball;
+        const double mw = (nav.w - 4 * u) / 10;
+        for (int i = 0; i < 10 && !eva; ++i)
+            add(ctl_at(Ctl::Mode0, i), Rect::f(nav.x + 2 * u + i * mw, nav.bottom() - 5 * u, mw - .4 * u, 3.3 * u), .4 * u, .8 * u);
+    } else if (skin == "steampunk") {
+        const Rect rect = flight_layout(c).navball;
+        // SPEED REF jewels in the left readout column, above the SPEED window (ApolloSkin::navball)
+        const Navball::Globe g = Navball::globe_geometry(c, rect);
+        const double lx = rect.x + 1.6 * u, lw = g.cx - (g.r + 4.0 * u) - 1.2 * u - lx, mw = (lw - 2 * .5 * u) / 3;
+        for (int i = 0; i < 3; ++i)
+            add(ctl_at(Ctl::RefOrbit, i), Rect::f(lx + i * (mw + .5 * u), rect.y + 3.6 * u, mw, 2.3 * u), .5 * u, .6 * u);
+        // SAS MODE jewels along the bottom
+        const double gap = .5 * u, sw = std::min(7.0 * u, (rect.w - 3.2 * u - 9 * gap) / 10);
+        const double sx = rect.centerx() - (10 * sw + 9 * gap) / 2;
+        for (int i = 0; i < 10 && !eva; ++i)
+            add(ctl_at(Ctl::Mode0, i), Rect::f(sx + i * (sw + gap), rect.bottom() - 5.9 * u, sw, 3.3 * u), gap, 1.0 * u);
+    } else {  // classic
+        const Rect rect = flight_layout(c).navball;
+        for (int i = 0; i < 10 && !eva; ++i) add(ctl_at(Ctl::Mode0, i), Navball::sas_gadget(c, rect, i), .4 * u, 1.0 * u);
+    }
+    return out;
+}
+
+Rect instrument_face(const std::vector<InstrumentButton>& buttons, Ctl ctl) {
+    for (const auto& b : buttons)
+        if (b.ctl == ctl) return b.face;
+    return Rect();
+}
+
 std::string scene_indicator_label() {
     return std::string(ctl_legend(Ctl::TabInstruments)) +
            fmt::str(" %d/%d", static_cast<int>(FlightScene::Instruments) + 1, FLIGHT_SCENES);
@@ -1011,6 +1060,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     mechjeb_shown_ = mechjeb_scene(snap);
     orbit_scene_shown_ = orbit_scene(snap);
     instruments_shown_ = snap.state == State::Flight && flight_scene_ == FlightScene::Instruments;
+    instruments_eva_ = snap.eva();
     contracts_shown_ = contracts_scene(snap);
     docking_shown_ = docking_scene(snap);
     vessel_scene_shown_ = vessel_scene(snap);
@@ -1103,6 +1153,13 @@ void Display::mechjeb(const Snapshot& s, double now) {
 std::optional<int> Display::scene_step_hit(int x, int y) const {
     if (!instruments_shown_) return std::nullopt;
     return scene_indicator_hit(scene_indicator(c_, skin_), c_.u, x, y);
+}
+
+std::optional<Ctl> Display::instruments_hit(int x, int y) const {
+    if (!instruments_shown_) return std::nullopt;
+    for (const auto& b : instrument_buttons(c_, skin_, instruments_eva_))
+        if (x >= b.hit.x && x < b.hit.right() && y >= b.hit.y && y < b.hit.bottom()) return b.ctl;
+    return std::nullopt;
 }
 
 std::optional<OrbitHit> Display::orbit_hit(int x, int y) const {

@@ -1278,11 +1278,15 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     static const char* const MODES[3][2] = {{"orbit", "ORBIT"}, {"surface", "SURF"}, {"target", "TGT"}};
     const double mw = (lw - 2 * .5 * u) / 3, mh = 2.3 * u;
     const float mode_units = fit(c, {"ORBIT", "SURF", "TGT"}, 1.2f, mw - 1.2 * u);
-    auto mode_rect = [&](int i) { return Rect::f(lx + i * (mw + .5 * u), rows[0] + .3 * u, mw, mh); };
+    // Steampunk's SPEED REF and SAS MODE jewels are clickable as COCKPIT's buttons (R-010): instrument_buttons()
+    // places them (this code serves Steampunk only; Apollo draws FlightDeck).
+    const auto buttons = instrument_buttons(c, "steampunk", false);
+    auto mode_rect = [&](int i) { return instrument_face(buttons, ctl_at(Ctl::RefOrbit, i)); };
+    (void)mh;
     // SAS mode lamps along the bottom
     const auto& sas = Navball::sas_modes();
-    const double gap = .5 * u, sw = std::min(7.0 * u, (rect.w - 3.2 * u - 9 * gap) / 10), sh = 3.3 * u;
-    const double sx = rect.centerx() - (10 * sw + 9 * gap) / 2, sy = rect.bottom() - 5.9 * u;
+    auto sas_rect = [&](int i) { return instrument_face(buttons, ctl_at(Ctl::Mode0, i)); };
+    const double sw = sas_rect(0).w, sx = sas_rect(0).x, sy = sas_rect(0).y;
     std::vector<std::string> legends;
     for (const auto& m : sas) legends.push_back(m.second);
     const float sas_units = fit(c, legends, 1.35f, sw - 1.3 * u);
@@ -1305,8 +1309,7 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         for (int i = 0; i < 3; ++i) lamp(c, mode_rect(i), MODES[i][1], mode_units, true, nullptr);
         if (eva) return;
         label(c, "SAS MODE", 1.15f, sx, sy - 1.8 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
-        for (int i = 0; i < 10; ++i)
-            lamp(c, Rect::f(sx + i * (sw + gap), sy, sw, sh), sas[i].second, sas_units, true, nullptr);
+        for (int i = 0; i < 10; ++i) lamp(c, sas_rect(i), sas[i].second, sas_units, true, nullptr);
         return;
     }
     Navball& ball = d_.navball();
@@ -1322,7 +1325,7 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         if (n.speed_mode == MODES[i][0]) lamp(c, mode_rect(i), MODES[i][1], mode_units, false, &palette.L_WHITE);
     for (int i = 0; i < 10; ++i)
         if (n.sas && n.sas_mode == sas[i].first)
-            lamp(c, Rect::f(sx + i * (sw + gap), sy, sw, sh), sas[i].second, sas_units, false, &palette.L_GREEN);
+            lamp(c, sas_rect(i), sas[i].second, sas_units, false, &palette.L_GREEN);
     instrument_digits(c, speed.x, speed.y, speed.l, n.speed ? fmt::str("%.1f", *n.speed) : "--", seg::GREEN);
     instrument_digits(c, pitch.x, pitch.y, pitch.l, fmt::str("%.1f", n.pitch), seg::GREEN);
     instrument_digits(c, roll.x, roll.y, roll.l, fmt::str("%.1f", n.roll), seg::GREEN);

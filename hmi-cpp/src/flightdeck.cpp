@@ -427,10 +427,12 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     if (s.eva()) return;  // no SAS on EVA
     const auto& modes = Navball::sas_modes();
-    const double mw = (nav.w - 4 * u) / 10, y = nav.bottom() - 5 * u;
+    // Clickable as COCKPIT's SAS mode buttons (R-010): instrument_buttons() places them.
+    const auto buttons = instrument_buttons(c, "apollo", false);
+    const double y = instrument_face(buttons, Ctl::Mode0).y;
     if (art) text(c, "SAS MODE", 1.7f, INK, nav.x + 2 * u, y - 1.5 * u, Anchor::MidLeft, nav.w * .2);
     for (int i = 0; i < 10; ++i) {
-        const Rect r = Rect::f(nav.x + 2 * u + i * mw, y, mw - .4 * u, 3.3 * u);
+        const Rect r = instrument_face(buttons, ctl_at(Ctl::Mode0, i));
         annunciator(c, r, modes[i].second, art, !art && s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first);
     }
 }

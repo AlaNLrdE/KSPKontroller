@@ -2288,6 +2288,52 @@ TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
         }
 }
 
+TEST(instruments_button_rows_press_what_cockpit_presses) {
+    // R-010: INSTRUMENTS' rows drawn as buttons send COCKPIT's Command for the same control, through the same
+    // CockpitInput (main.cpp queues it to the telemetry thread), and only while INSTRUMENTS is shown.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            const Canvas& c = *s.canvas;
+            const std::string sk = skin;
+            d.set_flight_scene(FlightScene::Instruments);
+            const Snapshot snap = demo(30);
+            d.draw(snap, 2);
+            const auto buttons = instrument_buttons(c, skin, false);
+            const size_t expected = sk == "ksp1" || sk == "ksp2" ? 15 : sk == "steampunk" ? 13 : 10;
+            CHECK_EQ(buttons.size(), expected);
+            const CockpitLayout cockpit = cockpit_layout(c);
+            const SceneIndicator si = scene_indicator(c, skin);
+            const Rect screen(0, 0, c.w, c.h);
+            for (size_t i = 0; i < buttons.size(); ++i) {
+                const InstrumentButton& b = buttons[i];
+                CHECK(b.hit.contains(b.face) && screen.contains(b.hit) && !b.hit.collides(si.box));
+                for (size_t j = i + 1; j < buttons.size(); ++j)
+                    if (b.hit.collides(buttons[j].hit)) check::fail(__FILE__, __LINE__, sk + ": instrument button hits overlap");
+                const auto hit = d.instruments_hit(b.face.centerx(), b.face.centery());
+                CHECK(hit && *hit == b.ctl);
+                const Rect& f = cockpit.face[size_t(b.ctl)];
+                const auto on_panel = cockpit_hit(cockpit, f.centerx(), f.centery());
+                CHECK(on_panel && *on_panel == b.ctl);
+                CockpitInput from_instruments, from_cockpit;
+                const auto sent = from_instruments.press(*hit, snap, 1).commands;
+                CHECK(!sent.empty());
+                CHECK(sent == from_cockpit.press(*on_panel, snap, 1).commands);
+            }
+            if (sk == "ksp1" || sk == "ksp2") {
+                // the SAS RCS ORBIT SURFACE TARGET row is 4u tall, below the node windows moved up 1.4u
+                CHECK(instrument_face(buttons, Ctl::Sas).h >= 4 * c.u - 1);
+                CHECK_EQ(instrument_buttons(c, skin, true).size(), size_t(3));  // EVA: the three speed modes
+            }
+            CHECK(!d.instruments_hit(1, 1));
+            // other scenes take no INSTRUMENTS button clicks
+            d.set_flight_scene(FlightScene::Cockpit);
+            d.draw(snap, 2);
+            CHECK(!d.instruments_hit(buttons[0].face.centerx(), buttons[0].face.centery()));
+        }
+}
+
 TEST(cockpit_small_controls_have_large_click_areas) {
     // R-028: each switch's lamp, lever and key cap are one click area; chute state and safety lamps and FULL / CUT
     // are taller.
