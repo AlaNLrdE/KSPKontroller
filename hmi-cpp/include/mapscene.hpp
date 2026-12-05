@@ -132,6 +132,12 @@ private:
         std::string hash;
     };
     std::map<std::string, CloudTexture> clouds_;
+    /// Per body: its cloud layers merged into one texture when they turn together (key: their hashes and tints).
+    struct MergedClouds {
+        std::string key;
+        std::shared_ptr<const BodyDetail> texture;
+    };
+    std::map<std::string, MergedClouds> merged_;
     std::vector<std::string> clouds_used_;
     SDL_Texture* cloud_texture(Canvas& c, const std::string& name, const BodyDetail& d);
     SDL_Renderer* renderer_ = nullptr;

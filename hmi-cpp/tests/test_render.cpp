@@ -3738,8 +3738,10 @@ TEST(map_view_draws_the_games_cloud_layers_lit_by_the_sun) {
 TEST(map_view_live_dump_shot) {
     // Offline reproduction of a Pi frame from live data kept OUT of the repository (game-derived): KSPHMI_LIVE_MAP =
     // a map_view() dump, KSPHMI_LIVE_RELIEF = a KSPHMIBodies.Relief text (~/.cache/ksphmi/looks/<body>-relief.txt),
-    // KSPHMI_LIVE_LOOK / KSPHMI_LIVE_NORMAL = detail / normal look PNGs; FOLLOW GAME at the dump's camera, 1260 x 840,
-    // written to $KSPHMI_SHOTS/live_map.png with the vessel's mark. Skipped without KSPHMI_LIVE_MAP.
+    // KSPHMI_LIVE_LOOK / KSPHMI_LIVE_NORMAL = detail / normal look PNGs, KSPHMI_LIVE_CLOUDS = a KSPHMIBodies.Clouds text
+    // with KSPHMI_LIVE_CLOUD_PNGS = its layers' PNGs (comma-separated, in the report's order); FOLLOW GAME at the dump's
+    // camera, KSPHMI_LIVE_SIZE (default 1260x840), written to $KSPHMI_SHOTS/live_map.png with the vessel's mark and
+    // the view's draw time. Skipped without KSPHMI_LIVE_MAP.
     const char* dump = std::getenv("KSPHMI_LIVE_MAP");
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dump || !dir) return;
@@ -3767,19 +3769,38 @@ TEST(map_view_live_dump_shot) {
             CHECK(d.has_value());
             if (d) (*details)[name] = std::make_shared<const BodyDetail>(std::move(*d));
         }
+    if (const char* path = std::getenv("KSPHMI_LIVE_CLOUDS"))
+        if (auto clouds = parse_cloud_report(slurp(path))) {
+            std::stringstream pngs(std::getenv("KSPHMI_LIVE_CLOUD_PNGS") ? std::getenv("KSPHMI_LIVE_CLOUD_PNGS") : "");
+            std::string file;
+            for (const CloudLayer& l : clouds->layers) {
+                if (!std::getline(pngs, file, ',')) break;
+                const std::string png = slurp(file.c_str());
+                auto d = make_cloud_detail(std::vector<uint8_t>(png.begin(), png.end()), fnv1a_hex(std::vector<uint8_t>(png.begin(), png.end())));
+                CHECK(d.has_value());
+                if (d) (*details)[l.detail] = std::make_shared<const BodyDetail>(std::move(*d));
+            }
+            snap.body_clouds = std::make_shared<const CloudReport>(std::move(*clouds));
+        }
     snap.body_details = details;
     auto reliefs = std::make_shared<BodyReliefs>();
     if (const char* path = std::getenv("KSPHMI_LIVE_RELIEF"))
         if (auto r = parse_body_relief(slurp(path), map->body(body) ? map->body(body)->radius : 600000))
             (*reliefs)[body] = std::make_shared<const BodyRelief>(std::move(*r));
     snap.body_reliefs = reliefs;
-    Screen s(1260, 840, "ksp1");
+    int W = 1260, H = 840;
+    if (const char* size = std::getenv("KSPHMI_LIVE_SIZE")) std::sscanf(size, "%dx%d", &W, &H);
+    Screen s(W, H, "ksp1");
     MapControl control;
     s.display->set_map_control(&control);
     s.display->set_flight_scene(FlightScene::Map);
     if (const char* cam = std::getenv("KSPHMI_LIVE_CAMERA")) CHECK(control.configure(cam));
     s.display->draw(snap, 1);
     s.display->draw(snap, 1);
+    std::printf("live dump: view %.1f ms (cached), %d cloud shells, %zu triangles\n", s.display->last_map().ms,
+                s.display->last_map().cloud_shells, s.display->last_map().triangles);
+    s.display->draw(snap, 1.5);  // half a second later: the view moved (FOLLOW GAME), the sphere is drawn again
+    std::printf("live dump: view %.1f ms (redrawn: %d spheres)\n", s.display->last_map().ms, s.display->last_map().sphere_renders);
     for (const auto& [n, p] : s.display->last_map().marks)
         if (n == "vessel") std::printf("live dump: vessel mark at %.0f, %.0f\n", p.x, p.y);
     CHECK(save_png(s.surface, std::string(dir) + "/live_map.png"));

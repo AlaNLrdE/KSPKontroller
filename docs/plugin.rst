@@ -368,6 +368,10 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   rate), which the HMI propagates. EVE loads a body's layers only while the camera is near it: a body gets its
   clouds the first time the game shows them; the texture stays in PluginData. KSP.log: ``clouds: N EVE map-view
   layers loaded (...)`` and ``body look of BODY#clouds:LAYER captured, ... clouds from ...``.
+  0.19.27.0: on D3D (``SystemInfo.graphicsUVStartsAtTop``) ``ReadPixels``' rect y counts render-texture rows from
+  the top: strip ``Row`` of height ``n`` holds texture rows ``H - Row - n`` to ``H - Row``. Before, every map read
+  in several strips (large ones: the strip height adapts to the frame budget) was stored with its strips in reverse
+  order, horizontal bands on the Pi's globe (Kerbin's colour map and clouds).
 * ``BodyReliefs`` (0.19.21.0, flight) builds a body's global relief for MAP VIEW when the Pi asks
   (``KSPHMIBodies.Relief(name)``): 512 x 256 heights from ``PQS.GetSurfaceHeight`` (``BodyLookFormat.ReliefCell``:
   KSP latitude / longitude of each cell), sampled at most 3 ms per frame and only while ``TerrainTiles`` has nothing

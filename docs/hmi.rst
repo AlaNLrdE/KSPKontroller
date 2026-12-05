@@ -1432,7 +1432,10 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   (no seam crosses a face; back faces culled; drawn with the sphere into its cache, the cloud frame part of the cache
   key) or, ray-cast, the ray's intersection with the shell composited over the surface. Lit by the Sun per vertex /
   pixel like EVE's shader (``_MinLight`` 0: dark at night, never brighter there than by day), times the tint
-  (saturating, as EVE's ``_Color`` above 1 does) and its alpha. An older plugin, or a game without EVE, answers
+  (saturating, as EVE's ``_Color`` above 1 does) and its alpha. Cloud textures are halved to at most 1024 x 512 on
+  decoding and the layers of a body that turn together (same frame and rate: Kerbin's two) are merged into one
+  tinted texture, so a sphere redraw blends one shell (the Pi went from about 8 to 27 ms a frame with two
+  2048 x 1024 layers while FOLLOW GAME moved the view every frame). An older plugin, or a game without EVE, answers
   nothing or no layer: no clouds. The colour map never has clouds baked in. Test
   ``map_view_draws_the_games_cloud_layers_lit_by_the_sun`` (a synthetic layer turned and propagated 5000 s: its cloud
   disc over the sub-camera point, white by day, dark at night, mesh and ray-cast; ``KSPHMI_SHOTS`` writes
