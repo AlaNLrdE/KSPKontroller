@@ -56,15 +56,14 @@ namespace KSPSerialIO.Hmi
             EditorLogic editor = EditorLogic.fetch;
             if (editor == null) return;
             int direction = pending.Dequeue();
-            int current = screen == EditorScreen.Actions ? 1 : screen == EditorScreen.Crew ? 2 : screen == EditorScreen.Cargo ? 3 : 0;
-            int next = (current + direction + 4) % 4;
-            requested = next == 0 ? EditorScreen.Parts : next == 1 ? EditorScreen.Actions : next == 2 ? EditorScreen.Crew : EditorScreen.Cargo;
+            // S-030: CREW and CARGO are one HMI page; a press steps BUILD / ACTIONS / CREW (& CARGO), never CREW <-> CARGO.
+            string next = EditorPages.Step(Mode(screen), direction);
+            requested = next == "actions" ? EditorScreen.Actions : next == "crew" ? EditorScreen.Crew : EditorScreen.Parts;
             switching = true;
             requestDeadline = Time.unscaledTime + 2f;
-            if (next == 0) editor.SelectPanelParts();
-            else if (next == 1) editor.SelectPanelActions();
-            else if (next == 2) editor.SelectPanelCrew();
-            else editor.SelectPanelCargo();
+            if (requested == EditorScreen.Parts) editor.SelectPanelParts();
+            else if (requested == EditorScreen.Actions) editor.SelectPanelActions();
+            else editor.SelectPanelCrew();
             // OnEditorScreenChange is authoritative: a locked/modal editor may reject a request.
             Debug.Log("KSPSerialIO[EDITOR] requested screen " + next + " (" + direction + ")");
         }
@@ -72,7 +71,7 @@ namespace KSPSerialIO.Hmi
         /// <summary>Collect current action assignments, seats and inventories.</summary>
         public void Collect(ShipConstruct ship, ShipFacts facts)
         {
-            facts.EditorMode = screen == EditorScreen.Actions ? "actions" : screen == EditorScreen.Crew ? "crew" : screen == EditorScreen.Cargo ? "cargo" : "construction";
+            facts.EditorMode = Mode(screen);
             facts.SelectedGroup = "";
             if (EditorActionGroups.Instance != null)
                 for (int i = 0; i < Groups.Length; ++i)
@@ -105,6 +104,11 @@ namespace KSPSerialIO.Hmi
                     }
                 }
             }
+        }
+
+        private static string Mode(EditorScreen value)
+        {
+            return value == EditorScreen.Actions ? "actions" : value == EditorScreen.Crew ? "crew" : value == EditorScreen.Cargo ? "cargo" : "construction";
         }
 
         private static double Read(FieldInfo field, object owner) { return field != null ? Convert.ToDouble(field.GetValue(owner)) : double.NaN; }
