@@ -932,3 +932,12 @@ the cockpit layout render test): update them.
   the old target after starting the new one (its queued commands die with it), so commands never cross over.
   Deploy both sides: `./ci deploy_hmi` (unit + binary) and `./ci deploy_sim_web` (unit + page). `--address` runs and
   `KSPHMI_LOCAL_CONFIG=/dev/null` (tests) never create the switch.
+- Art per source (2026-12-04: after a SIM visit the simulator's noise Kerbin stayed on the game's LINK SEARCH screen,
+  because Display kept looks "while a sample lacks them" across the switch). `HeldLooks` (bodylooks.hpp) drops looks,
+  details, reliefs and game art when `Snapshot::source_label` changes (journal `body looks and game art dropped: the
+  source is now ...`); the sim target caches in `~/.cache/ksphmi/{looks,terrain,gameart,models}-sim`
+  (`KrpcSource::Options::cache_scope`, `scoped_cache_dir`). Reliefs are read from disk "at once" by name, so a shared
+  dir WOULD leak across sources. Offline repro of a switch: kspsim headless on 50010/50011/50012 + `ksphmi --config F`
+  (`[krpc]` a closed port, `discovery = false`) with `KSPHMI_SOURCE_FILE=T` and `XDG_CACHE_HOME=scratch`; write
+  `source = "sim"`, then `"game"` from a background `sleep 20`, `--screenshot X --seconds 32` lands on the waiting
+  screen. Start kspsim with `exec` in its subshell or `kill $!` leaves python running on the ports.

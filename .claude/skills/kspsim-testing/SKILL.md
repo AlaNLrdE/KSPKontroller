@@ -119,6 +119,12 @@ want COM5 and port 50000 (it checks).
 - Browser HMI (2026-12-04): `./ci test_hmi_web` drives kspsim (KrpcServer on ephemeral ports) through
   `hmi-cpp/web/ksphmi_web.py --no-tls` with the wasm HMI in Node; the service maps the HMI's fixed context port 50002
   to `--context-port`. Set `KSPSIM_PYTHON` to a python with krpc (a worktree has no build/venv of its own).
+- KSPHMIBodies (2026-12-04, docs/simulator.rst "Body looks from the HMI's own art"): bodies.py unwraps
+  hmi-cpp/assets/bodies/*.bmp (our art; never game textures) into 512 x 256 looks, 1024 x 512 detail PNGs, normals and
+  a relief, ~10 s of Python on a background thread at the first call, cached in ~/.cache/kspsim/bodies-<crc>.json
+  (`KSPSIM_BODIES_CACHE=` (empty) disables the cache). Tests: `Bodies().wait(120)` before asserting. Look at the maps:
+  write `_STORE.details["Kerbin"][2]` to a PNG in the scratchpad. A CPU-heavy thread in the test process slows the
+  kRPC tests (seen once: `unknown client identifier`), so keep such work cached or out of the RPC path.
 - Standard library only (2026-12-04): kspsim's kRPC codec is `tools/kspsim/krpcproto.py` (KRPC.proto, proto3), not
   krpc's `KRPC_pb2`; any python3 >= 3.9 runs it (the Pi has no krpc/protobuf). krpc stays a test dependency
   (`KrpcProtoTest` compares bytes with `KRPC_pb2`; `WebControlTest` runs kspsim with `python -S` to prove it).

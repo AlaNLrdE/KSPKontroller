@@ -35,6 +35,7 @@
 #include "endpoint.hpp"
 #include "events.hpp"
 #include "fake_krpc.hpp"
+#include "gameart.hpp"
 #include "sourceswitch.hpp"
 #include "fmt.hpp"
 #include "gauges.hpp"
@@ -5877,6 +5878,45 @@ TEST(simulator_target_is_the_pis_kspsim_without_discovery) {
     CHECK_EQ(sim.label, "SIMULATOR");
     CHECK_NEAR(sim.rate_hz, 7, 1e-12);
     CHECK(game.label.empty() && game.rpc_port == 50000);
+}
+
+TEST(simulator_art_is_kept_apart_from_the_games) {
+    // Disk: the simulator target caches its art beside the game's, never in the same dirs.
+    KrpcSource::Options game;
+    const KrpcSource::Options sim = simulator_options(game);
+    CHECK(game.cache_scope.empty());
+    CHECK_EQ(sim.cache_scope, "sim");
+    CHECK_EQ(scoped_cache_dir("/home/p/.cache/ksphmi/looks", game.cache_scope), "/home/p/.cache/ksphmi/looks");
+    CHECK_EQ(scoped_cache_dir("/home/p/.cache/ksphmi/looks", sim.cache_scope), "/home/p/.cache/ksphmi/looks-sim");
+    CHECK_EQ(scoped_cache_dir("", sim.cache_scope), "");  // no cache stays no cache
+
+    // Memory: the game's looks, then the simulator (2026-12-04: its Kerbin stayed on the game's LINK SEARCH screen).
+    auto look = [](const std::string& hash) {
+        auto l = std::make_shared<BodyLook>();
+        l->width = 2, l->height = 1, l->hash = hash, l->rgb.assign(6, 9);
+        auto all = std::make_shared<BodyLooks>();
+        (*all)["Kerbin"] = l;
+        return std::shared_ptr<const BodyLooks>(all);
+    };
+    auto details = std::make_shared<const BodyDetails>();
+    auto reliefs = std::make_shared<const BodyReliefs>();
+    auto art = std::make_shared<const GameArt>();
+    HeldLooks held;
+    CHECK(!held.take("", look("game0001"), details, reliefs, art));
+    CHECK(!held.take("", nullptr, nullptr, nullptr, nullptr));  // a sample without looks keeps them
+    CHECK_EQ(held.looks()->at("Kerbin")->hash, "game0001");
+    CHECK(held.details() && held.reliefs() && held.game_art());
+    // Switched to the simulator: nothing of the game's is shown, even before the simulator sends anything.
+    CHECK(held.take("SIMULATOR", nullptr, nullptr, nullptr, nullptr));
+    CHECK(!held.looks() && !held.details() && !held.reliefs() && !held.game_art());
+    CHECK(!held.take("SIMULATOR", look("sim00001"), nullptr, nullptr, nullptr));
+    CHECK_EQ(held.looks()->at("Kerbin")->hash, "sim00001");
+    // Back to the game, still searching for it: the waiting screen gets no look (the bundled illustration).
+    CHECK(held.take("", nullptr, nullptr, nullptr, nullptr));
+    CHECK(!held.looks());
+    CHECK_EQ(held.source(), "");
+    CHECK(!held.take("", look("game0001"), nullptr, nullptr, nullptr));
+    CHECK_EQ(held.looks()->at("Kerbin")->hash, "game0001");
 }
 
 namespace {

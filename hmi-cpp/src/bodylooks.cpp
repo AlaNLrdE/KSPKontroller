@@ -602,4 +602,22 @@ std::vector<uint32_t> render_body_disc(const BodyLook& look, int size) {
     return out;
 }
 
+std::string scoped_cache_dir(const std::string& dir, const std::string& scope) {
+    return dir.empty() || scope.empty() ? dir : dir + "-" + scope;
+}
+
+bool HeldLooks::take(const std::string& source, std::shared_ptr<const BodyLooks> looks,
+                     std::shared_ptr<const BodyDetails> details, std::shared_ptr<const BodyReliefs> reliefs,
+                     std::shared_ptr<const GameArt> game_art) {
+    const bool dropped = !first_ && source != source_;
+    if (dropped) looks_.reset(), details_.reset(), reliefs_.reset(), game_art_.reset();
+    first_ = false;
+    source_ = source;
+    if (looks) looks_ = std::move(looks);
+    if (details) details_ = std::move(details);
+    if (reliefs) reliefs_ = std::move(reliefs);
+    if (game_art) game_art_ = std::move(game_art);
+    return dropped;
+}
+
 }  // namespace ksphmi

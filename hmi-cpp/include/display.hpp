@@ -250,7 +250,7 @@ public:
     /// ksp1 without the art (older plugin), keeps its drawn icons.
     const GameIcons* game_icons() const { return skin_ == "ksp1" && icons_.ready() ? &icons_ : nullptr; }
     /// Use this art until a snapshot brings the game's (tests, --demo).
-    void set_game_art(std::shared_ptr<const GameArt> art) { game_art_ = std::move(art); }
+    void set_game_art(std::shared_ptr<const GameArt> art) { game_art_ = fixed_game_art_ = std::move(art); }
     int w() const { return c_.w; }
     int h() const { return c_.h; }
     double u() const { return c_.u; }
@@ -423,6 +423,10 @@ private:
     /// snapshot brought is kept (or KSPHMI_GAME_ART=FILE's, for --demo and screenshots).
     GameIcons icons_;
     std::shared_ptr<const GameArt> game_art_;
+    /// Art from KSPHMI_GAME_ART / set_game_art (demo, tests): kept across source switches.
+    std::shared_ptr<const GameArt> fixed_game_art_;
+    /// The telemetry source's art, dropped when the source changes (bodylooks.hpp).
+    HeldLooks held_art_;
     Config cfg_;
     std::string config_skin_, skin_, chosen_skin_;
     VesselMode vessel_mode_ = VesselMode::Real;
