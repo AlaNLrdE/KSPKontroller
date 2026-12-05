@@ -13,8 +13,10 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
+#include <utility>
 
 namespace ksphmi {
 std::string flight_deck_font() {
@@ -90,6 +92,18 @@ std::string capitals(std::string s) {
     return s;
 }
 std::string number(double x, int decimals = 0) { return std::isfinite(x) ? fmt::str("%.*f", decimals, x) : "--"; }
+// R-018: a distance in km with one decimal (the window's decimal point segment), stepping to Mm and Gm when the
+// value passes 99,999.9 of a unit, like the KSP odometer. Returns the digits and the unit.
+std::pair<std::string, std::string> distance_km(double m) {
+    if (!std::isfinite(m)) return {"--", "km"};
+    static const char* const units[] = {"km", "Mm", "Gm"};
+    double v = m / 1e3;
+    size_t unit = 0;
+    while (std::fabs(std::round(v * 10) / 10) > 99999.9 && unit + 1 < std::size(units)) v /= 1e3, ++unit;
+    std::string text = fmt::str("%.1f", v);
+    if (text == "-0.0") text = "0.0";
+    return {text, units[unit]};
+}
 void value(Canvas& c, const Rect& r, const std::string& s, const std::string& unit = "", Color color = GREEN) {
     const double u = c.u, unit_room = unit.empty() ? 0 : std::min(3.2 * u, r.w * .25);
     const double room = r.w - .8 * u - unit_room;
@@ -207,16 +221,17 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         std::string digits, unit;
     };
     const Metric metrics[] = {
-        {"ALTITUDE", number(s.altitude), "m"},
+        {"ALTITUDE", distance_km(s.altitude).first, distance_km(s.altitude).second},
         {"ORBIT SPEED", number(s.orbital_speed, 1), "m/s"},
-        {"APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : number(s.apoapsis), "m"},
-        {"PERIAPSIS", number(s.periapsis), "m"},
+        {"APOAPSIS", s.eccentricity >= 1 ? "ESCAPE" : distance_km(s.apoapsis).first,
+         s.eccentricity >= 1 ? "" : distance_km(s.apoapsis).second},
+        {"PERIAPSIS", distance_km(s.periapsis).first, distance_km(s.periapsis).second},
         {"VERTICAL", number(s.vertical_speed, 1), "m/s"},
         {"SURF SPEED", number(s.surface_speed, 1), "m/s"},
         {"INCLINATION", number(s.inclination, 2), "deg"},
         {"ECCENTRICITY", number(s.eccentricity, 4), ""},
         {"PERIOD", s.eccentricity >= 1 ? "--" : fmt::duration(s.period, d_.config().format.day_hours), ""},
-        {"SEMI-MAJOR", number(s.semi_major_axis), "m"}};
+        {"SEMI-MAJOR", distance_km(s.semi_major_axis).first, distance_km(s.semi_major_axis).second}};
     for (int i = 0; i < 10; ++i) {
         const Rect r = Rect::f(1.4 * u + (i % 5) * (tw + gap), 7 * u + (i / 5) * (th + gap), tw, th);
         const Rect read = Rect::f(r.x + .8 * u, r.y + 6 * u, r.w - 1.6 * u, 5 * u);
