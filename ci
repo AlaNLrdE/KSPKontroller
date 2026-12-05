@@ -638,6 +638,14 @@ deploy_all() {
 
 sim() {
   local bin
+  # WSL2 in NAT mode hides its ports from the LAN: the Pi (and the Mac) cannot reach a simulator started here
+  # (user, 2026-12-04: "listening on 50000/50001, no client yet" while the Pi timed out on the PC's address).
+  if grep -qi microsoft /proc/version 2>/dev/null &&
+     [ "$(wslinfo --networking-mode 2>/dev/null || echo nat)" != mirrored ]; then
+    log "WARNING: kspsim runs inside WSL (NAT networking): only this PC can reach its kRPC/UDP ports, the Pi and"
+    log "         the Mac cannot. For the Pi, start it with Windows Python from PowerShell: .\\ci.cmd sim"
+    log "         (KSP closed: both use port 50000), or use the simulator service on the Pi (docs/simulator.rst)."
+  fi
   bin="$(ensure_venv "$ROOT/tools/requirements.txt")"
   cd "$ROOT/tools"
   "$bin/python" -m kspsim "$@"

@@ -81,6 +81,9 @@ want COM5 and port 50000 (it checks).
   In vab/sph the board link sends neutral VesselData; SAS/RCS change screens, never simulated flight flags
   or axes. Entering a scene/reconnecting reseeds the input bits. The shared editor fixture tests all fields.
 
+- kspsim started inside WSL (NAT networking) is unreachable from the Pi/Mac: the Pi times out on the PC's address
+  while the window says "no client yet" (2026-12-04). `./ci sim` warns; for the Pi run `.\ci.cmd sim` with Windows Python
+  (KSP closed) or the simulator service on the Pi. Check with `netstat.exe -ano | grep :50000` (Windows listener).
 - Check simulator provenance before diagnosing the board. Root ci.cmd sim runs main, not a feature
   worktree. For a branch-only test give the complete PowerShell launcher path. A VAB log saying no
   telemetry sent means the old simulator idles the board, so button silence alone is not a hardware fault.
