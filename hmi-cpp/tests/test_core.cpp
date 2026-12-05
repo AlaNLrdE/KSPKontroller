@@ -6323,6 +6323,12 @@ TEST(periapsis_and_resource_levels_follow_the_approved_thresholds) {
     CHECK(resource_level(0.25) == Level::Warn);
     CHECK(resource_level(0.2501) == Level::Normal);
     CHECK(resource_level(1.0) == Level::Normal);
+    // R-005: the redundant word follows the same thresholds.
+    CHECK_EQ(std::string(resource_tag(0.10)), std::string("CRIT"));
+    CHECK_EQ(std::string(resource_tag(0.1001)), std::string("LOW"));
+    CHECK_EQ(std::string(resource_tag(0.25)), std::string("LOW"));
+    CHECK_EQ(std::string(resource_tag(0.2501)), std::string(""));
+    CHECK_EQ(std::string(resource_tag(std::nullopt)), std::string(""));
     // The longest counts the windows must hold: NO LINK and NO DATA exclude each other, so do PE SURF and PE ATMO.
     CautionFlags all;
     all.no_data = all.pe_atmo = all.low_power = all.low_fuel = all.escape = true;

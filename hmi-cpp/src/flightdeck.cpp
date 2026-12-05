@@ -299,6 +299,9 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
                                                                                : "UNKNOWN";
             // R-020: the readout takes its bar's colour (amber when the amount is unknown or absent).
             text(c, amount, 2.35f, color, res.right() - 1.5 * u, bar.centery(), Anchor::MidRight, res.w * .27);
+            // R-005: LOW / CRIT repeat the colour in words, in the bar's empty end (the fill stops at 25 %).
+            if (const char* tag = resource_tag(fraction); *tag)
+                text(c, tag, VALUE_FLOOR, color, bar.right() - .8 * u, bar.centery(), Anchor::MidRight, bar.w * .6);
         }
     }
     // A kerbal on EVA has no stages: the flight history takes the staging panel's place.

@@ -1784,6 +1784,12 @@ void Display::gauge(const Resource& resource, const std::string& label, double c
         window = fmt::str("%lld%%", py_round(100 * *fraction));
         amount = amount_text(*resource.amount) + " / " + amount_text(*resource.capacity);
         reference = amount_text(*resource.capacity) + " / " + amount_text(*resource.capacity);
+        // R-005: LOW / CRIT after the amount repeat the colour in words; the reference width includes the word, so
+        // the line shrinks (never shortens) only when a long capacity and the word do not fit together.
+        if (const char* tag = resource_tag(fraction); *tag) {
+            amount += std::string("  ") + tag;
+            reference += std::string("  ") + tag;
+        }
     } else {
         window = absent ? "N/A" : "--";
         amount = reference = absent ? "NOT INSTALLED" : "--";

@@ -595,6 +595,10 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             } else if (r && r->capacity && *r->capacity == 0)
                 value = "NOT INSTALLED";
             p.text(value, 2.4f, ink, res.right() - u, y + rh * .5, Anchor::MidRight, res.w * .26);
+            // R-005: LOW / CRIT repeat the colour in words, in the bar's empty end (the fill stops at 25 %).
+            if (const char* tag = resource_tag(fraction); *tag)
+                p.text(tag, std::min(VALUE_FLOOR, float(bar.h / u * .95)), ink, bar.right() - .7 * u, bar.centery(),
+                       Anchor::MidRight, bar.w * .6);
         }
     }
     // KSP 2 Redux sends no stage data and a kerbal on EVA has no stages: NEXT EVENTS takes the staging panel's place

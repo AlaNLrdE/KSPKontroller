@@ -1469,6 +1469,11 @@ void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot
                        : level == Level::Warn ? palette.L_AMBER
                                               : palette.INK,
                        rect.right() - 2 * u, gauge.centery(), Anchor::MidRight);
+                // R-005: LOW / CRIT repeat the colour in words, over the sight tube's empty end (fill <= 25 %).
+                if (const char* tag = resource_tag(fraction); *tag)
+                    c.text(tag, std::min(VALUE_FLOOR, float(tube.h / u * .8)),
+                           level == Level::Bad ? palette.L_RED : palette.L_AMBER, gauge.right() - .4 * u,
+                           gauge.centery(), Anchor::MidRight);
             }
         }
         return;

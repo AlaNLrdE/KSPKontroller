@@ -65,6 +65,11 @@ Level resource_level(std::optional<double> fraction) {
     return *fraction <= gauges::BAD_BELOW ? Level::Bad : *fraction <= gauges::WARN_BELOW ? Level::Warn : Level::Normal;
 }
 
+const char* resource_tag(std::optional<double> fraction) {
+    const Level level = resource_level(fraction);
+    return level == Level::Bad ? "CRIT" : level == Level::Warn ? "LOW" : "";
+}
+
 bool caution_red(Caution c) { return c == Caution::NoLink || c == Caution::PeSurf; }
 
 const char* caution_legend(Caution c) {

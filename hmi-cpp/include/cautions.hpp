@@ -54,6 +54,10 @@ Level periapsis_level(const Snapshot& s);
 /// A resource fraction: Bad at or below gauges::BAD_BELOW, Warn at or below WARN_BELOW, Normal otherwise or unknown.
 Level resource_level(std::optional<double> fraction);
 
+/// R-005: the word that repeats a resource's colour for readers who cannot tell amber from green: "CRIT" (Bad),
+/// "LOW" (Warn), "" otherwise. Drawn next to the readout in every skin, never instead of the colour.
+const char* resource_tag(std::optional<double> fraction);
+
 /// Red (warning) rather than amber (caution): NO LINK and PE SURF.
 bool caution_red(Caution c);
 
