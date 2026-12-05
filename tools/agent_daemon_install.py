@@ -26,18 +26,17 @@ refuses when the python, the daemon, the mailbox client, the config or the work 
 
 Always look first::
 
-   python3 tools/agent_daemon_install.py --identity pi-claude install --dry-run
-   build/venv/Scripts/python.exe tools/agent_daemon_install.py --identity pc-claude install --dry-run
+   python3 tools/agent_daemon_install.py --identity pi-hub --workspace ~/dev install --dry-run
    build/venv/Scripts/python.exe tools/agent_daemon_install.py --identity pc-workbench \\
-       --repo C:/Users/alanl/wk/decompilation/ksp-workbench install --dry-run
+       --repo C:/Users/alanl/wk/decompilation/ksp-workbench install --dry-run   # legacy per-repo identity
    python3 tools/agent_daemon_install.py --os macos --identity mac-workbench --repo /Users/alan/wk/devKSP/ksp1/ksp-workbench \\
        --tools-dir /Users/alan/wk/devKSP/ksp1/KSPKontroller \\
        --config /Users/alan/wk/devKSP/run/agent-mailbox/mac-workbench.json install --dry-run
-   python3 tools/agent_daemon_install.py --identity mac-claude uninstall --dry-run
+   python3 tools/agent_daemon_install.py --identity mac-claude uninstall --dry-run   # retire a legacy unit
 
 ``--os`` renders another platform's service (for review); a real install only runs for the current platform.
 
-Machine hub (approved 2026-11-22, not in force yet; agent-bus-handbook docs/protocol/hubs.rst): ``--workspace ROOT``
+Machine hub (approved 2026-11-22, in force since 2026-12-05; agent-bus-handbook docs/protocol/hubs.rst): ``--workspace ROOT``
 replaces ``--repo`` for the one mailbox agent of a machine, ``<host>-hub``. The service's working directory is the
 workspace root, the daemon gets ``--workspace ROOT``, the config defaults to ``<root>/run/agent-mailbox/<identity>.json``
 (looked up first) and the tools home to ``<root>/ksp1/KSPKontroller``. A hub identity needs ``--workspace``; a per-repo
@@ -348,13 +347,13 @@ def apply(plan, action):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--identity', required=True, help='HOST-AGENT, e.g. pi-claude; selects <identity>.json')
+    ap.add_argument('--identity', required=True, help='HOST-AGENT, e.g. pi-hub; selects <identity>.json')
     ap.add_argument('--os', choices=sorted(PLANS), help='default: this machine; another OS is dry-run only')
     ap.add_argument('--tools-dir', help='tools home: python, agent_daemon.py, agent_mailbox.py (default: this '
                     'checkout; for another --os ~/wk/KSPKontroller of this user, ~/dev/ksp1/KSPKontroller on Linux)')
     ap.add_argument('--repo', '--workdir', dest='repo', help='optional fallback work repo for runs without '
                     '<identity>.home.json (written by agent_mailbox.py claim); default: the tools home')
-    ap.add_argument('--workspace', help='machine hub only (<host>-hub, not in force yet): the repo workspace root '
+    ap.add_argument('--workspace', help='machine hub only (<host>-hub): the repo workspace root '
                     '(~/dev, /Users/alan/wk/devKSP) instead of --repo; config <root>/run/agent-mailbox/<identity>.json')
     ap.add_argument('--config', help='mailbox config (default: state dir <identity>.json, then tools home, then '
                     'work repo build/agent-mailbox/<identity>.json)')

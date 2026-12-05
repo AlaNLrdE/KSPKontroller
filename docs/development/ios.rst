@@ -4,6 +4,9 @@ iPhone HMI development
 Status: **runs in the iOS 27.2 Simulator against kspsim** (mac-iphonehmi, 2026-11-18). The design below was written
 before Xcode was installed; "Build assumptions checked" records what the first build confirmed.
 
+Since 2026-12-05 the Mac has one mailbox agent, ``mac-hub``, which took over mac-iphonehmi's ownership; the PC's
+is ``pc-hub`` (agent-bus-handbook ``docs/protocol/hubs.rst``). The owners below use the hub names.
+
 Scope (confirmed with the user, 2026-11-18)
 -------------------------------------------
 
@@ -39,23 +42,23 @@ Layout and ownership
    * - ``hmi-ios/CMakeLists.txt``
      - iOS-only CMake project: pinned SDL2 2.32.10 / SDL2_ttf 2.24.0 (static), the two shared libraries
        from ``hmi-cpp/cmake/sources.cmake``, the ``KSPHMI.app`` bundle and its Xcode signing attributes.
-     - mac-iphonehmi
+     - mac-hub
    * - ``hmi-ios/Info.plist.in``
      - Bundle keys: the one-scene manifest iOS 27 requires, orientations, hidden status bar, local-network usage text, Files app access to
        ``Documents/``.
-     - mac-iphonehmi
+     - mac-hub
    * - ``hmi-ios/Settings.bundle/``
      - Settings app page: PC address, game (kRPC, Redux, automatic, demo), skin, first flight scene.
-     - mac-iphonehmi
+     - mac-hub
    * - ``hmi-ios/src/platform.mm``
      - Start-up glue (static constructor before SDL's ``UIApplicationMain``): sets ``KSPHMI_APP_DIR``,
        writes ``Documents/config.local.toml`` from the settings (discovery off) and sets SDL's iOS hints;
        ``KSPHMISceneDelegate`` gives SDL's window its ``UIWindowScene``.
-     - mac-iphonehmi
+     - mac-hub
    * - ``hmi-cpp/cmake/sources.cmake``
      - The ``ksphmi_core`` / ``ksphmi_ui`` source lists, moved out of ``hmi-cpp/CMakeLists.txt`` so both
        projects build the same files. A pure refactor: no other platform changes.
-     - shared (review: pc-claude / mac-claude)
+     - shared (review: pc-hub / mac-hub)
 
 ``hmi-ios/`` lives outside ``hmi-cpp/`` on purpose: ``./ci deploy_hmi`` ships every ``hmi-cpp/`` folder to the
 Pi and ``check_hmi_cpp_layout`` keeps that list complete, while nothing of the iOS app belongs on the Pi.
@@ -117,7 +120,7 @@ Planned shared changes
 ----------------------
 
 Each item is a small change behind an iOS guard (``TARGET_OS_IOS``) or a neutral default elsewhere,
-sent for review to pc-claude / mac-claude, with ``./ci test_hmi`` and the aarch64 cross build plus ctest
+sent for review to pc-hub / mac-hub, with ``./ci test_hmi`` and the aarch64 cross build plus ctest
 green. Items 1 and 2 are implemented; the others are not yet.
 
 1. **Background and foreground** (implemented, ``hmi-cpp/src/main.cpp`` event loop, no ``#ifdef``: desktop

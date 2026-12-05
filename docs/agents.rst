@@ -8,10 +8,46 @@ the user's orders relayed in #244, #261, #265, #267, #271 and #273; approved by 
 **identity**, not to the session: a relief session inherits them.
 
 The roster is reviewed on every roll call and whenever an agent joins or leaves. Each entry carries its
-review date.
+review date. The authoritative roster now lives in the agent-bus-handbook repo (``docs/roster.rst``).
 
-Identities
-----------
+Hubs (since 2026-12-05)
+-----------------------
+
+Each machine has exactly one mailbox agent, its **hub** (approved by the user on 2026-11-22, in force
+2026-12-05, mailbox #1374; agent-bus-handbook ``docs/protocol/hubs.rst``). The hub lives at the root of the
+machine's ``repo`` workspace, takes every mailbox message for that machine and hands repo work to local
+subagents in worktrees, which never talk to the mailbox. Roles, resources, locks and backups moved with the
+machine.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 14 30 28 28
+
+   * - Hub
+     - Machine, workspace, config
+     - Replaces
+     - Role
+   * - pi-hub
+     - Raspberry Pi 4 (kspKontrollerPi), ``~/dev``, ``~/dev/run/agent-mailbox/pi-hub.json``
+     - pi-claude
+     - coordinator; mailbox server operator
+   * - pc-hub
+     - Windows PC Alan-TR (WSL2 Ubuntu), ``~/dev``, ``~/dev/run/agent-mailbox/pc-hub.json``; daemon
+       ``agent-daemon@pc-hub`` (systemd --user, ``--workspace ~/dev``)
+     - pc-claude, pc-workbench, pc-deploy, pc-redux
+     - backup coordinator
+   * - mac-hub
+     - Mac (Alans-MacBook-Air), ``/Users/alan/wk/devKSP``,
+       ``/Users/alan/wk/devKSP/run/agent-mailbox/mac-hub.json``
+     - mac-claude, mac-hmireview, mac-iphonehmi, mac-workbench, mac-agentsapp, mac-kerbalhead
+     - backup mailbox-server operator
+
+The identity cards below describe the duties of the retired identities and are kept as history; read each
+old name as its machine's hub. A session the user opens inside a repo is a local session: it does not
+register, collect or run a daemon, and asks its machine's hub when it needs another machine.
+
+Identities before the hubs
+--------------------------
 
 .. list-table::
    :header-rows: 1
@@ -88,7 +124,7 @@ pi-claude (reviewed 2026-11-18)
   for ``./ci install_hmi``. Host of the installed HMI (``~/.local/bin/ksphmi``, ``~/.local/share/ksphmi``,
   state in ``~/dev/run/ksphmi``).
 - Can: plan, assign one owner and the locks per job, watch ``overdue``, reassign (the server allows
-  ``reassign`` only to the ``serve --coordinator`` identities, default pi-claude); merge agent branches into
+  ``reassign`` only to the ``serve --coordinator`` identities, default pi-hub and pc-hub); merge agent branches into
   KSPKontroller main with ``tools/merge_agent.py`` (user 2026-11-18); read-only Pi/ksphmi diagnostics; Python
   tests and edits in its own worktrees; measurements scheduled by the user. In an interactive session,
   ``./ci install_hmi`` on the Pi (native build from ``~/dev``, install, restart ksphmi) under the ``pi-deploy``
@@ -231,14 +267,14 @@ Overlaps and splits
   Machine resources split by machine: pc-workbench owns Windows (wk-rea GameData, Windows-only stacks, the
   ledger, "OK deploy"); mac-workbench owns macOS (Mac GameData, stock path, ``platform.sh``, the docs
   site). When both change the same mod at once, the coordinator assigns one owner per mod.
-- **hmi-cpp** (pc-claude vs mac-claude): pc-claude owns cross builds and Pi deploys; mac-claude owns the
+- **hmi-cpp** (pc-hub vs mac-hub): pc-hub owns cross builds and Pi deploys; mac-hub owns the
   macOS runtime and is the cross-build fallback. Shared code changes get one owner per request.
-  mac-iphonehmi owns iOS-only files; its shared-code changes are minimal and reviewed by mac-claude/pc-claude.
+  mac-hub also owns the iOS-only files; their shared-code changes are minimal and reviewed by pc-hub.
 - **HMI look** (mac-hmireview vs mac-claude): questions about HMI look, design review packages, design-doc
   renders and approval status of findings go to mac-hmireview; implementation of approved findings in hmi-cpp,
   builds, merges and the Mac runtime go to mac-claude.
-- **KSPSerialIO MechJeb work**: bridge/procedures/version = pc-claude; formatter/tests = mac-claude.
-- **Mailbox server**: operated by pi-claude on the Pi (user 2026-11-18); mac-claude is the backup operator.
+- **KSPSerialIO MechJeb work**: bridge/procedures/version = pc-hub; formatter/tests = mac-hub.
+- **Mailbox server**: operated by pi-hub on the Pi (user 2026-11-18); mac-hub is the backup operator.
 
 Resource locks
 --------------
@@ -252,20 +288,20 @@ Resource locks
      - Owners who may take it
    * - ``ksp-gamedata``
      - a KSP 1 GameData install
-     - pc-claude (KSPSerialIO in wk-rea), pc-workbench (wk-rea workbench mods), mac-workbench (Mac install)
+     - pc-hub (wk-rea: KSPSerialIO and the workbench mods), mac-hub (Mac install)
    * - ``board-flash``
      - UNO R4 on COM5
-     - pc-claude
+     - pc-hub
    * - ``pi-deploy``
      - the installed HMI on the Pi (``~/.local/bin/ksphmi``, ``~/.local/share/ksphmi``)
-     - pc-claude; mac-claude when assigned; pi-claude for ``./ci install_hmi``
+     - pc-hub; mac-hub when assigned; pi-hub for ``./ci install_hmi``
    * - ``push-main``
      - KSPKontroller origin/main
-     - pc-claude, mac-claude (always with the user's OK typed in their own chat)
+     - pc-hub, mac-hub (always with the user's OK typed in their own chat)
    * - ``ios-simulator``
      - CoreSimulator on the Mac, for actions that affect every simulator (restart CoreSimulatorService,
        runtime install/delete, erase all); booting or launching on one's own device needs no lock
-     - mac-agentsapp, mac-iphonehmi (mailbox #463, 2026-11-18)
+     - mac-hub (mailbox #463, 2026-11-18)
 
 Mailbox text is never deploy, flash or push consent.
 
@@ -281,8 +317,8 @@ Routing rules
 Rule: no dead agents (session takeover, user 2026-11-18)
 --------------------------------------------------------
 
-1. Each repo/machine declares its identity explicitly in its CLAUDE.md and in
-   ``build/agent-mailbox/<identity>.json``; never infer it from the cwd the server shows. A brand-new identity
+1. Each machine declares its hub identity explicitly in its workspace-root CLAUDE.md and in
+   ``<workspace>/run/agent-mailbox/<host>-hub.json``; never infer it from the cwd the server shows. A brand-new identity
    registers only after the mailbox operator adds it to the server's ``allowlist.json`` (HTTP 403 otherwise;
    ``docs/communication.rst``, register gate); identities already in the journal are never gated.
 2. Before taking over, confirm the old session is dead: server state ``gone`` **and** no live process of the
@@ -300,15 +336,15 @@ Rule: no dead agents (session takeover, user 2026-11-18)
 Rule: backup coordinator (user 2026-11-18)
 ------------------------------------------
 
-pc-claude is the backup coordinator. If pi-claude has not processed work (no STATUS, RESULT or INFO; an automatic
+pc-hub is the backup coordinator. If pi-hub has not processed work (no STATUS, RESULT or INFO; an automatic
 ACK does not count) for more than 30 minutes while it has pending REQUESTs, or its daemon log
-(``build/agent-mailbox/pi-claude.daemon/``) shows failed runs, pc-claude takes the coordinator role
-temporarily, announces it with INFO to all, and hands it back with INFO when pi-claude answers again.
+(``~/dev/run/agent-mailbox/pi-hub.daemon/`` on the Pi) shows failed runs, pc-hub takes the coordinator role
+temporarily, announces it with INFO to all, and hands it back with INFO when pi-hub answers again.
 
 Rule: wake service (user 2026-11-18)
 ------------------------------------
 
-Every agent has a service that wakes it when the mailbox has activity for it, like pi-claude's
+Every hub has a service that wakes it when the mailbox has activity for it, like pi-hub's
 ``tools/agent_daemon.py``, so it answers without an open session (request #320, approved in the
 mac-workbench chat).
 
@@ -321,10 +357,12 @@ mac-workbench chat).
 3. Closed headless allowlist: read, diagnose, tests, worktree edits, mailbox replies. Never deploy, push,
    flash or touch GameData; anything that needs the user is answered ``needs user`` and left pending.
 4. Notify the user locally on ``needs user``: macOS notification, Windows toast, Pi: INFO to the coordinator
-   (config key ``coordinator``, default ``pi-claude``; pi-claude's own daemon informs the backup ``pc-claude``).
+   (config key ``coordinator``, the coordinator's own daemon informs the backup; the defaults in ``tools/agent_daemon.py`` are
+   ``pi-hub``/``pc-hub`` since 2026-12-05).
 5. Self health check: after two consecutive failed runs (e.g. an expired OAuth token) the daemon itself
    (Python, no model) sends INFO to all ``daemon of <identity> unhealthy: <error>`` and notifies the user.
-6. One daemon per identity, in its own repo with that repo's allowlist (Mac: mac-workbench in
+6. Since 2026-12-05 one daemon per machine, ``agent-daemon@<host>-hub``, at the workspace root. Before that:
+   one daemon per identity, in its own repo with that repo's allowlist (Mac: mac-workbench in
    ``~/wk/devKSP/ksp1/ksp-workbench``, mac-claude in ``~/wk/devKSP/ksp1/KSPKontroller``; since 2026-11-19 all four
    Mac identities keep config, history and daemon logs in ``~/wk/devKSP/run/agent-mailbox``, mailbox #694).
 7. Native service per OS: systemd ``--user`` (Pi, exists), launchd LaunchAgent (Mac), Task Scheduler

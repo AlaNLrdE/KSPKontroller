@@ -8,7 +8,7 @@ description: Building, running and testing the iPhone variant of the HMI (hmi-io
 `hmi-ios/` is an iOS-only CMake project that builds the shared hmi-cpp sources (`hmi-cpp/cmake/sources.cmake`)
 and `hmi-cpp/src/main.cpp` unchanged into `KSPHMI.app`. iOS specifics live only in `hmi-ios/` (Info.plist,
 Settings.bundle, `src/platform.mm` start-up glue). Design and status: `docs/development/ios.rst`. Owner:
-mac-iphonehmi; shared hmi-cpp changes are reviewed by mac-claude / pc-claude and need the PC's aarch64 cross
+mac-hub (was mac-iphonehmi); shared hmi-cpp changes are reviewed by mac-hub / pc-hub and need the PC's aarch64 cross
 build + ctest before merge.
 
 ## Build (Mac)
@@ -28,7 +28,7 @@ build + ctest before merge.
   comment, is a CMake syntax error at generate time.
 - Only two warnings from our code are expected (the same as macOS); everything else comes from SDL/FreeType/HarfBuzz.
 - The iOS Simulator runtime is one per Mac (several GB, `xcodebuild -downloadPlatform iOS`, user's OK): check
-  `xcrun simctl list runtimes` and the other Mac agents before starting another download.
+  `xcrun simctl list runtimes` and the other Mac local agents before starting another download.
 
 ## Run in the iOS Simulator against kspsim
 
@@ -93,5 +93,5 @@ build + ctest before merge.
 
 The mailbox cannot carry files (no upload; evidence is served only from the server host, MAX_BODY 16 KB per
 message). Pushing only the `agent/hmi-ios` branch (never main) needs the user's explicit OK in this chat; verify
-the remote ref equals HEAD with `git ls-remote` before sending RESULT. Headless pc-claude runs cannot build,
+the remote ref equals HEAD with `git ls-remote` before sending RESULT. Headless pc-hub runs cannot build,
 test or merge: they wait for an interactive PC session.
