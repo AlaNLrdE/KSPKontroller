@@ -1860,11 +1860,7 @@ Axes side_axes(const Axes& top) {
 std::string degrees(double radians) { return fmt::str("%.1f°", radians * 180 / PI); }
 }  // namespace
 
-bool Display::label_free(const Rect& r) const {
-    for (const Rect& o : orbit_labels_)
-        if (o.collides(r)) return false;
-    return true;
-}
+bool Display::label_free(const Rect& r) const { return orbit_labels_.free(r); }
 
 bool Display::behind_body(const OrbitState& state, const Vec3& v, double radius) const {
     if (!orbit_side) return false;
@@ -1887,7 +1883,7 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
             const double y = legend == "Ap" || legend == "Pe" ? p.y - half - .7 * u : p.y;
             const Anchor a = legend == "AN" ? Anchor::MidLeft : legend == "DN" ? Anchor::MidRight : Anchor::Center;
             orbit_text(legend, units, fill, x, y, a);
-            orbit_labels_.push_back(box);
+            orbit_labels_.reserve(box);
             return box;
         }
     }
@@ -1916,35 +1912,53 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir) {
     c_.polygon(rim, orbit_ink(BG));
     c_.polygon(shape, orbit_ink(fill));
     orbit_text(legend, units, VALUE, cx, cy, Anchor::Center);
-    orbit_labels_.push_back(box);
+    orbit_labels_.reserve(box);
     return box;
 }
 
-void Display::pin_value(const Rect& box, double away_from, const std::string& top, const std::string& bottom, Color ink) {
-    const double u = c_.u;
-    const float big = orbit_detail ? 2.0f : 1.6f, small = orbit_detail ? 1.7f : 1.4f;
-    const double w = std::max(c_.text_width(c_.font(big), top), bottom.empty() ? 0 : c_.text_width(c_.font(small), bottom));
-    const double h = (bottom.empty() ? 1.1 * big : 1.1 * big + 1.2 * small) * u;
-    const double cy = box.y + box.h / 2.0, gap = .5 * u;
-    // Candidates: away from the body first, then the other side, below and above the pin.
-    const bool right_first = box.x + box.w / 2.0 >= away_from;
-    const Rect right = Rect::f(box.right() + gap, cy - h / 2, w, h), left = Rect::f(box.x - gap - w, cy - h / 2, w, h);
-    const Rect below = Rect::f(box.x + box.w / 2.0 - w / 2, box.bottom() + gap, w, h);
-    const Rect above = Rect::f(box.x + box.w / 2.0 - w / 2, box.y - gap - h, w, h);
-    const Rect options[] = {right_first ? right : left, right_first ? left : right, below, above};
-    Rect at = options[0];
-    for (const Rect& r : options)
-        if (label_free(r)) {
-            at = r;
-            break;
-        }
-    orbit_labels_.push_back(at);
-    if (bottom.empty()) {
-        orbit_text(top, big, ink, at.x, at.y + at.h / 2.0, Anchor::MidLeft);
+void Display::pin_value(const Rect& box, double, const std::string& top, const std::string& bottom, Color ink) {
+    if (top.empty() && bottom.empty()) {
+        orbit_labels_.reserve(box);
         return;
     }
-    orbit_text(top, big, ink, at.x, at.y + .55 * big * u, Anchor::MidLeft);
-    orbit_text(bottom, small, MUTED, at.x, at.bottom() - .6 * small * u, Anchor::MidLeft);
+    orbit_tags_.push_back(OrbitTag{box, top, bottom, ink});
+}
+
+void Display::place_orbit_tags() {
+    // Review R-023: every pin is drawn and reserved first, then each label takes the first free position of right,
+    // left, above and below its pin (labelplace.hpp) on an opaque plate of the well colour with 0.3u padding, so
+    // no orbit line, pin or other label crosses it. A label is never hidden.
+    const double u = c_.u;
+    const float big = orbit_detail ? 2.0f : 1.6f, small = orbit_detail ? 1.7f : 1.4f;
+    const int pad = std::max(1, static_cast<int>(std::lround(.3 * u))), gap = std::max(1, static_cast<int>(std::lround(.3 * u)));
+    for (const OrbitTag& t : orbit_tags_) orbit_labels_.reserve(t.anchor);
+    struct Placed {
+        Rect plate;
+        int top_h;
+    };
+    std::vector<Placed> placed;
+    placed.reserve(orbit_tags_.size());
+    for (const OrbitTag& t : orbit_tags_) {
+        Rect a, b;
+        {
+            const Canvas::Measure measure(c_);  // through the skin's lettering hook: its size, case and spacing
+            if (!t.top.empty()) a = orbit_text(t.top, t.units > 0 ? t.units : big, t.ink, 0, 0, Anchor::TopLeft);
+            if (!t.bottom.empty()) b = orbit_text(t.bottom, small, MUTED, 0, 0, Anchor::TopLeft);
+        }
+        const int w = std::max(a.w, b.w) + 2 * pad, h = a.h + b.h + 2 * pad;
+        placed.push_back({orbit_labels_.place(t.anchor, w, h, gap), a.h});
+    }
+    const Color plate = orbit_well;  // opaque: one batch of plain rectangles
+    for (const Placed& p : placed)
+        c_.fill_rect(static_cast<float>(p.plate.x), static_cast<float>(p.plate.y), static_cast<float>(p.plate.w),
+                     static_cast<float>(p.plate.h), plate);
+    for (size_t i = 0; i < placed.size(); ++i) {
+        const OrbitTag& t = orbit_tags_[i];
+        const Rect& r = placed[i].plate;
+        if (!t.top.empty()) orbit_text(t.top, t.units > 0 ? t.units : big, t.ink, r.x + pad, r.y + pad, Anchor::TopLeft);
+        if (!t.bottom.empty()) orbit_text(t.bottom, small, MUTED, r.x + pad, r.y + pad + placed[i].top_h, Anchor::TopLeft);
+    }
+    orbit_tags_.clear();
 }
 
 void Display::vessel_icon(Pt p, const std::string& type) {
@@ -1990,6 +2004,9 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
     const Rect previous_clip = c_.clip();
     Rect plot = Rect::f(rect.x + 1.2 * u, rect.y + 5 * u, rect.w - 2.4 * u, rect.h - 6.2 * u);
     c_.set_clip(previous_clip.clip(plot));
+    // Pin labels: tested on a 0.25u grid so sub-pixel motion of a pin cannot flip its label between sides.
+    orbit_labels_.reset(std::max(1, static_cast<int>(std::lround(.25 * u))), previous_clip.clip(plot));
+    orbit_tags_.clear();
     try {
         if (last_descent && !orbit_system) {  // coming down: the DESCENT view (Ctrl+9 still shows the system)
             descent_view(rect, s, *last_descent);
@@ -2001,9 +2018,11 @@ void Display::orbit(const Rect& rect, const Snapshot& s) {
             orbit_contents(rect, s);
         }
     } catch (...) {
+        orbit_tags_.clear();
         c_.set_clip(previous_clip);
         throw;
     }
+    orbit_tags_.clear();
     c_.set_clip(previous_clip);
     if (descending) {
         const Rect row = panel_titles ? Rect::f(rect.x, rect.y + 1.2 * u, rect.w - 1.8 * u, 3.4 * u) : descent_title;
@@ -2084,6 +2103,7 @@ void Display::orbit_contents(const Rect& rect, const Snapshot& s) {
     const double shown = shown_body_radius(radius * scale, std::fabs(rp) * scale, u);
     if (orbit_body) orbit_body(fx, fy, shown);
     else orbit_art_->body(c_, s.body, fx, fy, shown, orbit_crt);
+    orbit_labels_.reserve(Rect::f(fx - shown, fy - shown, 2 * shown, 2 * shown));
     if(orbit_body) orbit_text(s.body, 2.8, VALUE, fx, fy, Anchor::Center);
     else orbit_text(s.body, 1.8, VALUE, rect.right()-2*u, rect.y+6*u, Anchor::MidRight);
 
@@ -2095,6 +2115,9 @@ void Display::orbit_contents(const Rect& rect, const Snapshot& s) {
     double r_now = denom > 1e-3 ? p / denom : 0;
     if (r_now > 0) {
         Pt v = to_screen(r_now, s.true_anomaly);
+        const double k = (orbit_detail ? 1.25 : 1.0) * 1.6 * u;
+        orbit_labels_.reserve(Rect::f(v.x - k, v.y - k, 2 * k, 2 * k));
+        place_orbit_tags();
         vessel_icon(v, s.vessel_type);
         last_vessel_marker = v;
     }
@@ -2215,6 +2238,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     if (scale > 0 && std::isfinite(scale)) scale = std::exp(std::round(std::log(scale) * 200) / 200);
     last_orbit_scale = scale;
     orbit_labels_.clear();
+    orbit_tags_.clear();
     orbit_tiny_ = orbit_system && base * scale < 9 * u;  // only the system zoom shrinks an orbit that far on purpose
     // Hidden: behind the body in the side view, or under its surface (never reached: the impact comes first).
     auto hidden = [&](const Vec3& v) { return behind_body(state, v, radius) || dot(v, v) < radius * radius; };
@@ -2226,7 +2250,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     {
         const Pt v = point(state.position);
         const double k = (orbit_detail ? 1.25 : 1.0) * 1.6 * u;
-        orbit_labels_.push_back(Rect::f(v.x - k, v.y - k, 2 * k, 2 * k));  // the vessel icon, drawn last
+        orbit_labels_.reserve(Rect::f(v.x - k, v.y - k, 2 * k, 2 * k));  // the vessel icon, drawn last
     }
     if (s.atmosphere_depth > 0) {
         const double ar = std::max(3.0, atmo * scale);
@@ -2362,6 +2386,8 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     const double shown = shown_body_radius(radius * scale, periapsis * scale, u);
     if (orbit_body) orbit_body(cx, cy, shown);
     else orbit_art_->body(c_, s.body, cx, cy, shown, orbit_crt);
+    // Pin labels keep off the planet's disc as well (its bounding square): a plate over it hides the body.
+    orbit_labels_.reserve(Rect::f(cx - shown, cy - shown, 2 * shown, 2 * shown));
     if(orbit_body) orbit_text(s.body, 2.8, VALUE, cx, cy, Anchor::Center);
     else orbit_text(s.body, 1.8, VALUE, rect.right()-2*u, rect.y+6*u, Anchor::MidRight);
     // Moons (or planets) where they are now, with a faint sphere of influence and their name.
@@ -2430,10 +2456,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                 std::string when;
                 if (orbit_detail)
                     if (auto t = seconds_between(*conic, state.mu, now_anomaly, an)) when = "T-" + fmt::duration(*t);
-                const bool right = i == 0;
-                const double x = right ? box.right() + .5 * u : box.x - .5 * u;
-                orbit_text(degrees(nodes->inclination) + (when.empty() ? "" : "  " + when), orbit_detail ? 1.8f : 1.5f,
-                           VALUE, x, box.y + box.h / 2.0, right ? Anchor::MidLeft : Anchor::MidRight);
+                pin_value(box, cx, degrees(nodes->inclination), when, VALUE);
                 (i == 0 ? last_an_marker : last_dn_marker) = p;
             }
         }
@@ -2443,6 +2466,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     for (const Encounter* e : {current_encounter, planned_encounter})
         if (e) encounter_patch(*e, point, scale, reach, rect, true);
     target_marks(s, point, scale, cx);
+    place_orbit_tags();
     // The white ring followed during docking: never from true anomaly, attitude, target velocity, or the changing
     // periapsis direction.
     Pt position = point(state.position);
@@ -2566,6 +2590,7 @@ void Display::encounter_patch(const Encounter& e, const std::function<Pt(const V
         dx /= length, dy /= length;
         if (!entering) dx = -dx, dy = -dy;
         const double tip = .55 * u, back = .35 * u, half = .38 * u;
+        orbit_labels_.reserve(Rect::f(p.x - r, p.y - r, 2 * r, 2 * r));
         c_.polygon({{static_cast<float>(p.x + dx * tip), static_cast<float>(p.y + dy * tip)},
                     {static_cast<float>(p.x - dx * back - dy * half), static_cast<float>(p.y - dy * back + dx * half)},
                     {static_cast<float>(p.x - dx * back + dy * half), static_cast<float>(p.y - dy * back - dx * half)}},
@@ -2580,8 +2605,7 @@ void Display::encounter_patch(const Encounter& e, const std::function<Pt(const V
         const Color color = altitude && *altitude < 0 ? WARN : ink;
         c_.circle(pe.x, pe.y, static_cast<float>(.6 * u), orbit_ink(color));
         std::string label = "Pe " + (altitude ? fmt::distance(*altitude) : std::string("--"));
-        if (pe.x >= c.x) orbit_text(label, 2.2, color, pe.x + 1.0 * u, pe.y, Anchor::MidLeft);
-        else orbit_text(label, 2.2, color, pe.x - 1.0 * u, pe.y, Anchor::MidRight);
+        orbit_tags_.push_back(OrbitTag{Rect::f(pe.x - .6 * u, pe.y - .6 * u, 1.2 * u, 1.2 * u), label, "", color, 2.2f});
     }
 }
 
@@ -2728,6 +2752,7 @@ void Display::maneuver_orbit(const Snapshot& s, const Conic& next, const ConicSp
     c_.circle(node.x, node.y, static_cast<float>(1.05 * u), orbit_ink(BG));
     c_.ring(node.x, node.y, static_cast<float>(.85 * u), static_cast<float>(std::max(1.5, .3 * u)), orbit_ink(MANEUVER));
     c_.circle(node.x, node.y, static_cast<float>(.3 * u), orbit_ink(MANEUVER));
+    orbit_labels_.reserve(Rect::f(node.x - 1.1 * u, node.y - 1.1 * u, 2.2 * u, 2.2 * u));
     if (s.nav) {
         const std::optional<double> dv = s.nav->node_remaining ? s.nav->node_remaining : s.nav->node_dv;
         if (dv && std::isfinite(*dv)) {

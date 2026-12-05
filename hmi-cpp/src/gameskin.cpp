@@ -290,9 +290,12 @@ struct OrbitScope {
     decltype(Display::orbit_label) label;
     decltype(Display::orbit_body) body;
     Display::OrbitStyle style;
+    Color well;
     explicit OrbitScope(Display& d)
-        : d(d), titles(d.panel_titles), crt(d.orbit_crt), label(d.orbit_label), body(d.orbit_body), style(d.orbit_style) {}
+        : d(d), titles(d.panel_titles), crt(d.orbit_crt), label(d.orbit_label), body(d.orbit_body), style(d.orbit_style),
+          well(d.orbit_well) {}
     ~OrbitScope() {
+        d.orbit_well = well;
         d.orbit_style = style;
         d.panel_titles = titles;
         d.orbit_crt = crt;
@@ -728,6 +731,7 @@ void GameSkin::orbit(Canvas& c, const Rect& r, const Snapshot& s) {
     Paint p(c, redux_);
     OrbitScope scope(d_);
     const DescentTitleScope title(d_, Rect::f(r.x, r.y + .7 * c.u, r.w - 1.2 * c.u, 3.4 * c.u));
+    d_.orbit_well = p.well;  // pin label plates
     d_.panel_titles = false;
     d_.orbit_crt = false;
     // The map view's colours (KSP 1 captures, 2026-12-01): magenta target orbit and mark, encounter patches in warm

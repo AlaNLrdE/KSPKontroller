@@ -1170,13 +1170,16 @@ void ApolloSkin::orbit_view(Canvas& c, const Rect& orbit_well, const Snapshot& s
         bool titles, crt;
         std::function<Rect(const std::string&, float, Color, double, double, Anchor)> label;
         std::function<void(double, double, double)> body;
+        Color well;
         ~RestoreOrbit() {
+            d.orbit_well = well;
             d.panel_titles = titles;
             d.orbit_crt = crt;
             d.orbit_label = std::move(label);
             d.orbit_body = std::move(body);
         }
-    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body};
+    } restore{d_, d_.panel_titles, d_.orbit_crt, d_.orbit_label, d_.orbit_body, d_.orbit_well};
+    d_.orbit_well = palette.WELL;
     d_.orbit_body = [&](double x, double y, double radius) { orbit_art_->body(c, s.body, x, y, radius, false); };
     d_.panel_titles = false;
     d_.orbit_crt = false;

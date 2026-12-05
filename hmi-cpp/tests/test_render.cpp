@@ -48,6 +48,7 @@
 #include "shipreport.hpp"
 #include "splash.hpp"
 #include "gputextures.hpp"
+#include "labelplace.hpp"
 #include "telemetry.hpp"
 #include "theme.hpp"
 
@@ -151,6 +152,50 @@ Snapshot duna_ike(bool encounter) {
 }
 
 }  // namespace
+
+TEST(label_placer_tries_right_left_above_below_and_never_hides) {
+    LabelPlacer p(4, Rect(0, 0, 400, 400));
+    const Rect pin(190, 190, 20, 20);
+    p.reserve(pin);
+    const Rect a = p.place(pin, 40, 10, 5);
+    CHECK(a.x == 215 && a.y == 195);  // right
+    const Rect b = p.place(pin, 40, 10, 5);
+    CHECK(b.right() == 185 && b.y == 195);  // left
+    const Rect c = p.place(pin, 40, 10, 5);
+    CHECK(c.bottom() == 185 && c.x == 180);  // above
+    const Rect d = p.place(pin, 40, 10, 5);
+    CHECK(d.y == 215 && d.x == 180);  // below
+    const Rect e = p.place(pin, 40, 10, 5);  // nothing free: still placed, on the right
+    CHECK(e == a);
+    // Near the right edge: the right side leaves the bounds, so the label goes left.
+    LabelPlacer edge(1, Rect(0, 0, 100, 100));
+    const Rect l = edge.place(Rect(80, 40, 10, 10), 30, 10, 2);
+    CHECK(l.right() == 78);
+    // No side inside the bounds: pushed inside them.
+    LabelPlacer tight(1, Rect(0, 0, 30, 30));
+    const Rect t = tight.place(Rect(10, 10, 10, 10), 40, 40, 2);
+    CHECK(t.x >= 0 && t.y >= 0);
+}
+
+TEST(label_placer_ignores_sub_pixel_jitter) {
+    // A pin moving by a pixel or two must not flip its label between sides: tests run on a snapped grid.
+    for (int dx = 0; dx < 3; ++dx) {
+        LabelPlacer p(8);
+        p.reserve(Rect(100, 100, 16, 16));
+        p.reserve(Rect(141 + dx, 100, 16, 16));  // a neighbour just right of the gap
+        const Rect a = p.place(Rect(100, 100, 16, 16), 20, 10, 4);
+        CHECK(a.x < 100);  // always the left side, whatever the jitter
+    }
+}
+
+TEST(cluster_points_groups_three_or_more_within_radius) {
+    const std::vector<Pt> pts{{0, 0}, {3, 0}, {6, 1}, {100, 100}, {102, 100}, {50, 50}};
+    const auto g = cluster_points(pts, 4);
+    CHECK(g.size() == 1);
+    CHECK(g[0] == std::vector<size_t>({0, 1, 2}));
+    CHECK(cluster_points(pts, 4, 2).size() == 2);
+    CHECK(cluster_points({}, 4).empty());
+}
 
 TEST(out_of_range_clock_telemetry_renders_in_both_skins) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {

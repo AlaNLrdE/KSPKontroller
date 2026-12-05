@@ -532,6 +532,7 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
         case Anchor::MidLeft: r.y = iy - th / 2; break;
         case Anchor::MidRight: r.x = ix - tw, r.y = iy - th / 2; break;
     }
+    if (measuring_) return r;
     SDL_Texture* atlas = f.texture();
     float aw = 0, ah = 0;
     {
