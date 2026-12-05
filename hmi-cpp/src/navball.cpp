@@ -20,19 +20,9 @@ long long py_round(double v) { return fmt::round_half_even(v); }
 float rnd(double v) { return static_cast<float>(py_round(v)); }
 long long pymod(long long a, long long b) { return ((a % b) + b) % b; }
 
-std::string title_case(const std::string& s) {  // Python str.title() for one word
-    std::string out = s;
-    bool start = true;
-    for (char& ch : out) {
-        if (std::isalpha(static_cast<unsigned char>(ch))) {
-            ch = static_cast<char>(start ? std::toupper(static_cast<unsigned char>(ch))
-                                         : std::tolower(static_cast<unsigned char>(ch)));
-            start = false;
-        } else {
-            start = true;
-        }
-    }
-    return out;
+std::string upper(std::string s) {
+    for (char& ch : s) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+    return s;
 }
 
 std::string sprite_key(const std::string& text, bool heading, bool sky) {
@@ -289,9 +279,6 @@ void Navball::draw(Canvas& c, const Rect& rect, const std::optional<Navigation>&
     }
     const Navigation& n = *nav;
     advance(n.rotation);
-    if (chrome)
-        c.text(fmt::str("P %+.1f\xC2\xB0   R %+.1f\xC2\xB0", n.pitch, n.roll), VALUE_FLOOR, INK, rect.right() - 1.8 * u,
-               rect.y + 1.8 * u, Anchor::TopRight);
     last_nav_ = n, last_rect_ = rect, last_chrome_ = chrome;
     last_font_ = c.font_path();
     if (before_globe) before_globe(globe_square(c, rect, chrome, flight_deck));
@@ -493,15 +480,36 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
     }
     if (!chrome) return;
 
-    // Speed mode and heading displays, plus the stock RCS/SAS status lamps.
-    Rect box = Rect::f(cx - 9 * u, cy - r - 5.4 * u, 18 * u, 5.7 * u);
-    c.rounded_rect(box, rnd(.5 * u), {50, 59, 64});
-    c.text(title_case(n.speed_mode), 1.8, GREEN, cx, box.y + .4 * u, Anchor::MidTop);
-    c.text(n.speed ? fmt::speed(*n.speed) : "-- m/s", 2.8, GREEN, cx, box.y + 2.4 * u, Anchor::MidTop);
-    const Color off{108, 118, 121};
-    if (!n.eva) {  // a kerbal on EVA has neither
-        c.text("RCS", 2.4, n.rcs ? GREEN : off, cx - 14 * u, box.centery(), Anchor::Center);
-        c.text("SAS", 2.4, n.sas ? GREEN : off, cx + 14 * u, box.centery(), Anchor::Center);
+    // Style review S-013: one title row instead of seven annotations around the bezel. Left of the heading pointer,
+    // after the NAVBALL title: SPEED · <reference> 2.2u and the speed 3.4u; right of it: SAS and RCS as lit chips
+    // (2.2u legends) and P / R 3.0u right-aligned. A narrow panel shrinks each side, never drops anything.
+    {
+        const double row = rect.y + 3.1 * u, right = rect.right() - 1.8 * u, gap = 2.0 * u;
+        const double x0 = rect.x + 1.8 * u + c.text_width(c.font(2.6f), "NAVBALL") + 2.0 * u;
+        const std::string pr = fmt::str("P %+.1f\xC2\xB0  R %+.1f\xC2\xB0", n.pitch, n.roll);
+        const std::string caption = "SPEED \xC2\xB7 " + upper(n.speed_mode);
+        const std::string speed = n.speed ? fmt::speed(*n.speed) : "-- m/s";
+        const double left_w = c.text_width(c.font(2.2f), caption) + .8 * u + c.text_width(c.font(3.4f), speed);
+        const double kl = std::min(1.0, (cx - gap - x0) / std::max(1.0, left_w));
+        const Color label{122, 140, 164};
+        const double cap_w = c.text(caption, float(2.2 * kl), label, x0, row, Anchor::MidLeft).w;
+        c.text(speed, float(3.4 * kl), GREEN, x0 + cap_w + .8 * u * kl, row, Anchor::MidLeft);
+        const double chip_w = 6.4 * u, chips = n.eva ? 0 : 2 * chip_w + .7 * u + 1.6 * u;
+        const double right_w = chips + c.text_width(c.font(3.0f), pr);
+        const double kr = std::min(1.0, (right - cx - gap) / std::max(1.0, right_w));
+        const double pr_x = right - c.text(pr, float(3.0 * kr), INK, right, row, Anchor::MidRight).w;
+        if (!n.eva) {  // a kerbal on EVA has neither
+            const char* names[] = {"SAS", "RCS"};
+            const bool on[] = {n.sas, n.rcs};
+            double x = pr_x - 1.6 * u * kr - (2 * chip_w + .7 * u) * kr;
+            for (int i = 0; i < 2; ++i) {
+                const Rect chip = Rect::f(x, row - 1.4 * u, chip_w * kr, 2.8 * u);
+                c.rounded_rect(chip, rnd(.4 * u), on[i] ? GREEN : Color{37, 46, 54});
+                c.text(names[i], float(2.2 * kr), on[i] ? Color{14, 24, 10} : Color{150, 162, 170}, chip.centerx(),
+                       chip.centery(), Anchor::Center);
+                x += (chip_w + .7 * u) * kr;
+            }
+        }
     }
     // Just under the rim, so it keeps clear of the SAS mode row below at every screen size.
     c.text(fmt::str("HDG %03lld\xC2\xB0", pymod(py_round(n.heading), 360)), 2.8, GREEN, cx, cy + r + .9 * u,
@@ -544,17 +552,21 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
                cy + 1 * u, Anchor::Center);
     }
     if (n.node_remaining) {
+        // Below the title row only (S-013); the remaining delta-v is in the NODE line at the bottom.
         std::vector<Pt> arc;
-        for (int i = 0; i < 101; ++i)
-            arc.push_back({static_cast<float>(cx + (r + 8 * u) * std::cos(radians(-70 + i))),
-                           static_cast<float>(cy + (r + 8 * u) * std::sin(radians(-70 + i)))});
+        const float below = float(rect.y + 5.4 * u);
+        for (int i = 0; i < 101; ++i) {
+            const Pt p{static_cast<float>(cx + (r + 8 * u) * std::cos(radians(-70 + i))),
+                       static_cast<float>(cy + (r + 8 * u) * std::sin(radians(-70 + i)))};
+            if (p.y >= below) arc.push_back(p);
+        }
+        if (arc.size() < 2) arc = {{float(cx + r + 8 * u), float(cy)}, {float(cx + r + 8 * u), float(cy + 1)}};
         c.polyline(arc, false, std::max(2.0f, rnd(.6 * u)), {57, 71, 53});
         double remaining = std::max(0.0, *n.node_remaining);
         double dv = n.node_dv && *n.node_dv != 0 ? *n.node_dv : remaining;
         double fraction = std::min(1.0, remaining / std::max(dv, 1.0));
-        long long count = std::max(1LL, py_round(100 * fraction));
+        const long long count = std::max(1LL, py_round(double(arc.size() - 1) * fraction));
         c.polyline(std::vector<Pt>(arc.end() - count - 1, arc.end()), false, std::max(2.0f, rnd(.4 * u)), GREEN);
-        c.text(fmt::speed(remaining), VALUE_FLOOR, GREEN, cx + r + 7 * u, cy - r - 3 * u, Anchor::Center);
     }
     // SAS mode gadgets follow the game's selected mode; a click picks that mode as COCKPIT's buttons do (R-010,
     // instrument_buttons()). A kerbal on EVA has no SAS and cannot plan maneuvers: neither the gadgets nor
