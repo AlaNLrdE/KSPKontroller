@@ -636,13 +636,15 @@ One mailbox agent per machine (approved, not in force)
   headless run approves it itself instead of answering ``needs user``. The profile allows the Agent tool (local
   agents); on the main checkout of every git checkout under the root ``git -C`` read forms, ``pull --ff-only``,
   ``worktree add/remove``, ``add``, ``commit``, ``merge`` and ``push``; ``git -C <repo>/.claude/worktrees/<name>
-  status|log|diff|show|add|commit``; unit tests, ``pytest``, ``tools/verify.py``, ``tools/merge_agent.py``, the
+  status|log|diff|show|add|commit``; unit tests, ``pytest``, ``tools/verify.py``, ``tools/merge_agent.py``,
+  ``<repo>/ci verify`` of every other repo with a ``ci`` script (e.g. agent-bus-handbook), the
   tools home's ``ci`` by absolute path (deploy, ``deploy_hmi``, ``install_hmi``, ``install``, ``upload_sketch``),
   ``systemctl --user``, ``launchctl`` and ``agent_daemon_install.py`` (service changes and display restarts),
   ``pgrep``/``tasklist.exe`` (is KSP running?), and Edit under each repo's ``.claude/worktrees/`` and in
   ``GameData/KSPSerialIO`` only. Still denied: sudo, ``rm``, signals (``kill``/``pkill``/``taskkill``),
   PowerShell, ``git reset``/``stash``/``rebase``/``clean``/``checkout``/``restore``, ``branch -D``, force,
-  ``+ref``, ``--delete`` and ``--mirror`` pushes, ``worktree remove --force``, plain ``git commit``/``add`` at the
+  ``+ref``, ``--delete`` and ``--mirror`` pushes, ``worktree remove --force``, ``git -C ... config``/``-c``/
+  ``--exec-path``/``--config-env``, ``tag -d``, ``reflog expire``, edits to a ``.git`` below a worktree, plain ``git commit``/``add`` at the
   root, reading the mailbox token files and anything under ``<root>/run``; on the Pi also ``cmake``/``make`` and
   edits to the installed HMI. A ``-m`` commit message containing one of the denied git words is refused, so runs
   commit with ``-F`` and a message file under ``.claude/worktrees/``. The prompt lists what still applies: KSP
@@ -654,6 +656,14 @@ One mailbox agent per machine (approved, not in force)
   Subagents inherit the run's permission rules; an agent definition whose frontmatter sets ``permissionMode``
   could leave ``dontAsk``, so the profile denies it by name (``Agent(<name>)``). The per-identity profiles below
   are unchanged.
+* **How Claude Code matches these Bash rules** (2.1.x, checked with headless ``claude -p --permission-mode
+  dontAsk`` runs): ``Bash(prefix:*)`` matches ``prefix`` alone or followed by a space, with ``prefix`` taken
+  literally, so a ``*`` before ``:*`` never matches (``git -C <repo>/.claude/worktrees/* status:*`` refused every
+  worktree command on pi-hub); a rule without ``:*`` is a glob whose every ``*`` matches any text, spaces and
+  slashes included. The worktree rules are therefore globs (``git -C <repo>/.claude/worktrees/* status`` and
+  ``... status *``), and because such a ``*`` also swallows ``<worktree> reset --hard ... status``, the denies are
+  globs over the whole command (``git -C * reset*``, ``git -C * config *``, ``git -C * -c *``, ...) that win over
+  every allow. ``tools/test_agent_daemon.py`` models these semantics and fails on any rule mixing the two forms.
 * Step 4 moves the old identities' open work with ``reassign --from <old> --to <host>-hub`` and then
   ``retire <old>`` (history stays readable with ``history <old>``). The coordinator list of the server
   (``serve --coordinator``) must name ``pi-hub`` (and ``pc-hub`` as backup) before the hubs can reassign.
