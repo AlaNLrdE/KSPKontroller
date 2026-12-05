@@ -448,8 +448,10 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - Apollo's non-flight panel is light grey with dark `INK`: text over dark wells (scene ribbon, grey veils) must use
   `key_ink()` / `veil_ink()`, not `ink()`. The KSP 1/2 group title bars are about 4.1u tall, so panel content
   starts 4.6u below a frame's top in every skin.
-- The Pi has no touch screen and normally no mouse: clicks need a USB mouse (SDL KMSDRM reads evdev); the fbdev
-  fallback has no SDL input. The full-screen cursor shows on motion and hides after 3 s.
+- The Pi has a USB multitouch panel (wch.cn 27c0:0859, /dev/input/event4) on its 1920x1080 monitor. SDL KMSDRM
+  sends only SDL_FINGER* for it (no window, so no synthesized mouse): main.cpp drives clicks from the primary finger
+  (touchinput.hpp, `touch_*` tests) with SDL_HINT_TOUCH_MOUSE_EVENTS=0. No 'click:' on a tap: check the log's
+  `touch device:` line, then `evtest`. A USB mouse works too; the fbdev fallback has no SDL input. The full-screen cursor shows on motion and hides after 3 s.
 - On macOS the system `python3` has no `krpc`: run kspsim's tests with `build/venv/bin/python`.
 - Never use `M_PI` in hmi-cpp: MSYS2 UCRT64 (the native Windows build) does not define it; use the project's `PI`.
   Also include `<cstdint>` explicitly for `uint32_t`, and never name a variable `near` / `far` (`<windef.h>` macros:

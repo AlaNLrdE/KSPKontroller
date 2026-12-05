@@ -517,7 +517,7 @@ click on a switch or action group already knows the state its lamp shows and wri
 kRPC (``key: Lights on (queued 2 ms, kRPC 48 ms)``). Over Wi-Fi a kRPC call takes about 50 ms (up to about 250 ms)
 against a few ms over Ethernet: a wired Mac or PC answers clicks fastest. Mouse coordinates are converted to
 canvas pixels (HiDPI);
-a touch screen's synthesized mouse events work the same way. BRAKES act while the button is held; losing focus,
+a touch screen's primary finger works the same way (see "Touch screen" below). BRAKES act while the button is held; losing focus,
 changing scene or leaving flight releases them.
 
 **Lamps follow the game, never the click.** A pressed control shows a "sent" outline until the snapshot reports
@@ -552,8 +552,16 @@ when the current stage or the part set changes) is queued and run within 40 ms p
 a kRPC call takes about 50 ms: the first version scanned 90 parts in one go and delayed the first sample and every
 queued click by seconds. Every value is optional: a failing call blanks that control, never the session.
 
-**Mouse on the Pi.** The Pi screen has no touch input; plug a USB mouse. Under SDL KMSDRM SDL reads it through
-evdev. The full-screen HMI hides the cursor; moving the mouse shows it until 3 s without motion. The fbdev
+**Touch screen.** The Pi's 15.6in 1920x1080 monitor has a USB multitouch panel (hid-multitouch). Under SDL
+KMSDRM SDL reads it through evdev but synthesizes no mouse events from it (the touch has no window), so ksphmi reads
+``SDL_FINGER*`` itself on every platform (``touchinput.hpp``): the first finger of a direct touch device is the
+left button (tap = click, drag = MAP VIEW drag), other fingers only pinch (``SDL_MULTIGESTURE``). The HMI sets
+``SDL_HINT_TOUCH_MOUSE_EVENTS=0`` and, once a touch screen is known, drops mouse events marked
+``SDL_TOUCH_MOUSEID`` (Windows' own emulation), so a tap is never two clicks. A macOS trackpad is an indirect device
+and keeps acting as the mouse. At start and every 2 s (panels plugged later; SDL adds them through udev) each new
+device is logged once: ``touch device: <name> (id N)``. Tests: ``touch_*`` in ``ksphmi_tests``.
+
+**Mouse on the Pi.** A USB mouse also works: under SDL KMSDRM SDL reads it through evdev. The full-screen HMI hides the cursor; moving the mouse shows it until 3 s without motion. The fbdev
 fallback output has no SDL input events: there the panel is operated with the engraved keys. On KSP 2 Redux the
 new commands are logged as not supported (no ``KSP2KEY`` verb yet); the other controls work.
 
