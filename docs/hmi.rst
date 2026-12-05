@@ -133,7 +133,10 @@ digits by the character on the user's layout, ``, . /`` also by physical positio
    * - Ctrl+"+" / Ctrl+"-"
      - next / previous flight scene: instruments, :ref:`CAMERAS <hmi-cameras>`, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
        :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>`,
-       :ref:`CONTRACTS <hmi-contracts>` or :ref:`MAP VIEW <hmi-map-view>`. The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
+       :ref:`CONTRACTS <hmi-contracts>`, :ref:`MAP VIEW <hmi-map-view>` or GLANCE (the 10th, last: from INSTRUMENTS
+       Ctrl+"-" wraps to it; the top caution, the next event with its m:ss countdown, altitude, vertical speed,
+       apoapsis, periapsis, stage delta-v, throttle, lowest resource and SAS mode at hero sizes; style review S-031).
+       The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
        the chord never ramps the throttle
    * - 0-9, ``.``, ``-``, Backspace, Enter, Esc
      - while the MechJeb scene's numeric keypad is open: type into it, delete, SET, CANCEL (Esc then only closes the

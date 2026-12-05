@@ -1146,6 +1146,46 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
         }
 }
 
+TEST(glance_scene_shows_hero_values_in_every_skin) {
+    // S-031 (owner Q2): GLANCE is the 10th scene, appended last; "<" on INSTRUMENTS wraps to it. Its values are drawn
+    // at HERO / CRITICAL sizes, inside the screen, and its ribbon tabs are hit.
+    CHECK_EQ(FLIGHT_SCENES, 10);
+    CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Glance);
+    CHECK(step_scene(FlightScene::Glance, 1) == FlightScene::Instruments);
+    CHECK(parse_flight_scene("glance") == FlightScene::Glance);
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES) {
+            const int w = size.first, h = size.second;
+            Screen s(w, h, skin);
+            std::map<std::string, Rect> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                if (!seen.count(t) || seen[t].h < r.h) seen[t] = r;  // the tallest of equal strings
+                if (!Rect(0, 0, w, h).contains(r)) check::fail(__FILE__, __LINE__, std::string(skin) + ": off screen: " + t);
+            };
+            s.display->set_flight_scene(FlightScene::Glance);
+            const Snapshot snap = demo(0);
+            for (int i = 0; i < 2; ++i) s.display->draw(snap, monotonic());
+            CHECK(s.display->glance_shown());
+            const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+            if (!lettered) {
+                const auto events = flight_events(snap);
+                CHECK(!events.empty());
+                auto it = events.empty() ? seen.end() : seen.find("T-" + fmt::mmss(events.front().seconds));
+                CHECK(it != seen.end());
+                // the countdown at HERO size or larger (cap >= 3.1u): its line is at least 6u tall
+                if (it != seen.end()) CHECK(it->second.h >= 6 * s.canvas->u * .77);
+            }
+            const GlanceSceneLayout l = glance_scene_layout(*s.canvas);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) {
+                const Rect& t = l.ribbon.tabs[size_t(i)];
+                const auto hit = s.display->glance_hit(t.centerx(), t.centery());
+                CHECK(hit && hit->index == i);
+            }
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (w == 2520) CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_glance.png"));
+        }
+}
+
 TEST(facility_screens_show_the_space_program_strip_in_every_skin) {
     // S-029: the Tracking Station's SPACE PROGRAM strip on every facility screen, from the same fleet report; without
     // one, a dim line and no values (owner Q3: only what is received).
@@ -2538,7 +2578,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
             const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCameras || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
                              Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabDocking || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
-                             Ctl(i) == Ctl::TabMap;
+                             Ctl(i) == Ctl::TabMap || Ctl(i) == Ctl::TabGlance;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
@@ -2791,7 +2831,7 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
             d.draw(demo(30), 2);
             s.canvas->on_text = nullptr;
             const std::string label = scene_indicator_label();
-            CHECK_EQ(label, "INSTRUMENTS 1/9");  // the scene's name and its position among the flight scenes
+            CHECK_EQ(label, "INSTRUMENTS 1/10");  // the scene's name and its position among the flight scenes
             for (const auto& [t, r] : texts)
                 if (t != label && r.collides(si.box))
                     check::fail(__FILE__, __LINE__, std::string(skin) + ": text under the scene indicator: " + t);

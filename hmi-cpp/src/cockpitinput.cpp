@@ -61,6 +61,7 @@ const char* flight_scene_name(FlightScene s) {
            : s == FlightScene::Vessel  ? "vessel"
            : s == FlightScene::Contracts ? "contracts"
            : s == FlightScene::Map     ? "map"
+           : s == FlightScene::Glance  ? "glance"
                                        : "instruments";
 }
 
@@ -74,6 +75,7 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "vessel") return FlightScene::Vessel;
     if (name == "contracts") return FlightScene::Contracts;
     if (name == "map" || name == "mapview") return FlightScene::Map;
+    if (name == "glance") return FlightScene::Glance;
     return std::nullopt;
 }
 
@@ -160,13 +162,14 @@ const char* ctl_legend(Ctl c) {
         case Ctl::Quickload: return "QUICK LOAD";
         case Ctl::TabInstruments: return "INSTRUMENTS";
         case Ctl::TabCameras: return "CAMERAS";
-        case Ctl::TabCockpit: return "COCKPIT PANEL";
+        case Ctl::TabCockpit: return "COCKPIT";  // R-012: ten tabs (S-031) leave no room for "COCKPIT PANEL"
         case Ctl::TabMechJeb: return "MECHJEB";
         case Ctl::TabOrbit: return "ORBIT";
         case Ctl::TabDocking: return "DOCKING";
         case Ctl::TabVessel: return "VESSEL";
         case Ctl::TabContracts: return "CONTRACTS";
         case Ctl::TabMap: return "MAP VIEW";
+        case Ctl::TabGlance: return "GLANCE";
         default: return "?";
     }
 }
@@ -243,6 +246,7 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
     if (c == Ctl::TabVessel) return r.scene = FlightScene::Vessel, r;
     if (c == Ctl::TabContracts) return r.scene = FlightScene::Contracts, r;
     if (c == Ctl::TabMap) return r.scene = FlightScene::Map, r;
+    if (c == Ctl::TabGlance) return r.scene = FlightScene::Glance, r;
     if (between(c, Ctl::Mode0, Ctl::Mode9)) {
         send({Command::SasMode, SAS_MODES_HMI[ctl_offset(c, Ctl::Mode0)].krpc});
         return r;

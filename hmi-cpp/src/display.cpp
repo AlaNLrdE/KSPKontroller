@@ -1008,6 +1008,9 @@ void Display::stale_tags(const Snapshot& snap, double now) {
     } else if (contracts_shown_) {
         const ContractsSceneLayout l = contracts_scene_layout(c_);
         panels = {l.summary, l.list};
+    } else if (glance_shown_) {
+        const GlanceSceneLayout l = glance_scene_layout(c_);
+        panels = {l.event, l.height, l.apsis[0], l.apsis[1], l.apsis[2]};
     } else if (cameras_shown_) {
         const CamerasSceneLayout l = cameras_scene_layout(c_);
         panels = {l.view, l.side};
@@ -1054,6 +1057,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     instruments_shown_ = snap.state == State::Flight && flight_scene_ == FlightScene::Instruments;
     instruments_eva_ = snap.eva();
     contracts_shown_ = contracts_scene(snap);
+    glance_shown_ = glance_scene(snap);
     docking_shown_ = docking_scene(snap);
     vessel_scene_shown_ = vessel_scene(snap);
     map_shown_ = map_scene(snap);
@@ -1084,6 +1088,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     else if (mechjeb_shown_) mechjeb(snap, now);
     else if (orbit_scene_shown_) orbit_scene_classic(snap);
     else if (contracts_shown_) contracts_classic(snap, now);
+    else if (glance_shown_) glance_classic(snap, now);
     else if (docking_shown_) docking_classic(snap);
     else if (vessel_scene_shown_) vessel_scene_classic(snap);
     else if (map_shown_) map_scene_classic(snap, now);
@@ -1152,7 +1157,7 @@ std::optional<int> Display::scene_step_hit(int x, int y) const {
 
 std::optional<FlightScene> Display::ribbon_tab_hit(int x, int y) const {
     const bool ribbon = cockpit_shown_ || mechjeb_shown_ || orbit_scene_shown_ || docking_shown_ || vessel_scene_shown_ ||
-                        contracts_shown_ || map_shown_ || cameras_shown_;
+                        contracts_shown_ || map_shown_ || cameras_shown_ || glance_shown_;
     if (!ribbon) return std::nullopt;
     if (mechjeb_shown_ && mechjeb_input_ && mechjeb_input_->keypad().is_open()) return std::nullopt;  // modal keypad
     const auto hits = ribbon_tab_hits(c_, skin_);
@@ -1273,6 +1278,17 @@ void Display::docking_classic(const Snapshot& s) {
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {
     if (!contracts_shown_) return std::nullopt;
     return contracts_scene_hit(contracts_scene_layout(c_), x, y);
+}
+
+std::optional<GlanceHit> Display::glance_hit(int x, int y) const {
+    if (!glance_shown_) return std::nullopt;
+    return glance_scene_hit(glance_scene_layout(c_), x, y);
+}
+
+void Display::glance_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    paint_glance_scene(c_, true, s, painter, now);
+    paint_glance_scene(c_, false, s, painter, now);
 }
 
 void Display::contracts_classic(const Snapshot& s, double now) {
