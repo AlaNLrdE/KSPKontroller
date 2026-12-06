@@ -7959,3 +7959,64 @@ TEST(ksp2_tiles_letter_unitless_values_like_the_others) {
     CHECK(inc.h > 0 && alt.h > 0);
     CHECK(std::abs(inc.h - alt.h) <= 2);
 }
+
+TEST(descent_impact_time_is_not_crossed_by_the_trajectory) {
+    // Visual QA 2026-12-06 (CL-09, SP-11, K1-20, K2-30, SIM-06): the path coming down to the cross ran through
+    // "T-2:32". The impact time now moves up or to the other side until the trajectory keeps clear of it.
+    for (const char* skin : {"classic", "steampunk", "ksp1", "ksp2"})
+        for (const auto& size : SIZES)
+            for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Orbit}) {
+                Screen s(size.first, size.second, skin);
+                s.display->set_flight_scene(scene);
+                std::vector<Rect> tags;
+                s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                    if (t.rfind("T-", 0) == 0 && t.find(':') != std::string::npos) tags.push_back(r);
+                };
+                s.display->draw(demo_descent(3), monotonic());
+                const Rect plot = scene == FlightScene::Orbit ? orbit_scene_layout(*s.canvas).view : s.display->last_orbit_rect;
+                tags.erase(std::remove_if(tags.begin(), tags.end(), [&](const Rect& r) { return !plot.contains(r); }), tags.end());
+                CHECK(std::string(skin) == "steampunk" || !tags.empty());  // its lettering reports spaced capitals
+                for (const Rect& r : tags) {
+                    int blue = 0;
+                    for (int y = std::max(0, r.y); y < std::min(size.second, r.bottom()); ++y)
+                        for (int x = std::max(0, r.x); x < std::min(size.first, r.right()); ++x) {
+                            const uint32_t p = s.pixel(x, y);
+                            const int R = int(p >> 16 & 255), G = int(p >> 8 & 255), B = int(p & 255);
+                            blue += R < 130 && G > 150 && B > 200;  // the trajectory's ACCENT blue
+                        }
+                    if (blue > 2)
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": trajectory through the impact time, " +
+                                                            std::to_string(blue) + " px");
+                }
+            }
+}
+
+TEST(map_pin_under_the_active_vessel_rises_clear_of_it) {
+    // Visual QA 2026-12-06 (AP-10, CL-07, SP-13, K1-10, K2-16): the vessel at periapsis hid the "Pe" pin. A pin the
+    // vessel's icon (drawn last) would cover rises above it on a stalk; a later pin rises above a lifted one.
+    for (const char* skin : {"classic", "apollo", "ksp2"})
+        for (const auto& size : SIZES) {
+            Screen s(size.first, size.second, skin);
+            std::vector<std::pair<std::string, Rect>> texts;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.push_back({t, r}); };
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(FlightScene::Map);
+            Snapshot snap = demo(0);
+            snap.map_at = 1;
+            snap.contract_events.reset();
+            s.display->draw(snap, 1);
+            const MapFrameInfo& f = s.display->last_map();
+            const double u = size.second / 100.0, half = 1.35 * u * 1.15;
+            bool vessel = false;
+            for (const auto& [name, p] : f.marks) {
+                if (name != "vessel") continue;
+                vessel = true;
+                const Rect icon = Rect::f(p.x - half, p.y - half, 2 * half, 2 * half);
+                for (const auto& [t, r] : texts)
+                    if ((t == "Pe" || t == "Ap" || t == "AN" || t == "DN") && r.collides(icon))
+                        check::fail(__FILE__, __LINE__, std::string(skin) + ": pin legend under the vessel: " + t);
+            }
+            CHECK(vessel);
+        }
+}

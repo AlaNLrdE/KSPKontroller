@@ -1259,6 +1259,17 @@ the cockpit layout render test): update them.
 - Draw every icon (vessel, Sun mark) before `place_orbit_tags()`: an icon drawn later lands on a label. The placer
   tries two farther rings before its fallback, which minimises weighted overlap (planet disc `SOFT`, the rest `HARD`).
   Integrated with larger text (R-006) the old first-inside fallback put plates on the disc and under the vessel.
+- Visual QA 2026-12-06: `place()` now tries the four corners after the four sides on every ring and its fallback
+  weighs all 24 positions. `segment_hits` / `polyline_hits` keep a label off a drawn line (descent impact time,
+  ground-map labels: test the polyline, not per-segment bounding boxes, which block every spot near a diagonal);
+  `segment_outside` breaks a leader drawn after pins. Map pins under the active vessel rise on a stalk
+  (`Frame::above`; lifted pins join it so a later pin such as DN rises over them, else the texts-overlap test fails).
+- Where things are drawn: the ORBIT inset/scene pins, apsis tags, time ticks, EVA IMPACT/ATM pins, vessel icon and
+  the descent title chips (`descent_title_chips`) live in `display.cpp` (`orbit_pin`, `inertial_orbit`), not in
+  `orbitview.cpp` (orbit maths only) or `orbitscene.cpp` (scene layout and data column).
+- A render test for "line through a label": collect the label rect with `Canvas::on_text`, keep the ones inside
+  the plot (`last_orbit_rect` / `orbit_scene_layout(...).view`), count line-coloured pixels in it with
+  `Screen::pixel`. Lettered skins (Steampunk) report spaced capitals to `on_text`: skip them for text matching.
 
 ## Rules for hmi-cpp and the Pi (moved from CLAUDE.md, 2026-12-05)
 

@@ -176,6 +176,9 @@ struct Frame {
         std::string name, value;
     };
     std::vector<Tag> tags{};
+    /// Icons drawn after the pins, on top of them (the active vessel), and lifted pins: a pin whose box they would
+    /// cover rises above them on a stalk (visual QA 2026-12-06: the vessel at periapsis hid the "Pe" pin).
+    std::vector<Rect> above{};
     void tag(Pt at, const Rect& anchor, const std::string& top, const std::string& bottom, Color ink, float big,
              const std::string& name) {
         std::string value = top;
@@ -318,8 +321,36 @@ Rect pin(Frame& f, Pt p, const std::string& legend, Color fill) {
     const double u = f.u;
     const float units = 1.5f;
     const double w = c.text_width(c.font(units), legend) + .9 * u, h = 2.0 * u, tip = .6 * u;
-    const Rect box = Rect::f(p.x - w / 2, p.y - tip - h, w, h);
+    Rect box = Rect::f(p.x - w / 2, p.y - tip - h, w, h);
     auto P = [](double x, double y) { return Pt{float(x), float(y)}; };
+    // Under an icon drawn later: lifted clear of it and of the pins already drawn (at most 6u; else just clear of
+    // the icon), a stalk from the point to the pin's tip.
+    double lift = 0;
+    for (const Rect& r : f.above)
+        if (r.collides(box)) lift = std::max(lift, double(box.bottom() - r.y) + .2 * u);
+    if (lift > 0) {
+        auto clear = [&](double up) {
+            const Rect b = box.move(0, -up);
+            for (const Rect& r : f.above)
+                if (r.collides(b)) return false;
+            for (const Rect& r : f.labels)
+                if (r.collides(b)) return false;
+            return true;
+        };
+        double best = lift;
+        for (double up = lift; up <= 6 * u; up += .5 * u)
+            if (clear(up)) {
+                best = up;
+                break;
+            }
+        lift = best;
+        const Pt top = P(p.x, p.y - lift);
+        c.line(p, top, float(std::max(2.0, .4 * u)), f.k(Color{0, 0, 0, 220}));
+        c.line(p, top, float(std::max(1.0, .15 * u)), f.k(fill));
+        p = top;
+        box = Rect::f(p.x - w / 2, p.y - tip - h, w, h);
+        f.above.push_back(box);  // a pin drawn later rises above a lifted one too (Pe lifted onto DN)
+    }
     const std::vector<Pt> shape{P(box.x, box.y), P(box.right(), box.y), P(box.right(), box.bottom()),
                                 P(p.x + tip, box.bottom()), P(p.x, p.y), P(p.x - tip, box.bottom()), P(box.x, box.bottom())};
     std::vector<Pt> rim;
@@ -354,6 +385,10 @@ void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies,
     LabelPlacer placer(std::max(1, int(std::lround(.25 * u))), f.area);
     for (const Rect& r : f.labels) placer.reserve(r);
     for (const Frame::Tag& t : f.tags) placer.reserve(t.anchor);
+    // The focused body's disc (its bounding square) when it is not most of the view: labels keep off it if they can,
+    // as in the ORBIT panel (visual QA 2026-12-06: "846.9 m/s T-9:58" over Kerbin), and cover it rather than a pin.
+    if (f.focus_disc && f.focus_disc->second < .3 * std::min(f.area.w, f.area.h))
+        placer.reserve(Frame::around(f.focus_disc->first, f.focus_disc->second), LabelPlacer::SOFT);
     std::vector<Pt> points;
     for (const Frame::Tag& t : f.tags) points.push_back(t.at);
     std::vector<bool> clustered(f.tags.size(), false);
@@ -444,7 +479,10 @@ void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies,
             };
             for (int k = 0; k < 6 && !clear(tip); ++k) tip.y -= float(u);
             if (!clear(tip)) tip = base;
-            if (tip.y != at.y) c.line(at, tip, float(std::max(1.0, .15 * u)), f.k(Color{255, 255, 255}));
+            // The leader stops at every pin it passes (drawn before it): it must not strike through "DN".
+            if (tip.y != at.y)
+                for (const auto& [a, b] : segment_outside(at, tip, f.labels))
+                    c.line(a, b, float(std::max(1.0, .15 * u)), f.k(Color{255, 255, 255}));
         }
         const Rect box = pin(f, tip, cl.legend, Color{255, 255, 255});
         cl.pin = box;
@@ -1678,6 +1716,9 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     }
 
     // ---- markers (over every line)
+    if (active && active->shown)  // the active vessel's icon goes on top of them all (drawn last, below)
+        if (auto q = f.marker(r.vessel_position(*active, t))) f.above.push_back(Frame::around(*q, 1.35 * u * 1.15));
+    f.dim = 1;
     std::vector<MapFrameInfo::Event> events;
     auto radius_of = [&](const std::string& body) { const MapBody* b = r.body(body); return b ? b->radius : 0.0; };
     for (const Placed& pl : placed) {

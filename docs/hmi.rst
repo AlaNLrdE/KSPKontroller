@@ -1927,7 +1927,12 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   inclination; closest approach on each patch (an orange chevron on the vessel's path, a magenta one on the
   target's, separation and countdown); maneuver nodes on their patch with delta-v and countdown; SOI
   ``ENCOUNTER <BODY>``, ``ESCAPE`` and ``IMPACT`` rings where patches end; the vessels by type (``vessel_glyph``)
-  as KSP's map filter shows them, the target and the active vessel on top and named.
+  as KSP's map filter shows them, the target and the active vessel on top and named. A pin the active vessel's
+  icon would cover (the vessel at periapsis) rises above it on a stalk, clear of the pins already drawn, and a
+  later pin rises above a lifted one; marker labels keep off a focused disc smaller than 30 % of the view where
+  they can, and a cluster pin's leader line stops at every pin it passes (visual QA 2026-12-06). Label positions
+  (``labelplace.hpp``): right, left, above, below, then the four corners, then the same twice farther out; with
+  nothing free, the position inside the view that covers the least.
 * **Camera** (``MapControl``): FOLLOW GAME mirrors KSP's map camera (``KSPHMIFlight.MapCamera`` every sample: its
   focus, eye, forward, up and field of view), moved with its focus and smoothed between samples (0.12 s), so the Pi
   shows the view the player sees. When the game is in its flight view it shows what KSP's map view would show if
@@ -2092,7 +2097,8 @@ the ground again (``descent()`` in ``descent.cpp``). Numpad 9 / Ctrl+9 (SYSTEM) 
 
 * **Profile**: altitude over ground distance from the point under the vessel to the impact, with the terrain
   under the path, the sea (bodies with an ocean), the atmosphere and its entry, the impact cross with its
-  countdown, the suicide-burn diamond and MechJeb's landing (``MJ``) when its predictions run. The badge reads
+  countdown (above the cross, raised, moved to the other side or under the path until the trajectory and the
+  other labels keep clear of it), the suicide-burn diamond and MechJeb's landing (``MJ``) when its predictions run. The badge reads
   ``LANDING`` or ``SPLASHDOWN`` (``IMPACT`` when land or water is unknown) with the biome, and the radar altitude.
 * **Ground map** (ORBIT scene only; user, 2026-12-04: "a real landing map", the profile above stays as it was): a
   shaded relief of the real terrain around the path from the plugin's terrain tiles (below): hillshade (light from
@@ -2105,7 +2111,9 @@ the ground again (``descent()`` in ``descent.cpp``). Numpad 9 / Ctrl+9 (SYSTEM) 
   ``STEEP`` above), MechJeb's site with drag joined to the vacuum impact by a dashed line, launch sites (the Space
   Center as ``KSC``) and contract waypoints in view, a north arrow, a scale bar in km and, bottom left, the
   heights in view and the contour step (``LOADING TERRAIN n%`` while tiles arrive). Labels take the first free
-  place around their point (right, above, below, left) with a dark backing, in the skin's own face. The window
+  place around their point (right, above, below, left, then the four corners, then all eight twice as far) clear
+  of the track itself, the marks and each other, with a dark backing, in the skin's own face; biome names have
+  the same backing (visual QA 2026-12-06: cream on light ground was unreadable). The window
   (``descent_window`` in ``terrain.cpp``) holds the path and MechJeb's site with a 35 % margin, at least 24 km
   across, equal distances across and up; it moves in 25 % steps of size and 1/40 of it in position, so the map
   texture (built at half the map's size, once per window, terrain revision, look and colour mode: no per-pixel

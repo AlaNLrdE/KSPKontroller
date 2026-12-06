@@ -163,6 +163,11 @@ add_executable(ksphmi_audio_preview tests/audio_preview.cpp)
 target_link_libraries(ksphmi_audio_preview PRIVATE ksphmi_core)
 add_test(NAME audio_preview COMMAND ksphmi_audio_preview ${CMAKE_CURRENT_BINARY_DIR})
 
+# Label placement geometry (labelplace.hpp): corner candidates, segments through labels, broken leader lines.
+add_executable(ksphmi_label_tests tests/test_labels.cpp)
+target_link_libraries(ksphmi_label_tests PRIVATE ksphmi_ui)
+add_test(NAME labels COMMAND ksphmi_label_tests)
+
 add_executable(ksphmi_render_tests tests/test_render.cpp)
 target_link_libraries(ksphmi_render_tests PRIVATE ksphmi_ui)
 add_test(NAME render COMMAND ksphmi_render_tests)

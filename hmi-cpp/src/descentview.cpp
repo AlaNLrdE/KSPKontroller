@@ -14,6 +14,7 @@
 #include "display.hpp"
 #include "gputextures.hpp"
 #include "fmt.hpp"
+#include "labelplace.hpp"
 #include "orbitart.hpp"
 #include "terrain.hpp"
 #include "theme.hpp"
@@ -162,12 +163,13 @@ void Display::descent_profile(const Rect& area, const Snapshot& s, const Descent
     for (const DescentSample& p : path) line.push_back({X(p.range), Y(p.altitude)});
     orbit_line(line, false, float(std::max(2.0, .3 * u)), ACCENT);
     const Pt ship = line.front(), hit = line.back();
+    std::vector<Rect> marks;  // the plot's own labels, which the impact time keeps clear of
     // Atmosphere entry tick.
     if (d.atmosphere_in)
         if (auto p = at_time(path, *d.atmosphere_in)) {
             const Pt q{X(p->range), Y(p->altitude)};
             c_.ring(q.x, q.y, float(.7 * u), float(std::max(1.0, .18 * u)), orbit_ink(VALUE));
-            orbit_text("ENTRY " + countdown(*d.atmosphere_in), small, VALUE, q.x, q.y - 2.2 * u, Anchor::Center);
+            marks.push_back(orbit_text("ENTRY " + countdown(*d.atmosphere_in), small, VALUE, q.x, q.y - 2.2 * u, Anchor::Center));
         }
     // The suicide burn: where to light the engines.
     if (d.burn && d.burn->possible && d.burn->in && *d.burn->in >= 0)
@@ -176,7 +178,7 @@ void Display::descent_profile(const Rect& area, const Snapshot& s, const Descent
             const float k = float(.8 * u);
             c_.polygon({{q.x, q.y - k}, {q.x + k, q.y}, {q.x, q.y + k}, {q.x - k, q.y}}, orbit_ink(orbit_style.planned), false);
             last_burn_marker = q;
-            orbit_text("BURN " + countdown(*d.burn->in), small, orbit_style.planned, q.x, q.y - 2.3 * u, Anchor::Center);
+            marks.push_back(orbit_text("BURN " + countdown(*d.burn->in), small, orbit_style.planned, q.x, q.y - 2.3 * u, Anchor::Center));
         }
     // MechJeb's landing with drag, on the ground line.
     if (d.drag_lat && d.drag_lon && d.located && !path.empty()) {
@@ -193,9 +195,39 @@ void Display::descent_profile(const Rect& area, const Snapshot& s, const Descent
     c_.line({hit.x - k, hit.y - k}, {hit.x + k, hit.y + k}, w, orbit_ink(BAD));
     c_.line({hit.x - k, hit.y + k}, {hit.x + k, hit.y - k}, w, orbit_ink(BAD));
     last_impact_marker = hit;
-    const Anchor side = hit.x > box.x + box.w * .75 ? Anchor::MidRight : Anchor::MidLeft;
-    const double side_x = side == Anchor::MidRight ? hit.x - 1.2 * u : hit.x + 1.2 * u;
-    orbit_text(countdown(d.impact_in), big, BAD, side_x, hit.y - 3.2 * u, side);
+    // The impact time above the cross, on the side away from the panel's edge, raised or moved to the other side
+    // until neither the trajectory nor the other labels cross it (visual QA 2026-12-06: "T-2:32" struck through by
+    // the path coming down from the left).
+    const std::string when = countdown(d.impact_in);
+    Rect size;
+    {
+        const Canvas::Measure measure(c_);  // through the skin's lettering hook: its size, case and spacing
+        size = orbit_text(when, big, BAD, 0, 0, Anchor::TopLeft);
+    }
+    const bool right_first = hit.x <= box.x + box.w * .75;
+    const double margin = std::max(2.0, .5 * u);  // the path's width and a little air
+    auto spot = [&](bool right, double cy) {
+        const double x = right ? hit.x + 1.2 * u : hit.x - 1.2 * u - size.w;
+        return Rect::f(x, cy - size.h / 2.0, size.w, size.h);
+    };
+    auto clear = [&](const Rect& r) {
+        if (r.x < area.x || r.right() > area.right() || r.y < area.y + 2.6 * u) return false;  // under the badge row
+        if (polyline_hits(line, r.inflate(2 * margin, 2 * margin))) return false;
+        for (const Rect& m : marks)
+            if (m.collides(r)) return false;
+        return true;
+    };
+    Rect tag = spot(right_first, hit.y - 3.2 * u);
+    bool found = false;
+    for (const bool right : {right_first, !right_first}) {  // upwards on one side, then on the other
+        for (double cy = hit.y - 3.2 * u; !found && cy - size.h / 2.0 >= area.y; cy -= .5 * u)
+            if (const Rect r = spot(right, cy); clear(r)) tag = r, found = true;
+        if (found) break;
+    }
+    for (const bool right : {right_first, !right_first})  // then under the path, down to the cross's height
+        for (double cy = hit.y - 3.2 * u; !found && cy <= hit.y; cy += .5 * u)
+            if (const Rect r = spot(right, cy); clear(r)) tag = r, found = true;
+    orbit_text(when, big, BAD, tag.x, tag.y, Anchor::TopLeft);
     vessel_icon(ship, s.vessel_type);
     last_vessel_marker = ship;
     if (!readouts)
@@ -393,6 +425,7 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
     // Labels: each takes the first free place around its point, with a dark backing so it reads over any ground.
     // Widths are measured in capitals (the instrument skins letter in capitals).
     std::vector<Rect> placed;
+    std::vector<Pt> track;  // the ground track, filled below: labels keep off the line itself
     // Map labels are lettered in the skin's own face straight on the canvas (not the ORBIT label hook), so their
     // backings are measured exactly.
     auto say = [&](const std::string& text, float size, Color ink, double x, double y, Anchor a) {
@@ -402,24 +435,33 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
         if (r.x < area.x + 2 || r.y < area.y + 2 || r.right() > area.right() - 2 || r.bottom() > area.bottom() - 2) return true;
         for (const Rect& o : placed)
             if (r.x < o.right() && o.x < r.right() && r.y < o.bottom() && o.y < r.bottom()) return true;
-        return false;
+        return polyline_hits(track, r.inflate(u, u));
     };
     auto box_for = [&](const std::string& text, float size, double x, double y, Anchor a) {
         const double tw = c_.text_width(c_.font(size), text), th = size * u * 1.1;
         double left = a == Anchor::MidRight ? x - tw : a == Anchor::Center ? x - tw / 2 : x;
         return Rect::f(left - .45 * u, y - th / 2 - .15 * u, tw + .9 * u, th + .3 * u);
     };
-    // Candidate places: right, above, below, left of (x, y), `gap` away.
+    // Candidate places: right, above, below, left of (x, y), `gap` away, then the four corners, then all eight
+    // twice as far (visual QA 2026-12-06: "Site Alpha-7" on the track, "Crater Survey" under the impact cross). A
+    // label that must show and finds no free place takes the first one.
     auto place = [&](const std::string& text, float size, Color ink, double x, double y, double gap, bool backing = true,
                      bool must = false) {
         const double th = size * u * 1.1;
-        const std::pair<Pt, Anchor> options[] = {
-            {{float(x + gap), float(y)}, Anchor::MidLeft}, {{float(x), float(y - gap - th / 2)}, Anchor::Center},
-            {{float(x), float(y + gap + th / 2)}, Anchor::Center}, {{float(x - gap), float(y)}, Anchor::MidRight}};
-        for (int k = 0; k < 4 + (must ? 1 : 0); ++k) {
-            const auto& o = options[k % 4];
+        std::vector<std::pair<Pt, Anchor>> options;
+        for (const double g : {gap, 2 * gap}) {
+            const float l = float(x - g), r = float(x + g), up = float(y - g - th / 2), down = float(y + g + th / 2);
+            for (const auto& o : std::initializer_list<std::pair<Pt, Anchor>>{
+                     {{r, float(y)}, Anchor::MidLeft}, {{float(x), up}, Anchor::Center}, {{float(x), down}, Anchor::Center},
+                     {{l, float(y)}, Anchor::MidRight}, {{r, up}, Anchor::MidLeft}, {{l, up}, Anchor::MidRight},
+                     {{r, down}, Anchor::MidLeft}, {{l, down}, Anchor::MidRight}})
+                options.push_back(o);
+        }
+        const size_t n = options.size();
+        for (size_t k = 0; k < n + (must ? 1 : 0); ++k) {
+            const auto& o = options[k % n];
             const Rect r = box_for(text, size, o.first.x, o.first.y, o.second);
-            if (k < 4 && overlaps(r)) continue;
+            if (k < n && overlaps(r)) continue;
             if (backing) c_.rounded_rect(r, float(.4 * u), halo);
             say(text, size, ink, o.first.x, o.first.y, o.second);
             placed.push_back(r);
@@ -482,15 +524,9 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
     }
 
     // The ground track (the path's own samples: the real, curved track).
-    std::vector<Pt> track;
     for (const DescentSample& p : path) track.push_back(to_screen(p.lat, p.lon));
     orbit_line(track, false, float(std::max(3.0, .5 * u)), BG);
     orbit_line(track, false, float(std::max(2.0, .3 * u)), ACCENT);
-    for (size_t i = 0; i + 1 < track.size(); ++i) {  // labels keep off the track
-        const Pt a = track[i], b = track[i + 1];
-        placed.push_back(Rect::f(std::min(a.x, b.x) - .5 * u, std::min(a.y, b.y) - .5 * u, std::fabs(b.x - a.x) + u,
-                                 std::fabs(b.y - a.y) + u));
-    }
     const Pt hit = to_screen(d.lat, d.lon), ship = track.front();
     placed.push_back(Rect::f(hit.x - 1.4 * u, hit.y - 1.4 * u, 2.8 * u, 2.8 * u));
     placed.push_back(Rect::f(ship.x - 2 * u, ship.y - 2 * u, 4 * u, 4 * u));
@@ -579,6 +615,7 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
         const Pt q = to_screen(site.lat, site.lon);
         if (q.x < area.x + u || q.x > area.right() - u || q.y < area.y + u || q.y > area.bottom() - u) continue;
         const float m = float(.75 * u);
+        placed.push_back(Rect::f(q.x - m, q.y - 2 * m, 2 * m, 2.7 * m));  // its own mark: no label over it
         const Color ink = site.kind == "waypoint" ? WARN : site.kind == "ksc" ? GOOD : VALUE;
         if (site.kind == "waypoint") {  // KSP's waypoint: a pin
             c_.circle(q.x, q.y - m, m * .75f, orbit_ink(BG));
@@ -590,15 +627,18 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
         }
         place(site.name, 1.6f, ink, q.x, q.y - .4 * u, 1.2 * u, true, true);
     }
-    // Biome names, in the biome's own place, wherever they fit clear of everything else.
+    // Biome names, in the biome's own place, wherever they fit clear of everything else, on the same dark backing
+    // as every other map label (visual QA 2026-12-06: cream "Midlands" on light ground was unreadable, and a skin's
+    // lettering shadow doubled the drop shadow).
     for (const auto& label : descent_map_labels_) {
         const double x = area.x + label.x * area.w, y = area.y + label.y * area.h;
+        const Color ink = orbit_crt ? MUTED : Color{236, 232, 214};
         const Rect r = box_for(label.text, 1.7f, x, y, Anchor::Center);
         if (overlaps(r)) {
-            if (!place(label.text, 1.7f, orbit_crt ? MUTED : Color{236, 232, 214}, x, y, 1.5 * u, false)) continue;
+            if (!place(label.text, 1.7f, ink, x, y, 1.5 * u)) continue;
         } else {
-            say(label.text, 1.7f, BG, x + std::max(1.0, .15 * u), y + std::max(1.0, .15 * u), Anchor::Center);
-            say(label.text, 1.7f, orbit_crt ? MUTED : Color{236, 232, 214}, x, y, Anchor::Center);
+            c_.rounded_rect(r, float(.4 * u), halo);
+            say(label.text, 1.7f, ink, x, y, Anchor::Center);
             placed.push_back(r);
         }
     }
