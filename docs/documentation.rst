@@ -25,8 +25,13 @@ and explanatory documentation, not a generated API dump.
      - ``firmware.rst``, ``plugin.rst``, ``hmi.rst``, ``simulator.rst``, ``debugging.rst``.
    * - Build, verification and coverage
      - ``building.rst``, ``testing.rst``, ``ci`` and ``tools/verify.py``.
+   * - Agents, mailbox hubs, locks
+     - ``agents.rst`` (roster and session duties), ``communication.rst`` (mailbox protocol).
+   * - HMI design reviews and approvals
+     - ``design-reviews/*.md`` (dated, owner-approved findings); the current behaviour belongs in ``hmi.rst``.
    * - API types, functions and members
-     - Source comments plus ``Doxyfile`` input configuration.
+     - Source comments plus ``Doxyfile`` input configuration (both mod assemblies, the firmware and the C++ HMI
+       headers and sources must stay covered).
 
 Build locally
 -------------
@@ -52,7 +57,21 @@ The build checks that Java can actually run. Keep paths quoted so a repository/J
 
 Sphinx runs in nitpicky mode, with warnings treated as errors. Fix unresolved cross-references,
 missing diagrams, heading errors and unused documents instead of suppressing them globally. Render
-all PUML files as well: an unused source should not silently contain a syntax error.
+all PUML files as well: an unused source should not silently contain a syntax error. Validate with a fresh
+build (``rm -rf build/sphinx`` first): an incremental build skips unchanged pages and hides their warnings.
+``python3 tools/verify.py --docs-only`` (``check_documentation``) checks guide, UML and API coverage, balanced
+sequence activations, local README image references and the ``.claude/skills`` / ``.agents/skills`` mirror
+without a game install; the documentation CI runs it and renders every PUML file before Sphinx.
+
+Screenshots
+-----------
+
+README and guide screenshots live in ``docs/images/`` with their provenance and the exact command that made
+them in ``docs/images/README.md``. They are captured from the real applications (the HMI's ``--demo`` and
+``--screenshot`` options, ``ksphmi_render_tests`` with ``KSPHMI_SHOTS``, kspsim), never mockups, and always
+with an empty ``XDG_CACHE_HOME`` so no game-derived art from a real session can reach a committed image. The
+``hmi-design-doc`` skill lists the render options and the recompression steps; keep each PNG small (a few
+hundred KB).
 
 Diagram conventions
 -------------------
