@@ -206,8 +206,10 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
         if (s.nav && !s.eva()) {
             const double t = std::clamp(s.nav->throttle, 0.0, 1.0);
             const Rect bar = Rect::f(m.x + 1.2 * u, m.y + m.h * .62, m.w - 2.4 * u, 2.6 * u);
-            c.rounded_rect(bar, float(.4 * u), Color{30, 34, 38});
-            if (t > 0) c.rounded_rect(Rect::f(bar.x, bar.y, std::max(1.0, bar.w * t), bar.h), float(.4 * u), theme::GOOD);
+            if (!p.meter(c, bar, t)) {  // a skin with a bar idiom of its own (terminal) draws it whole
+                c.rounded_rect(bar, float(.4 * u), Color{30, 34, 38});
+                if (t > 0) c.rounded_rect(Rect::f(bar.x, bar.y, std::max(1.0, bar.w * t), bar.h), float(.4 * u), theme::GOOD);
+            }
             big(c, data, fmt::str("%.0f %%", t * 100), 4.6f * grow, k.value, m.x + 1.2 * u, m.y + m.h * .3, Anchor::MidLeft,
                 m.w - 2.4 * u);
         } else {

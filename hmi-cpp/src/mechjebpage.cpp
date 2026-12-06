@@ -761,11 +761,18 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             case MjControl::Module: {
                 // The menu: the shown module lit; a dot at the left, green while that module's autopilot runs.
                 const bool shown = !l.home && int(page) - 1 == k.index;
+                // A skin with its own list idiom (terminal) draws the row and its state; the veils below stay shared.
+                const int run = art || !mj ? 0
+                                : mj_module_flying(k.index, *mj) ? 2
+                                : mj_module_engaged(k.index, *mj).value_or(false) && !(l.home && k.index == 1) ? 1 : 0;
+                const bool own = p.module_row(c, item.face, item.legend, MJ_MODULES[k.index].title,
+                                              MJ_MODULES[k.index].summary, l.home, shown, run, art);
                 if (l.home) {
                     // The touch list: a full-width key per module in the page bar's material (a lamp would put
                     // Steampunk's jewel under the text), its title and one-line description at the left.
                     const double tx = item.face.x + 4.2 * u, room = item.face.w * .62;
-                    if (art) {
+                    if (art && own) {
+                    } else if (art) {
                         c.rounded_rect(item.face, float(.6 * u), p.key_fill());
                         // the key's own ink (light on every skin's key face; p.ink() is for engraved panel captions)
                         p.text(c, MJ_MODULES[k.index].title, 3.0f, p.key_ink(), tx, item.face.y + item.face.h * .36,
@@ -780,7 +787,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                         }
                     }
                 }
-                if (!l.home) {
+                if (!l.home && !own) {
                     // S-020: the module list letters at up to 2.6u (Apollo / Steampunk lamps start from 2.24u).
                     struct Base {
                         CockpitPainter& p;
@@ -799,7 +806,8 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                     p.text(c, word, exact_units(2.2f), ink, item.face.right() - 1.0 * u,
                            corner ? item.face.bottom() - 1.3 * u : dy, Anchor::MidRight, item.face.w * .3);
                 };
-                if (art) {
+                if (own) {
+                } else if (art) {
                     c.ring(dx, dy, dr, float(.15 * u), p.dim_ink());
                 } else if (mj && mj_module_flying(k.index, *mj)) {
                     // R-031: the flying module's row gets a 0.8u green bar at its left and a 1.6u running ring.

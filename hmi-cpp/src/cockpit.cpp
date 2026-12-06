@@ -689,6 +689,7 @@ struct LegendGroup {
 }  // namespace
 
 void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v, CockpitPainter& p) {
+    if (p.cockpit(c, art, s, v)) return;  // a skin with its own controls (terminal)
     const CockpitLayout l = cockpit_layout(c);
     const double u = c.u;
     const Cockpit* k = s.cockpit ? &*s.cockpit : nullptr;

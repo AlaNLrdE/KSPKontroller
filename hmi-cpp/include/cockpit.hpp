@@ -113,6 +113,8 @@ inline float readable_units(float units) {
     return units < 2.8f ? std::min(2.8f, std::max(1.95f, units * 1.4f)) : units;
 }
 
+struct CockpitView;
+
 /// A skin's materials for the panel. The defaults are plain shapes in the painter's colours; skins override what
 /// they have (Apollo lamps and segment windows, KSP buttons ...).
 class CockpitPainter {
@@ -145,6 +147,31 @@ public:
     /// True for a data module's painter: its values take value_ink() instead of the caption ink.
     virtual bool in_data_module() const { return false; }
 
+    /// A skin whose cockpit controls have an inner layout of their own (terminal: text switches, radio lists, textual
+    /// guards) draws the whole panel on cockpit_layout()'s rectangles and returns true; the default draws nothing.
+    virtual bool cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& view) {
+        (void)c, (void)art, (void)s, (void)view;
+        return false;
+    }
+    /// A row of MechJeb's module list. A skin with a list idiom of its own (terminal: a text menu with a cursor)
+    /// draws the row (`home`: the touch screen's full-width row with `summary`; else the menu column's key `legend`)
+    /// and its state (`run`: 0 idle, 1 running, 2 flying the ship) and returns true; the default draws nothing.
+    virtual bool module_row(Canvas& c, const Rect& face, const std::string& legend, const std::string& title,
+                            const std::string& summary, bool home, bool shown, int run, bool art) {
+        (void)c, (void)face, (void)legend, (void)title, (void)summary, (void)home, (void)shown, (void)run, (void)art;
+        return false;
+    }
+    /// A finished contract's status badge ("COMPLETED", "FAILED") in `r`: a skin that letters it its own way returns
+    /// true; the default draws nothing (the scene lays its lit lamp colour and legend).
+    virtual bool badge(Canvas& c, const Rect& r, const std::string& word, Lamp lit) {
+        (void)c, (void)r, (void)word, (void)lit;
+        return false;
+    }
+    /// A live meter drawn whole in one pass (GLANCE's throttle): a skin with a bar idiom of its own returns true.
+    virtual bool meter(Canvas& c, const Rect& r, double fraction) {
+        (void)c, (void)r, (void)fraction;
+        return false;
+    }
     /// A group frame with its title (art).
     virtual void frame(Canvas& c, const Rect& r, const std::string& title) = 0;
     /// Text in the skin's lettering, fitted into `room` pixels when room > 0: shrunk, then shortened with "..."

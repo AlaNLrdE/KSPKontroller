@@ -8,6 +8,7 @@
 #include "flightdeck.hpp"
 #include "gameskin.hpp"
 #include "retroskin.hpp"
+#include "retro_terminal.hpp"
 #include "steampunk.hpp"
 #include "theme.hpp"
 
@@ -42,6 +43,7 @@ ChromeStyle chrome_style(const std::string& skin) {
         st.bg = p.bg, st.rule = p.dim, st.panel = p.bg, st.frame = p.faint;
         st.value = p.ink, st.label = p.dim, st.muted = p.dim;
         st.accent = p.hot, st.accent_ink = p.hot, st.band_ink = p.hot;
+        if (*v == RetroVariant::Terminal) st.painter = terminal_chrome();
     } else if (skin == "ksp2") {  // KSP2 Redux's navy, violet rails and green lamps
         st.bg = {10, 14, 23}, st.rule = {66, 73, 155}, st.panel = {17, 20, 34}, st.frame = {117, 128, 157};
         st.value = {231, 235, 239}, st.label = {162, 172, 199}, st.muted = {140, 150, 180};
@@ -154,6 +156,11 @@ void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st, const 
     if (bar.w <= 0 || bar.h <= 0) return;
     std::optional<TypefaceScope> face;
     if (!style.face.empty()) face.emplace(c, style.face);
+    if (style.painter) {
+        const StatusSlots own = slots(bar);
+        style.painter->status(c, bar, own.link, own.caution, own.right, st, style);
+        return;
+    }
     c.fill_rect(float(bar.x), float(bar.y), float(bar.w), float(bar.h), style.bg);
     c.fill_rect(float(bar.x), float(bar.y + bar.h - 3), float(bar.w), 3, style.rule);
     const StatusSlots s = slots(bar);

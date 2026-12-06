@@ -208,6 +208,10 @@ void paint_touch_sheet(Canvas& c, const TouchSheet& sheet, const ChromeStyle& st
     if (!sheet.is_open()) return;
     std::optional<TypefaceScope> face;
     if (!st.face.empty()) face.emplace(c, st.face);
+    if (st.painter) {
+        st.painter->sheet(c, sheet, st);
+        return;
+    }
     const Box& a = sheet.area();
     const Box& p = sheet.panel();
     // The cockpit above stays visible but dimmed: a press there only closes the sheet.
