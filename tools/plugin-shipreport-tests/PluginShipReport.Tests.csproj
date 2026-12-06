@@ -22,5 +22,6 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\CloudFormat.cs" Link="CloudFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\GameArtFormat.cs" Link="GameArtFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO\HmiSceneCommand.cs" Link="HmiSceneCommand.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO\HmiNumpadRemote.cs" Link="HmiNumpadRemote.cs" />
   </ItemGroup>
 </Project>

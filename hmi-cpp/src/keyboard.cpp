@@ -61,7 +61,9 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
         case Key::Quit: r.quit = true; break;
         case Key::Digit:
             if (e.digit < 0 || e.digit > 9) break;
-            if (e.ctrl) {  // Ctrl+1..5: skins, Ctrl+0: VESSEL mode, Ctrl+6: MAP VIEW follow / free, Ctrl+7: MAP VIEW focus on that
+            if (e.ctrl && !shortcuts_) {
+                ctrl_used_ = true;  // shortcuts off: a Ctrl+digit chord does nothing (and never ramps the throttle)
+            } else if (e.ctrl) {  // Ctrl+1..5: skins, Ctrl+0: VESSEL mode, Ctrl+6: MAP VIEW follow / free, Ctrl+7: MAP VIEW focus on that
             // scene, else VESSEL 3D / wire (main picks by scene), Ctrl+8 / 9: ORBIT views; never a throttle ramp
                 ctrl_used_ = true;
                 if (e.digit == 1) r.skin = "classic";
@@ -82,7 +84,7 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
             break;
         case Key::Plus:
         case Key::Minus:  // Ctrl+"+" / Ctrl+"-": next / previous flight scene; alone they are not KSP flight keys
-            if (e.ctrl) ctrl_used_ = true, r.flight_scene = e.key == Key::Plus ? 1 : -1;
+            if (e.ctrl) ctrl_used_ = true, r.flight_scene = shortcuts_ ? (e.key == Key::Plus ? 1 : -1) : 0;
             break;
         case Key::T: r.commands.push_back({Command::ToggleSas}); break;
         case Key::F: r.commands.push_back({Command::ToggleSas}); break;  // SAS hold: inverted while held
@@ -96,13 +98,13 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
         case Key::Backspace: r.commands.push_back({Command::Abort}); break;
         case Key::Comma: r.commands.push_back({Command::WarpDown}); break;
         case Key::Period:  // Ctrl+".": the VESSEL drawing's REAL mode and back (never sent to KSP); "." alone: warp up
-            if (e.ctrl) ctrl_used_ = true, r.vessel_real = 1;
+            if (e.ctrl) ctrl_used_ = true, r.vessel_real = shortcuts_ ? 1 : 0;
             else r.commands.push_back({Command::WarpUp});
             break;
         case Key::Slash: r.commands.push_back({Command::WarpStop}); break;
         case Key::F5: r.commands.push_back({Command::Quicksave}); break;
         case Key::M:  // Ctrl+M mutes the HMI's own sounds and never reaches KSP; plain M is the map view
-            if (e.ctrl) ctrl_used_ = true, r.toggle_mute = true;
+            if (e.ctrl) ctrl_used_ = true, r.toggle_mute = shortcuts_;
             else r.commands.push_back({Command::ToggleMap});
             break;
         case Key::F9: f9_since_ = now, f9_fired_ = false; break;

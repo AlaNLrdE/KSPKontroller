@@ -75,6 +75,12 @@ struct Config {
         /// m/s of ascent counted at Kerbin sea level before later stages count in vacuum (mission delta-v)
         double atmosphere_dv = 1200;
     } vab;
+    /// [input]: the HMI host's keyboard (docs/hmi.rst "Remote keyboard").
+    struct {
+        /// The HMI's own Ctrl shortcuts (Ctrl+1..9 / 0, Ctrl+".", Ctrl+M, Ctrl+"+" / Ctrl+"-"). Off by default since
+        /// the touch screen runs the scenes (user, 2026-12-05) and always off with two displays; KSP keys stay.
+        bool hmi_shortcuts = false;
+    } input;
     AudioConfig audio;
     std::vector<std::string> loaded;  ///< files read, in order
 };

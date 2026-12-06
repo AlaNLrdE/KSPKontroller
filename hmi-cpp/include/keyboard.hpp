@@ -103,6 +103,12 @@ struct KeyResult {
 
 class Keyboard {
 public:
+    /// `hmi_shortcuts`: the HMI's own Ctrl chords (Ctrl+digit, Ctrl+".", Ctrl+M, Ctrl+"+" / Ctrl+"-"). Off ([input]
+    /// hmi_shortcuts = false, the default, and always with two displays) they do nothing: no HMI action and nothing
+    /// sent to KSP, and the Ctrl press still never ramps the throttle. KSP's flight keys work either way.
+    explicit Keyboard(bool hmi_shortcuts = false) : shortcuts_(hmi_shortcuts) {}
+    bool hmi_shortcuts() const { return shortcuts_; }
+
     /// Ctrl starts the throttle-down ramp only after this long, so Ctrl+1 through Ctrl+5 never move the throttle.
     static constexpr double CTRL_RAMP_DELAY = 0.25;
     /// F9 must be held this long before the quickload is sent (KSP also asks for a held F9).
@@ -118,6 +124,7 @@ public:
     KeyResult release_all();
 
 private:
+    bool shortcuts_;
     std::set<Key> down_;
     double ctrl_since_ = -1;
     bool ctrl_used_ = false;  ///< a Ctrl+digit, Ctrl+M or Ctrl+"+"/"-" chord: this Ctrl press never ramps the throttle

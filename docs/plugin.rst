@@ -53,6 +53,13 @@ Settings (``config.xml``)
      - ``1`` lets the Pi HMI's touch screen open Space Center buildings and go back to the Space Center
        (``KSPHMI/1 GO`` on UDP 50002, :doc:`hmi` "Facility commands", 0.19.34.0). Default 0 (the shipped file and a
        missing key): the HMI's facility keys answer "off" and the game is not touched.
+   * - ``HmiNumpadRemote``
+     - int
+     - ``1`` turns on the numpad scene remote (``NumpadRemoteKeys``, :doc:`hmi` "Numpad scene remote"): in flight
+       numpad ``*`` ``/`` ``0``-``9`` and Enter are counted and handed to the HMI. Default 0 since 0.19.37.0 (the
+       shipped file and a missing key; user, 2026-12-05: the touch screen runs the HMI's scenes and the keys
+       interfered with the game): the component disables itself before its first frame, never reads a key, logs
+       ``numpad remote off`` once and ``KSPHMIFlight.RemoteKeys`` reports every count as 0.
    * - ``SASTol``
      - double
      - Obsolete since 0.19.3. It is still read so existing files load, but SAS is no longer switched off while steering.
@@ -448,7 +455,8 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   sample. Read only. ``MapViewFormat`` (plain C#) writes text format v1 and is tested by
   ``tools/plugin-shipreport-tests`` against ``hmi-cpp/tests/data/map_view_v1.txt``, generated from the synthetic
   game in ``MapViewSample.cs`` (``map_scenario.py``: Kerbol, Kerbin, the Mun, Minmus, a Mun transfer node).
-  ``NumpadRemoteKeys`` adds numpad 6 / 7 (``map=`` / ``focus=``: the scene's FOLLOW GAME / FREE and focus).
+  ``NumpadRemoteKeys`` adds numpad 6 / 7 (``map=`` / ``focus=``: the scene's FOLLOW GAME / FREE and focus; only
+  with ``HmiNumpadRemote`` = 1 since 0.19.37.0).
   Since 0.19.16.0, outside the map (``map=0``) the camera line carries ``framing=map`` and the pose KSP's map view
   opens with instead of the flight camera's: the heading, pitch, distance and focus ``MapView`` saved when the map
   was left (its private ``camHdg`` / ``camPitch`` / ``camDistance`` / ``camFocusTarget``, which ``enterMapView``

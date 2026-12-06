@@ -65,6 +65,10 @@ port = 50004             # KSPSerialIO.Hmi's camera channel (TCP, on the kRPC ho
 [format]
 day_hours = 6            # KSP calendar (6 h days); 24 if the game uses Earth time
 
+[input]                  # the keyboard of the computer the HMI runs on (docs/hmi.rst "Remote keyboard")
+hmi_shortcuts = false    # the HMI's Ctrl shortcuts (skins, scenes, VESSEL / MAP / ORBIT, mute); always off with two
+                         # displays. KSP's flight keys typed into the HMI window still go to the game
+
 [audio]                  # cockpit sounds (docs/hmi.rst "Audio"); Ctrl+M mutes, --no-audio turns them off
 enabled = true
 volume = 0.6             # master gain, 0..1
