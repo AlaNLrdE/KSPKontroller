@@ -2217,6 +2217,34 @@ std::shared_ptr<const Fleet> FleetPoller::read(Client& c) {
             for (const auto& item : active)
                 titles.push_back(get_string(c, sc("Contract_get_Title", {obj(pb::dec_object(item))})));
             fleet->contract_titles = std::move(titles);
+            // The VAB / SPH touch panel (user, 2026-12-05): deadline, rewards and the next requirement, each left
+            // out when the game refuses it.
+            for (size_t i = 0; i < active.size(); ++i) {
+                const uint64_t id = pb::dec_object(active[i]);
+                FleetContract k;
+                k.title = fleet->contract_titles[i];
+                auto positive = [&](const char* proc, std::optional<double>& out) {
+                    optional([&] {
+                        const double v = get_double(c, sc(proc, {obj(id)}));
+                        if (std::isfinite(v) && v > 0) out = v;
+                    });
+                };
+                positive("Contract_get_DateDeadline", k.deadline);
+                positive("Contract_get_FundsCompletion", k.funds);
+                positive("Contract_get_ReputationCompletion", k.reputation);
+                positive("Contract_get_ScienceCompletion", k.science);
+                optional([&] {
+                    for (const auto& p : pb::dec_items(c.invoke(sc("Contract_get_Parameters", {obj(id)})).data)) {
+                        const uint64_t pid = pb::dec_object(p);
+                        if (get_bool(c, sc("ContractParameter_get_Completed", {obj(pid)})) ||
+                            get_bool(c, sc("ContractParameter_get_Optional", {obj(pid)})))
+                            continue;
+                        k.requirement = get_string(c, sc("ContractParameter_get_Title", {obj(pid)}));
+                        break;
+                    }
+                });
+                fleet->contract_list.push_back(std::move(k));
+            }
         });
     });
     uint64_t star = 0;
@@ -2705,7 +2733,7 @@ void KrpcSource::session(Client& conn) {
             if (s.scene == "tracking_station") {
                 s.fleet = fleet_.poll(conn, monotonic());
                 s.body_looks = looks_.poll(conn, monotonic());
-            } else if (!vab && find_view(s.scene)) {
+            } else if (find_view(s.scene)) {  // the VAB too: its touch panel lists the active contracts
                 s.fleet = fleet_.poll(conn, monotonic());
             } else {
                 fleet_.reset();
@@ -3284,6 +3312,10 @@ Snapshot demo_tracking(double ut) {
     f->funds = 2087800.79, f->science = 178.99, f->reputation = 450.15, f->contracts = 3;
     f->contract_titles = {"Explore the Mun", "Rescue Bill Kerman from orbit of Kerbin",
                           "Test RT-10 \"Hammer\" Solid Fuel Booster at the Launch Pad"};
+    f->contract_list = {
+        {f->contract_titles[0], std::nullopt, 48000, 14, 6, "Fly by the Mun"},
+        {f->contract_titles[1], f->ut + 9 * 21600 + 3 * 3600, 52300, 9, std::nullopt, "Rendezvous with Bill Kerman"},
+        {f->contract_titles[2], f->ut + 2 * 21600, 9100, 3, 2.5, "Activate through the staging sequence"}};
     // The stock planets (semi-major axes), spread round Kerbol; they creep along with `ut` like the real ones.
     const std::pair<const char*, double> planets[] = {{"Moho", 5263138304}, {"Eve", 9832684544}, {"Kerbin", 13599840256},
                                                       {"Duna", 20726155264}, {"Dres", 40839348203}, {"Jool", 68773560320},
@@ -3322,7 +3354,6 @@ Snapshot demo_facility(const std::string& scene, const std::string& editor_mode)
     Snapshot s = demo_tracking(0);
     s.scene = scene;
     if (scene == "vab" || scene == "sph") {
-        s.fleet = nullptr;
         auto r = std::make_shared<ShipReport>();
         r->revision = 1;
         r->facility = scene;
@@ -3383,7 +3414,10 @@ void DemoSource::command(const Command& c) {
     FacilityReply r;
     r.target = c.key;
     r.status = "ok";
-    if (c.key == facility) {
+    if (c.key == "launch") {  // the editor's Launch button: the demo answers, it cannot fly
+        if (facility != "vab" && facility != "sph") r.status = "refused", r.reason = "not_in_editor";
+        else if (!c.value) r.status = "refused", r.reason = "confirm_required";
+    } else if (c.key == facility) {
         r.reason = "here";
     } else if (facility == "space_center") {
         if (c.key != "launchpad" && c.key != "runway") facility = c.key, demo_unsaved_ = true;

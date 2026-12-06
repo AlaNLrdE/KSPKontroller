@@ -2519,9 +2519,17 @@ skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin thro
   **Tracking Station**: KERBAL SPACE CENTER with VAB, SPH (BUILD), LAUNCH PAD, RUNWAY (LAUNCH), TRACKING STATION,
   MISSION CONTROL (OPERATIONS), ASTRONAUT COMPLEX, R&D, ADMINISTRATION (PROGRAM) and a full-width SPACE CENTER key.
   The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled.
-* **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report), EDITOR PAGES BUILD / ACTIONS /
-  CREW & CARGO (the current page lit; a press sends the board's SAS / RCS editor step through ``KSPHMI.Press``,
-  one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the board) and SPACE CENTER.
+* **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report, two columns), ACTIVE CONTRACTS (user,
+  2026-12-05: what to build for; each contract's title, its first open required parameter as NEXT:, the time to its
+  deadline and its rewards, from the facility screens' 5 s ``FleetPoller`` read, which now runs in the VAB too:
+  ``Contract.DateDeadline``, ``FundsCompletion``, ``ReputationCompletion``, ``ScienceCompletion``, ``Parameters`` /
+  ``ContractParameter.Title``; whatever the game refuses is left out, never guessed; the target body has no kRPC
+  call and shows only where the title names it; MORE CONTRACTS pages a longer list), EDITOR PAGES BUILD / ACTIONS /
+  CREW & CARGO in one row (the current page lit; a press sends the board's SAS / RCS editor step through
+  ``KSPHMI.Press``, one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the
+  board), and at the bottom **LAUNCH!** beside SPACE CENTER. LAUNCH! takes two presses: the first arms it (red,
+  ARMED: PRESS AGAIN with a 5 s countdown, nothing sent), the second within those 5 s sends ``launch confirm``
+  (`Launch from the editor`_); a late second press arms it again.
 * Anywhere else (LINK SEARCH, LINK LOST, NOT IN FLIGHT): a readable status with a LINK lamp, the server and the
   reason, never a letterboxed copy of the main screen.
 

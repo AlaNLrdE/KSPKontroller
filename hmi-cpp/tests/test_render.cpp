@@ -3103,7 +3103,7 @@ TEST(touch_panel_outside_flight_has_no_strip_and_places_every_key_finger_sized) 
             CHECK(!r.collides(l.notice) && !r.collides(l.title));
             for (size_t j = i + 1; j < l.buttons.size(); ++j)
                 if (r.collides(l.buttons[j].r)) check::fail(__FILE__, __LINE__, "keys overlap: " + name);
-            bool grouped = l.buttons[i].key == TouchKey::SpaceCenter;
+            bool grouped = l.buttons[i].key == TouchKey::SpaceCenter || l.buttons[i].key == TouchKey::Launch;
             for (const TouchGroup& g : l.groups) grouped = grouped || g.r.contains(r);
             if (!grouped) check::fail(__FILE__, __LINE__, "key outside its group: " + name);
         }
@@ -3111,7 +3111,7 @@ TEST(touch_panel_outside_flight_has_no_strip_and_places_every_key_finger_sized) 
     }
     // Every KSC building plus SPACE CENTER; the editor's three pages plus SPACE CENTER; none while waiting.
     CHECK(touch_panel_layout(c, TouchPanel::Ksc).buttons.size() == 10);
-    CHECK(touch_panel_layout(c, TouchPanel::Editor).buttons.size() == 4);
+    CHECK(touch_panel_layout(c, TouchPanel::Editor).buttons.size() == 6);  // + LAUNCH! and MORE CONTRACTS
     CHECK(touch_panel_layout(c, TouchPanel::Status).buttons.empty());
     // Which panel: the Space Center, its dialogs and the Tracking Station; the VAB / SPH; anything else a status.
     for (const char* scene : {"space_center", "mission_control", "astronaut_complex", "research", "administration",
@@ -7374,4 +7374,74 @@ TEST(main_portrait_editor_has_no_page_strip_the_touch_screen_has_the_keys) {
             if (strip_drawn(m.screen)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + mode + ": strip in portrait");
             if (!strip_drawn(flat)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + mode + ": no strip in landscape");
         }
+}
+
+TEST(touch_editor_panel_lists_contracts_and_launch_takes_two_presses) {
+    // User, 2026-12-05: the VAB / SPH touch panel lists the active contracts (title, next requirement, deadline and
+    // rewards, only what the game told), pages them with MORE CONTRACTS, keeps the page keys and SPACE CENTER, and has
+    // a LAUNCH! key: the first press arms it (red, countdown), the second sends "launch" with confirm.
+    TouchPanelScreen t("ksp1");
+    Screen& s = t.screen;
+    const TouchPanelLayout l = touch_panel_layout(*s.canvas, TouchPanel::Editor);
+    std::map<TouchKey, Rect> key;
+    for (const TouchButton& b : l.buttons) key[b.key] = b.r;
+    for (TouchKey k : {TouchKey::Launch, TouchKey::SpaceCenter, TouchKey::PageBuild, TouchKey::PageActions,
+                       TouchKey::PageCrew, TouchKey::ContractsNext})
+        CHECK(key.count(k) && key[k].w >= 90 && key[k].h >= 90);
+    CHECK(touch_contracts_per_page(l) >= 3);
+    Snapshot vab = demo_facility("vab");
+    CHECK(vab.fleet && touch_contracts(vab).size() == 3);
+    FacilityInput input;
+    s.display->set_facility_input(&input);
+    input.update(vab, 0);
+    std::set<std::string> texts;
+    s.canvas->on_text = [&](const std::string& x, const Rect&) { texts.insert(x); };
+    s.display->draw(vab, 1);
+    CHECK(texts.count("RESCUE BILL KERMAN FROM ORBIT OF KERBIN") && texts.count("NEXT: RENDEZVOUS WITH BILL KERMAN"));
+    bool due = false;
+    for (const auto& x : texts) due = due || x.rfind("DUE IN 9D 3H", 0) == 0;
+    CHECK(due);
+    int dues = 0;  // "Explore the Mun" has no deadline: only two contracts say DUE IN
+    for (const auto& x : texts) dues += x.rfind("DUE IN", 0) == 0;
+    CHECK_EQ(dues, 2);
+    // LAUNCH!: first press arms, nothing sent; the second within ARM s sends launch confirm.
+    CHECK(touch_key_enabled(TouchKey::Launch, vab) && !touch_key_enabled(TouchKey::Launch, demo_facility("space_center")));
+    CHECK(input.press(TouchKey::Launch, vab, 10).empty() && input.launch_armed(10.5));
+    texts.clear();
+    s.display->draw(vab, 10.5);
+    bool armed_drawn = false;
+    for (const auto& x : texts) armed_drawn = armed_drawn || x.find("ARMED") != std::string::npos;
+    CHECK(armed_drawn);
+    auto cmds = input.press(TouchKey::Launch, vab, 12);
+    CHECK(cmds.size() == 1 && cmds[0].kind == Command::GoFacility && cmds[0].key == "launch" && cmds[0].value == 1);
+    CHECK(!input.launch_armed(12.1));
+    // Too late: the arming lapses and the next press arms again.
+    FacilityInput late;
+    CHECK(late.press(TouchKey::Launch, vab, 20).empty() && late.press(TouchKey::Launch, vab, 20 + FacilityInput::ARM + .1).empty());
+    CHECK(facility_reply_text(FacilityReply{1, "launch", "ok", ""}).find("LAUNCH") == 0);
+    CHECK(facility_reply_text(FacilityReply{1, "launch", "refused", "empty_craft"}).find("EMPTY") != std::string::npos);
+    // Paging: more contracts than a page holds.
+    auto many = std::make_shared<Fleet>(*vab.fleet);
+    for (int i = 0; i < 9; ++i) many->contract_list.push_back({"Contract " + std::to_string(i), std::nullopt, 100, std::nullopt, std::nullopt, ""});
+    Snapshot paged = vab;
+    paged.fleet = many;
+    CHECK(touch_key_enabled(TouchKey::ContractsNext, paged));
+    texts.clear();
+    s.display->draw(paged, 30);
+    CHECK(texts.count("PAGE 1 / " + std::to_string((12 + touch_contracts_per_page(l) - 1) / touch_contracts_per_page(l))));
+    input.press(TouchKey::ContractsNext, paged, 31);
+    texts.clear();
+    s.display->draw(paged, 31.1);
+    CHECK(texts.count("PAGE 2 / " + std::to_string((12 + touch_contracts_per_page(l) - 1) / touch_contracts_per_page(l))));
+    s.canvas->on_text = nullptr;
+    // Sandbox (no contracts) and the game not answering say so instead of an empty list.
+    Snapshot sandbox = vab;
+    auto none = std::make_shared<Fleet>();
+    sandbox.fleet = none;
+    texts.clear();
+    s.canvas->on_text = [&](const std::string& x, const Rect&) { texts.insert(x); };
+    s.display->draw(sandbox, 40);
+    s.canvas->on_text = nullptr;
+    CHECK(texts.count("NO CONTRACTS IN THIS GAME MODE"));
+    if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/touch_editor_contracts.png"));
 }

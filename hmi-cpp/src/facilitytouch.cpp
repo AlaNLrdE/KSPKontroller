@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 
+#include "contractscene.hpp"
 #include "fmt.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
@@ -31,6 +32,8 @@ constexpr KeyInfo KEYS[TOUCH_KEYS] = {
     {TouchKey::PageBuild, "", "BUILD"},
     {TouchKey::PageActions, "", "ACTIONS"},
     {TouchKey::PageCrew, "", "CREW & CARGO"},
+    {TouchKey::Launch, "launch", "LAUNCH!"},
+    {TouchKey::ContractsNext, "", "MORE CONTRACTS"},
 };
 
 bool is_dialog(const std::string& scene) {
@@ -65,7 +68,7 @@ const char* touch_key_legend(TouchKey k) { return KEYS[static_cast<int>(k)].lege
 std::optional<TouchKey> touch_key_for_place(const std::string& scene) {
     if (scene.empty()) return std::nullopt;
     for (const KeyInfo& i : KEYS)
-        if (scene == i.target) return i.key;
+        if (*i.target && scene == i.target) return i.key;
     return std::nullopt;
 }
 
@@ -92,7 +95,13 @@ TouchPanelLayout touch_panel_layout(const Canvas& c, TouchPanel kind) {
         return l;
     }
     const Rect home = Rect::f(m + 1.5 * u, l.notice.y - gap - 17 * u, w - 3 * u, 17 * u);
-    l.buttons.push_back({TouchKey::SpaceCenter, home});
+    if (kind == TouchPanel::Editor) {  // LAUNCH! beside SPACE CENTER, the wider of the two
+        const double lw = (home.w - 2.4 * u) * .58;
+        l.buttons.push_back({TouchKey::Launch, Rect::f(home.x, home.y, lw, home.h)});
+        l.buttons.push_back({TouchKey::SpaceCenter, Rect::f(home.x + lw + 2.4 * u, home.y, home.w - lw - 2.4 * u, home.h)});
+    } else {
+        l.buttons.push_back({TouchKey::SpaceCenter, home});
+    }
     const double top = l.title.bottom() + gap, bottom = home.y - gap;
     // A group: its frame, the title band (4.5u) on top, the keys 1.5u inside the frame.
     auto row = [&](const Rect& g, const std::vector<std::pair<TouchKey, double>>& keys, double y, double h) {
@@ -123,19 +132,43 @@ TouchPanelLayout touch_panel_layout(const Canvas& c, TouchPanel kind) {
         }
         return l;
     }
-    // The editor: the craft on top, the three pages stacked below it.
-    const double info_h = std::max(24 * u, (bottom - top - gap) * .32);
-    const Rect craft = Rect::f(m, top, w, info_h);
+    // The editor (user, 2026-12-05): the craft in two columns on top, the active contracts (what to build for) in
+    // the middle, the three pages in one row below them; LAUNCH! and SPACE CENTER at the bottom.
+    const Rect craft = Rect::f(m, top, w, 19 * u);
     l.groups.push_back({craft, "CRAFT"});
     l.info = Rect::f(craft.x + 2 * u, craft.y + 5.5 * u, craft.w - 4 * u, craft.h - 7 * u);
-    const Rect pages = Rect::f(m, craft.bottom() + gap, w, bottom - craft.bottom() - gap);
+    const Rect pages = Rect::f(m, bottom - 18.5 * u, w, 18.5 * u);
+    const Rect list = Rect::f(m, craft.bottom() + gap, w, pages.y - gap - craft.bottom() - gap);
+    l.groups.push_back({list, "ACTIVE CONTRACTS"});
     l.groups.push_back({pages, "EDITOR PAGES"});
-    const double kgap = 2.4 * u, kh = (pages.h - 7 * u - 2 * kgap) / 3;
+    const double kgap = 2.4 * u, more_h = 9 * u;
+    l.buttons.push_back({TouchKey::ContractsNext, Rect::f(list.right() - 1.5 * u - 34 * u, list.bottom() - 1.5 * u - more_h,
+                                                          34 * u, more_h)});
+    l.contracts = Rect::f(list.x + 2 * u, list.y + 5.5 * u, list.w - 4 * u, list.h - 5.5 * u - 1.5 * u - more_h - 1.2 * u);
+    l.contract_h = 10.5 * u;
     const TouchKey keys[] = {TouchKey::PageBuild, TouchKey::PageActions, TouchKey::PageCrew};
+    const double kw = (pages.w - 3 * u - 2 * kgap) / 3;
     for (int i = 0; i < 3; ++i)
-        l.buttons.push_back({keys[i], Rect::f(pages.x + 1.5 * u, pages.y + 5.5 * u + i * (kh + kgap), pages.w - 3 * u, kh)});
+        l.buttons.push_back({keys[i], Rect::f(pages.x + 1.5 * u + i * (kw + kgap), pages.y + 5.5 * u, kw, pages.h - 7 * u)});
     return l;
 }
+
+int touch_contracts_per_page(const TouchPanelLayout& l) {
+    return l.contract_h > 0 ? std::max(1, int(l.contracts.h / l.contract_h)) : 1;
+}
+
+const std::vector<FleetContract>& touch_contracts(const Snapshot& s) {
+    static const std::vector<FleetContract> none;
+    return s.fleet ? s.fleet->contract_list : none;
+}
+
+namespace {
+int contract_pages(const Snapshot& s, int per_page) {
+    const int n = int(touch_contracts(s).size());
+    return std::max(1, (n + per_page - 1) / per_page);
+}
+bool in_editor(const Snapshot& s) { return s.state == State::NoVessel && (s.scene == "vab" || s.scene == "sph"); }
+}  // namespace
 
 bool touch_key_current(TouchKey k, const Snapshot& s) {
     if (s.state != State::NoVessel) return false;
@@ -146,6 +179,8 @@ bool touch_key_current(TouchKey k, const Snapshot& s) {
 bool touch_key_enabled(TouchKey k, const Snapshot& s) {
     if (s.state != State::NoVessel) return false;
     if (is_page(k)) return s.scene == "vab" && s.ship != nullptr;
+    if (k == TouchKey::Launch) return in_editor(s) && s.ship != nullptr;  // KSP checks the craft itself
+    if (k == TouchKey::ContractsNext) return in_editor(s) && touch_contracts(s).size() > 1;  // pages: the panel's
     if (k == TouchKey::SpaceCenter) return touch_panel_kind(s) != TouchPanel::Status;
     return s.scene == "space_center" || s.scene == touch_key_target(k);
 }
@@ -162,6 +197,14 @@ std::optional<TouchKey> touch_panel_hit(const TouchPanelLayout& l, const Snapsho
 std::string facility_reply_text(const FacilityReply& r) {
     const auto key = touch_key_for_place(r.target);
     const std::string name = key ? touch_key_legend(*key) : upper(r.target);
+    if (r.target == "launch") {  // KSPSerialIO 0.19.36.0: the editor's own Launch button
+        if (r.status == "ok") return "LAUNCH PRESSED: KSP CHECKS THE CRAFT ON THE PC";
+        if (r.status == "refused" && r.reason == "empty_craft") return "NOTHING TO LAUNCH: THE CRAFT IS EMPTY";
+        if (r.status == "refused" && r.reason == "not_in_editor") return "LAUNCH WORKS FROM THE VAB OR THE SPH";
+        if (r.status == "refused" && r.reason == "confirm_required") return "LAUNCH NEEDS THE SECOND PRESS";
+        if (r.status == "busy" && r.reason == "locked") return "KSP IS BUSY: LAUNCH NOT AVAILABLE NOW";
+        if (r.status == "invalid") return "LAUNCH: KSPSerialIO 0.19.36.0 OR LATER NEEDED";
+    }
     if (r.status == "ok") {
         if (r.reason == "here") return "ALREADY AT " + name;
         if (r.target == "space_center") return "BACK TO THE SPACE CENTER";
@@ -193,6 +236,14 @@ void FacilityInput::say(const std::string& text, Lamp lamp, double now) {
 std::vector<Command> FacilityInput::press(TouchKey k, const Snapshot& s, double now) {
     if (!touch_key_enabled(k, s)) return {};
     if (pending(now) && *pending(now) == k) return {};  // the answer is on its way
+    if (k == TouchKey::ContractsNext) {
+        ++contracts_page_;  // the panel shows it modulo its page count
+        return {};
+    }
+    if (k == TouchKey::Launch && now >= armed_until_) {  // the first press arms it, nothing is sent
+        armed_until_ = now + ARM;
+        return {};
+    }
     if (is_page(k)) {
         // The board's editor step (KSPSerialIO EditorPages): SAS next page, RCS previous; BUILD -> ACTIONS -> CREW.
         const int from = page_index(s.ship ? s.ship->editor_mode : ""), to = page_index(page_mode(k));
@@ -203,7 +254,8 @@ std::vector<Command> FacilityInput::press(TouchKey k, const Snapshot& s, double 
     }
     Command c{Command::GoFacility};
     c.key = touch_key_target(k);
-    c.value = k == TouchKey::SpaceCenter && now < unsaved_until_ ? 1 : 0;
+    c.value = (k == TouchKey::SpaceCenter && now < unsaved_until_) || k == TouchKey::Launch ? 1 : 0;
+    armed_until_ = -1e9;
     unsaved_until_ = -1e9;
     pending_ = k, pending_at_ = now, pending_page_.clear();
     return {c};
@@ -235,13 +287,21 @@ std::optional<FacilityInput::Notice> FacilityInput::notice(double now) const {
     return std::nullopt;
 }
 
-bool FacilityInput::busy(double now) const { return pending(now).has_value() || now < notice_until_ + .1; }
+std::optional<double> FacilityInput::launch_armed(double now) const {
+    if (now < armed_until_) return armed_until_ - now;
+    return std::nullopt;
+}
+
+bool FacilityInput::busy(double now) const {
+    return pending(now).has_value() || now < notice_until_ + .1 || now < armed_until_ + .1;
+}
 
 void FacilityInput::reset() {
     pending_.reset();
     pending_page_.clear();
     notice_.clear();
-    notice_until_ = unsaved_until_ = -1e9;
+    notice_until_ = unsaved_until_ = armed_until_ = -1e9;
+    contracts_page_ = 0;
 }
 
 // ---------------------------------------------------------------------------------------------- painting
@@ -285,11 +345,19 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
     p.text(c, title, 4.2f, p.ink(), l.title.centerx(), l.title.y + 3.6 * u, Anchor::Center, l.title.w);
     p.text(c, subtitle, 2.6f, p.dim_ink(), l.title.centerx(), l.title.y + 8.6 * u, Anchor::Center, l.title.w);
     const auto pending = v.input ? v.input->pending(v.now) : std::nullopt;
+    const auto armed = v.input ? v.input->launch_armed(v.now) : std::nullopt;
+    const int per_page = touch_contracts_per_page(l), pages = contract_pages(s, per_page);
     for (const TouchButton& b : l.buttons) {
         const bool current = touch_key_current(b.key, s);
         const bool waiting = pending && *pending == b.key;
+        if (b.key == TouchKey::Launch && armed && !waiting) {
+            // Armed (user, 2026-12-05): the hazard state, red with its countdown; the second press launches.
+            p.lamp(c, b.r, fmt::str("ARMED: PRESS AGAIN  %.0f", std::ceil(*armed)), Lamp::Red, false);
+            continue;
+        }
         if (current || waiting) p.lamp(c, b.r, touch_key_legend(b.key), waiting ? Lamp::Amber : Lamp::Green, false);
-        if (!touch_key_enabled(b.key, s) && !current) p.veil(c, b.r);
+        const bool usable = touch_key_enabled(b.key, s) && (b.key != TouchKey::ContractsNext || pages > 1);
+        if (!usable && !current) p.veil(c, b.r);
     }
     const double lx = l.info.x + 2.5 * u, rx = l.info.right() - 2.5 * u;
     if (kind == TouchPanel::Editor) {
@@ -304,17 +372,52 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
         if (rows.empty()) {
             p.text(c, s.scene == "sph" ? "NO CRAFT REPORT IN THE SPH" : "NO CRAFT REPORT YET", 2.6f, p.dim_ink(),
                    l.info.centerx(), l.info.centery(), Anchor::Center, l.info.w);
-        } else {
-            const double step = std::min(6.0 * u, l.info.h / double(rows.size()));
+        } else {  // two columns of two: label left, value right in each half
+            const double half = (rx - lx - 4 * u) / 2, step = l.info.h / 2;
             for (size_t i = 0; i < rows.size(); ++i) {
-                const double y = l.info.y + step * (double(i) + .5);
-                p.text(c, rows[i].first, 2.6f, p.dim_ink(), lx, y, Anchor::MidLeft, (rx - lx) * .45);
-                p.text(c, rows[i].second, 3.4f, p.ink(), rx, y, Anchor::MidRight, (rx - lx) * .5);
+                const double x0 = lx + double(i % 2) * (half + 4 * u), y = l.info.y + step * (double(i / 2) + .5);
+                p.text(c, rows[i].first, 2.6f, p.dim_ink(), x0, y, Anchor::MidLeft, half * .45);
+                p.text(c, rows[i].second, 3.4f, p.ink(), x0 + half, y, Anchor::MidRight, half * .52);
             }
         }
-        if (s.scene == "sph")
-            p.text(c, "EDITOR PAGES: VAB ONLY", 2.2f, p.dim_ink(), l.groups[1].r.right() - 2 * u, l.groups[1].r.y + 2.4 * u,
-                   Anchor::MidRight, l.groups[1].r.w * .45);
+        // ACTIVE CONTRACTS (user, 2026-12-05): what to build for. Title; its next requirement; deadline and rewards,
+        // each only when the game told it.
+        const auto& list = touch_contracts(s);
+        const double cx = l.contracts.x, cw = l.contracts.w;
+        if (list.empty()) {
+            std::string why = "WAITING FOR THE GAME'S CONTRACTS";
+            if (s.fleet && s.fleet->contracts && *s.fleet->contracts == 0) why = "NO ACTIVE CONTRACTS";
+            else if (s.fleet && s.fleet->contracts) why = fmt::str("%d ACTIVE CONTRACTS (NO DETAILS FROM THE GAME)", *s.fleet->contracts);
+            else if (s.fleet) why = "NO CONTRACTS IN THIS GAME MODE";
+            p.text(c, why, 2.4f, p.dim_ink(), l.contracts.centerx(), l.contracts.y + 4 * u, Anchor::Center, cw);
+        } else {
+            const int page = (v.input ? v.input->contracts_page() : 0) % pages;
+            const size_t first = size_t(page * per_page), last = std::min(list.size(), first + size_t(per_page));
+            for (size_t i = first; i < last; ++i) {
+                const FleetContract& k = list[i];
+                const double y = l.contracts.y + double(i - first) * l.contract_h;
+                p.text(c, upper(k.title), 2.6f, p.ink(), cx, y + 1.8 * u, Anchor::MidLeft, cw);
+                if (!k.requirement.empty())
+                    p.text(c, "NEXT: " + upper(k.requirement), 2.2f, p.dim_ink(), cx, y + 5.0 * u, Anchor::MidLeft, cw);
+                std::vector<std::string> facts;
+                if (k.deadline && s.fleet) {
+                    const double left = *k.deadline - s.fleet->ut;
+                    facts.push_back(left > 0 ? "DUE IN " + upper(fmt::duration(left)) : "OVERDUE");
+                }
+                if (k.funds) facts.push_back("+" + contract_amount(*k.funds) + " FUNDS");
+                if (k.reputation) facts.push_back(fmt::str("+%.0f REP", *k.reputation));
+                if (k.science) facts.push_back(fmt::str("+%.1f SCI", *k.science));
+                std::string line;
+                for (const auto& f : facts) line += (line.empty() ? "" : "  \xC2\xB7  ") + f;
+                if (!line.empty()) p.text(c, line, 2.2f, p.value_ink(), cx, y + 8.0 * u, Anchor::MidLeft, cw);
+            }
+            if (pages > 1)
+                p.text(c, fmt::str("PAGE %d / %d", page + 1, pages), 2.2f, p.dim_ink(), cx,
+                       l.contracts.bottom() + 1.2 * u + 4.5 * u, Anchor::MidLeft, cw * .4);
+        }
+        if (s.scene == "sph")  // the SPH has no editor pages (as for the board): said in the group's title row
+            p.text(c, "VAB ONLY", 2.2f, p.dim_ink(), l.groups[2].r.right() - 2 * u, l.groups[2].r.y + 2.4 * u,
+                   Anchor::MidRight, l.groups[2].r.w * .4);
     } else if (kind == TouchPanel::Status) {
         std::string state = "NOT IN FLIGHT";
         if (s.state == State::Connecting) state = s.link_lost ? "LINK LOST" : "LINK SEARCH";

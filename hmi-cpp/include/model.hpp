@@ -285,12 +285,21 @@ struct FleetBody {
     double distance = 0;         ///< from its parent, m (planets: from Kerbol)
     double angle = 0;            ///< its longitude around Kerbol in the ecliptic, radians (planets)
 };
+/// An active contract as kRPC's Contract class tells it (the VAB / SPH touch panel lists them): only what the game
+/// answered, never a guessed value.
+struct FleetContract {
+    std::string title;
+    std::optional<double> deadline;                    ///< UT it must be done by (Contract.DateDeadline; none when 0)
+    std::optional<double> funds, reputation, science;  ///< completion rewards (0 is left out)
+    std::string requirement;  ///< its first open, required parameter (ContractParameter.Title), "" when none
+};
 /// The space program, read in the Tracking Station every few seconds.
 struct Fleet {
     double ut = 0;
     std::optional<double> funds, science, reputation;  ///< career only (science: career and science modes)
     std::optional<int> contracts;                      ///< active contracts (career)
     std::vector<std::string> contract_titles;          ///< their titles (kRPC Contract.Title), when the game answers
+    std::vector<FleetContract> contract_list;          ///< the same contracts with their details, when the game answers
     std::vector<FleetVessel> vessels;                  ///< as KSP lists them
     std::vector<FleetBody> bodies;                     ///< Kerbol's planets nearest first, then their moons
     /// The planet a body belongs to: itself for a planet, its parent for a moon; "" for Kerbol or an unknown name.
