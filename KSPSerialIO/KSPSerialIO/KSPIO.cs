@@ -400,6 +400,7 @@ namespace KSPSerialIO
         public static int PerfLog;            ///< 1 = log how much time the plugin takes per frame every 10 s (default 0)
         public static double SASTol;          ///< Obsolete since 0.19.3: no longer used, still read so existing config.xml files load
         public static int HmiSceneCommands;   ///< 1 = the HMI may open Space Center buildings / go back to the KSC (UDP 50002 "GO"); default 0
+        public static int HmiNumpadRemote;    ///< 1 = numpad * / 0-9 Enter in flight drive the HMI (NumpadRemoteKeys); default 0
 
         /// @brief Reads every setting from config.xml into the static fields.
         void Awake()
@@ -462,6 +463,10 @@ namespace KSPSerialIO
             // Absent in older config.xml files: the HMI's facility command stays off (read-only) unless set to 1.
             HmiSceneCommands = cfg.GetValue<int>("HmiSceneCommands", 0);
             print("KSPSerialIO: HMI scene commands = " + HmiSceneCommands.ToString());
+
+            // Absent in older config.xml files: the numpad remote stays off, so KSP keeps every numpad key to itself.
+            HmiNumpadRemote = cfg.GetValue<int>(global::KSPSerialIO.HmiNumpadRemote.ConfigKey, global::KSPSerialIO.HmiNumpadRemote.Default);
+            print("KSPSerialIO: HMI numpad remote = " + HmiNumpadRemote.ToString());
         }
     }
 

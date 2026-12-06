@@ -283,6 +283,8 @@ void apply_toml(Config& c, const TomlValues& m) {
         throw std::runtime_error("format.day_hours must be a positive integer within the int range");
     c.format.day_hours = static_cast<int>(day_hours);
     apply_vab(c, m);
+    // [input]
+    c.input.hmi_shortcuts = to_bool(m, "input.hmi_shortcuts", c.input.hmi_shortcuts);
     // [audio]: master and category gains are finite and within 0..1
     c.audio.enabled = to_bool(m, "audio.enabled", c.audio.enabled);
     for (auto [key, field] : {std::pair<const char*, double*>{"audio.volume", &c.audio.volume},

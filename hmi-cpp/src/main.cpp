@@ -1011,7 +1011,11 @@ int run(int argc, char** argv) {
 #endif
         AudioOut audio(audio_cfg);
         AudioDirector director;
-        Keyboard keyboard;     // the HMI keyboard as a remote KSP keyboard (keyboard.hpp)
+        // The HMI keyboard as a remote KSP keyboard (keyboard.hpp). Its Ctrl shortcuts only with [input]
+        // hmi_shortcuts = true and one display: the touch screen runs the scenes (user, 2026-12-05).
+        Keyboard keyboard(cfg.input.hmi_shortcuts && !dual);
+        log::info(LOG, std::string("keyboard: HMI Ctrl shortcuts ") +
+                           (keyboard.hmi_shortcuts() ? "on" : dual ? "off (two displays)" : "off ([input] hmi_shortcuts)"));
         // Ctrl+0 / numpad 0 step the VESSEL drawing's modes: REAL, WIRE, FUEL, HEAT, STATE (kept across rebuilds).
         VesselMode vessel_mode = VesselMode::Real;
         VesselMode vessel_before_real = VesselMode::Wire;  // where Ctrl+"." / numpad "." return from REAL
@@ -1591,8 +1595,8 @@ int run(int argc, char** argv) {
                 std::set<Screen*> resized;
                 bool reset = false;
                 while (SDL_PollEvent(&ev)) {
-                    // Keys (keyboard.hpp): KSP's default flight keys go to the game, Ctrl+1 through Ctrl+5 pick the
-                    // skin, Esc quits. Auto-repeat is not a new press.
+                    // Keys (keyboard.hpp): KSP's default flight keys go to the game, the Ctrl shortcuts (only when
+                    // enabled) drive the HMI, Esc quits. Auto-repeat is not a new press.
                     if (ev.type == SDL_QUIT)
                         quit_signal = 1;
                     else if (ev.type == SDL_KEYDOWN && !ev.key.repeat) {

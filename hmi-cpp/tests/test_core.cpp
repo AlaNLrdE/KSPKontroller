@@ -954,8 +954,37 @@ TEST(config_layers_and_environment) {
     check::remove_dir(dir);
 }
 
+TEST(hmi_ctrl_shortcuts_are_off_by_default_and_ksp_keys_stay) {
+    Config cfg;
+    CHECK(!cfg.input.hmi_shortcuts);  // user, 2026-12-05: the touch screen runs the scenes
+    apply_toml(cfg, parse_toml("[input]\nhmi_shortcuts = true\n"));
+    CHECK(cfg.input.hmi_shortcuts);
+    Keyboard kb;  // the default: shortcuts off
+    CHECK(!kb.hmi_shortcuts());
+    KeyEvent ctrl{Key::LeftCtrl, -1, true};
+    kb.down(ctrl, 0);
+    for (int d = 0; d <= 9; ++d) {
+        const KeyResult r = kb.down(KeyEvent{Key::Digit, d, true}, 0.01);
+        CHECK(r.skin.empty() && !r.vessel_mode && !r.vessel_view && !r.map_follow && !r.map_focus && !r.orbit_side &&
+              !r.orbit_system && r.commands.empty());
+    }
+    for (Key k : {Key::Plus, Key::Minus, Key::Period, Key::M}) {
+        const KeyResult r = kb.down(KeyEvent{k, -1, true}, 0.02);
+        CHECK(!r.flight_scene && !r.vessel_real && !r.toggle_mute && r.commands.empty());
+        kb.up(KeyEvent{k, -1, true}, 0.03);
+    }
+    CHECK_EQ(kb.held(1.0).throttle, 0);  // an ignored chord still never ramps the throttle down
+    kb.up(ctrl, 1.0);
+    const KeyResult t = kb.down(KeyEvent{Key::T}, 2);  // KSP's flight keys still go to the game
+    CHECK(t.commands.size() == 1 && t.commands[0] == Command{Command::ToggleSas});
+    const KeyResult m = kb.down(KeyEvent{Key::M}, 2);
+    CHECK(m.commands.size() == 1 && m.commands[0] == Command{Command::ToggleMap});
+    const KeyResult one = kb.down(KeyEvent{Key::Digit, 1}, 2);
+    CHECK(one.commands.size() == 1 && one.commands[0] == (Command{Command::ActionGroup, 1}));
+}
+
 TEST(ctrl_m_mutes_the_hmi_and_plain_m_stays_the_map_key) {
-    Keyboard kb;
+    Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     KeyEvent ctrl{Key::LeftCtrl, -1, true}, ctrl_m{Key::M, -1, true}, m{Key::M};
     kb.down(ctrl, 0);
     KeyResult r = kb.down(ctrl_m, 0.01);
@@ -1975,7 +2004,7 @@ TEST(vessel_model_poller_fetches_missing_keys_once_and_caches_them_on_disk) {
 }
 
 TEST(keyboard_maps_ksp_default_flight_keys) {
-    Keyboard kb;
+    Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     auto key = [](Key k) { return KeyEvent{k}; };
     auto digit = [](int d, bool ctrl = false, bool alt = false) { return KeyEvent{Key::Digit, d, ctrl, alt}; };
     auto only = [](const KeyResult& r, Command c) { return r.commands.size() == 1 && r.commands[0] == c; };
@@ -3895,7 +3924,7 @@ TEST(editor_pagination_visits_every_row_without_unbounded_casts) {
 
 // ------------------------------------------------------------------------------------------- cockpit panel
 TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
-    Keyboard kb;
+    Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     KeyEvent ctrl{Key::LeftCtrl}, plus{Key::Plus, -1, true}, minus{Key::Minus, -1, true};
     kb.down(ctrl, 0);
     KeyResult r = kb.down(plus, 0.05);
@@ -5896,7 +5925,7 @@ TEST(map_poller_reads_the_report_and_the_camera) {
 }
 
 TEST(map_keys_and_numpad_counts) {
-    Keyboard kb;
+    Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     KeyEvent six{Key::Digit, 6, true}, seven{Key::Digit, 7, true};
     CHECK(kb.down(six, 0).map_follow);
     CHECK(kb.down(seven, 0).map_focus == 1);

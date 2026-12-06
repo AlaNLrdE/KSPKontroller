@@ -1,5 +1,13 @@
 # Changelog
 
+* **0.19.37.0**: 20261205
+  The numpad scene remote is off by default (user, 2026-12-05: the touch screen runs the HMI's scenes and the
+  numpad / Ctrl keys interfered with the game). New config.xml key `<int name="HmiNumpadRemote">0</int>` (shipped 0;
+  a missing key is 0): only with 1 does `NumpadRemoteKeys` read numpad * / 0-9 Enter in flight; otherwise it
+  disables itself before its first Update, never reads a key, logs `numpad remote off` once and
+  `KSPHMIFlight.RemoteKeys` reports every count as 0 (format unchanged). The decision is `KSPSerialIO.HmiNumpadRemote`
+  (plain C#, tested in tools/plugin-shipreport-tests with the shipped config.xml). The HMI's own Ctrl shortcuts are
+  off by default too (`[input] hmi_shortcuts = false` in hmi-cpp/config.toml, always off with two displays).
 * **0.19.35.0**: 20261205
   MechJeb RENDEZVOUS shows what MechJeb's Rendezvous Autopilot and Rendezvous Planner windows show (user,
   2026-12-05, with an in-game screenshot of both). Report v1 keys (read by the bridge, no MechJeb reference):

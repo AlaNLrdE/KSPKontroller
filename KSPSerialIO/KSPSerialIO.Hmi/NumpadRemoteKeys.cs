@@ -13,11 +13,15 @@ namespace KSPSerialIO.Hmi
     /// lost between them and nothing has to be acknowledged. The counts are static: they survive scene loads, so a
     /// reconnecting Pi only takes its first sample as the baseline. Read only while KSP has the keyboard focus;
     /// with Num Lock off Windows reports the arrow keys instead of numpad 8 / 9 / 0.
+    /// Off by default since 0.19.37.0 (user, 2026-12-05: the touch screen runs the HMI and these keys interfered with
+    /// the game): only with HmiNumpadRemote = 1 in config.xml (KSPSerialIO.HmiNumpadRemote); otherwise the component
+    /// disables itself before its first Update, never reads a key, and every count stays 0.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.Flight, false)]
     public class NumpadRemoteKeys : MonoBehaviour
     {
         private static int steps, side, system, vessel, skin, skins, mapFollow, mapFocus, real, view;
+        private static bool loggedOff;
 
         /// <summary>Next-scene presses minus previous-scene presses since KSP started.</summary>
         public static int Steps { get { return steps; } }
@@ -36,9 +40,19 @@ namespace KSPSerialIO.Hmi
             }
         }
 
-        /// <summary>Counts the presses, once per frame while KSP has the keyboard focus.</summary>
+        /// <summary>Off unless config.xml enables the remote (SettingsNStuff reads it at the main menu).</summary>
+        public void Awake()
+        {
+            if (HmiNumpadRemote.Enabled(SettingsNStuff.HmiNumpadRemote)) return;
+            enabled = false;
+            if (!loggedOff) Debug.Log("KSPSerialIO.Hmi: numpad remote off (HmiNumpadRemote is not 1 in config.xml)");
+            loggedOff = true;
+        }
+
+        /// <summary>Counts the presses, once per frame while KSP has the keyboard focus and the remote is on.</summary>
         public void Update()
         {
+            if (!HmiNumpadRemote.Enabled(SettingsNStuff.HmiNumpadRemote)) return;
             if (Input.GetKeyDown(KeyCode.KeypadMultiply)) ++steps;
             if (Input.GetKeyDown(KeyCode.KeypadDivide)) --steps;
             if (Input.GetKeyDown(KeyCode.Keypad8)) ++side;

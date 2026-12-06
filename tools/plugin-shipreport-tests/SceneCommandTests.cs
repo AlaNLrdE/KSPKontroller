@@ -46,5 +46,11 @@ internal static partial class Program
             Check(HmiSceneCommand.Plan("flight", false, t, out reason) == HmiSceneCommand.Action.Refuse,
                   "never from flight: " + t);
         }
+        // The numpad remote (NumpadRemoteKeys) is off unless config.xml says 1 (0.19.37.0, user 2026-12-05).
+        Check(!HmiNumpadRemote.Enabled(HmiNumpadRemote.Default), "numpad remote off by default");
+        Check(HmiNumpadRemote.Enabled(1) && !HmiNumpadRemote.Enabled(0) && !HmiNumpadRemote.Enabled(2) &&
+              !HmiNumpadRemote.Enabled(-1), "numpad remote only with 1");
+        string shipped = File.ReadAllText(Path.Combine(root, "KSPSerialIO", "config.xml"));
+        Check(shipped.Contains("<int name=\"" + HmiNumpadRemote.ConfigKey + "\">0</int>"), "shipped config.xml keeps the numpad remote off");
     }
 }

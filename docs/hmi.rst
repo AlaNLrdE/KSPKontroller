@@ -71,8 +71,22 @@ size stays, only the rationale changed. Crimson Pro needs about 21 % larger size
 Remote keyboard
 ---------------
 
+This is the keyboard of the computer the HMI itself runs on (SDL key events of the HMI's own window: a desktop
+HMI on the Mac, Linux or the PC, or a USB keyboard on the Pi), never the game PC's keyboard while KSP has the
+focus: KSP's window gets those keys and the HMI never sees them. The only path from the game PC's keyboard to the
+HMI is the plugin's numpad scene remote below, off by default since plugin 0.19.37.0.
+
 Keys follow KSP's default flight bindings (read from ``GameSettings`` in ``Assembly-CSharp.dll``), letters and
-digits by the character on the user's layout, ``, . /`` also by physical position:
+digits by the character on the user's layout, ``, . /`` also by physical position.
+
+**HMI shortcuts off by default** (user, 2026-12-05: the touch screen runs the scenes and the HMI, and the
+shortcuts interfered with the game). The Ctrl rows of the table (Ctrl+1 ... Ctrl+0, Ctrl+".", Ctrl+M,
+Ctrl+"+" / Ctrl+"-") work only with ``[input] hmi_shortcuts = true`` in ``config.toml`` / ``config.local.toml``
+and one display; with two displays (``[display] dual``) they are always off. Off, such a chord does nothing: no
+HMI action, nothing sent to KSP, and that Ctrl press never ramps the throttle. The log says which at start:
+``keyboard: HMI Ctrl shortcuts on`` / ``off ([input] hmi_shortcuts)`` / ``off (two displays)``. Every other key
+in the table (KSP's flight keys) keeps working in the HMI window, as does the MechJeb keypad's typing:
+
 
 .. list-table::
    :header-rows: 1
@@ -154,7 +168,9 @@ callback, where that priority cannot be enforced, and its throttle stays latched
 connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``KSPSerialIO.Hmi.dll`` lacks
 ``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
 
-**Numpad scene remote.** On the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
+**Numpad scene remote.** Off by default since plugin 0.19.37.0 (``<int name="HmiNumpadRemote">1</int>`` in
+the plugin's ``config.xml`` turns it back on, see :doc:`plugin`; off, the plugin never reads these keys and every
+count stays 0, so the HMI does nothing). When on: on the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
 (unbound in KSP 1, except numpad ``.``, KSP's default NAVBALL_TOGGLE, which the remote leaves alone; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
 ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
 Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
@@ -2578,7 +2594,9 @@ Settings
 --------
 
 ``hmi-cpp/config.toml`` (installed to ``~/.local/share/ksphmi`` on the Pi) holds the defaults: kRPC ports and sample rate, ``fps``,
-screen size (0 = the monitor's own) and ``day_hours`` (6 for the KSP calendar, 24 for Earth time).
+screen size (0 = the monitor's own), ``day_hours`` (6 for the KSP calendar, 24 for Earth time) and
+``[input] hmi_shortcuts`` (default ``false``: the keyboard's Ctrl shortcuts are off, always off with two displays;
+see :ref:`hmi-keyboard`).
 ``format.day_hours`` must be a finite positive integer within the C++ ``int`` range; zero, negative,
 fractional and out-of-range values are rejected with the configuration filename before the display starts.
 The binary finds it through

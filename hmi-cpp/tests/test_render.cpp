@@ -695,7 +695,7 @@ TEST(orbit_scene_views_and_relative_nodes) {
     s.display->orbit(orbit_panel(s), snap);
     CHECK(!s.display->last_an_marker && !s.display->last_dn_marker);
     // Ctrl+8 / Ctrl+9 toggle the views.
-    Keyboard kb;
+    Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     CHECK(kb.down(KeyEvent{Key::Digit, 8, true}, 0).orbit_side);
     CHECK(kb.down(KeyEvent{Key::Digit, 9, true}, 0).orbit_system);
 }
