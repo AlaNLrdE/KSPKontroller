@@ -9,6 +9,7 @@
 #include <iterator>
 #include <map>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -41,6 +42,7 @@
 #include "touchinput.hpp"
 #include "vesselscene.hpp"
 #include "mapscene.hpp"
+#include "waitglobe.hpp"
 #include "orbitscene.hpp"
 #include "log.hpp"
 #include "mechjebpage.hpp"
@@ -2094,7 +2096,45 @@ int differing(const std::vector<uint32_t>& a, const std::vector<uint32_t>& b) {
 }
 }  // namespace
 
+namespace {
+/// A look cache holding a synthetic Kerbin (generated stripes and a flat normal map, never game art) as the telemetry
+/// thread writes it (`<name>-<hash>.png`), set as $KSPHMI_LOOK_CACHE while it lives; the empty test cache after.
+struct FakeLookCache {
+    std::string dir, previous;
+    FakeLookCache() {
+        previous = std::getenv("KSPHMI_LOOK_CACHE") ? std::getenv("KSPHMI_LOOK_CACHE") : "";
+        dir = check::make_temp_dir("ksphmi-fake-looks");
+        write("Kerbin", [](int x, int y) {  // magenta seas and orange land in a checker: colours no skin uses
+            return ((x / 32 + y / 32) % 2) ? 0xffe6781eu : 0xffd228d2u;
+        });
+        write("Kerbin#normal", [](int, int) { return 0xff8080ffu; });  // straight up everywhere
+        check::set_env("KSPHMI_LOOK_CACHE", dir);
+    }
+    ~FakeLookCache() {
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        check::set_env("KSPHMI_LOOK_CACHE", previous);
+    }
+    template <class F>
+    void write(const std::string& name, F texel) {
+        SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, 256, 128, 32, SDL_PIXELFORMAT_ARGB8888);
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 256; ++x)
+                reinterpret_cast<uint32_t*>(static_cast<uint8_t*>(surface->pixels) + y * surface->pitch)[x] = texel(x, y);
+        const std::string tmp = dir + "/tmp.png";
+        CHECK(save_png(surface, tmp));
+        SDL_FreeSurface(surface);
+        std::ifstream in(tmp, std::ios::binary);
+        const std::vector<uint8_t> png((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        in.close();
+        std::filesystem::rename(tmp, body_detail_file(dir, name, fnv1a_hex(png)));
+    }
+};
+}  // namespace
+
 TEST(waiting_and_no_vessel_use_the_same_planet_material_as_their_flight_theme) {
+    if (!png_supported()) return;  // no PNG decoder: no game look, no planet
+    FakeLookCache looks;
     for (const char* skin : {"apollo", "steampunk"}) {
         Screen screen(1260, 840, skin);
         for (const auto state : {State::Connecting, State::NoVessel}) {
@@ -2108,10 +2148,10 @@ TEST(waiting_and_no_vessel_use_the_same_planet_material_as_their_flight_theme) {
                     const auto pixel = screen.pixel(x,y);
                     const int r=(pixel>>16)&255, g=(pixel>>8)&255, b=pixel&255;
                     colors.insert(pixel);
-                    blue += b > r+20 && g > r+10;
+                    blue += r > 90 && b > 90 && g + 50 < std::min(r, b);  // the synthetic look's magenta seas
                     nongreen += std::max({r,g,b}) >= 32 && (g < r*1.5 || g < b*1.3);
                 }
-            CHECK(colors.size() > 100); // textured globe rather than the legacy flat blue disc
+            CHECK(colors.size() > 100); // the game's look (here synthetic) as a lit sphere, not a flat disc
             if (std::string(skin) == "apollo") CHECK_EQ(nongreen, 0);
             else CHECK(blue > 100);
             CHECK(!screen.display->orbit_crt && !screen.display->orbit_body);
@@ -4315,7 +4355,11 @@ TEST(contract_popups_go_to_the_main_screen_only_in_dual_mode) {
 int main(int argc, char** argv) {
     log::set_quiet(true);
     if (SDL_Init(0) != 0) return 2;
+    // The waiting screens draw a planet only from the game's look cache: never this machine's own cache in tests.
+    const std::string no_looks = check::make_temp_dir("ksphmi-no-looks");
+    check::set_env("KSPHMI_LOOK_CACHE", no_looks);
     int rc = RUN_TESTS(argc, argv);
+    check::remove_dir(no_looks);
     TTF_Quit();
     SDL_Quit();
     return rc;
@@ -7631,4 +7675,108 @@ TEST(main_screen_of_two_draws_no_action_keys_and_no_key_hints) {
                 CHECK(drawn(flat).count("K:PREV"));
             }
         }
+}
+
+namespace {
+/// Pixels of the frame that look like the synthetic Kerbin's magenta seas.
+int synthetic_planet_pixels(const Screen& s, const Rect& box) {
+    int n = 0;
+    for (int y = std::max(0, box.y); y < std::min(s.surface->h, box.bottom()); ++y)
+        for (int x = std::max(0, box.x); x < std::min(s.surface->w, box.right()); ++x) {
+            const uint32_t p = s.pixel(x, y);
+            const int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+            n += r > 90 && b > 90 && g + 50 < std::min(r, b);
+        }
+    return n;
+}
+}  // namespace
+
+TEST(waiting_screens_draw_the_planet_only_from_the_games_cached_look) {
+    // User, 2026-12-05: the LINK SEARCH / NOT IN FLIGHT screens drew the built-in stock Kerbin. Now the planet comes
+    // only from the game's own look in the look cache (here a synthetic one), drawn with MAP VIEW's sphere renderer;
+    // with an empty cache or the simulator as the source no planet is drawn and its caption goes with it. Every skin,
+    // landscape and the main screen's portrait canvas. KSPHMI_SHOTS=DIR saves each frame.
+    if (!png_supported()) return;
+    const char* dir = std::getenv("KSPHMI_SHOTS");
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const bool tall : {false, true})
+            for (const char* kind : {"search", "noflight", "sim"})
+                for (const bool cached : {false, true}) {
+                    const std::string sk = skin;
+                    const std::string who = sk + (tall ? " portrait " : " landscape ") + kind + (cached ? " cached" : " empty");
+                    std::unique_ptr<FakeLookCache> looks;
+                    if (cached) looks = std::make_unique<FakeLookCache>();
+                    std::unique_ptr<PortraitMain> m;
+                    std::unique_ptr<Screen> flat;
+                    if (tall) m = std::make_unique<PortraitMain>(skin);
+                    else flat = std::make_unique<Screen>(1920, 1080, skin);
+                    Screen& s = tall ? m->screen : *flat;
+                    bool caption = false;
+                    s.canvas->on_text = [&](const std::string& t, const Rect&) {
+                        caption = caption || t.find("ILLUSTRATION") != std::string::npos;
+                    };
+                    const Snapshot snap = demo_waiting(kind);
+                    s.display->draw(snap, 2);
+                    s.display->draw(snap, 2.1);
+                    s.canvas->flush();
+                    s.canvas->on_text = nullptr;
+                    const bool want = cached && std::string(kind) != "sim";
+                    CHECK(WaitingGlobe::shown(snap) == want);
+                    const Rect whole(0, 0, s.surface->w, s.surface->h);
+                    const int planet = synthetic_planet_pixels(s, whole);
+                    if (sk == "classic" && caption != want)  // the other skins letter it in their cached art
+                        check::fail(__FILE__, __LINE__, who + ": caption " + (caption ? "shown" : "missing"));
+                    if (sk == "apollo") {
+                        // green phosphor: bright green texels in the dial's middle
+                        const double u = s.canvas->u, cx = s.surface->w / 2.0, cy = (tall ? 56 : 34) * u;
+                        int phosphor = 0;
+                        for (int y = int(cy - 4 * u); y < int(cy + 4 * u); ++y)
+                            for (int x = int(cx - 4 * u); x < int(cx + 4 * u); ++x) {
+                                const uint32_t p = s.pixel(x, y);
+                                const int r = (p >> 16) & 255, g = (p >> 8) & 255, b = p & 255;
+                                phosphor += g > 120 && r < 90 && b < 120;
+                            }
+                        if (want ? phosphor < 100 : phosphor > 0)
+                            check::fail(__FILE__, __LINE__, who + ": " + std::to_string(phosphor) + " phosphor pixels");
+                    } else if (want ? planet < 400 : planet > 0) {
+                        check::fail(__FILE__, __LINE__, who + ": " + std::to_string(planet) + " planet pixels");
+                    }
+                    if (dir) save_png(s.surface, std::string(dir) + "/waiting_globe_" + sk + (tall ? "_portrait_" : "_") + kind +
+                                                     (cached ? "_cached" : "_empty") + ".png");
+                }
+}
+
+TEST(waiting_globe_is_map_views_sphere_with_clouds_and_a_terminator) {
+    // render_globe (mapscene.cpp): transparent round the glow, the colour map lit from the upper left (the right
+    // limb in the night), EVE cloud shells over it.
+    GlobeLook look;
+    look.body = "Kerbin";
+    BodyDetail color;
+    color.width = 64, color.height = 32, color.hash = "00000001";
+    color.argb.assign(64 * 32, 0xff2060c0u);
+    look.color = std::make_shared<const BodyDetail>(color);
+    const int size = 200;
+    const double radius = 80;
+    auto img = render_globe(look, size, radius, Color{60, 120, 200});
+    CHECK_EQ(img.size(), size_t(size * size));
+    auto at = [&](const std::vector<uint32_t>& v, int x, int y) { return v[size_t(y) * size + size_t(x)]; };
+    CHECK_EQ(at(img, 2, 2) >> 24, 0u);                // outside: transparent
+    CHECK_EQ(at(img, 100, 100) >> 24, 255u);          // the disc: opaque
+    auto lum = [](uint32_t p) { return int((p >> 16) & 255) + int((p >> 8) & 255) + int(p & 255); };
+    CHECK(lum(at(img, 60, 80)) > 2 * lum(at(img, 172, 110)));  // day on the upper left, night on the right limb
+    // A white cloud layer, half its texture covered: white appears on the lit disc.
+    BodyDetail cloud;
+    cloud.width = 64, cloud.height = 32, cloud.hash = "00000002";
+    cloud.argb.resize(64 * 32);
+    for (int y = 0; y < 32; ++y)
+        for (int x = 0; x < 64; ++x) cloud.argb[size_t(y) * 64 + size_t(x)] = x < 32 ? 0xffffffffu : 0x00ffffffu;
+    look.clouds.push_back(std::make_shared<const BodyDetail>(cloud));
+    auto cloudy = render_globe(look, size, radius, Color{60, 120, 200});
+    int white = 0;
+    for (int y = 40; y < 160; ++y)
+        for (int x = 40; x < 140; ++x) {
+            const uint32_t p = at(cloudy, x, y);
+            white += ((p >> 16) & 255) > 150 && ((p >> 8) & 255) > 150 && (p & 255) > 150;
+        }
+    CHECK(white > 200);
 }

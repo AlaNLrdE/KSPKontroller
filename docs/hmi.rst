@@ -2764,9 +2764,21 @@ The shared right-column layout keeps ORBIT and VESSEL above the NavBall. Editor 
 screens use the same artwork. Classic keeps its original appearance; Apollo has its own Flight Deck materials.
 Select it with Ctrl+3 or ``--skin steampunk``.
 
-Waiting and generic no-vessel screens share the flight themes' planet materials:
-Apollo uses green CRT phosphor; Steampunk uses the colour globe and bronze bezel.
-The animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` (Classic too since R-035: 2.2u in
+Waiting and generic no-vessel screens (LINK SEARCH, LINK LOST, NOT IN FLIGHT) draw a planet only from the game's
+own look of Kerbin that an earlier game session left in the look cache (user, 2026-12-05: the built-in stock Kerbin
+looked wrong next to the game with its graphics mods). ``src/waitglobe.cpp`` reads the newest ``Kerbin-HASH.png``,
+``Kerbin%23normal-HASH.png`` and ``Kerbin%23clouds%3A*-HASH.png`` from ``~/.cache/ksphmi/looks`` (``$KSPHMI_LOOK_CACHE``;
+each file checked against its hash, the directory rescanned when it changes, at most every 2 s) and draws it with
+MAP VIEW's ray-cast sphere (``render_globe`` in ``mapscene.cpp``: normal-map light, ocean glint, terminator,
+atmosphere glow, EVE cloud textures as untinted shells, the clouds' report not being cached), 2x supersampled and
+cached as one texture per size. Apollo turns it into green CRT phosphor; Steampunk keeps the colours and bronze bezel.
+With no cached look (fresh install) or the simulator as the source, no planet is drawn, never the stock illustration:
+Classic centres a small scan ring, the headline, the hint and the wrapped connection details; Apollo / Steampunk drop
+the dial and centre the annunciator and sentences in the TELEMETRY LINK frame; KSP1 / KSP2 put the scan ring, the hint
+and the details in LINK SEARCH. The boot splash's flat "BOOT" disc is not Kerbin art and is unchanged.
+Tests: ``waiting_screens_draw_the_planet_only_from_the_games_cached_look`` (synthetic look in a temp cache; render tests
+point ``KSPHMI_LOOK_CACHE`` at an empty dir) and ``waiting_globe_is_map_views_sphere_with_clouds_and_a_terminator``.
+With the planet, the animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` (Classic too since R-035: 2.2u in
 LABEL #7A8CA4, its top 2u below the orbit ring) and does
 not imply live orbital telemetry. Facility checklist cards use each skin's generated
 panel material. Steampunk's changing caution legend is drawn only in the live pass,

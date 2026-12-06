@@ -466,6 +466,8 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.map_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":map";
     if (d_.cameras_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cameras";
     if (tracking_shown(s)) key += ":fleet";
+    if (s.state != State::Flight && !s.ship && !find_view(s.scene) && !tracking_shown(s))
+        key += WaitingGlobe::shown(s) ? ":globe" : ":text";  // the waiting screen's dial only with the game's planet
     if ((!panel_ || key != key_) && (now - failed_at_ >= 1.0 || now < failed_at_)) {
         try {
             build(s, key);
@@ -980,32 +982,69 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     const Rect right = tall ? Rect::f(4 * u + half, 74 * u, half, 60 * u) : Rect::f(c.w * .67, 11 * u, c.w * .30 - 2 * u, 60 * u);
     const double cx = middle.centerx(), cy = middle.y + middle.h * .51;
     const double radius = tall ? 24 * u : std::min(middle.w * .39, 20 * u), k = tall ? 1.2 : 1.0;  // k: the drawing's scale
+    // The dial holds a planet only from the game's own look of Kerbin in the look cache (user, 2026-12-05), never the
+    // stock illustration: without it LINK SEARCH holds a small scan ring, the hint and the link details instead.
+    const bool globe = WaitingGlobe::shown(s);
+    const std::string hint = s.state == State::Connecting ? "Start KSP and the kRPC server (port 50000 on the PC's LAN address)"
+                                                          : "Launch or switch to a vessel to see its orbit";
+    const auto measure = [&](float units) {
+        return [&c, units](const std::string& t) { return double(c.text_width(c.font(units), t)); };
+    };
+    const auto hint_lines = wrap_words(hint, middle.w - 6 * u, measure(2.6f));
+    // The scan ring, the hint and the details centred in LINK SEARCH (room for two detail lines: the ring's track is
+    // in the cached art).
+    const double scan_y = middle.y + 4 * u +
+                          std::max(4 * u, (middle.h - 4 * u - (13 * u + hint_lines.size() * 4 * u + 2 * u + 2 * 3.4 * u)) / 2) + 3.5 * u;
     if (art) {
         p.group(left, "LINK STATUS");
         p.group(middle, "LINK SEARCH");
         p.group(right, "CONNECTION");
+        // Neutral connection glyphs; status and endpoint remain live data.
+        c.ring(float(left.centerx()), float(left.y + 16 * u), float(4 * u), float(.25 * u), WHITE);
+        c.line({float(left.centerx() - 2 * u), float(left.y + 18 * u)},
+               {float(left.centerx() + 2 * u), float(left.y + 14 * u)}, float(.6 * u), WHITE);
+    }
+    if (art && globe) {
         c.circle(float(cx), float(cy), float(radius), p.well);
         bezel(c, redux_, cx, cy, radius + 1.5 * u, radius);
         c.ring(float(cx), float(cy), float(12 * k * u), 1, p.rail);
         c.line({float(cx - radius + u), float(cy)}, {float(cx + radius - u), float(cy)}, 1, p.rail);
         c.line({float(cx), float(cy - radius + u)}, {float(cx), float(cy + radius - u)}, 1, p.rail);
         p.text("LINK SEARCH / ILLUSTRATION", 1.6f, p.muted, cx, cy + 15 * k * u, Anchor::Center, middle.w - 3 * u);
-        // Neutral connection glyphs; status and endpoint remain live data.
-        c.ring(float(left.centerx()), float(left.y + 16 * u), float(4 * u), float(.25 * u), WHITE);
-        c.line({float(left.centerx() - 2 * u), float(left.y + 18 * u)},
-               {float(left.centerx() + 2 * u), float(left.y + 14 * u)}, float(.6 * u), WHITE);
+    } else if (art) {
+        // the scan ring's track (its dot is live)
+        c.ring(float(cx), float(scan_y), float(3.5 * u), float(std::max(1.0, .2 * u)), p.rail);
     } else {
-        orbit_art_.body(c, "Kerbin", cx, cy, 8 * k * u, false);
         const double ang = waiting_sweep_angle(redux_ ? "ksp2" : "ksp1", now);  // the radar ping follows it
-        c.circle(float(cx + 12 * k * u * std::cos(ang)), float(cy + 12 * k * u * std::sin(ang)), float(.5 * k * u),
-                 s.state == State::Connecting ? AMBER : p.green);
+        const Color dot = s.state == State::Connecting ? AMBER : p.green;
+        const std::string detail = shown_address(s.detail, {d_.config().krpc.address});
+        if (globe) {
+            waiting_globe_.draw(c, s, cx, cy, 8 * k * u, false);
+            c.circle(float(cx + 12 * k * u * std::cos(ang)), float(cy + 12 * k * u * std::sin(ang)), float(.5 * k * u), dot);
+        } else {
+            c.circle(float(cx + 3.5 * u * std::cos(ang)), float(scan_y + 3.5 * u * std::sin(ang)), float(.7 * u), dot);
+            const double room = middle.w - 6 * u;
+            double y = scan_y + 9.5 * u;
+            for (const auto& line : hint_lines) {
+                p.text(line, 2.6f, WHITE, cx, y, Anchor::Center, middle.w - 3 * u);
+                y += 4 * u;
+            }
+            y += 2 * u;
+            auto lines = wrap_words(detail, room, measure(2.2f));
+            if (lines.size() > 4) lines.resize(4);
+            for (const auto& line : lines) {
+                p.text(line, 2.2f, p.muted, cx, y, Anchor::Center, middle.w - 3 * u);
+                y += 3.4 * u;
+            }
+        }
         // S-028: green is kept for CONNECTED (R-007); NOT IN FLIGHT is a plain fact in white.
         p.text(s.state == State::Connecting ? "WAITING FOR GAME" : "NOT IN FLIGHT", 3.8f,
                s.state == State::Connecting ? AMBER : WHITE, left.centerx(), left.y + 29 * u, Anchor::Center,
                left.w - 3 * u);
         p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
-        const std::string detail = shown_address(s.detail, {d_.config().krpc.address});
-        if (!tall) {
+        if (!globe) {
+            // the details are in LINK SEARCH
+        } else if (!tall) {
             p.text(detail, 2.2f, p.muted, outer.centerx(), 75 * u, Anchor::Center, outer.w - 6 * u);
         } else {
             double y = left.bottom() + 4 * u;

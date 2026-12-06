@@ -764,6 +764,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   install logs no `[OD]` lines: its OnDemand loader is off). Parallax's `Load()` is synchronous: capture in the same
   Update (`Graphics.Blit` copies before the loader can unload). Frames: `KSPHMI_SHOTS=DIR ksphmi_render_tests
   map_view_keeps_the_focused_body` (`*_map_no_look.png`, `*_map_small_focus.png`, 5 skins, portrait too).
+- **Waiting-screen planet (2026-12-05, docs/hmi.rst)**: LINK SEARCH / NOT IN FLIGHT draw Kerbin only from the game's
+  look cache (`waitglobe.cpp`, MAP VIEW's `ray_cast_sphere` via `render_globe`), never the stock BMP; no cached
+  `Kerbin-*.png` or a SIM source = no planet, text layout instead (art keys carry globe/text). Render tests set
+  `KSPHMI_LOOK_CACHE` to an empty dir in main (else this machine's cache leaks into frames); `FakeLookCache` writes a
+  synthetic magenta/orange look. Frames: `KSPHMI_SHOTS=D ksphmi_render_tests waiting_screens_draw`.
 - **Off-axis spheres (2026-12-04, Minmus)**: in perspective a sphere off the view's axis projects to an ellipse
   larger than `f * R / sqrt(D^2 - R^2)` (8 % at 60 degrees' field): anything drawn as a circle of that radius (rim,
   halo, the cached square) sits inside the mesh or clips it. Use the projected limb circle (centre at
