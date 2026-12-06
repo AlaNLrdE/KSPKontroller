@@ -590,6 +590,70 @@ class KrpcTest(unittest.TestCase):
         finally:
             server.stop()
 
+    def test_launch_command_shares_the_plugins_fixture(self):
+        from kspsim import facility
+        cases = 0
+        path = os.path.join(ROOT, "tools", "plugin-shipreport-tests", "launch_command_v1.txt")
+        with open(path, encoding="utf-8") as f:
+            for line in f.read().splitlines():
+                if not line or line.startswith("#"):
+                    continue
+                kind, given, want = line.split("|")
+                cases += 1
+                a = given.split(" ")
+                if kind == "parse":
+                    r = facility.parse(given)
+                    got = "-" if r is None else "%d %s %d %d" % (r.nonce, r.target, r.confirm, r.known)
+                elif kind == "plan":
+                    action, reason = facility.plan(a[0], a[1] == "1", a[2])
+                    got = action + (" " + reason if reason else "")
+                elif kind == "check":
+                    status, reason = facility.launch_check(*(x == "1" for x in a))
+                    got = status + (" " + reason if reason else "")
+                else:
+                    got = facility.reply(int(a[0]), a[1], a[2] if len(a) > 2 else "")
+                self.assertEqual(got, want, line)
+        self.assertGreaterEqual(cases, 20)
+
+    def test_launch_command_flies_the_editor_craft(self):
+        from kspsim.krpcserver import KrpcServer
+
+        sim = Simulator("orbit")
+        server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        server.start()
+        try:
+            go = lambda n, confirm=True: self.context(  # noqa: E731
+                server.context_port, ("KSPHMI/1 GO %d launch%s" % (n, " confirm" if confirm else "")).encode())
+            self.assertEqual(go(1), "KSPHMI/1 GO 1 refused not_in_editor")  # never from flight
+            sim.set_scene("space_center")
+            self.assertEqual(go(2), "KSPHMI/1 GO 2 refused not_in_editor")
+            sim.set_scene("vab")
+            sim.set_ship("empty")
+            self.assertEqual(go(3), "KSPHMI/1 GO 3 refused empty_craft")
+            sim.set_ship("kerbal_x")
+            sim.editor_dialog = True
+            self.assertEqual(go(4), "KSPHMI/1 GO 4 busy dialog")
+            sim.editor_dialog = False
+            self.assertEqual(go(5, confirm=False), "KSPHMI/1 GO 5 refused confirm_required")
+            self.assertEqual(sim.scene, "vab")
+            sim.editor_unsaved = True
+            uid = sim.vessel_uid
+            self.assertEqual(go(6), "KSPHMI/1 GO 6 ok")
+            self.assertEqual((sim.scene, sim.editor_unsaved), ("flight", False))
+            self.assertEqual(sim.reported()["situation"], "pre_launch")
+            self.assertEqual(self.context(server.context_port), "KSPHMI/1 flight")
+            self.assertEqual(go(6), "KSPHMI/1 GO 6 ok")  # a repeated nonce: the same reply, no second launch
+            self.assertEqual(sim.vessel_uid, uid + 1)
+            sim.set_scene("sph")
+            self.assertEqual(go(7), "KSPHMI/1 GO 7 ok")
+            self.assertEqual(sim.scene, "flight")
+            sim.set_scene("vab")
+            sim.facility_commands = False
+            self.assertEqual(go(8), "KSPHMI/1 GO 8 disabled")
+            self.assertEqual(sim.scene, "vab")
+        finally:
+            server.stop()
+
     def test_context_reply_carries_the_simulator_skin(self):
         from kspsim.krpcserver import KrpcServer
         from kspsim.sim import SKINS

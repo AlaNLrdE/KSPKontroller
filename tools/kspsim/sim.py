@@ -58,10 +58,12 @@ class Simulator:
         self.editor_group = "custom1"
         # The HMI's facility command (facility.py): on unless the control page turns it off (as HmiSceneCommands = 0 in
         # the plugin's config.xml); the launch site's vessel selection dialog open over the Space Center; an editor
-        # craft with unsaved changes (the first SPACE CENTER press then answers "unsaved").
+        # craft with unsaved changes (the first SPACE CENTER press then answers "unsaved"); a stock popup open in the
+        # editor (a launch then answers "busy dialog", as a pre-flight warning or the launch site's recover dialog).
         self.facility_commands = True
         self.launch_dialog = False
         self.editor_unsaved = False
+        self.editor_dialog = False
         self._facility_last: tuple[object, int, str] | None = None
         # MechJeb behind KSPHMIFlight.MechJeb* (the HMI's MechJeb scene): the shared fixture's values, Set validation
         # and engage/disengage/timed launch actions (tools/kspsim/mechjeb.py).
@@ -309,7 +311,9 @@ class Simulator:
     def facility_command(self, text: str, peer: object = None) -> str | None:
         """Answer one ``KSPHMI/1 GO`` datagram as KSPSerialIO's HmiContext does (None: no reply at all) and carry the
         action out on the simulated scene: a building opens its scene (the launch pad / runway only their vessel
-        selection dialog), SPACE CENTER leaves a dialog, the editor or the Tracking Station."""
+        selection dialog), SPACE CENTER leaves a dialog, the editor or the Tracking Station, and launch (from the VAB
+        / SPH with a craft that has parts) puts the simulated ship on the pad in flight (no runway in the physics:
+        the SPH launches to the pad too)."""
         go = facility.parse(text)
         if go is None:
             return None
@@ -345,6 +349,14 @@ class Simulator:
         if action == "CloseLaunchDialog":
             self.launch_dialog = False
             return "ok", "", None
+        if action == "Launch":
+            status, reason = facility.launch_check(self.ship != "empty", self.editor_dialog, True, go.confirm)
+            if status != "ok":
+                return status, reason, None
+            self.editor_unsaved = False  # the stock launch saves the craft first
+            self.load("pad")
+            self.map_fixture = "map_view_pad_v1.txt"  # as the "pad" scenario
+            return "ok", "", "flight"
         if action == "LeaveEditor" and self.editor_unsaved and not go.confirm:
             return "unsaved", "", None
         self.editor_unsaved = False
