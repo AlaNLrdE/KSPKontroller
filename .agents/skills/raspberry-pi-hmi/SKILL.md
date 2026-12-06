@@ -1237,6 +1237,10 @@ the cockpit layout render test): update them.
 - The touch overlays (status bar, control strip, MAIN SCREEN sheet) take `chrome_style(skin)` (`touchstatus.hpp`):
   face + colours per skin; `main.cpp` passes the touch Display's skin and puts it in the overlay's repaint key.
   `skin_typeface(skin)` is the one place that maps a skin to its font file (Display's SIMULATOR badge uses it too).
+- The touch overlay's repaint key is `touch_overlay_key(skin, status)`: the bar's text alone (`TouchStatus::key()`)
+  has no skin, and the skin changes inside `draw()` (`Display::resolve_skin`). `main.cpp` calls `resolve_skin(snap)`
+  before keying the overlay; without both, the header and strip stayed in bit16/bit8 (or any old skin) after a
+  numpad key or context switch (user, 2026-12-06; test `touch_overlay_repaints_on_a_skin_change`).
 - `apollo.cpp`'s `brass` is thread_local and set only while ApolloSkin draws: code called from outside (e.g.
   `ApolloSkin::badge_slot` from Display) must test the member `steampunk_`, or it takes Apollo's branch.
 - `Canvas::on_text` is NOT copied into art canvases (`same_screen_as` copies `on_box` / `on_layout_text` only): a

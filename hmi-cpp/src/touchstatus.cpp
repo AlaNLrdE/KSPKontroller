@@ -63,6 +63,10 @@ std::string TouchStatus::key() const {
            vessel + '|' + notice + (notice_bad ? "!" : "");
 }
 
+std::string touch_overlay_key(const std::string& skin, const TouchStatus* status) {
+    return skin + '#' + (status ? status->key() : std::string());
+}
+
 const char* touch_caution_words(Caution c, bool link_lost) {
     switch (c) {
         case Caution::NoLink: return link_lost ? "LINK LOST" : "SEARCHING";

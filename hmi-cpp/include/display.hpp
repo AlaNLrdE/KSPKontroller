@@ -414,6 +414,10 @@ public:
     /// The keyboard choice and the last context value seen: main.cpp carries them over a rebuild of the display.
     const SkinChoice& skin_choice() const { return choice_; }
     void restore_skin_choice(const SkinChoice& choice) { choice_ = choice; }
+    /// Applies the frame's skin request (keyboard or context reply, the latest wins; else [display] skin). draw()
+    /// does it first; main.cpp also calls it before keying the touch overlay, so a skin change repaints the chrome
+    /// in the same frame. Idempotent for one snapshot.
+    void resolve_skin(const Snapshot& snap);
     /// ORBIT's body and apsis labels go through this when set (the apollo skin paints them in its lettering).
     std::function<Rect(const std::string&, float, Color, double, double, Anchor)> orbit_label;
     /// Optional skin override of the shared body material; radius and centre remain the orbital projection's actual geometry.
@@ -690,7 +694,6 @@ private:
     std::unique_ptr<RetroSkin> retro_;
     bool crt_effects_ = true, glyph_flicker_ = true;
     bool wire_retro_ = false, camera_retro_ = false;
-    void resolve_skin(const Snapshot& snap);  ///< keyboard or context reply (the latest request), [display] skin: before the frame's target is chosen
     bool pixels_failed_ = false;             ///< no logical render target: a pixel skin is shown as terminal
     std::vector<uint32_t> retro_pixels_;
 };
