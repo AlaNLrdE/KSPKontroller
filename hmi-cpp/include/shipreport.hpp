@@ -153,6 +153,9 @@ struct EditorPage {
     std::vector<EditorRow> left, right;
 };
 std::string editor_mode_label(const std::string& mode);
+/// The editor header: the building ("SPH" in the Spaceplane Hangar, else "VAB"), the separator and the page
+/// ("SPH \xC2\xB7 CONSTRUCTION"). Painters use it instead of a fixed "VAB" (visual QA K1-23, K2-34).
+std::string editor_header_label(const std::string& scene, const std::string& mode, const char* separator = " \xC2\xB7 ");
 EditorPage editor_page(const ShipReport& report);
 struct PageSlice { size_t begin = 0, end = 0, page = 0, pages = 1; };
 PageSlice page_slice(size_t count, size_t rows, double received);
