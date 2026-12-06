@@ -294,6 +294,15 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   run's PNG needs `LD_LIBRARY_PATH` / `KSPHMI_FONT` from `hmi_env` (build/hmi-cpp-deps) when SDL2 is not installed.
   A new skin screen kind must be keyed in ApolloSkin::key_for / GameSkin::draw or the cached art of the last
   screen stays under it. Render tests compare on_text output with spaces removed (letter-spaced skins draw glyph runs).
+- Lessons from the 2026-12-06 visual QA (scene files): `CockpitPainter::legend_base` is ignored by Classic's lamp
+  (clamped to 1.7u), and a font's "-" is a few pixels whatever the size, so MechJeb's steppers draw bars
+  (`stepper_glyph`) instead of "-" / "+" legends. Apollo / Steampunk right-align segment windows inside their face:
+  put a caption at the face's right (TopRight), not its left, or it ends up far from the digits. Layout-only
+  regressions live in `tests/test_qa_scenes.cpp` (its own small `Surface` canvas; no Display needed), registered
+  as ctest `qa_scenes`. The three render failures on the Mac (Steampunk STOWED, 1260x840 IMPACT, Classic portrait
+  resource labels) predate it (Arial vs FreeSans).
+  The CAMERAS main-portrait 1.2u margin is deliberate (test_render requires the picture within 3u of the canvas
+  width and as large as the landscape one): the 2.5u margin of SIM-02 needs a design decision first.
 - Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
   (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
 

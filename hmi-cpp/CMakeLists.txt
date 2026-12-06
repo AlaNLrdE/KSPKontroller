@@ -166,6 +166,10 @@ add_test(NAME audio_preview COMMAND ksphmi_audio_preview ${CMAKE_CURRENT_BINARY_
 add_executable(ksphmi_render_tests tests/test_render.cpp)
 target_link_libraries(ksphmi_render_tests PRIVATE ksphmi_ui)
 add_test(NAME render COMMAND ksphmi_render_tests)
+# Visual-QA regressions of the scene files (docs/design-reviews/visual-qa-dual-20261206.md).
+add_executable(ksphmi_qa_scene_tests tests/test_qa_scenes.cpp)
+target_link_libraries(ksphmi_qa_scene_tests PRIVATE ksphmi_ui)
+add_test(NAME qa_scenes COMMAND ksphmi_qa_scene_tests)
 target_compile_definitions(ksphmi_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
 target_compile_definitions(ksphmi_render_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
 target_compile_options(ksphmi_tests PRIVATE -Wno-missing-field-initializers)
