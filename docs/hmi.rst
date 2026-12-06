@@ -3690,10 +3690,11 @@ in ``~/dev/run/ksphmi``: ``env``, ``config.local.toml``, ``intro.env``, ``intro-
    warns when the console cursor rule is missing;
 #. takes the Pi's deploy lock (``~/dev/run/ksphmi/.deploy.lock``: one deploy or install at a time, from the Mac,
    the PC or the Pi);
-#. cross-compiles ``ksphmi`` and its test programs here (``./ci build_hmi_pi``, see :doc:`building`), copies them
+#. cross-compiles ``ksphmi``, ``ksptui`` (:doc:`tui`, "Raspberry Pi") and their test programs here (``./ci build_hmi_pi``, see :doc:`building`), copies them
    with the ``hmi-cpp/`` files (``config.toml``, ``assets``, ``systemd``, ``tests``, sources) to
-   ``~/.local/share/ksphmi.next`` and runs the C++ tests and the kiosk and screenshot tests there. Only when they
-   pass does it install ``~/.local/bin/ksphmi`` by rename (the previous one kept as ``ksphmi.prev``) and replace
+   ``~/.local/share/ksphmi.next`` and runs the C++ tests, the kiosk and screenshot tests and a ``ksptui --dump``
+   frame there. Only when they all pass does it install ``~/.local/bin/ksphmi`` and ``~/.local/bin/ksptui`` by
+   rename (the previous ones kept as ``ksphmi.prev`` and ``ksptui.prev``; nothing starts ``ksptui``) and replace
    ``~/.local/share/ksphmi`` with the staged files. A failure stops here and the running service keeps its old
    binary. Without a cross compiler it warns and builds on the Pi instead (``cmake`` Release, ``-j4``, in
    ``~/.cache/ksphmi-build``, kept for incremental builds), which is much slower;
