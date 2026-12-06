@@ -2183,6 +2183,16 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bo
     Rect box;
     std::vector<Pt> shape;
     auto P = [](double x, double y) { return Pt{static_cast<float>(x), static_cast<float>(y)}; };
+    // An upward pin on top of an earlier one (IMPACT and Ap a few pixels apart on a descent, visual QA 2026-12-05)
+    // turns to the side that is free: its tip stays on the point.
+    // The side covering the least (a planet's disc weighs little next to a pin or the vessel icon).
+    if (dir == 0 && !orbit_labels_.free(Rect::f(p.x - w / 2, p.y - tip - h, w, h))) {
+        const Rect sides[] = {Rect::f(p.x - w / 2, p.y - tip - h, w, h), Rect::f(p.x + tip, p.y - h / 2, w, h),
+                              Rect::f(p.x - tip - w, p.y - h / 2, w, h)};
+        long best = orbit_labels_.overlap(sides[0]);
+        for (int i = 1; i < 3; ++i)
+            if (const long o = orbit_labels_.overlap(sides[i]); o < best) best = o, dir = i;
+    }
     if (dir == 0) {
         box = Rect::f(p.x - w / 2, p.y - tip - h, w, h);
         shape = {P(box.x, box.y), P(box.right(), box.y), P(box.right(), box.bottom()), P(p.x + tip, box.bottom()),

@@ -412,7 +412,22 @@ void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies,
             cl.members.emplace_back(n.rfind("body:", 0) == 0 ? upper(n.substr(5)) : n, f.tags[i].value);
         }
         f.dim = 1;
-        const Rect box = pin(f, at, cl.legend, Color{255, 255, 255});
+        // A cluster pin that would land on a pin drawn before it (AN on KERBIN ·3, visual QA 2026-12-05) rises until
+        // it is clear (at most 6u), a leader line joining its tip to the cluster.
+        Pt tip = at;
+        {
+            const double w = c.text_width(c.font(1.5f), cl.legend) + .9 * u, h = 2.0 * u, t = .6 * u;
+            auto clear = [&](Pt q) {
+                const Rect b = Rect::f(q.x - w / 2, q.y - t - h, w, h);
+                for (const Rect& r : f.labels)
+                    if (r.collides(b)) return false;
+                return true;
+            };
+            for (int k = 0; k < 6 && !clear(tip); ++k) tip.y -= float(u);
+            if (!clear(tip)) tip = at;
+            if (tip.y != at.y) c.line(at, tip, float(std::max(1.0, .15 * u)), f.k(Color{255, 255, 255}));
+        }
+        const Rect box = pin(f, tip, cl.legend, Color{255, 255, 255});
         placer.reserve(box);
         f.mark("cluster", at);
         f.info.clusters.push_back(std::move(cl));
