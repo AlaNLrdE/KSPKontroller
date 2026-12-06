@@ -20,6 +20,10 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
 add_compile_options(-Wall -Wextra -Wno-unused-parameter)
+# No fused multiply-add contraction: GCC contracts a * b + c into one FMA by default on aarch64 (the Pi) but not on
+# x86-64, so the same geometry rounded differently there and a value on a comparison boundary (ORBIT's view fit)
+# changed the Pi's layout. One rounding everywhere keeps the render and layout tests platform independent.
+add_compile_options(-ffp-contract=off)
 
 if(EMSCRIPTEN)
   # The HMI in a web browser (./ci build_hmi_web, docs/hmi.rst "HMI in the browser"): wasm32 with Emscripten's own

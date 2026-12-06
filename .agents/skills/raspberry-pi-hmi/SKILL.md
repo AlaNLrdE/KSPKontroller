@@ -200,6 +200,7 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
 - WSL can fail with `Wsl/Service/E_UNEXPECTED` for minutes: wait with a background loop on
   `wsl.exe -d Ubuntu -e true`; never `wsl --shutdown` (other agents use it). No PIL in the venv: crop PNGs
   with a stdlib zlib script.
+- PC passes, Pi fails a render/layout test (2026-12-05): suspect FMA, not fonts. aarch64 GCC fused a * b + c, x86-64 did not; ORBIT's fit compared a*(1+e) with p/(1-e) (same apoapsis) and the 1-ulp difference switched the view. Now `-ffp-contract=off` + a 1e-9 relative slack. Diagnose: run the cross-built test in /tmp on the Pi with `KSPHMI_LAYOUT_CASE=... KSPHMI_LAYOUT_DUMP=1` (every audited text box) and diff with the PC run.
 - ORBIT's plot area is short (about 12 % of the screen height at 3:2): labels belong beside markers (side
   margins are reserved for them); labels above/below a marker at the view's edge leave the clip.
 
