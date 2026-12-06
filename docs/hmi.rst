@@ -2719,16 +2719,16 @@ normal telemetry frames draw the live values and plots only. Font atlases are ke
 family and size. See ``assets/steampunk/README.md`` for provenance and demo capture commands.
 
 ``[display] skin`` selects ``auto`` (shipped default), ``apollo``, ``steampunk``, ``classic``,
-``ksp1``, ``ksp2`` or ``terminal`` (never picked by ``auto``). ``auto`` follows the game that answers (user, 2026-11-16): ``ksp1`` (KSP1 Stock) when
+``ksp1``, ``ksp2``, ``terminal`` or ``bit8`` (the last two are never picked by ``auto``). ``auto`` follows the game that answers (user, 2026-11-16): ``ksp1`` (KSP1 Stock) when
 kRPC answers for KSP 1, ``ksp2`` (KSP2 Redux) when the Redux UDP endpoint answers, and ``ksp1`` before any game.
 Each source marks its snapshots (``Snapshot::game``); a ``source = "auto"`` HMI switches with the game.
 
 Terminal (retro) skin
 ^^^^^^^^^^^^^^^^^^^^^
 
-``terminal`` (owner, 2026-12-06) is the first of three planned retro skins (``bit8`` and ``bit16`` are reserved names):
+``terminal`` (owner, 2026-12-06) is the first of three retro skins (``bit8`` is below; ``bit16`` is a reserved name):
 a green phosphor console of lettering and stroked lines on black. Select it with ``[display] skin = "terminal"``,
-``--skin terminal`` or Ctrl+Shift+1 (with ``[input] hmi_shortcuts``; Ctrl+Shift+2 / 3 are reserved for the other two).
+``--skin terminal`` or Ctrl+Shift+1 (with ``[input] hmi_shortcuts``; Ctrl+Shift+2 is ``bit8``, Ctrl+Shift+3 is reserved).
 ``RetroSkin`` (``include/retroskin.hpp``) holds the variant, its palette, typeface and materials; ``RetroPainter``
 gives the shared compositions (COCKPIT, MECHJEB, ORBIT, MAP, VESSEL, DOCKING, CONTRACTS, GLANCE, CAMERAS, the touch
 panel, popups) the same materials. Its screens use the KSP skins' geometry.
@@ -2798,6 +2798,55 @@ panel, popups) the same materials. Its screens use the KSP skins' geometry.
 
 The Pi's frame time with this skin (the full-screen overlay blend and the rain on the software renderer) has not
 been measured yet.
+
+8-BIT (pixel) skin
+^^^^^^^^^^^^^^^^^^
+
+``bit8`` (owner, 2026-12-06; display name "8-BIT") is the second retro skin: an 8-bit home-console era look in an
+original style (no logo, character, sprite, screen layout, font or hardware palette of any console or game). Select
+it with ``[display] skin = "bit8"``, ``--skin bit8`` or Ctrl+Shift+2; ``auto`` never picks it. The code is in
+``include/retro_pixel.hpp``, ``src/retro_pixel.cpp`` (pipeline, sprites, touch chrome), ``src/retro_bit8.cpp``
+(``PixelPainter``, ``PixelSkin``) and ``include/pixfont.hpp`` / ``src/pixfont.cpp`` (the glyph tables);
+``RetroSkin::draw`` only hands over to ``PixelSkin``.
+
+* **Pixel pipeline** (shared by every pixel variant; ``bit16`` plugs in with its own ``PixelStyle``). The whole
+  frame is drawn on a logical canvas of W/4 x H/4 pixels (``Canvas::set_pixels``: main 420x630, touch 270x480; a
+  remainder of other sizes is left black) and copied to the screen once per frame with nearest-neighbour by exactly 4
+  (``Canvas::present_pixels``). The canvas unit ``u`` is divided as well, so every layout and shared composition
+  runs unchanged. ``Display::draw`` chooses the mode before its layer cache, so the cached art, the layer and the
+  NavBall-only ``animate()`` path all live in logical pixels. Without render targets the skin falls back to
+  ``terminal`` with a warning.
+* **Palette.** ``Canvas::Retro::flat``: every colour drawn is replaced by the nearest of 15 (``#000000``,
+  ``#FCFCFC`` ink, ``#BCBCBC`` edge, ``#7C7C7C`` dim and stale values, ``#202848`` key, ``#58D854`` good,
+  ``#F8B800`` caution and titles, ``#E43418`` warning, ``#3CBCFC`` accent, ``#0070EC``, ``#0058F8``, ``#00A844``,
+  ``#AC6418``, ``#7C3C00``, ``#B894FC`` planned); shapes under half alpha are not drawn, the others are opaque;
+  gradients become their mean colour; primitives are drawn on whole pixels (no feathering); textures are blocked
+  unless made by the skin. The render test ``bit8_frames_use_only_the_palette_on_whole_pixel_blocks`` checks every
+  pixel of several scenes on both screens, and that the frame is constant inside every 4x4 block.
+* **Lettering.** Our own bitmap faces behind ``Canvas::font`` / ``text`` / ``text_width``: 5x7 in a 6 px cell at
+  1x, 2x and 3x, and a 3x5 tiny face (4 px cell) for sizes under 7 logical px or at most 2.0 ``u``. Capitals only; a
+  character without a glyph is drawn as a box, and the test ``bit8_faces_cover_every_character_the_scenes_draw``
+  lists any such character. Measured text gets 2 px of leading, since the faces have none.
+* **Controls in the skin's own idiom** (owner, 2026-12-06), through whole-control hooks of ``CockpitPainter``
+  (``sas_mode``, ``choice``, ``group_key``, ``guard_cover``, ``vessel_3d``; defaults keep the other skins as they
+  were): windows are dialog boxes (white rule, grey inner rule, notched corners, amber title in the top rule); SAS
+  MODE, the speed reference and MechJeb's choices are menu entries with our own 7x7 icons, the chosen one shown by
+  palette swap with a blinking arrow cursor; switches are the word pair ON / OFF with the active word swapped;
+  guards are a striped tile with a padlock and LOCK that flips to the key; action groups are numbered slots;
+  meters are rows of blocks, with icon sprites for the resources; the header and the touch status bar are score
+  lines (a tiny label over its value); the strip's previous / next are chunky arrow sprites. Hit boxes are the
+  same layouts (logical rects; ``main.cpp`` divides a screen point by ``Canvas::pixels()``).
+  It also takes the hooks the terminal skin introduced: ``module_row`` (MechJeb's menu column as menu entries,
+  green blocks for a working module), ``badge`` (a finished contract as a lit tile), ``meter`` (GLANCE's throttle
+  as a block meter) and ``ChromeStyle::painter`` (``pixel_chrome``: the touch chrome through the shared entry
+  points, on the overlay's logical canvas).
+* **No 3D, no photographs** (decision D5). The NavBall is a two-tone disc computed per logical pixel from the
+  attitude with sprite markers (``Navball::Wire::disc`` / ``symbol``); planets are procedural two-tone sprite globes
+  (``pixel::globe``, also MAP VIEW through ``Canvas::Retro::globe``); VESSEL offers WIRE / FUEL / HEAT / STATE only
+  and a 3D request shows the wire view; a camera feed is reduced to four grey-green steps with a 4x4 ordered dither
+  at the size it is shown at (``pixel::feed``).
+
+The Pi's frame time with this skin has not been measured yet.
 
 KSP1 Stock and KSP2 Redux themes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -3065,8 +3114,8 @@ in the table (KSP's flight keys) keeps working in the HMI window, as does the Me
      - quicksave / quickload
    * - Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5
      - classic / apollo / steampunk / ksp1 / ksp2 skin until the HMI exits, over the context reply and ``[display] skin``
-   * - Ctrl+Shift+1
-     - terminal skin (Ctrl+Shift+2 / 3 are reserved for the bit8 / bit16 skins)
+   * - Ctrl+Shift+1 / Ctrl+Shift+2
+     - terminal / bit8 skin (Ctrl+Shift+3 is reserved for the bit16 skin)
    * - Ctrl+M
      - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
        KSP's map view) and never ramps the throttle

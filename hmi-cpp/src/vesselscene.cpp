@@ -82,21 +82,24 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
         // S-019: the data column on the skin's data module (Apollo's charcoal module, as ORBIT DATA).
         p.data_module(c, Rect::f(l.data.x + .8 * u, l.data.y + 3.2 * u, l.data.w - 1.6 * u, l.data.h - 4.0 * u), true);
         if (!eva) {
-            for (int i = 0; i < VESSEL_MODES; ++i)
+            // A skin without a 3D model (CockpitPainter::vessel_3d, the pixel skins) has no REAL key and no 3D switch.
+            for (int i = p.vessel_3d() ? 0 : 1; i < VESSEL_MODES; ++i)
                 p.lamp(c, l.modes[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), Lamp::Off, true);
             p.keycap(c, l.key, "Ctrl+0");
-            p.lamp(c, l.view3d, "3D", Lamp::Off, true);
+            if (p.vessel_3d()) p.lamp(c, l.view3d, "3D", Lamp::Off, true);
             c.rounded_rect(l.drawing, float(.6 * u), p.well());  // the view's dark well, as the VESSEL panel's
         }
         return;
     }
     if (!eva) {
-        for (int i = 0; i < VESSEL_MODES; ++i) {
+        // without a 3D model REAL is drawn as (and lights) WIRE
+        const VesselMode lit_mode = !p.vessel_3d() && mode == VesselMode::Real ? VesselMode::Wire : mode;
+        for (int i = p.vessel_3d() ? 0 : 1; i < VESSEL_MODES; ++i) {
             const auto m = static_cast<VesselMode>(i);
-            p.lamp(c, l.modes[size_t(i)], vessel_mode_name(m), m != mode ? Lamp::Off : m == VesselMode::Heat ? Lamp::Amber : Lamp::Green,
-                   false);
+            p.lamp(c, l.modes[size_t(i)], vessel_mode_name(m),
+                   m != lit_mode ? Lamp::Off : m == VesselMode::Heat ? Lamp::Amber : Lamp::Green, false);
         }
-        p.lamp(c, l.view3d, "3D", view_3d && *view_3d ? Lamp::Green : Lamp::Off, false);
+        if (p.vessel_3d()) p.lamp(c, l.view3d, "3D", view_3d && *view_3d ? Lamp::Green : Lamp::Off, false);
     }
     draw_vessel(eva ? Rect::f(l.view.x + 1.4 * u, l.view.y + 5.4 * u, l.view.w - 2.8 * u, l.view.h - 6.8 * u)
                     : l.drawing);

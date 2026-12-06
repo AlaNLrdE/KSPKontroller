@@ -149,7 +149,7 @@ background, never with copied rows, which ghost the neighbouring line). Check th
   (flat 128,128,255), as the render tests' FakeLookCache does, then `ksphmi --dual --demo-waiting search`. In bash
   use `env KSPHMI_LOOK_CACHE=... ./ksphmi`: an assignment produced by `${VAR:+X=Y}` is not an assignment.
 * Retro skins (2026-12-06): `terminal` is variant `RetroVariant::Terminal` of `RetroSkin` (`hmi-cpp/include/retroskin.hpp`,
-  `src/retroskin.cpp`); `bit8` and `bit16` are reserved names for the next two variants. Capture it with
+  `src/retroskin.cpp`); `bit16` is the reserved name of the next variant. Capture it with
   `--skin terminal` like any other skin (`--screenshot` turns its glyph flicker off; the code rain of the waiting
   screens depends on `--seconds`, so two captures at different seconds differ). Its one-hue rule is checked by the
   render test `terminal_skin_is_one_hue_on_every_scene_with_rain_and_flicker` (every non-background pixel has
@@ -162,3 +162,12 @@ background, never with copied rows, which ghost the neighbouring line). Check th
   reads as another skin's widget in green (a lever, a boxed key, an icon tile, a card) is a defect. A skin replaces
   a control's whole drawing through hooks with do-nothing defaults (`CockpitPainter::cockpit` / `module_row` /
   `badge` / `meter`, `ChromeStyle::painter`), always on the shared layout's rectangles so hit tests hold.
+  `bit8` ("8-BIT", 2026-12-06, `RetroVariant::Bit8`; `include/retro_pixel.hpp`, `src/retro_pixel.cpp`,
+  `src/retro_bit8.cpp`, the faces in `src/pixfont.cpp`) is captured with `--skin bit8`: every capture must have only
+  its 15 palette colours and identical 4x4 pixel blocks (render test
+  `bit8_frames_use_only_the_palette_on_whole_pixel_blocks`; `KSPHMI_SHOTS=DIR` saves `bit8_*.png`). Captures go to
+  `real/bit8/` on the Mac; shoot the waiting screens from a `-DKSPHMI_HIDE_ADDRESSES=ON` build (a second build
+  directory, `cmake -S hmi-cpp -B build/hmi-cpp-hidden -DKSPHMI_HIDE_ADDRESSES=ON`), or they show the LAN address.
+  In dual captures MECHJEB and COCKPIT are touch-screen scenes: `mechjeb-main.png` shows INSTRUMENTS. Read the
+  PNGs at half size with nearest-neighbour; a smooth downscale invents colours. Landscape single-window bit8 draws
+  but is not fitted (its landscape tests are skipped).

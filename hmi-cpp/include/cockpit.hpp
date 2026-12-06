@@ -225,6 +225,28 @@ public:
     virtual void veil(Canvas& c, const Rect& r);
     /// Click feedback around a control (live): "sent" outline, "rejected" amber outline.
     virtual void feedback(Canvas& c, const Rect& r, CockpitInput::Feedback f, double now);
+
+    // Whole-control hooks (owner, 2026-12-06): a skin may draw a control in its own idiom inside the control's
+    // cell, instead of only recolouring the shared drawing. The cell (and so the hit box) never changes. The
+    // defaults are exactly what the compositions drew before the hooks existed.
+    /// A SAS mode key (`index` in SAS_MODES_HMI order). Default: a lamp with the mode's icon over its legend.
+    virtual void sas_mode(Canvas& c, const Rect& r, int index, const std::string& legend, Lamp lit, bool art);
+    /// One entry of a group of which one is chosen (speed reference, MechJeb's path and choice lists). Default: a lamp.
+    virtual void choice(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) {
+        lamp(c, r, legend, lit, art);
+    }
+    /// An action group's key. Default: a lamp.
+    virtual void group_key(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) {
+        lamp(c, r, legend, lit, art);
+    }
+    /// The whole closed cover of a guarded control in `r` (live), with its legend. Default: false, and paint_guarded
+    /// draws guard(), the key-coloured plate, the legend and the glint.
+    virtual bool guard_cover(Canvas& c, const Rect& r, const std::string& legend, Lamp lit) {
+        (void)c, (void)r, (void)legend, (void)lit;
+        return false;
+    }
+    /// Whether the skin shows the vessel as a 3D model (VESSEL's REAL mode key and 3D switch). Default: yes.
+    virtual bool vessel_3d() const { return true; }
 };
 
 /// A guarded control's live cover: closed, the stripes with a solid key cap coloured plate (guard_plate) carrying

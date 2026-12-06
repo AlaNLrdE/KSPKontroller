@@ -1190,6 +1190,12 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         const double off = std::acos(std::clamp(dot(P.forward, (v.center - pose.eye) * (1 / D)), -1.0, 1.0));
         if (off - std::asin(std::clamp(b.radius / D, 0.0, 1.0)) > half_diagonal) continue;
         const bool star = v.index == sun;
+        if (c.retro && c.retro->globe) {  // a pixel skin: its own sprite globe (retro_pixel.hpp)
+            if (!v.at) continue;
+            ++info.spheres;
+            c.retro->globe(c, v.at->first, v.at->second, rs, b.name);
+            continue;
+        }
         if (star) {
             if (!v.at) continue;
             ++info.spheres;

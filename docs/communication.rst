@@ -172,7 +172,7 @@ The eight recognized facility views are ``space_center``, ``vab``, ``sph``, ``mi
 may still be returned by the responder; a reply does not automatically create an HMI facility view.
 The C++ parser accepts only ASCII and recognized facility keys for its scene field.
 
-The simulator can append ``skin=NAME`` (``classic``, ``apollo``, ``steampunk``, ``ksp1``, ``ksp2``, ``terminal``)::
+The simulator can append ``skin=NAME`` (``classic``, ``apollo``, ``steampunk``, ``ksp1``, ``ksp2``, ``terminal``, ``bit8``)::
 
    KSPHMI/1 flight skin=apollo
 

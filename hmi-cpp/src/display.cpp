@@ -8,6 +8,7 @@
 #include "facilitytouch.hpp"
 #include "mechjebpage.hpp"
 #include "gameskin.hpp"
+#include "retro_pixel.hpp"
 #include "retroskin.hpp"
 #include "orbitart.hpp"
 #include "resource_ui.hpp"
@@ -160,7 +161,7 @@ Display::Display(const Config& cfg, Canvas& canvas)
     log::info("ksphmi.display", "skin: " + skin_ + (config_skin_ == "auto" ? " (auto until a game answers)" : " (config)"));
 }
 
-bool Display::known_skin(const std::string& name) { return name == "classic" || name == "apollo" || name == "steampunk" || name == "ksp1" || name == "ksp2" || name == "terminal"; }
+bool Display::known_skin(const std::string& name) { return name == "classic" || name == "apollo" || name == "steampunk" || name == "ksp1" || name == "ksp2" || name == "terminal" || name == "bit8"; }
 
 void Display::set_skin(const std::string& name, const char* why) {
     if (!known_skin(name) || name == skin_) return;
@@ -681,7 +682,7 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
             c_.text(tag, caption_units, Color{150, 156, 162}, plot.x + .6 * u, caption_y);
-        } else if (vessel_mode_ == VesselMode::Real && !model_drawn_) {  // REAL without a model: the wireframe, and why
+        } else if (vessel_mode_ == VesselMode::Real && !model_drawn_ && !(c_.retro && c_.retro->flat)) {  // REAL without a model: the wireframe, and why
             const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
             c_.text(note, fit_units(c_, note, caption_units, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         }
@@ -995,6 +996,19 @@ void Display::draw(const Snapshot& snap, double now) {
     if (snap.body_looks) OrbitArt::set_looks(snap.body_looks);
     if (snap.body_details) OrbitArt::set_details(snap.body_details);
     if (snap.body_reliefs) OrbitArt::set_reliefs(snap.body_reliefs);
+    // A pixel skin (retro_pixel.hpp) draws the whole frame on a logical canvas: chosen before the layer, which has
+    // the canvas's size. The frame is copied to the screen once, at the end (present_pixels).
+    resolve_skin(snap);
+    if (const int px = pixel_scale_of(skin_); px != c_.pixels()) {
+        c_.flush();
+        free_layer();
+        if (!c_.set_pixels(px)) {
+            log::warning("ksphmi.display", "skin " + skin_ + ": no logical render target (" + SDL_GetError() + "), showing terminal");
+            pixels_failed_ = true;
+            resolve_skin(snap);
+        }
+    }
+    if (c_.pixels() > 1) c_.set_target(nullptr);
     layer_valid_ = false;
     if (layer_cache_ && !layer_) {
         layer_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, c_.w, c_.h);
@@ -1005,7 +1019,11 @@ void Display::draw(const Snapshot& snap, double now) {
             layer_cache_ = false;
         }
     }
-    if (!layer_cache_) return draw_screen(snap, now);
+    if (!layer_cache_) {
+        draw_screen(snap, now);
+        c_.present_pixels();
+        return;
+    }
     // Everything goes into the layer; the NavBall reports its globe square just before drawing the globe, so
     // the pixels under it (panel, apollo bezel well) can be put back before each NavBall-only frame.
     c_.set_target(layer_);
@@ -1015,6 +1033,7 @@ void Display::draw(const Snapshot& snap, double now) {
     c_.set_target(nullptr);
     c_.blit(layer_, Rect(0, 0, c_.w, c_.h), Rect(0, 0, c_.w, c_.h));
     c_.flush();
+    c_.present_pixels();
 }
 
 void Display::capture_under_globe(const Rect& square) {
@@ -1036,6 +1055,7 @@ void Display::capture_under_globe(const Rect& square) {
 
 bool Display::animate() {
     if (!layer_cache_ || !layer_valid_ || popup_rect_.w > 0) return false;
+    if (c_.pixels() > 1) c_.set_target(nullptr);  // the logical canvas again (present_pixels left the screen selected)
     c_.blit(layer_, Rect(0, 0, c_.w, c_.h), Rect(0, 0, c_.w, c_.h));
     c_.blit(under_, Rect(0, 0, under_rect_.w, under_rect_.h), under_rect_);
     const Rect keep = c_.clip();
@@ -1049,6 +1069,7 @@ bool Display::animate() {
         navball_.redraw(c_);
     c_.set_clip(keep);
     c_.flush();
+    c_.present_pixels();
     return true;
 }
 
@@ -1112,6 +1133,14 @@ Color stale_ink_of(const std::string& skin) {
 }
 }  // namespace
 
+void Display::resolve_skin(const Snapshot& snap) {
+    if (!chosen_skin_.empty()) set_skin(chosen_skin_, "keyboard");
+    else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
+    else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
+    else set_skin(config_skin_, "config");
+    if (pixels_failed_ && pixel_scale_of(skin_) > 1) set_skin("terminal", "no logical render target");
+}
+
 void Display::draw_scene(const Snapshot& snap, double now) {
     // Stale flight data (no sample for more than 3 s): every live value in the skin's dim value colour, the NavBall
     // frozen with a dim boresight, and a STALE tag on each panel. Cached art is drawn on its own canvases: untouched.
@@ -1119,14 +1148,11 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     // follows the game that answers (ksp1 for KSP 1 over kRPC, ksp2 for KSP2 Redux; user 2026-11-16). Each skin keeps
     // its own caches (built lazily, released with the Display), so switching back and forth costs nothing after
     // the first.
-    if (!chosen_skin_.empty()) set_skin(chosen_skin_, "keyboard");
-    else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
-    else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
-    else set_skin(config_skin_, "config");
+    resolve_skin(snap);
     // A one-hue retro skin: the guard stays on the canvas while that skin is shown (also for Display::animate() and
     // the tags and badges drawn after the skin), and comes off with any other skin.
     c_.retro = retro_guard(skin_);
-    if (c_.retro) c_.retro->halo = crt_effects_;
+    if (c_.retro) c_.retro->halo = crt_effects_ && !c_.retro->flat;
     else navball_.wire.reset();
     const bool old = snap.state == State::Flight && stale(snap, now);
     struct Restore {
@@ -1427,12 +1453,17 @@ void Display::camera_image(const Rect& viewport) {
     const std::shared_ptr<const CameraFrame> f = cameras_ ? cameras_->frame : nullptr;
     if (!f || f->w <= 0 || f->h <= 0 || f->pixels.size() != size_t(f->w) * size_t(f->h)) return;
     camera_drawn_ = true;
-    if (!camera_texture_ || camera_tw_ != f->w || camera_th_ != f->h) {
+    // A pixel skin: the feed is reduced at the size it is shown at (one texel a logical pixel), not at its own.
+    const bool flat = c_.retro && c_.retro->flat;
+    const Rect r = letterbox(viewport, double(f->w) / f->h);
+    if (flat && (r.w <= 0 || r.h <= 0)) return;
+    const int tw = flat ? r.w : f->w, th = flat ? r.h : f->h;
+    if (!camera_texture_ || camera_tw_ != tw || camera_th_ != th) {
         if (now_ - camera_failed_at_ < 1.0 && now_ >= camera_failed_at_) return;  // a failed GPU allocation: once a second
         c_.flush();
         if (camera_texture_) gpu::destroy(camera_texture_);
-        camera_texture_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, f->w, f->h);
-        camera_tw_ = f->w, camera_th_ = f->h, camera_uploaded_ = nullptr;
+        camera_texture_ = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, tw, th);
+        camera_tw_ = tw, camera_th_ = th, camera_uploaded_ = nullptr;
         if (!camera_texture_) {
             log::warning("ksphmi.display", fmt::str("camera texture %dx%d not created: ", f->w, f->h) + SDL_GetError());
             camera_failed_at_ = now_, camera_tw_ = camera_th_ = 0;
@@ -1444,7 +1475,12 @@ void Display::camera_image(const Rect& viewport) {
     if (camera_uploaded_ != f || camera_retro_ != c_.retro.has_value()) {
         c_.flush();  // the batch may still hold a copy of the previous frame
         camera_retro_ = c_.retro.has_value();
-        if (camera_retro_) {  // a one-hue skin: a one-bit ordered dither of the feed, INK on the background
+        if (flat) {  // four grey-green steps with an ordered dither (retro_pixel.hpp)
+            retro_pixels_.resize(size_t(tw) * size_t(th));
+            pixel::feed(pixel_style(retro_variant(skin_).value_or(RetroVariant::Bit8)), f->pixels.data(), f->w, f->h,
+                        retro_pixels_.data(), tw, th);
+            SDL_UpdateTexture(camera_texture_, nullptr, retro_pixels_.data(), tw * 4);
+        } else if (camera_retro_) {  // a one-hue skin: a one-bit ordered dither of the feed, INK on the background
             retro_pixels_.resize(f->pixels.size());
             retro_dither(f->pixels.data(), retro_pixels_.data(), f->w, f->h, c_.retro->ink, c_.retro->bg);
             SDL_UpdateTexture(camera_texture_, nullptr, retro_pixels_.data(), f->w * 4);
@@ -1454,7 +1490,6 @@ void Display::camera_image(const Rect& viewport) {
         camera_uploaded_ = f;
         ++camera_uploads_;
     }
-    const Rect r = letterbox(viewport, double(f->w) / f->h);
     const Canvas::RetroTextures ramp(c_);  // dithered above in a one-hue skin
     c_.image(camera_texture_, float(r.x), float(r.y), float(r.w), float(r.h));
 }

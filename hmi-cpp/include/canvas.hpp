@@ -97,7 +97,11 @@ constexpr float VALUE_FLOOR = type_ramp::CAPTION.size;
 class Font {
 public:
     Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold);
+    /// A bitmap face of the pixel skins (pixfont.hpp; `face` 0 = the 3x5 tiny face, 1 = 5x7) at `scale` px a dot:
+    /// no TTF, no anti-aliasing, a fixed advance, capitals only, a box for a character the face lacks.
+    Font(SDL_Renderer* renderer, int face, int scale);
     ~Font();
+    bool bitmap() const { return font_ == nullptr; }
     Font(const Font&) = delete;
     Font& operator=(const Font&) = delete;
 
@@ -117,6 +121,7 @@ private:
     TTF_Font* font_ = nullptr;
     SDL_Texture* atlas_ = nullptr;
     int atlas_w_, atlas_h_, pen_x_ = 1, pen_y_ = 1, shelf_h_ = 0, height_ = 0, px_ = 0;
+    int face_ = 0, scale_ = 1;  ///< bitmap faces only
     std::map<uint32_t, Glyph> glyphs_;
 };
 
@@ -180,6 +185,20 @@ public:
     /// (nullptr) then means this texture. Selects it as the target now.
     void set_screen(SDL_Texture* texture);
     SDL_Texture* screen() const { return screen_; }
+    /// The pixel pipeline of the pixel skins (retro_pixel.hpp): with `scale` > 1 the canvas becomes a logical canvas
+    /// of w / scale x h / scale pixels with u divided the same way, drawn into its own render target without
+    /// anti-aliasing; present_pixels() copies it to the real screen with nearest-neighbour by exactly `scale` (a
+    /// remainder of the real size stays cleared at the right / bottom edge). Layouts, caches and hit boxes are then
+    /// in logical pixels: a point of the real screen is divided by pixels(). 0 or 1 turns it off and restores w, h
+    /// and u. False (and off) when the render target cannot be made.
+    bool set_pixels(int scale);
+    int pixels() const { return pixel_scale_; }
+    /// Copy the logical canvas to the real screen (nothing without set_pixels). Call once per finished frame; the
+    /// real screen is then the render target (for a read-back or present) until the next set_target(nullptr).
+    void present_pixels();
+    /// The real screen's size (w and h without set_pixels).
+    int real_w() const { return pixel_scale_ > 1 ? real_w_ : w; }
+    int real_h() const { return pixel_scale_ > 1 ? real_h_ : h; }
     /// Exact, unclipped copy of `src` in `texture` to `dst` (pixels; use a texture with SDL_BLENDMODE_NONE).
     void blit(SDL_Texture* texture, const Rect& src, const Rect& dst);
 
@@ -304,6 +323,17 @@ public:
     /// drawing (ORBIT, VESSEL, MAP VIEW, popups, stale tags, badges) cannot show another hue or a fill in that skin.
     struct Retro {
         Color bg, faint, dim, ink, value, hot;
+        /// The pixel variants (bit8; retro_pixel.hpp): a flat palette instead of one hue. Every colour drawn is
+        /// replaced by the nearest of `palette` (exactly; nothing translucent is ever blended: a shape under half
+        /// alpha is not drawn, anything else is opaque), fills stay fills, primitives are drawn without feathering
+        /// on whole pixels (Bresenham lines, scanline discs), and text comes from the bitmap faces (pixfont.hpp)
+        /// behind the same font() / text() / text_width() calls. Textures stay blocked as in the one-hue skins.
+        bool flat = false;
+        const Color* palette = nullptr;
+        int colors = 0;
+        Color nearest(Color c) const;
+        /// A body drawn as the variant's own sprite globe (MAP VIEW; centre and radius in pixels).
+        std::function<void(Canvas&, double cx, double cy, double radius, const std::string& body)> globe;
         /// Live strokes get a wide FAINT stroke under polylines, arcs and rings (the cheap two-pass halo, D2).
         bool halo = false;
         /// The ramp step for a stroke or outline in colour `c` (alpha kept): warm cautions and warnings -> hot,
@@ -332,7 +362,16 @@ public:
     };
 
 private:
-    bool guarded() const { return retro && retro_raw_ == 0; }
+    bool guarded() const { return retro && !retro->flat && retro_raw_ == 0; }
+    bool flat() const { return retro && retro->flat; }
+    /// Flat palette: `c` becomes its palette colour, opaque; false when the shape is not drawn (under half alpha).
+    bool flat_ink(Color& c) const;
+    void pixel_rects(const std::vector<SDL_Rect>& rects, Color c);
+    void pixel_line(Pt a, Pt b, int thickness, std::vector<SDL_Rect>& out) const;
+    Font& bitmap_font(double px);
+    SDL_Texture* pixel_tex_ = nullptr;  ///< set_pixels: the logical canvas
+    int pixel_scale_ = 1, real_w_ = 0, real_h_ = 0;
+    bool real_aa_ = false;
     float retro_stroke() const { return std::max(1.0f, float(int(.13 * u + .5))); }
     int retro_textures_ = 0, retro_raw_ = 0;
     void begin(SDL_Texture* texture, int vertices, int indices);

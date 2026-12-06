@@ -478,6 +478,12 @@ function render() {
   ['classic', 'apollo', 'steampunk', 'ksp1', 'ksp2'].forEach(function (n, i) {
     sk.appendChild(el('button', { 'data-remote': 'skin', 'data-value': i + 1 }, n));
   });
+  // The retro skins have no numpad key: asked for by name on the context channel ('' = the HMI's own config).
+  s.choices.skins.slice(6).concat(['']).forEach(function (n) {
+    var b = el('button', { 'data-skin': n }, n || 'config');
+    if (n && s.skin === n) b.className = 'on';
+    sk.appendChild(b);
+  });
   options($('ship'), s.choices.ships, s.ship);
   var k = s.krpc;
   $('krpc').textContent = k ? (k.listening ? 'kRPC on ' + k.address + ':' + k.rpc_port + '/' + k.stream_port +
@@ -513,6 +519,7 @@ document.addEventListener('click', function (e) {
   else if (d.scenario) act({ action: 'scenario', value: d.scenario });
   else if (d.flag) act({ action: 'flag', name: d.flag, value: !S.game[d.flag] });
   else if (d.contract) act({ action: 'contract', id: d.contract, value: d.value });
+  else if (d.skin !== undefined) act({ action: 'skin', value: d.skin });
   else if (d.remote) act({ action: 'remote', key: d.remote, value: d.value === undefined ? null : +d.value });
   else if (d.throttle !== undefined) act({ action: 'throttle', value: +d.throttle / 100 });
   else if (b.id === 'pause') act({ action: 'pause', value: !S.paused });

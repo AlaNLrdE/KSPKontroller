@@ -1,4 +1,5 @@
 #include "retroskin.hpp"
+#include "retro_pixel.hpp"
 
 #include <algorithm>
 #include <array>
@@ -36,11 +37,13 @@ namespace ksphmi {
 
 std::optional<RetroVariant> retro_variant(const std::string& skin) {
     if (skin == "terminal") return RetroVariant::Terminal;
-    return std::nullopt;  // "bit8" and "bit16" are reserved (Ctrl+Shift+2 / 3)
+    if (skin == "bit8") return RetroVariant::Bit8;
+    return std::nullopt;  // "bit16" is reserved (Ctrl+Shift+3)
 }
 
 const char* retro_skin_name(RetroVariant v) {
     switch (v) {
+        case RetroVariant::Bit8: return "bit8";
         case RetroVariant::Terminal: break;
     }
     return "terminal";
@@ -49,13 +52,15 @@ const char* retro_skin_name(RetroVariant v) {
 const RetroPalette& retro_palette(RetroVariant v) {
     // BG #010602, FAINT #0E3A1A, DIM #259040, INK #40DC60, VALUE #96FFA0, HOT #DCFFD7; stale ink = DIM
     static const RetroPalette terminal{{1, 6, 2}, {14, 58, 26}, {37, 144, 64}, {64, 220, 96}, {150, 255, 160}, {220, 255, 215}, {37, 144, 64}};
-    (void)v;
-    return terminal;
+    // bit8 (retro_pixel.hpp): black, key, dim, edge, ink, caution; stale = dim #7C7C7C
+    static const RetroPalette bit8{{0, 0, 0}, {32, 40, 72}, {124, 124, 124}, {188, 188, 188}, {252, 252, 252}, {248, 184, 0}, {124, 124, 124}};
+    return v == RetroVariant::Bit8 ? bit8 : terminal;
 }
 
 std::optional<Canvas::Retro> retro_guard(const std::string& skin) {
     const auto v = retro_variant(skin);
-    if (!v || *v != RetroVariant::Terminal) return std::nullopt;
+    if (!v) return std::nullopt;
+    if (is_pixel_variant(*v)) return pixel_guard(*v);
     const RetroPalette& p = retro_palette(*v);
     Canvas::Retro g;
     g.bg = p.bg, g.faint = p.faint, g.dim = p.dim, g.ink = p.ink, g.value = p.value, g.hot = p.hot;
@@ -524,6 +529,7 @@ void RetroPainter::feedback(Canvas& c, const Rect& r, CockpitInput::Feedback f, 
 RetroSkin::RetroSkin(Display& display, RetroVariant variant)
     : d_(display), variant_(variant), pal_(retro_palette(variant)), net_(display.config().krpc.address) {}
 RetroSkin::~RetroSkin() {
+    pixel_.reset();
     gpu::destroy(panel_);
     gpu::destroy(overlay_);
     gpu::destroy(atlas_);
@@ -656,6 +662,12 @@ void RetroSkin::build(const Snapshot& s, const std::string& key) {
 }
 
 void RetroSkin::draw(const Snapshot& s, double now) {
+    if (is_pixel_variant(variant_)) {  // a pixel variant: its own screens and materials (retro_pixel.hpp)
+        if (!pixel_) pixel_ = std::make_unique<PixelSkin>(d_, variant_);
+        pixel_->draw(s, now);
+        builds = pixel_->builds;
+        return;
+    }
     Canvas& c = d_.canvas();
     TypefaceScope face(c, retro_font(variant_));
     const Canvas::NoTracking untracked(c);  // one monospaced face: no extra tracking
@@ -1112,7 +1124,7 @@ void RetroSkin::draw_flicker(Canvas& c, double now) {
 // Scanlines and vignette (D2) as ONE static texture per screen size, blended over the finished frame: every third
 // row (more on a dense panel) darkened, the corners darkened towards the edge. Black with alpha: it adds no hue.
 void RetroSkin::overlay(Canvas& c, const Rect& area) {
-    if (!crt || area.w <= 0 || area.h <= 0) return;
+    if (!crt || is_pixel_variant(variant_) || area.w <= 0 || area.h <= 0) return;
     if (!overlay_ || overlay_w_ != c.w || overlay_h_ != c.h) {
         gpu::destroy(overlay_), overlay_ = nullptr;
         SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, c.w, c.h, 32, SDL_PIXELFORMAT_ARGB8888);
