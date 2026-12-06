@@ -2574,7 +2574,9 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
     // Projected ellipse: centre - a e P + a cos E P + b sin E T, so each axis spans +-hypot(a P_i, b T_i).
     auto ellipse = [&](const Conic& c, double limit) {
         double e = c.eccentricity, a = c.p / (1 - e * e), b = a * std::sqrt(1 - e * e);
-        if (!(a * (1 + e) <= limit)) return false;
+        // `limit` is often this very apoapsis computed as p / (1 - e): a * (1 + e) is the same value up to rounding,
+        // which differed between the PC and the Pi (FMA) and switched the whole fit. A relative 1e-9 absorbs it.
+        if (!(a * (1 + e) <= limit * (1 + 1e-9))) return false;
         auto [px, py] = state.project(c.peri_direction);
         auto [tx, ty] = state.project(c.transverse);
         include(-a * e * px, -a * e * py, std::hypot(a * px, b * tx), std::hypot(a * py, b * ty));
@@ -2926,16 +2928,25 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                         {static_cast<float>(p.x + std::cos(a) * 1.3 * u), static_cast<float>(p.y + std::sin(a) * 1.3 * u)},
                         static_cast<float>(std::max(1.0, .14 * u)), sun);
             }
-            const double tw = c_.text_width(c_.font(small), "KERBOL"), th = small * 1.1 * u;
+            // The name's real box, through the skin's lettering hook (its size, case and spacing), at the first
+            // free spot round the mark: inwards, below, above, then beside it. Every pin, label plate and icon is
+            // already reserved; with no free spot the mark goes unnamed rather than lettered over a countdown.
+            Rect box;
+            {
+                const Canvas::Measure measure(c_);
+                box = orbit_text("KERBOL", small, Color{255, 206, 84}, 0, 0, Anchor::Center);
+            }
+            const double tw = box.w, th = std::max(double(box.h), small * 1.1 * u);
             const Pt spots[] = {{static_cast<float>(p.x - dx * (1.8 * u + tw / 2)), static_cast<float>(p.y + dy * 2.8 * u)},
-                                {p.x, static_cast<float>(p.y + 2.4 * u)}, {p.x, static_cast<float>(p.y - 2.4 * u)}};
-            Pt at = spots[0];
-            for (const Pt& q : spots)
-                if (label_free(Rect::f(q.x - tw / 2, q.y - th / 2, tw, th))) {
-                    at = q;
-                    break;
-                }
-            orbit_text("KERBOL", small, Color{255, 206, 84}, at.x, at.y, Anchor::Center);
+                                {p.x, static_cast<float>(p.y + 2.4 * u)}, {p.x, static_cast<float>(p.y - 2.4 * u)},
+                                {static_cast<float>(p.x - 1.8 * u - tw / 2), p.y}, {static_cast<float>(p.x + 1.8 * u + tw / 2), p.y}};
+            for (const Pt& q : spots) {
+                const Rect spot = Rect::f(q.x - tw / 2, q.y - th / 2, tw, th);
+                if (!label_free(spot)) continue;
+                orbit_text("KERBOL", small, Color{255, 206, 84}, q.x, q.y, Anchor::Center);
+                orbit_labels_.reserve(spot);
+                break;
+            }
             last_sun_marker = p;
         }
     }

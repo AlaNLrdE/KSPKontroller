@@ -7337,8 +7337,14 @@ void audit_draw(AuditRun& run, const std::string& who, Screen& s, const Snapshot
     LayoutAudit a;
     a.attach(*s.canvas);
     s.display->draw(snap, now);
+    const size_t first = a.items.size();
     s.display->draw(snap, now + .1);
     LayoutAudit::detach(*s.canvas);
+    if (std::getenv("KSPHMI_LAYOUT_DUMP")) {  // every text box seen, to diff one case between two platforms
+        std::printf("DUMP %s first=%zu\n", who.c_str(), first);
+        for (const auto& i : a.items)
+            if (i.what == LayoutAudit::Item::Text) std::printf("  %d '%s' %s\n", i.order, i.s.c_str(), LayoutAudit::at(i.r).c_str());
+    }
     run.take(who, a);
 }
 
