@@ -3186,7 +3186,12 @@ signals the worker without waiting for a system DNS lookup; its shared state sur
 A build configured with ``-DKSPHMI_HIDE_ADDRESSES=ON`` (default ``OFF``) draws no IP address or host name on
 any screen: the waiting / LINK SEARCH screens of every skin, their kRPC server line and connection detail, and
 the boot splash read "(address hidden)" instead, so screenshots, streams and photos of the display can be
-shared. Logs keep the addresses. ``shown_address()`` in ``netinfo.hpp`` is the one place that decides.
+shared. That includes the touch screen's STATUS panel outside flight (``touch_status_lines()``), which before
+the visual QA of 2026-12-06 still printed the server and the connection error in full. Logs keep the addresses.
+``shown_address()`` in ``netinfo.hpp`` is the one place that decides; ``Display`` registers the configured kRPC
+host name with ``add_hidden_name()``, so screens drawn without the config hide it too. With the simulator as the
+source the STATUS panel says "WAITING FOR KSPSIM, THE SIMULATOR" (the main screen says it follows kspsim), and
+the Classic waiting screens carry the "KSP KONTROLLER" title with LINK SEARCH / LINK LOST / NOT IN FLIGHT.
 
 ``kill -USR1 <pid>`` makes a running HMI save its next frame, read back from the screen's own renderer
 (GPU included), to ``$XDG_RUNTIME_DIR/ksphmi-shot.png`` (``/tmp`` without it) and log ``live screenshot:``.
