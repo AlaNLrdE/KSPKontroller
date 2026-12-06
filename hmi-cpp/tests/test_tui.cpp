@@ -207,18 +207,25 @@ TEST(sixteen_colour_tier_never_pairs_a_colour_with_itself) {
                 }
 }
 
-TEST(small_big_digits_fill_whole_cells_with_spaces) {
+TEST(small_big_digits_are_seven_segments_in_box_drawing) {
     Buffer b(20, 4, tui::Rgb{200, 200, 200}, tui::Rgb{0, 0, 0});
     const tui::Rgb ink{235, 240, 245};
-    big_text(b, Tier::T3, 0, 0, "80.0", ink, 1);
-    int solid = 0;
-    for (int y = 0; y < 4; ++y)
-        for (int x = 0; x < 20; ++x) {
+    CHECK_EQ(big_text(b, Tier::T3, 0, 0, "80.0", ink, 1), 13);
+    CHECK(b.row(0).rfind("┏━┓ ┏━┓   ┏━┓", 0) == 0);
+    CHECK(b.row(1).rfind("┣━┫ ┃ ┃   ┃ ┃", 0) == 0);
+    CHECK(b.row(2).rfind("┗━┛ ┗━┛ ╻ ┗━┛", 0) == 0);
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 13; ++x) {
             const Cell& c = b.at(x, y);
-            if (c.ch == U' ' && c.bg == ink) ++solid;
-            if (c.ch == U'\u2580' || c.ch == U'\u2584') CHECK(c.bg != ink);  // half glyphs only for half-on cells
+            CHECK(c.ch != U'\u2580' && c.ch != U'\u2584');  // no half blocks: they leave seams in Terminal.app
+            if (c.ch != U' ') CHECK(c.fg == ink && (c.attr & BOLD));
         }
-    CHECK(solid > 0);
+    Buffer v(20, 4, tui::Rgb{200, 200, 200}, tui::Rgb{0, 0, 0});
+    big_text(v, Tier::T0, 0, 0, "48", ink, 1);
+    convert(v, Tier::T0);
+    for (int y = 0; y < 3; ++y)
+        for (int x = 0; x < 7; ++x)
+            if (v.at(x, y).ch != U' ') CHECK(v.at(x, y).attr & DECGFX);
 }
 
 TEST(instrument_resource_bars_fill_the_panel_and_show_their_track) {
@@ -431,7 +438,7 @@ TEST(gfx_bars_digits_and_braille) {
     CHECK((b.at(0, 2).attr & REVERSE) && b.at(3, 2).ch == U'.');
     CHECK_EQ(big_width("8", 2), 6);
     CHECK_EQ(big_width("82,350", 2), 39);
-    CHECK_EQ(big_width("1.5", 1), 10);
+    CHECK_EQ(big_width("1.5", 1), 9);
     Buffer d(20, 5, {255, 255, 255}, {0, 0, 0});
     big_text(d, Tier::T3, 0, 0, "1", {9, 9, 9}, 2);
     CHECK(d.at(2, 0).bg == (tui::Rgb{9, 9, 9}) && d.at(0, 0).bg == (tui::Rgb{0, 0, 0}));

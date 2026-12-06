@@ -49,8 +49,9 @@ Phase 1 draws GLANCE (F1), INSTRUMENTS (F2) and the waiting screens (LINK SEARCH
 SIMULATOR source's LINK SEARCH). ORBIT, MAP, COCKPIT, MECHJEB, DOCKING, CONTRACTS and CAMERAS show a "coming in
 phase 2" panel.
 
-* **GLANCE**: altitude, apoapsis and speed in a 3 x 5 big-digit font (background-coloured spaces, five rows; half
-  blocks, three rows, at 80 x 24; double-height DECDHL lines on the VT100), periapsis, time to node, delta-v left,
+* **GLANCE**: altitude, apoapsis and speed in a 3 x 5 big-digit font (background-coloured spaces, five rows; bold
+  seven-segment digits in heavy box drawing, 3 x 3 cells, at 80 x 24 and for the side values; double-height DECDHL
+  lines on the VT100). Half blocks are not used for digits: Terminal.app leaves a seam above the upper half, periapsis, time to node, delta-v left,
   fuel / EC / monopropellant / throttle bars, the master caution and the next two events.
 * **INSTRUMENTS**: the NavBall in half blocks from the vessel's attitude quaternion and the navigation vectors
   (prograde, normal, radial, target, maneuver), altitude, flight tiles, resources with 1/8-cell bars and an EC trend

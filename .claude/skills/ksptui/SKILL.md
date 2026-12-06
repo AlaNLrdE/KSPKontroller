@@ -39,7 +39,9 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   background-coloured spaces), the 16 ANSI colours follow the user's profile.
 - Real captures of 80c0206 (2026-12-06): `▀`/`▄` pairs also leave seams, so 3-row big digits read "80.000" as
   "AN.NNN"; `halfblocks()` draws a cell with both halves the same colour as a background-coloured space and keeps
-  `▀`/`▄` for half-on cells. At t1 a user palette made the status bar fg == bg (text invisible) and dim unreadable:
+  `▀`/`▄` for half-on cells. That was not enough: the `▀` glyph does not start at the cell top in Terminal.app,
+  so half-block digits always show seams. The 3-row font is now seven segments in heavy box drawing (`segments()`
+  in `tui_gfx.cpp`; light lines at t1, DEC lines at t0); never draw text-like shapes with half blocks. At t1 a user palette made the status bar fg == bg (text invisible) and dim unreadable:
   `convert()` now uses only safe pairs (`DEFFG`/`DEFBG` attributes = SGR 39/49, reverse video for highlights and
   fills, no dim); the test `sixteen_colour_tier_never_pairs_a_colour_with_itself` guards it.
 - Scoped `Rgb`: `ksphmi::Rgb` (SDL side) and `ksphmi::tui::Rgb` both exist; a file with both `using namespace`

@@ -70,10 +70,11 @@ private:
 };
 
 // ------------------------------------------------------------------------------------------------- big digits
-/// Cells a text takes in the 3 x 5 big font at `scale` (1: half blocks, 3 rows; 2: two cells a pixel, 5 rows).
+/// Cells a big text takes (1: seven segments, 3 x 3 cells a digit; 2: the 3 x 5 font, two cells a pixel, 5 rows).
 int big_width(const std::string& text, int scale);
 /// Big text (digits, ",", ".", ":", "+", "-", " "): scale 2 draws background-coloured spaces (gapless in every
-/// terminal, reverse video on T0), scale 1 half blocks (bold text on T0). Returns the column after it.
+/// terminal, reverse video on T0), scale 1 bold seven segments in heavy box drawing (the DEC line set on T0; half
+/// blocks leave seams in Terminal.app). Returns the column after it.
 int big_text(Buffer& b, Tier tier, int x, int y, const std::string& text, Rgb fg, int scale);
 
 // ------------------------------------------------------------------------------------------------- tiers

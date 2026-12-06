@@ -2,6 +2,7 @@
 #include "tui_gfx.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <unordered_map>
 
@@ -174,14 +175,34 @@ const std::vector<std::string>* glyph(char c) {
     auto it = font.find(c);
     return it == font.end() ? nullptr : &it->second;
 }
+
+/// The 3-row font: seven segments in heavy box drawing, which joins without gaps between rows in every terminal
+/// (half blocks do not: Terminal.app leaves a seam above the upper half). T0 maps it to the DEC line set.
+const std::array<std::u32string, 3>* segments(char c) {
+    static const std::unordered_map<char, std::array<std::u32string, 3>> font = {
+        {'0', {U"┏━┓", U"┃ ┃", U"┗━┛"}}, {'1', {U"  ╻", U"  ┃", U"  ╹"}}, {'2', {U"━━┓", U"┏━┛", U"┗━━"}},
+        {'3', {U"━━┓", U" ━┫", U"━━┛"}}, {'4', {U"╻ ╻", U"┗━┫", U"  ╹"}}, {'5', {U"┏━━", U"┗━┓", U"━━┛"}},
+        {'6', {U"┏━━", U"┣━┓", U"┗━┛"}}, {'7', {U"━━┓", U"  ┃", U"  ╹"}}, {'8', {U"┏━┓", U"┣━┫", U"┗━┛"}},
+        {'9', {U"┏━┓", U"┗━┫", U"━━┛"}}, {'+', {U"   ", U"━╋━", U"   "}}, {'-', {U"   ", U"━━━", U"   "}},
+        {' ', {U"   ", U"   ", U"   "}}, {'.', {U" ", U" ", U"╻"}},       {',', {U" ", U" ", U"┃"}},
+        {':', {U" ", U"╹", U"╻"}}};
+    auto it = font.find(c);
+    return it == font.end() ? nullptr : &it->second;
+}
 }  // namespace
 
 int big_width(const std::string& text, int scale) {
     int w = 0, n = 0;
     for (char c : text) {
-        const auto* g = glyph(c);
-        if (!g) continue;
-        w += int((*g)[0].size()) * (scale == 2 ? 2 : 1);
+        if (scale != 2) {
+            const auto* g = segments(c);
+            if (!g) continue;
+            w += int((*g)[0].size());
+        } else {
+            const auto* g = glyph(c);
+            if (!g) continue;
+            w += int((*g)[0].size()) * 2;
+        }
         ++n;
     }
     return n ? w + n - 1 : 0;
@@ -189,15 +210,22 @@ int big_width(const std::string& text, int scale) {
 
 int big_text(Buffer& b, Tier tier, int x, int y, const std::string& text, Rgb fg, int scale) {
     const int end = x + big_width(text, scale);
-    if (scale != 2 && tier == Tier::T0) {
-        b.text(x, y + 1, text, fg, std::nullopt, BOLD);
+    if (scale != 2) {  // bold: the bright form of the value colour on 16 colours and the VT100
+        for (char c : text) {
+            const auto* g = segments(c);
+            if (!g) continue;
+            for (int r = 0; r < 3; ++r)
+                for (size_t col = 0; col < (*g)[size_t(r)].size(); ++col)
+                    if ((*g)[size_t(r)][col] != U' ') b.put(x + int(col), y + r, (*g)[size_t(r)][col], fg, std::nullopt, BOLD);
+            x += int((*g)[0].size()) + 1;
+        }
         return end;
     }
     for (char c : text) {
         const auto* g = glyph(c);
         if (!g) continue;
         const int cols = int((*g)[0].size());
-        if (scale == 2) {
+        {
             for (int r = 0; r < 5; ++r)
                 for (int col = 0; col < cols; ++col)
                     if ((*g)[size_t(r)][size_t(col)] == '#') {
@@ -209,13 +237,6 @@ int big_text(Buffer& b, Tier tier, int x, int y, const std::string& text, Rgb fg
                         }
                     }
             x += cols * 2 + 1;
-        } else {
-            Image img(cols, 6);
-            for (int r = 0; r < 5; ++r)
-                for (int col = 0; col < cols; ++col)
-                    if ((*g)[size_t(r)][size_t(col)] == '#') img.set(col, r, fg);
-            halfblocks(b, x, y, img);
-            x += cols + 1;
         }
     }
     return end;
@@ -228,7 +249,7 @@ const std::unordered_map<char32_t, char>& dec_line() {
         {U'┌', 'l'}, {U'┐', 'k'}, {U'└', 'm'}, {U'┘', 'j'}, {U'├', 't'}, {U'┤', 'u'}, {U'┬', 'w'}, {U'┴', 'v'},
         {U'┼', 'n'}, {U'─', 'q'}, {U'│', 'x'}, {U'╭', 'l'}, {U'╮', 'k'}, {U'╰', 'm'}, {U'╯', 'j'}, {U'┏', 'l'},
         {U'┓', 'k'}, {U'┗', 'm'}, {U'┛', 'j'}, {U'━', 'q'}, {U'┃', 'x'}, {U'╔', 'l'}, {U'╗', 'k'}, {U'╚', 'm'},
-        {U'╝', 'j'}, {U'═', 'q'}, {U'║', 'x'}, {U'░', 'a'}, {U'▒', 'a'}, {U'▓', 'a'}, {U'°', 'f'}, {U'·', '~'},
+        {U'╝', 'j'}, {U'═', 'q'}, {U'║', 'x'}, {U'┣', 't'}, {U'┫', 'u'}, {U'╋', 'n'}, {U'╻', 'x'}, {U'╹', 'x'}, {U'░', 'a'}, {U'▒', 'a'}, {U'▓', 'a'}, {U'°', 'f'}, {U'·', '~'},
         {U'◆', '`'}};
     return m;
 }
@@ -366,6 +387,16 @@ void convert(Buffer& b, Tier tier) {
                     case U'╮': c.ch = U'┐'; break;
                     case U'╰': c.ch = U'└'; break;
                     case U'╯': c.ch = U'┘'; break;
+                    // seven-segment digits: the console font has only light lines
+                    case U'┏': c.ch = U'┌'; break;
+                    case U'┓': c.ch = U'┐'; break;
+                    case U'┗': c.ch = U'└'; break;
+                    case U'┛': c.ch = U'┘'; break;
+                    case U'┣': c.ch = U'├'; break;
+                    case U'┫': c.ch = U'┤'; break;
+                    case U'╋': c.ch = U'┼'; break;
+                    case U'━': c.ch = U'─'; break;
+                    case U'┃': case U'╻': case U'╹': c.ch = U'│'; break;
                     default: break;
                 }
                 safe16(b, c, x, y);
