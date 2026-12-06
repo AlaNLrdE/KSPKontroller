@@ -77,6 +77,9 @@ set(KSPHMI_UI_SOURCES
   src/retro_pixel.cpp
   src/retro_bit8.cpp
   src/pixfont.cpp
+  src/pixfont_tall.cpp
+  src/retro_bit16.cpp
+  src/retro_bit16_screens.cpp
   src/mapscene.cpp
   src/mechjebpage.cpp
   src/navball.cpp

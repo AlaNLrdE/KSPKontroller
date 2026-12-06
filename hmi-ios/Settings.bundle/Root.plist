@@ -78,6 +78,7 @@
         <string>Steampunk</string>
         <string>Terminal (green CRT)</string>
         <string>8-BIT (pixel console)</string>
+        <string>16-BIT (pixel console)</string>
       </array>
       <key>Values</key>
       <array>
@@ -89,6 +90,7 @@
         <string>steampunk</string>
         <string>terminal</string>
         <string>bit8</string>
+        <string>bit16</string>
       </array>
     </dict>
     <dict>

@@ -17,7 +17,7 @@ constexpr double TAU = 2 * PI;
 // ------------------------------------------------------------------------------------------- shared clock
 
 double waiting_sweep_angle(const std::string& skin, double now) {
-    return (skin == "ksp1" || skin == "ksp2" || skin == "terminal" || skin == "bit8" ? 1.0 : 1.2) * now;
+    return (skin == "ksp1" || skin == "ksp2" || skin == "terminal" || skin == "bit8" || skin == "bit16" ? 1.0 : 1.2) * now;
 }
 
 bool waiting_lamp_lit(double now) { return std::fmod(now, 1.0) < .6; }

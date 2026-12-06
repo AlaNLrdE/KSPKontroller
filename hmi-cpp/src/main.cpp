@@ -100,7 +100,7 @@ struct Args {
 void usage(FILE* out) {
     std::fprintf(out,
                  "usage: ksphmi [--config FILE] [--demo | --demo-eva | --demo-tracking | --demo-descent] [--address HOST] [--windowed | --desktop] [--size WxH]\n"
-                 "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2|terminal|bit8] [--monitor auto|N]\n"
+                 "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2|terminal|bit8|bit16] [--monitor auto|N]\n"
                  "              [--screenshot FILE] [--seconds S] [--fps N] [--bench N [--bench-anim]] [--offscreen]\n"
                  "              [--layer-cache auto|on|off] [--no-audio] [--dual | --dual-rotated]\n"
                  "       ksphmi --splash [--screenshot FILE --size WxH [--splash-state STAGE]]\n\n"
@@ -117,7 +117,7 @@ void usage(FILE* out) {
                  "                     noflight (NOT IN FLIGHT) or sim (the SIMULATOR's LINK SEARCH)\n"
                  "  --demo-cameras N   with a demo: N synthetic cameras on the CAMERAS scene (default 3, 0 = none)\n"
                  "  --address HOST     kRPC server address (overrides the settings, disables discovery)\n"
-                 "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1, ksp2, terminal or bit8\n"
+                 "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1, ksp2, terminal, bit8 or bit16\n"
                  "  --windowed         window instead of full screen (development on a PC)\n"
                  "  --desktop          on the PC that runs the game (./ci hmi): fills the chosen secondary monitor\n"
                  "                     (full-screen desktop), else a window; KSPHMI_WSLG=1: always a window\n"

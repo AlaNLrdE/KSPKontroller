@@ -1,5 +1,6 @@
 #include "retroskin.hpp"
 #include "retro_pixel.hpp"
+#include "retro_bit16.hpp"
 
 #include <algorithm>
 #include <array>
@@ -38,12 +39,14 @@ namespace ksphmi {
 std::optional<RetroVariant> retro_variant(const std::string& skin) {
     if (skin == "terminal") return RetroVariant::Terminal;
     if (skin == "bit8") return RetroVariant::Bit8;
-    return std::nullopt;  // "bit16" is reserved (Ctrl+Shift+3)
+    if (skin == "bit16") return RetroVariant::Bit16;
+    return std::nullopt;
 }
 
 const char* retro_skin_name(RetroVariant v) {
     switch (v) {
         case RetroVariant::Bit8: return "bit8";
+        case RetroVariant::Bit16: return "bit16";
         case RetroVariant::Terminal: break;
     }
     return "terminal";
@@ -54,7 +57,9 @@ const RetroPalette& retro_palette(RetroVariant v) {
     static const RetroPalette terminal{{1, 6, 2}, {14, 58, 26}, {37, 144, 64}, {64, 220, 96}, {150, 255, 160}, {220, 255, 215}, {37, 144, 64}};
     // bit8 (retro_pixel.hpp): black, key, dim, edge, ink, caution; stale = dim #7C7C7C
     static const RetroPalette bit8{{0, 0, 0}, {32, 40, 72}, {124, 124, 124}, {188, 188, 188}, {252, 252, 252}, {248, 184, 0}, {124, 124, 124}};
-    return v == RetroVariant::Bit8 ? bit8 : terminal;
+    // bit16 (retro_bit16.hpp): space, key shadow, dim ink, edge, ink white, caution; stale = dim ink #98A0C8
+    static const RetroPalette bit16{{8, 8, 24}, {40, 48, 96}, {152, 160, 200}, {176, 184, 232}, {248, 248, 248}, {255, 208, 80}, {152, 160, 200}};
+    return v == RetroVariant::Bit16 ? bit16 : v == RetroVariant::Bit8 ? bit8 : terminal;
 }
 
 std::optional<Canvas::Retro> retro_guard(const std::string& skin) {
@@ -530,6 +535,7 @@ RetroSkin::RetroSkin(Display& display, RetroVariant variant)
     : d_(display), variant_(variant), pal_(retro_palette(variant)), net_(display.config().krpc.address) {}
 RetroSkin::~RetroSkin() {
     pixel_.reset();
+    bit16_.reset();
     gpu::destroy(panel_);
     gpu::destroy(overlay_);
     gpu::destroy(atlas_);
@@ -662,6 +668,12 @@ void RetroSkin::build(const Snapshot& s, const std::string& key) {
 }
 
 void RetroSkin::draw(const Snapshot& s, double now) {
+    if (variant_ == RetroVariant::Bit16) {  // its own screens and materials (retro_bit16.hpp)
+        if (!bit16_) bit16_ = std::make_unique<Bit16Skin>(d_, variant_);
+        bit16_->draw(s, now);
+        builds = bit16_->builds;
+        return;
+    }
     if (is_pixel_variant(variant_)) {  // a pixel variant: its own screens and materials (retro_pixel.hpp)
         if (!pixel_) pixel_ = std::make_unique<PixelSkin>(d_, variant_);
         pixel_->draw(s, now);

@@ -1,5 +1,5 @@
-// The pixel variants of the retro skins (owner, 2026-12-06): today `bit8` ("8-BIT"); `bit16` is planned and plugs
-// in here with its own PixelStyle (3 px logical pixel, colour ramps with ordered dither, bevelled windows).
+// The pixel variants of the retro skins (owner, 2026-12-06): `bit8` ("8-BIT", this file) and `bit16`
+// ("16-BIT", retro_bit16.hpp: its own style, guard, painter and screens on this pipeline).
 //
 // The pixel pipeline (shared by every pixel variant):
 //  * the whole screen is drawn on a logical canvas of W / s x H / s pixels (Canvas::set_pixels; s = 4 for bit8) and
@@ -58,7 +58,7 @@ struct PixelStyle {
 /// ground, #7C3C00 ground lines, #B894FC planned.
 const PixelStyle& pixel_style(RetroVariant v);
 inline bool is_pixel_variant(RetroVariant v) { return v != RetroVariant::Terminal; }
-/// Screen pixels per logical pixel for a skin name: 4 for "bit8", 1 for every skin without the pixel pipeline.
+/// Screen pixels per logical pixel for a skin name: 4 for "bit8", 3 for "bit16", 1 for every skin without the pixel pipeline.
 int pixel_scale_of(const std::string& skin);
 /// The pixel size a screen of w x h really gets: the skin's own (4) when the logical canvas is big enough for the
 /// layouts, else 3 or 2. Rule: a landscape screen (w > h) needs a logical height of at least 360 pixels, a portrait

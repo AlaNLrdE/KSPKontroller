@@ -21,7 +21,7 @@ def editor_step(mode: str, direction: int) -> str:
     page = {"actions": 1, "crew": 2, "cargo": 2}.get(mode, 0)
     return ("construction", "actions", "crew")[(page + direction) % 3]
 
-SKINS = ("", "classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8")  # "" sends no skin field (as KSPSerialIO): the HMI's config decides
+SKINS = ("", "classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16")  # "" sends no skin field (as KSPSerialIO): the HMI's config decides
 SCENES = ("flight", "space_center", "vab", "sph", "mission_control", "astronaut_complex",
           "research", "administration", "tracking_station", "closed")  # closed = KSP not running: kRPC ports closed, no telemetry
 
@@ -481,7 +481,7 @@ class Simulator:
             return ships.report_text(self.ship_revision, ships.editor_sample(sample, self.editor_mode, self.editor_group)) if sample else ""
 
     def set_skin(self, skin: str) -> None:
-        """Ask the Raspberry Pi HMI for a look ("classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"), or "" to leave it to its config."""
+        """Ask the Raspberry Pi HMI for a look ("classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"), or "" to leave it to its config."""
         assert skin in SKINS
         with self.lock:
             changed, self.skin = skin != self.skin, skin

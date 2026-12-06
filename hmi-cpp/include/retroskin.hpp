@@ -1,7 +1,7 @@
 // The "retro" instrument skins (owner, 2026-12-06): one class with a variant, as GameSkin has two and ApolloSkin two.
-// Today the only variant is Terminal: a green phosphor console of lettering and stroked lines on black. Bit8 and
-// Bit16 (pixel skins on a small logical canvas) are planned and get their own palette, painter materials and font
-// here; nothing else in the HMI needs to know more than is_retro_skin() and retro_variant().
+// Terminal is a green phosphor console of lettering and stroked lines on black; Bit8 (retro_pixel.hpp) and Bit16
+// (retro_bit16.hpp) are pixel skins on a small logical canvas with their own palette, painter materials and faces;
+// nothing else in the HMI needs to know more than is_retro_skin() and retro_variant().
 //
 // Terminal's rules (approved design, /Users/alan/Claude_Designs/proposals/retro-skins on the Mac):
 //  * strictly ONE hue (decision D1): meaning is carried by five brightness steps over the background (RetroPalette);
@@ -35,9 +35,10 @@ namespace ksphmi {
 class Display;
 
 class PixelSkin;  // retro_pixel.hpp: the pixel variants' own screens
+class Bit16Skin;  // retro_bit16.hpp
 
-enum class RetroVariant { Terminal, Bit8 /* , Bit16 */ };
-/// The variant a skin name selects ("terminal", "bit8"; later "bit16"), nullopt for every other skin.
+enum class RetroVariant { Terminal, Bit8, Bit16 };
+/// The variant a skin name selects ("terminal", "bit8", "bit16"), nullopt for every other skin.
 std::optional<RetroVariant> retro_variant(const std::string& skin);
 inline bool is_retro_skin(const std::string& skin) { return retro_variant(skin).has_value(); }
 const char* retro_skin_name(RetroVariant v);
@@ -180,6 +181,7 @@ private:
     std::string failed_key_;
     NetInfo net_;
     std::unique_ptr<PixelSkin> pixel_;  // Bit8: every screen is PixelSkin's
+    std::unique_ptr<Bit16Skin> bit16_;  // Bit16: every screen is Bit16Skin's
     // CRT overlay
     SDL_Texture* overlay_ = nullptr;
     int overlay_w_ = 0, overlay_h_ = 0;

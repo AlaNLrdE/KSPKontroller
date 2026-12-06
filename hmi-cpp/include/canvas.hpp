@@ -97,7 +97,7 @@ constexpr float VALUE_FLOOR = type_ramp::CAPTION.size;
 class Font {
 public:
     Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold);
-    /// A bitmap face of the pixel skins (pixfont.hpp; `face` 0 = the 3x5 tiny face, 1 = 5x7) at `scale` px a dot:
+    /// A bitmap face of the pixel skins (pixfont.hpp; `face` 0 = the 3x5 tiny face, 1 = 5x7, 2 = the tall 6x10 face) at `scale` px a dot:
     /// no TTF, no anti-aliasing, a fixed advance, capitals only, a box for a character the face lacks.
     Font(SDL_Renderer* renderer, int face, int scale);
     ~Font();
@@ -329,6 +329,11 @@ public:
         /// on whole pixels (Bresenham lines, scanline discs), and text comes from the bitmap faces (pixfont.hpp)
         /// behind the same font() / text() / text_width() calls. Textures stay blocked as in the one-hue skins.
         bool flat = false;
+        /// bit16 (retro_bit16.hpp): the tall 6x10 face with lower case joins the bitmap faces (sizes by pixels, see
+        /// Canvas::bitmap_font), text gets a one-pixel `shadow` below right (dark lettering an `emboss` edge
+        /// instead), and, while `line_shadow` is set (the skin sets it around ORBIT), lines and polylines too.
+        bool tall = false;
+        std::optional<Color> shadow, emboss, line_shadow;
         const Color* palette = nullptr;
         int colors = 0;
         Color nearest(Color c) const;

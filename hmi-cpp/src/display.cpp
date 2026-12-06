@@ -8,6 +8,7 @@
 #include "facilitytouch.hpp"
 #include "mechjebpage.hpp"
 #include "gameskin.hpp"
+#include "retro_bit16.hpp"
 #include "retro_pixel.hpp"
 #include "retroskin.hpp"
 #include "orbitart.hpp"
@@ -161,7 +162,7 @@ Display::Display(const Config& cfg, Canvas& canvas)
     log::info("ksphmi.display", "skin: " + skin_ + (config_skin_ == "auto" ? " (auto until a game answers)" : " (config)"));
 }
 
-bool Display::known_skin(const std::string& name) { return name == "classic" || name == "apollo" || name == "steampunk" || name == "ksp1" || name == "ksp2" || name == "terminal" || name == "bit8"; }
+bool Display::known_skin(const std::string& name) { return name == "classic" || name == "apollo" || name == "steampunk" || name == "ksp1" || name == "ksp2" || name == "terminal" || name == "bit8" || name == "bit16"; }
 
 void Display::set_skin(const std::string& name, const char* why) {
     if (!known_skin(name) || name == skin_) return;
@@ -260,8 +261,9 @@ SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
         box = Rect::f((l.orbit.x + l.vessel.right()) / 2 - w / 2, l.orbit.y - 5.4 * u, w, 4.4 * u);
     } else box = Rect::f(W / 2 - 17 * u, 3.0 * u, 34 * u, 4.6 * u);  // classic: the header's free centre
     // A pixel skin letters the name in its 5x7 face whatever u is: the box is at least the two arrows and the longest
-    // label ("INSTRUMENTS 10/10", 6 px a character) wide.
-    if (pixel_scale_of(skin) > 1) box.w = std::max(box.w, std::min(int(W * .45), int(2 * box.h + 1.6 * u) + 17 * 6));
+    // label ("INSTRUMENTS 10/10", 6 px a character; 7 in bit16's tall face) wide.
+    if (pixel_scale_of(skin) > 1)
+        box.w = std::max(box.w, std::min(int(W * .45), int(2 * box.h + 1.6 * u) + 17 * (skin == "bit16" ? 7 : 6)));
     SceneIndicator si;
     si.box = box;
     const double a = std::min(double(box.h), box.w / 4.0);
@@ -1480,8 +1482,11 @@ void Display::camera_image(const Rect& viewport) {
         camera_retro_ = c_.retro.has_value();
         if (flat) {  // four grey-green steps with an ordered dither (retro_pixel.hpp)
             retro_pixels_.resize(size_t(tw) * size_t(th));
-            pixel::feed(pixel_style(retro_variant(skin_).value_or(RetroVariant::Bit8)), f->pixels.data(), f->w, f->h,
-                        retro_pixels_.data(), tw, th);
+            if (retro_variant(skin_) == RetroVariant::Bit16)  // D5: the feed on the skin's ramps, ordered dither
+                bit16::feed(f->pixels.data(), f->w, f->h, retro_pixels_.data(), tw, th);
+            else
+                pixel::feed(pixel_style(retro_variant(skin_).value_or(RetroVariant::Bit8)), f->pixels.data(), f->w, f->h,
+                            retro_pixels_.data(), tw, th);
             SDL_UpdateTexture(camera_texture_, nullptr, retro_pixels_.data(), tw * 4);
         } else if (camera_retro_) {  // a one-hue skin: a one-bit ordered dither of the feed, INK on the background
             retro_pixels_.resize(f->pixels.size());

@@ -2719,16 +2719,16 @@ normal telemetry frames draw the live values and plots only. Font atlases are ke
 family and size. See ``assets/steampunk/README.md`` for provenance and demo capture commands.
 
 ``[display] skin`` selects ``auto`` (shipped default), ``apollo``, ``steampunk``, ``classic``,
-``ksp1``, ``ksp2``, ``terminal`` or ``bit8`` (the last two are never picked by ``auto``). ``auto`` follows the game that answers (user, 2026-11-16): ``ksp1`` (KSP1 Stock) when
+``ksp1``, ``ksp2``, ``terminal``, ``bit8`` or ``bit16`` (the last three are never picked by ``auto``). ``auto`` follows the game that answers (user, 2026-11-16): ``ksp1`` (KSP1 Stock) when
 kRPC answers for KSP 1, ``ksp2`` (KSP2 Redux) when the Redux UDP endpoint answers, and ``ksp1`` before any game.
 Each source marks its snapshots (``Snapshot::game``); a ``source = "auto"`` HMI switches with the game.
 
 Terminal (retro) skin
 ^^^^^^^^^^^^^^^^^^^^^
 
-``terminal`` (owner, 2026-12-06) is the first of three retro skins (``bit8`` is below; ``bit16`` is a reserved name):
+``terminal`` (owner, 2026-12-06) is the first of three retro skins (``bit8`` and ``bit16`` are below):
 a green phosphor console of lettering and stroked lines on black. Select it with ``[display] skin = "terminal"``,
-``--skin terminal`` or Ctrl+Shift+1 (with ``[input] hmi_shortcuts``; Ctrl+Shift+2 is ``bit8``, Ctrl+Shift+3 is reserved).
+``--skin terminal`` or Ctrl+Shift+1 (with ``[input] hmi_shortcuts``; Ctrl+Shift+2 is ``bit8``, Ctrl+Shift+3 is ``bit16``).
 ``RetroSkin`` (``include/retroskin.hpp``) holds the variant, its palette, typeface and materials; ``RetroPainter``
 gives the shared compositions (COCKPIT, MECHJEB, ORBIT, MAP, VESSEL, DOCKING, CONTRACTS, GLANCE, CAMERAS, the touch
 panel, popups) the same materials. Its screens use the KSP skins' geometry.
@@ -2861,6 +2861,56 @@ it with ``[display] skin = "bit8"``, ``--skin bit8`` or Ctrl+Shift+2; ``auto`` n
   at the size it is shown at (``pixel::feed``).
 
 The Pi's frame time with this skin has not been measured yet.
+
+16-BIT (retro) skin
+^^^^^^^^^^^^^^^^^^^
+
+``bit16`` (owner, 2026-12-06; display name "16-BIT") is the third retro skin: a 16-bit home-console era look in an
+original style (no logo, character, sprite, screen layout, font or hardware palette of any console or game). Select
+it with ``[display] skin = "bit16"``, ``--skin bit16`` or Ctrl+Shift+3; ``auto`` never picks it. It is a variant on
+the pixel pipeline of ``bit8`` (logical canvas, nearest-neighbour upscale, the canvas's flat palette guard) with its
+own code: ``include/retro_bit16.hpp``, ``src/retro_bit16.cpp`` (palette, ramps, materials, ``Bit16Painter``, the
+touch chrome), ``src/retro_bit16_screens.cpp`` (``Bit16Skin``: header, INSTRUMENTS, waiting screens, facilities,
+editor) and ``src/pixfont_tall.cpp`` (the tall face). ``terminal``, ``bit8`` and the five older skins are unchanged.
+
+* **Logical pixel 3x3** on the Pi's portrait screens (main 560x840, touch 360x640). Other sizes follow the rule of
+  ``pixel_scale_of(skin, w, h)``: 3 at 2520x1680 and 1920x1080, 2 at 1280x800; never coarser than ``bit8`` on the
+  same screen.
+* **Colour** is one palette table of 63 colours (``bit16::palette()``): named ramps of 4 to 6 steps from light to
+  dark (window, key, sky, ground, sea, land, good, caution, warning, accent, metal, violet) plus single colours
+  (space ``#080818``, gold titles, planned violet, white and dim ink). Between two **neighbouring** steps of one
+  ramp a 4x4 ordered dither (``bit16::shade``); nothing is blended and there is no alpha gradient. Windows are
+  banded without dither; keys, bars, gems, dials and spheres are dithered. Light comes from the upper left. The
+  tests ``bit16_frames_use_only_the_palette_on_whole_pixel_blocks`` and
+  ``bit16_dither_mixes_only_neighbouring_steps_of_one_ramp`` check both.
+* **Lettering**: the 3x5 and 5x7 faces of ``bit8`` where text is small, and the **tall face** (6x10 dots in a 7 px
+  cell, with lower case and descenders; ``pixfont::Face::Tall``) from 10 logical pixels up, at 2x and 3x for large
+  values. Names and prose keep their case; labels are written in capitals by their callers. Every text has a
+  one-pixel dark drop shadow (``Canvas::Retro::shadow``); the dark legend of a lit key has a light edge in its
+  ramp instead (``Canvas::Retro::emboss``, set by the key for its own legend). ``Canvas::Retro::tall`` selects
+  these faces in ``Canvas::bitmap_font``. A shared composition's caption (two units or less) never takes a face
+  wider than 1.2 units a character (``bit16::caption_face``).
+* **Controls are its own**, not another skin's keys recoloured: panels are bevelled menu windows with a gold title
+  and rule; keys are bevelled ramp pads that sink and light when on (the legend moves one pixel with them); choice
+  lists (SAS MODE, the speed reference, MechJeb's modules, the MAIN SCREEN sheet) are menu rows with a gem bullet,
+  and the chosen row lies under a highlight bar with a pointing glove; switches are slide switches; action groups
+  are item slots holding a gem that lights with a dithered glow; readouts are inset wells; meters are ramp-filled
+  bars with a highlight line, and VESSEL RESOURCES are round dials (the face is cached by radius, the needle is
+  live; a panel too low for dials shows bars); guards are bevelled hazard covers with a padlock; STAGING is an
+  equipment list (a gem a stage, the burning stage under the highlight bar); the touch status bar is a status
+  window with orb lamps; the control strip has large pads with shaded arrow sprites. Touch hit areas are the
+  shared layouts' own.
+* **NavBall and planets** are lit, dithered spheres computed per logical pixel (``bit16::navball_pixels``; the
+  globes are cached by body, radius and degree of spin) with a terminator and a glint. Orbit lines carry a
+  one-pixel shadow line (``Canvas::Retro::line_shadow``, set only around the orbit view).
+* **Waiting screens** are a title screen: a starfield in three layers that drift at different speeds (only here),
+  a planet's lit limb, a sprite rocket and a prompt line with a "next" triangle blinking at 1 Hz.
+* **Decision D5**: a camera feed is shown in its own hues, quantised to the grey, blue, green and brown ramps with
+  the ordered dither at the logical size it is shown at (``bit16::feed``). The VESSEL view stays the schematic
+  (the 3D view is off in every retro skin), and planets are the skin's own synthetic spheres, never game art.
+
+The Pi's frame time with this skin has not been measured yet. The dithered materials are built as small textures
+each frame they are drawn (keys, bars, gems); only the globe, dial face and title limb pixels are cached.
 
 KSP1 Stock and KSP2 Redux themes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -3128,8 +3178,8 @@ in the table (KSP's flight keys) keeps working in the HMI window, as does the Me
      - quicksave / quickload
    * - Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5
      - classic / apollo / steampunk / ksp1 / ksp2 skin until the HMI exits, over the context reply and ``[display] skin``
-   * - Ctrl+Shift+1 / Ctrl+Shift+2
-     - terminal / bit8 skin (Ctrl+Shift+3 is reserved for the bit16 skin)
+   * - Ctrl+Shift+1 / Ctrl+Shift+2 / Ctrl+Shift+3
+     - terminal / bit8 / bit16 skin
    * - Ctrl+M
      - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
        KSP's map view) and never ramps the throttle
