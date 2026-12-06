@@ -957,8 +957,15 @@ TEST(config_layers_and_environment) {
 TEST(hmi_ctrl_shortcuts_are_off_by_default_and_ksp_keys_stay) {
     Config cfg;
     CHECK(!cfg.input.hmi_shortcuts);  // user, 2026-12-05: the touch screen runs the scenes
+    CHECK(!cfg.tui.commands);  // ksptui's commands: their own key, off by default
     apply_toml(cfg, parse_toml("[input]\nhmi_shortcuts = true\n"));
     CHECK(cfg.input.hmi_shortcuts);
+    CHECK(!cfg.tui.commands);  // the HMI's Ctrl shortcuts never turn on the terminal's commands
+    {
+        Config t = cfg;
+        apply_toml(t, parse_toml("[tui]\ncommands = true\n"));
+        CHECK(t.tui.commands);
+    }
     Keyboard kb;  // the default: shortcuts off
     CHECK(!kb.hmi_shortcuts());
     KeyEvent ctrl{Key::LeftCtrl, -1, true};

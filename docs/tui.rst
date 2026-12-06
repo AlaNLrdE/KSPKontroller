@@ -9,7 +9,7 @@ by its own small VT layer; there is no curses dependency. The design was approve
 D10 of the terminal HMI proposal).
 
 Phase 1 drew the read-only scenes; phase 2 adds every flight scene and **commands** (SAS, switches, action groups,
-throttle, warp, staging, abort, MechJeb), sent only when ``[input] hmi_shortcuts = true`` (see `Commands`_).
+throttle, warp, staging, abort, MechJeb), sent only when ``[tui] commands = true`` (see `Commands`_).
 ``ksptui`` never runs on the Pi's two HMI screens; on the Pi it is for SSH or a spare tty only, at lower priority than
 ``ksphmi``.
 
@@ -45,6 +45,7 @@ Settings, in ``config.toml``:
    theme = "stock"     # stock | phosphor | amber
    bell = false        # terminal bell when a master caution starts
    notify = false      # desktop notification (OSC 9 and OSC 777) when a master caution starts
+   commands = false    # game commands (SAS, staging, throttle, MechJeb); see "Commands"
 
 Scenes
 ------
@@ -68,11 +69,16 @@ except the facility screens below.
   their distance. **+** / **-** / the wheel zoom, the arrows pan, **0** resets. Beside it ELEMENTS (with an
   altitude-over-one-period sparkline) and NODE, whose buttons open MECHJEB's Maneuver Planner and Node Executor.
 * **MAP** (F4): the map report (``KSPHMIFlight.MapView``, or ``map_from_snapshot`` over kRPC) ray-cast into a
-  half-block picture through ``MapControl``: FOLLOW GAME mirrors KSP's map camera, **f** toggles FREE, **←→↑↓**
-  turn it, **+** / **-** zoom. Bodies use their real looks when the source sent them (held at runtime, never in the
-  repository), else the game's map colour, lit by the Sun; orbit patches (planned ones dashed), the ground track over
-  one period and vessel markers. The BODIES tree (click or **↑↓**) puts the free camera around a body; VESSELS lists
-  the map's vessels.
+  half-block picture. Without KSP's live map camera (the demo, an older plugin) MAP shows **FIT VIEW**: its own
+  camera above the vessel's orbit plane, far enough that the vessel's body and that orbit fill the panel (the body
+  about two thirds of its height). With the camera (``KSPHMIFlight.MapCamera``) it starts in **FOLLOW GAME** and
+  **f** toggles FREE; **←→** turn the view, **+** / **-** / the wheel zoom. Bodies use their real looks when the
+  source sent them (held at runtime, never in the repository), else the game's map colour, lit by the Sun; the
+  ground track over one period is a thin line of half-block pixels on the body. Orbit patches (planned ones dashed)
+  are braille dots, drawn only off the bodies: a braille cell cannot also hold a half-block body. Vessel markers
+  get labels beside them where they overlap no other label, marker or body centre (the active vessel and the
+  target first); a vessel without room keeps its marker alone. The BODIES tree (click or **↑↓**) moves the view to
+  a body; VESSELS lists the map's vessels.
 * **COCKPIT** (F5): SAS with its ten modes (keys **1**-**0**, **t** toggles SAS), SYSTEMS check boxes (**r** RCS,
   **g** gear, **u** lights, **b** brakes, **p** panels, **a** antennas, plus radiators, bays, wheels, intakes, chutes),
   the ten action groups, THROTTLE · WARP (click or drag the bar, **z** full, **x** cut; the warp rates as radio
@@ -134,13 +140,16 @@ presses), MechJeb settings and actions through ``MechJebInput`` (``KSPHMIFlight.
 the throttle as ``Command::SetThrottle`` (``KSPHMIFlight.SetThrottle``; KSP 2 Redux has no such key and drops it) and
 warp N as steps of warp up / down. **Nothing is sent** unless:
 
-* ``[input] hmi_shortcuts = true`` in the settings (off by default; the status bar says CMD ON / CMD OFF);
+* ``[tui] commands = true`` in the settings (off by default; the status bar says CMD ON / CMD OFF). It is separate
+  from ``[input] hmi_shortcuts``, which only turns on ksphmi's own Ctrl shortcuts, so enabling one never enables
+  the other;
 * the source has a game link, the game is in flight, and the snapshot is fresh (under 3 s); a kerbal on EVA has no
   SAS, staging or throttle;
-* the game side allows it: KSP 1 flight commands go over kRPC (the KSPHMIFlight service), facility and KSP 2 Redux
-  commands keep their plugin opt-ins (``HmiSceneCommands``, Redux ``HmiCommands``).
+* the game side allows it: facility and KSP 2 Redux commands need their plugin opt-ins (``HmiSceneCommands = 1`` in
+  ``config.xml``, Redux ``HmiCommands``). KSP 1 flight commands go over kRPC (the KSPHMIFlight service), which has
+  no opt-in of its own yet: there ``[tui] commands`` and the kRPC connection are the only gates.
 
-Otherwise the status line says why ("refused: commands are off ([input] hmi_shortcuts = false)") and nothing is
+Otherwise the status line says why ("refused: commands are off ([tui] commands = false)") and nothing is
 queued. Every send and every refusal is logged (``send: gear toggle (click)``, ``refused: ...``).
 
 **STAGE and ABORT are LOCKED** until armed. Hold **F12** for one second where the terminal reports key releases (the
@@ -199,7 +208,7 @@ STAGE / ABORT locked until armed, command line parsing, completion and history, 
 commands and the click targets a frame registers.
 
 ``./ci tui --sim --commands --exec "throttle 60" --dump 120x40`` proves the path to kspsim without a terminal
-(``--commands`` writes ``[input] hmi_shortcuts = true`` into the simulator's settings file): the frame shows the
+(``--commands`` writes ``[tui] commands = true`` into the simulator's settings file): the frame shows the
 throttle at 60 % and ``build/hmi-logs/ksptui.log`` the ``send:`` line. Without ``--commands`` the same run is refused.
 
 Platforms

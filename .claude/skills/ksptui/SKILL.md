@@ -9,7 +9,7 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   shared with ksphmi's `make_source`), values from `fmt`, `cautions`, `events`. Never duplicate flight logic in
   `tui_scenes.cpp`; add it to the core and call it from both HMIs.
 - Commands (phase 2) leave only through `Controller` (`tui_control.*`) -> `take()` -> `Source::command`, via the
-  core's `CockpitInput` / `MechJebInput` (never a new Command path in a scene). Gate: `[input] hmi_shortcuts`, a
+  core's `CockpitInput` / `MechJebInput` (never a new Command path in a scene). Gate: `[tui] commands` (separate from `[input] hmi_shortcuts` since 2026-12-06), a
   fresh flight snapshot, no EVA (`gate_refusal`); STAGE / ABORT need the `Guard` (F12 held 1 s with kitty key
   releases, or the word typed in capitals; 5 s, one use). `Command::SetThrottle` (percent) was added to the core
   for `throttle N`; `warp N` is steps of WarpUp / WarpDown (`warp 0` = WarpStop). Scenes never send: they register
@@ -38,7 +38,7 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   (`ctl.update(&s, scene, 1000)`); the test snapshot pins `map_at`, drops `body_looks` (no game art) and uses
   `embedded_vessel_wire()` so the frames do not depend on the cache or the app directory.
 - Prove commands without a terminal or the game: `./ci tui --sim --commands --scene cockpit --exec "throttle 60;
-  STAGE; stage" --dump 120x40` (`--commands` writes `[input] hmi_shortcuts = true` into the sim settings). In
+  STAGE; stage" --dump 120x40` (`--commands` writes `[tui] commands = true` into the sim settings). In
   `--dump` mode stderr is NOT redirected: the `send:` / `refused:` lines come out on stderr; kspsim's log is
   `build/hmi-logs/kspsim-tui.log`. `--exec` waits for the scene's data (cockpit, MechJeb) before it runs: a MechJeb
   line run right after `scene mechjeb` finds no report yet ("no MechJeb data"), so start with `--scene mechjeb`.
@@ -84,6 +84,12 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   Add the mapping when a scene uses a new symbol (check: `--tier t0 --dump` and `grep -c '?'`).
 - Text dumps hide colour: a half-block picture whose two halves are equal is a background-coloured space, so a MAP
   body looks empty in `--dump` (it is not). Look at the attributes or a real capture before "fixing" it.
+- MAP (2026-12-06 capture review): never follow `MapReport::camera` when there is no live `Snapshot::map_camera`
+  (the demo's report camera sits far out, so the body was a dot). `map_fit_pose` fits the body plus the vessel's
+  orbit. Braille and half blocks cannot share a cell: draw the body, mark its cells, put braille dots only off
+  them (test the cell of the ROUNDED dot, as `Braille::dot` rounds), then draw markers and labels last, since
+  `Braille::blit` fills every blank cell, the spaces inside a label included. `LabelPlacer` lives in the SDL
+  `ksphmi_ui` library (canvas.hpp), so ksptui uses its own cell collision check.
 - Kitty keyboard protocol: probe with `CSI ? u` (answer `CSI ? flags u` sets `Caps::kitty_keys`), push with
   `CSI > 2 u` (event types: F12 release is `CSI 24;1:3~`), pop with `CSI < u` on every restore path. Terminal.app
   does not answer, so F12 cannot be held there: the typed word arms instead.

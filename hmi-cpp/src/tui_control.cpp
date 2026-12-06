@@ -112,7 +112,7 @@ bool Guard::consume(double now) {
 
 // ================================================================================================= gate
 std::string gate_refusal(const Snapshot* s, bool shortcuts, double now) {
-    if (!shortcuts) return "commands are off ([input] hmi_shortcuts = false)";
+    if (!shortcuts) return "commands are off ([tui] commands = false)";
     if (!s || s->state == State::Connecting) return "no game link";
     if (s->state != State::Flight) return "not in flight";
     if (stale(*s, now)) return "no fresh telemetry (older than 3 s)";
@@ -297,6 +297,41 @@ std::vector<MjRow> mj_rows(MjPage page, const MechJebReport* r) {
         if (starts(mj_actions()[i].name, actions))
             rows.push_back({MjRow::Action, mj_actions()[i].name, int(i), mj_actions()[i].legend});
     return rows;
+}
+
+std::optional<MapPose> map_fit_pose(const MapReport& r, double t, const MapBody* body, bool target, double yaw,
+                                    double pitch, double zoom) {
+    const MapVessel* v = nullptr;
+    for (const MapVessel& mv : r.vessels)
+        if (target ? mv.target : mv.active) v = &mv;
+    if (!v) v = r.active();
+    if (!body && v) body = r.body(v->body);
+    if (!body && !r.bodies.empty()) body = &r.bodies.front();
+    if (!body) return std::nullopt;
+    // What must fit: the body, and the vessel's orbit when it goes round that body (its apoapsis, inside the SOI).
+    double fit = body->radius * 1.08;
+    Vec3 n = body->north, e1;
+    if (v && v->body == body->name && v->orbit && v->orbit->usable()) {
+        const MapOrbit& o = *v->orbit;
+        double reach = o.apoapsis().value_or(o.periapsis() * 3);
+        if (body->soi > 0) reach = std::min(reach, body->soi);
+        fit = std::max(fit, reach * 1.04);
+        n = unit(cross(o.p, o.q)).value_or(body->north);
+        e1 = unit(v->pos).value_or(o.p);
+    }
+    e1 = unit(e1 - n * dot(e1, n)).value_or(unit(cross(n, Vec3{0, 0, 1})).value_or(Vec3{1, 0, 0}));
+    const Vec3 e2 = cross(n, e1);
+    // Above the orbit's plane (55 degrees at the default pitch) so the orbit reads as an ellipse round the body.
+    const double elev = std::clamp(pitch + 0.35, -1.45, 1.45), az = yaw + 1.0;
+    const Vec3 dir = n * std::sin(elev) + (e1 * std::cos(az) + e2 * std::sin(az)) * std::cos(elev);
+    MapPose p;
+    p.fov = 60;
+    p.pivot = r.body_position(body->name, t);
+    const double half = 0.92 * (p.fov / 2) * PI / 180;  // the fitted sphere fills 92 % of the half height
+    p.eye = p.pivot + dir * (fit / std::sin(half) / std::max(0.05, zoom));
+    p.forward = dir * -1.0;
+    p.up = unit(n - dir * dot(n, dir)).value_or(Vec3{0, 0, 1});
+    return p;
 }
 
 std::vector<std::pair<std::string, int>> map_body_tree(const MapReport& r) {
@@ -562,6 +597,8 @@ Message Controller::execute(const std::string& line, const Snapshot* s, double n
         if (v == "follow") {
             ui_.map.toggle_mode();
             ui_.map_body = -1;
+            if (ui_.map.mode() == MapControl::Mode::Follow && !(s && s->map_camera))
+                return {"no game map camera: MAP shows the fitted view", Message::Info};
             return {ui_.map.mode() == MapControl::Mode::Follow ? "MAP follows the game camera" : "MAP camera free",
                     Message::Info};
         }
@@ -870,25 +907,13 @@ void Controller::update(const Snapshot* s, int scene, double now) {
             const double dt = std::max(0.0, now - s->map_at);
             ui_.map_t = r->ut + (r->paused ? 0 : dt * r->warp);
             const auto tree = map_body_tree(*r);
-            const MapBody* b = ui_.map_body >= 0 && ui_.map_body < int(tree.size())
-                                   ? r->body(tree[size_t(ui_.map_body)].first) : nullptr;
-            if (b && ui_.map.mode() == MapControl::Mode::Free) {
-                // A body picked in the tree: our own camera around it, at the free camera's angles.
-                MapPose p;
-                p.pivot = r->body_position(b->name, ui_.map_t);
-                const double yaw = ui_.map.yaw(), pitch = ui_.map.pitch();
-                const Vec3 dir{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
-                const double d = std::max(b->radius, 1.0) * 3.4 / std::sqrt(std::max(0.05, ui_.orbit_zoom));
-                p.eye = p.pivot + dir * d;
-                p.forward = dir * -1.0;
-                const Vec3 right = unit(cross(p.forward, {0, 0, 1})).value_or(Vec3{1, 0, 0});
-                p.up = cross(right, p.forward);
-                p.fov = 60;
-                ui_.map_pose = p;
-            } else {
-                const MapCamera* cam = s->map_camera ? &*s->map_camera : r->camera ? &*r->camera : nullptr;
-                ui_.map_pose = ui_.map.pose(*r, ui_.map_t, cam, now);
-            }
+            const MapBody* picked = ui_.map_body >= 0 && ui_.map_body < int(tree.size())
+                                        ? r->body(tree[size_t(ui_.map_body)].first) : nullptr;
+            // FOLLOW GAME only with KSP's live map camera (KSPHMIFlight.MapCamera); else the fitted view.
+            ui_.map_following = !picked && s->map_camera && ui_.map.mode() == MapControl::Mode::Follow;
+            if (ui_.map_following) ui_.map_pose = ui_.map.pose(*r, ui_.map_t, &*s->map_camera, now);
+            else ui_.map_pose = map_fit_pose(*r, ui_.map_t, picked, ui_.map.focus() == MapControl::Focus::Target,
+                                             ui_.map.yaw(), ui_.map.pitch(), ui_.orbit_zoom);
         }
     }
 }
