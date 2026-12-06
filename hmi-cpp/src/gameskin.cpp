@@ -113,7 +113,9 @@ struct Paint {
         box(r);
         const Rect bar = Rect::f(r.x + .7 * u, r.y + .7 * u, r.w - 1.4 * u, 3.4 * u);
         gradient(bar, redux ? Color{68, 76, 164} : Color{91, 96, 104}, redux ? Color{44, 49, 116} : Color{67, 72, 79});
-        const double tab = std::min(r.w * .82, std::max(12 * u, double(c.text_width(c.font(2.25f), title)) + 3 * u));
+        // The accent tab holds the title as text() letters it (3.0u, tracked capitals) clear of its 1.5u slant: it
+        // was sized for 2.25u, so OPERATIONS / SPACE PROGRAM ran past the slant onto the grey bar (visual QA 2026-12-05).
+        const double tab = std::min(r.w * .82, std::max(12 * u, double(c.text_width(c.font(3.0f), title)) + 2.9 * u));
         // KSP1: the title must stay on its slanted accent tab (its lower edge, 1.5u shorter, minus a margin).
         Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, bar, redux ? bar : Rect::f(bar.x, bar.y, tab - 1.0 * u, bar.h), title});
         if (!redux) {
@@ -124,7 +126,7 @@ struct Paint {
                        {float(bar.x), float(bar.bottom())}},
                       accent);
         }
-        text(title, 3.0f, WHITE, r.x + 1.15 * u, r.y + 2.0 * u, Anchor::MidLeft, r.w - 2.3 * u);
+        text(title, 3.0f, WHITE, r.x + 1.15 * u, r.y + 2.0 * u, Anchor::MidLeft, redux ? r.w - 2.3 * u : tab - 2.6 * u);
     }
     /// The size button() letters `label` at in `r` (S-009), as text() fits it.
     float button_units(const Rect& r, const std::string& label) {
