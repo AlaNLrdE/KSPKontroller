@@ -147,9 +147,13 @@ public:
     /// The main screen of two displays drawing a scene with a portrait layout (INSTRUMENTS, GLANCE) on its portrait
     /// canvas, with the main screen's portrait unit (set_main_portrait in cockpit.hpp).
     bool main_portrait = false;
+    /// The main screen of two displays (not touchable; the touch screen picks its scene): flight scenes draw no scene
+    /// indicator and no ribbon (ribbon_layout(), scene_indicator()), so nothing there takes a click as a scene change.
+    bool main_of_two = false;
     /// Copy u and the screen's role (above) from the live canvas into an art canvas of the same size.
     void same_screen_as(const Canvas& o) {
         u = o.u, scene_mask = o.scene_mask, touch_panel = o.touch_panel, main_portrait = o.main_portrait;
+        main_of_two = o.main_of_two;
     }
 
     void clear(Color c);

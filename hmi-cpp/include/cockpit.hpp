@@ -62,7 +62,8 @@ struct RibbonLayout {
     Rect ribbon;
     std::array<Rect, FLIGHT_SCENES> tabs{};
 };
-/// Tabs only for the scenes the screen shows (others stay empty, w = 0); none on the touch screen.
+/// Tabs only for the scenes the screen shows (others stay empty, w = 0); none on either screen of two displays (the
+/// main screen's portrait canvas gets an empty ribbon of height 0 at 10.8u: its scenes' panels start at 12.4u).
 RibbonLayout ribbon_layout(const Canvas& c);
 /// Each tab's click area (R-011, owner 2026-12-05): the tab's columns, stretched up into the skin's empty band
 /// between its header and the ribbon and down to the scene's panels; the art is unchanged. Top / bottom in u:

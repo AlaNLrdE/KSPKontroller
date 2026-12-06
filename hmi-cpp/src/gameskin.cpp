@@ -529,7 +529,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     // building) name 3.4u; B: body / situation 2.6u (on INSTRUMENTS the vessel name leads it); C: KSP 1's altitude
     // odometer in flight, else the game clock 2.6u; D: the status button. The product label only while waiting.
     const bool flight = s.state == State::Flight;
-    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments;
+    // The main screen of two displays has no scene indicator (the touch screen picks its scene): INSTRUMENTS letters
+    // the vessel name in slot A as the other scenes do.
+    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments && !c.main_of_two;
     const bool waiting = !flight && !s.ship && !find_view(s.scene);
     const Color name_ink = redux_ ? WHITE : AMBER;
     const std::string title = flight ? s.vessel : s.ship ? s.ship->name : find_view(s.scene) ? find_view(s.scene)->title : "";

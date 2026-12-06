@@ -2374,9 +2374,15 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   test_screenshots.py checks each waiting state, a facility and the editor). The boot splash and intro are not
   ksphmi's dual screens (``ksphmi-splash.service`` on the framebuffer, mpv on DRM, before ksphmi starts) and are
   unchanged. ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
-  ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: indicator
-  and names, then clock or odometer and status; Steampunk: plates, then its lamps beside the indicator), and the
-  scene ribbon has two rows of tabs at the landscape legend size (``ribbon_layout``), below 12.4u.
+  ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: vessel name
+  and body / situation, then clock or odometer and status; Classic: name, then body / situation and clock;
+  Steampunk: plates, then its lamps). **No scene indicator and no scene ribbon** on the main screen (user,
+  2026-12-05: the touch screen's strip and MAIN SCREEN sheet already pick its scene; ``Canvas::main_of_two``):
+  INSTRUMENTS' header has no arrows and no "INSTRUMENTS 1/8" (``scene_indicator`` is empty, so its arrows take no
+  click), the vessel name takes the freed room from the left (KSP1 / KSP2 at the 3.4u of slot A as on their other
+  scenes, Apollo's vessel window from the left edge, Classic up to the clock), and ``ribbon_layout`` has no tabs
+  (no tab click either) with an empty ribbon at 10.8u, so every scene's panels start at 12.4u as INSTRUMENTS' do.
+  One screen keeps both.
   INSTRUMENTS (``instruments_portrait``, also behind ``flight_layout`` so the SAS buttons, STALE tags and the
   contract popup follow): the telemetry tiles across the width (Classic in four columns), the NavBall across the
   width with a larger globe (``Navball::globe_geometry``; about 15-28 % larger radius than in landscape), then
@@ -2387,9 +2393,10 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   (``orbit_scene_layout``): the view across the width (taller than the landscape scene's), ORBIT DATA below it in
   two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one), then PORTS across the width, APPROACH (as wide as the landscape column) beside ALIGNMENT ERRORS, and the five lamps along the foot. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
   ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
-  never smaller than in landscape, SAS buttons, scene indicator and ribbon tabs clicked through rotation 90 and 270).
-  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|contracts|docking|cameras|vessel|map --screenshot F.png``. Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
-  ``<`` / ``>`` / picker list only the main screen's own scenes (``Canvas::scene_mask``); one screen keeps all ten.
+  never smaller than in landscape, SAS buttons clicked through rotation 90 and 270, no scene indicator, ribbon or
+  tab click on the main screen).
+  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|contracts|docking|cameras|vessel|map --screenshot F.png``. The strip's ``<`` / ``>`` / picker list only the main screen's own scenes
+  (``Canvas::scene_mask``); one screen keeps all ten in its ribbon and INSTRUMENTS' counter.
   A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
 
 **Touch sheet and status bar** (D-001, D-002, D-003 of the dual-display review, 2026-12-05; ``touchsheet.hpp``,

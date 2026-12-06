@@ -239,6 +239,7 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
 }
 
 SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
+    if (c.main_of_two) return {};  // two displays: the touch screen picks the main screen's scene (no arrows, no name)
     const double u = c.u, W = c.w;
     Rect box;
     if (skin == "apollo" && main_portrait(c)) box = Rect::f(1.2 * u, 1.0 * u, 33 * u, 4.4 * u);  // row 1, left
@@ -331,6 +332,7 @@ std::string scene_indicator_label(const Canvas& c) {
 }
 
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& st, const std::string& name) {
+    if (si.box.w <= 0) return;  // none on this screen (the main screen of two displays)
     const double u = c.u;
     c.rounded_rect(si.box, float(.6 * u), st.fill);
     for (int side = 0; side < 2; ++side) {
@@ -1407,9 +1409,10 @@ void Display::header(const Snapshot& snap, double now) {
     const int w = c_.w;
     if (snap.state == State::Flight) {
         const std::string name = snap.vessel.empty() ? "Unnamed vessel" : snap.vessel;
-        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it.
-        const double room = flight_scene_ == FlightScene::Instruments ? scene_indicator(c_, "classic").box.x - 4.0 * u
-                                                                      : w - 30 * u;
+        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it (none on
+        // the main screen of two displays: the name takes the room it has on the other scenes).
+        const SceneIndicator si = scene_indicator(c_, "classic");
+        const double room = flight_scene_ == FlightScene::Instruments && si.box.w > 0 ? si.box.x - 4.0 * u : w - 30 * u;
         c_.text(name, fit_units(c_, name, 5.2f, room, 3.0f), VALUE, 2.5 * u, top);
         c_.text(snap.body + "  \xC2\xB7  " + fmt::situation(snap.situation), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
         c_.text(fmt::clock(snap.ut, day_hours_), 3.4, LABEL, w - 2.5 * u, top + 5.0 * u, Anchor::TopRight);

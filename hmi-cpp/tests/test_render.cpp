@@ -6283,6 +6283,7 @@ struct PortraitMain {
     explicit PortraitMain(const std::string& skin, int rotation = 90)
         : layout(screen_layout(2520, 1680, rotation, 1.0, false, true)), screen(layout.scene_px_w, layout.scene_px_h, skin) {
         set_main_portrait(*screen.canvas);
+        screen.canvas->main_of_two = true;  // main.cpp: the main screen's role (no scene indicator, no ribbon)
         uint32_t mask = 0;
         for (FlightScene f : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) mask |= 1u << static_cast<int>(f);
         screen.canvas->scene_mask = mask;
@@ -6453,7 +6454,9 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
     }
 }
 
-TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_every_skin) {
+TEST(main_portrait_buttons_hit_through_the_rotation_and_no_indicator_or_ribbon_in_every_skin) {
+    // User, 2026-12-05: the touch screen picks the main screen's scene, so the main screen draws no scene indicator
+    // (arrows, "INSTRUMENTS 1/8") and no ribbon, and a click where they were (on one screen) changes nothing.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6468,9 +6471,29 @@ TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_ever
             CHECK(nav.contains(buttons[i].face));
             for (size_t j = i + 1; j < buttons.size(); ++j) CHECK(!buttons[i].hit.collides(buttons[j].hit));
         }
+        CHECK(scene_indicator(*s.canvas, sk).box.w == 0);
+        s.canvas->main_of_two = false;  // where one screen's indicator and ribbon tabs would be
         const SceneIndicator si = scene_indicator(*s.canvas, sk);
-        CHECK(Rect(0, 0, s.canvas->w, s.canvas->h).contains(si.box));
+        const auto one_screen_tabs = ribbon_tab_hits(*s.canvas, sk);
+        s.canvas->main_of_two = true;
         CHECK(si.box.w >= 30 * s.canvas->u);
+        // the vessel name is lettered in the header's first row, from its left, where the indicator was
+        {
+            Rect name;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                std::string flat;
+                for (char ch : t) if (ch != ' ') flat += char(std::toupper(static_cast<unsigned char>(ch)));
+                // Steampunk letters tracked capitals one glyph per call: its name starts with a lone "D"
+                if ((flat.find("DEMOORBITER") != std::string::npos || flat == "D") && name.w == 0) name = r;
+                if (flat.find("INSTRUMENTS") != std::string::npos && r.bottom() <= 12 * s.canvas->u)
+                    check::fail(__FILE__, __LINE__, sk + ": scene name in the main screen's header: " + t);
+            };
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            if (!(name.w > 0 && name.x < 6 * s.canvas->u && name.y < 4 * s.canvas->u))
+                check::fail(__FILE__, __LINE__, sk + ": the vessel name is not at the header's left: " + std::to_string(name.x) +
+                                                    "," + std::to_string(name.y) + " " + std::to_string(name.w));
+        }
         for (const int rotation : {90, 270}) {
             for (const auto& b : buttons)
                 for (const auto& [px, py] : {std::pair<double, double>{b.face.centerx(), b.face.centery()},
@@ -6479,10 +6502,9 @@ TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_ever
                     const auto hit = d.instruments_hit(x, y);
                     if (!hit || *hit != b.ctl) check::fail(__FILE__, __LINE__, sk + ": a click missed " + ctl_legend(b.ctl));
                 }
-            for (const auto& [arrow, step] : {std::pair<Rect, int>{si.prev, -1}, {si.next, 1}}) {
+            for (const Rect& arrow : {si.prev, si.next}) {
                 const auto [x, y] = m.tap(arrow.centerx(), arrow.centery(), rotation);
-                const auto hit = d.scene_step_hit(x, y);
-                CHECK(hit && *hit == step);
+                CHECK(!d.scene_step_hit(x, y));
             }
         }
         d.set_flight_scene(FlightScene::Glance);
@@ -6490,24 +6512,17 @@ TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_ever
         CHECK(d.glance_shown());
         const RibbonLayout r = ribbon_layout(*s.canvas);
         const auto hits = ribbon_tab_hits(*s.canvas, sk);
-        int tabs = 0;
+        CHECK(r.ribbon.h == 0 && std::abs(r.ribbon.bottom() + 1.6 * s.canvas->u - 12.4 * s.canvas->u) <= 1);
         for (int i = 0; i < FLIGHT_SCENES; ++i) {
-            const FlightScene f = static_cast<FlightScene>(i);
-            const bool listed = f != FlightScene::Cockpit && f != FlightScene::MechJeb;
-            CHECK_EQ(r.tabs[size_t(i)].w > 0, listed);
-            if (!listed) continue;
-            ++tabs;
-            CHECK(r.ribbon.contains(r.tabs[size_t(i)]));
-            CHECK(hits[size_t(i)].y >= 11.5 * s.canvas->u);  // below the two-row headers
-            for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!hits[size_t(i)].collides(hits[size_t(j)]));
+            CHECK(r.tabs[size_t(i)].w == 0 && hits[size_t(i)].w == 0);
+            const Rect& t = one_screen_tabs[size_t(i)];
+            if (t.w <= 0) continue;
             for (const int rotation : {90, 270}) {
-                const Rect& t = r.tabs[size_t(i)];
                 const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-                const auto tab = d.ribbon_tab_hit(x, y);
-                if (!tab || *tab != f) check::fail(__FILE__, __LINE__, sk + ": a click missed the tab " + flight_scene_name(f));
+                if (d.ribbon_tab_hit(x, y))
+                    check::fail(__FILE__, __LINE__, sk + ": a ribbon tab click on the main screen: " + flight_scene_name(static_cast<FlightScene>(i)));
             }
         }
-        CHECK_EQ(tabs, 8);
         // GLANCE's modules sit below the ribbon, inside the canvas, without overlaps
         const GlanceSceneLayout g = glance_scene_layout(*s.canvas);
         const Rect mods[] = {g.caution, g.event, g.height, g.apsis[0], g.apsis[1], g.apsis[2], g.throttle, g.resource, g.sas};
@@ -6544,10 +6559,7 @@ TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_buttons_hit_through_the_
                 const auto hit = d.orbit_hit(x, y);
                 if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed an ORBIT button");
             }
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
@@ -6584,10 +6596,7 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_ro
                 const auto hit = d.map_hit(x, y);
                 if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a MAP VIEW button");
             }
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
@@ -6624,10 +6633,7 @@ TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_buttons_hit_through_the
             const auto [vx, vy] = m.tap(l.view3d.centerx(), l.view3d.centery(), rotation);
             const auto view = d.vessel_hit(vx, vy);
             CHECK(view && view->kind == VesselHit::View);
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
@@ -6685,10 +6691,7 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
             const auto [px, py] = m.tap(l.rows[1].centerx(), l.rows[1].centery(), rotation);
             const auto pick = d.cameras_hit(px, py);
             CHECK(pick && pick->kind == CamerasHit::Pick && pick->index == 1);
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
         if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
             s.canvas->flush();
@@ -6697,7 +6700,7 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
     }
 }
 
-TEST(main_portrait_docking_scene_fills_the_canvas_and_its_tabs_hit_through_the_rotation) {
+TEST(main_portrait_docking_scene_fills_the_canvas_without_a_ribbon) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6726,15 +6729,8 @@ TEST(main_portrait_docking_scene_fills_the_canvas_and_its_tabs_hit_through_the_r
         d.set_flight_scene(FlightScene::Docking);
         d.draw(demo(30), 2);
         CHECK(d.docking_shown());
-        for (const int rotation : {90, 270})
-            for (const FlightScene f : {FlightScene::Glance, FlightScene::Instruments}) {
-                const Rect& t = l.ribbon.tabs[size_t(f)];
-                const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-                const auto tab = d.ribbon_tab_hit(x, y);
-                CHECK(tab && *tab == f);
-                const auto hit = d.docking_hit(x, y);
-                CHECK(hit && hit->index == int(f));
-            }
+        // no ribbon on the main screen (the touch screen picks its scene): no tab, nothing to click
+        for (int i = 0; i < FLIGHT_SCENES; ++i) CHECK(l.ribbon.tabs[size_t(i)].w == 0);
     }
 }
 
@@ -6788,10 +6784,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotati
                 const auto hit = d.contracts_hit(x, y);
                 if (!hit || hit->kind != ContractsHit::NextPage) check::fail(__FILE__, __LINE__, sk + ": a click missed NEXT PAGE");
             }
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
         if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
             s.canvas->flush();

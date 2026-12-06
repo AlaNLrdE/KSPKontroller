@@ -1105,7 +1105,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     const double u = c.u;
     if (brass) {
         // The main screen's portrait canvas (two displays): name and clock plates across the first row, the four
-        // status lamps in the band below, two either side of INSTRUMENTS' scene indicator.
+        // status lamps in the band below, two at either end (no scene indicator there: the touch screen picks the scene).
         const bool tall = main_portrait(c);
         const Rect nameplate = Rect::f(1.2 * u, .8 * u, tall ? 54.8 * u : c.w * .35 - 1.2 * u, 5.5 * u);
         const Rect clockplate = tall ? Rect::f(57.2 * u, .8 * u, c.w - 58.4 * u, 5.5 * u) : Rect::f(c.w * .36, .8 * u, c.w * .23, 5.5 * u);
