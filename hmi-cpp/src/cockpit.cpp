@@ -659,6 +659,32 @@ void CockpitPainter::feedback(Canvas& c, const Rect& r, CockpitInput::Feedback f
 }
 
 // ============================================================================================ composition
+namespace {
+/// One legend size (and one bulb) for a group of lamps while it lives, when the painter asks for it.
+struct LegendGroup {
+    CockpitPainter& p;
+    float units;
+    std::string sizing;
+    LegendGroup(CockpitPainter& painter, Canvas& c, const std::vector<std::pair<Rect, std::string>>& lamps)
+        : p(painter), units(painter.legend_units), sizing(painter.sizing_legend) {
+        if (!p.bulb_lamps()) return;
+        float least = 1e9f;
+        std::string widest;
+        int most = -1;
+        for (const auto& [r, legend] : lamps) {
+            if (r.w <= 0) continue;
+            const int w = p.measure(c, legend, 1.6f);
+            if (w > most) most = w, widest = legend;
+        }
+        p.sizing_legend = widest;  // every lamp's bulb as for the longest legend
+        for (const auto& [r, legend] : lamps)
+            if (r.w > 0) least = std::min(least, p.lamp_units(c, r, legend));
+        if (least < 1e9f) p.legend_units = units > 0 ? std::min(units, least) : least;
+    }
+    ~LegendGroup() { p.legend_units = units, p.sizing_legend = sizing; }
+};
+}  // namespace
+
 void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v, CockpitPainter& p) {
     const CockpitLayout l = cockpit_layout(c);
     const double u = c.u;
@@ -686,7 +712,8 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     // Switches: name lamp lit while on, lever up/down, grey when the vessel has no such part.
     auto switch_cell = [&](Ctl id, std::optional<bool> on, std::optional<bool> fitted) {
         const bool is_fitted = fitted.value_or(true);
-        p.lamp(c, l.lamp[at(id)], ctl_legend(id), on.value_or(false) && is_fitted ? Lamp::Green : Lamp::Off, art);
+        p.switch_lamp(c, face(id), l.lamp[at(id)], l.lever[at(id)], ctl_legend(id),
+                      on.value_or(false) && is_fitted ? Lamp::Green : Lamp::Off, art);
         if (art || is_fitted) p.lever(c, l.lever[at(id)], on, is_fitted, art);
         if (!art && !is_fitted) {
             // Visual QA 2026-12-05: "NOT FITTED" was lettered across the toggle's knob, the words of neighbouring cells
@@ -701,12 +728,26 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
             p.text(c, "FITTED", 1.3f, p.key_ink(), plate.centerx(), plate.centery() + gap / 2 + .1 * u, Anchor::Center, room);
         }
     };
-    switch_cell(Ctl::Sas, nav ? std::optional<bool>(nav->sas) : std::nullopt, true);
-    switch_cell(Ctl::Rcs, nav ? std::optional<bool>(nav->rcs) : std::nullopt, true);
-    for (Ctl id : {Ctl::Wheels, Ctl::Gear, Ctl::Lights, Ctl::Brakes, Ctl::Solar, Ctl::Antennas, Ctl::Radiators,
-                   Ctl::CargoBays, Ctl::Intakes}) {
-        const SwitchState st = k ? k->at(*switch_of(id)) : SwitchState{};
-        switch_cell(id, st.on, st.fitted);
+    auto lamps_of = [&](std::initializer_list<Ctl> ids) {
+        std::vector<std::pair<Rect, std::string>> out;
+        for (Ctl id : ids) out.push_back({l.lamp[at(id)], ctl_legend(id)});
+        return out;
+    };
+    {
+        const LegendGroup group(p, c, lamps_of({Ctl::Sas, Ctl::Rcs, Ctl::Wheels}));
+        switch_cell(Ctl::Sas, nav ? std::optional<bool>(nav->sas) : std::nullopt, true);
+        switch_cell(Ctl::Rcs, nav ? std::optional<bool>(nav->rcs) : std::nullopt, true);
+        const SwitchState st = k ? k->at(*switch_of(Ctl::Wheels)) : SwitchState{};
+        switch_cell(Ctl::Wheels, st.on, st.fitted);
+    }
+    {
+        const LegendGroup group(p, c, lamps_of({Ctl::Gear, Ctl::Lights, Ctl::Brakes, Ctl::Solar, Ctl::Antennas,
+                                                Ctl::Radiators, Ctl::CargoBays, Ctl::Intakes}));
+        for (Ctl id : {Ctl::Gear, Ctl::Lights, Ctl::Brakes, Ctl::Solar, Ctl::Antennas, Ctl::Radiators, Ctl::CargoBays,
+                       Ctl::Intakes}) {
+            const SwitchState st = k ? k->at(*switch_of(id)) : SwitchState{};
+            switch_cell(id, st.on, st.fitted);
+        }
     }
 
     // SAS modes: icon and legend; lit green on the active mode (white when SAS is off but that mode is set).
@@ -791,15 +832,35 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     const bool chute_on[4] = {bool(states & (1u << CHUTE_STOWED)), bool(states & (1u << CHUTE_ARMED)), open,
                               bool(states & (1u << CHUTE_CUT))};
     const Lamp chute_lit[4] = {Lamp::White, Lamp::Amber, Lamp::Green, Lamp::Red};
-    for (int i = 0; i < 4; ++i)
-        p.lamp(c, l.chute_lamps[size_t(i)], chute_legends[i], chute_on[i] ? chute_lit[i] : Lamp::Off, art);
+    {
+        // Bulb lamps (Steampunk): the 2x2 block becomes one column of four, so each legend gets the block's width
+        // beside its bulb (SP-01: STOWED was lettered at 7 px in half of it). The lamps are indicators, not controls.
+        std::array<Rect, 4> chute = l.chute_lamps;
+        if (p.bulb_lamps()) {
+            int x0 = chute[0].x, y0 = chute[0].y, x1 = chute[0].right(), y1 = chute[0].bottom();
+            for (const Rect& r : chute)
+                x0 = std::min(x0, r.x), y0 = std::min(y0, r.y), x1 = std::max(x1, r.right()), y1 = std::max(y1, r.bottom());
+            const Rect block(x0, y0, x1 - x0, y1 - y0);
+            const double gap = .25 * u, row = (block.h - 3 * gap) / 4;
+            for (int i = 0; i < 4; ++i) chute[size_t(i)] = Rect::f(block.x, block.y + i * (row + gap), block.w, row);
+        }
+        std::vector<std::pair<Rect, std::string>> group_lamps;
+        for (int i = 0; i < 4; ++i) group_lamps.push_back({chute[size_t(i)], chute_legends[i]});
+        const LegendGroup group(p, c, group_lamps);
+        for (int i = 0; i < 4; ++i) p.lamp(c, chute[size_t(i)], chute_legends[i], chute_on[i] ? chute_lit[i] : Lamp::Off, art);
+    }
     p.lamp(c, face(Ctl::Cut), "CUT", Lamp::Off, art);
     if (!art) paint_guarded(c, p, guard_rect(l, Ctl::Cut, u), "CUT", Lamp::Off, in && in->cover_open(Ctl::Cut, now));
     static const char* const safety[3] = {"SAFE", "RISKY", "UNSAFE"};
     const Lamp safety_lit[3] = {Lamp::Green, Lamp::Amber, Lamp::Red};
-    for (int i = 0; i < 3; ++i)
-        p.lamp(c, l.safety_lamps[size_t(i)], safety[i],
-               k && k->chute_safety == i ? safety_lit[i] : Lamp::Off, art);
+    {
+        std::vector<std::pair<Rect, std::string>> group_lamps;
+        for (int i = 0; i < 3; ++i) group_lamps.push_back({l.safety_lamps[size_t(i)], safety[i]});
+        const LegendGroup group(p, c, group_lamps);
+        for (int i = 0; i < 3; ++i)
+            p.lamp(c, l.safety_lamps[size_t(i)], safety[i], k && k->chute_safety == i ? safety_lit[i] : Lamp::Off,
+                   art);
+    }
     if (!art) {
         const std::string count = !chutes_known ? "PARACHUTES: NO DATA"
                                   : no_chutes   ? "NO PARACHUTES FITTED"

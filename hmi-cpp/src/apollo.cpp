@@ -379,15 +379,43 @@ double lamp_check_room(Canvas& c, float units) {
     return Canvas::check_mark_width(float(lamp_check_height(c, units))) + .5 * c.u;
 }
 
-// A Steampunk bulb lamp's bulb: its radius and centre x. The bulb's brass rim (1.18 radius) stays inside the lamp
-// with 0.3u to spare, and a thumb-sized touch key does not grow a dinner plate (visual QA 2026-12-05: the rim crossed
-// the touch panel's group border).
+// A Steampunk bulb lamp's bulb: its radius, centre x and where its legend starts. The bulb's brass rim (1.18 radius)
+// stays inside the lamp with 0.3u to spare, and a thumb-sized touch key does not grow a dinner plate (visual QA
+// 2026-12-05: the rim crossed the touch panel's group border). The legend starts 0.45u clear of the rim (visual QA
+// 2026-12-06 SP-29: it started on the rim). With a `legend` of `units`: when it would be lettered below the census
+// floor (BRASS_LEGEND_FLOOR) beside a full-size bulb, the bulb gives up room first, down to 0.6 of its size (SP-01,
+// SP-02: STOWED, RADIATOR, CARGO BAY were 7 px on the touch panel, worse with the Mac's glyph widths).
 struct Bulb {
-    double radius, cx;
+    double radius, cx, text_x;
 };
-Bulb brass_bulb(const Canvas& c, const Rect& r) {
-    const double radius = std::min({r.h * .34, r.w * .16, 3.2 * c.u});
-    return {radius, r.x + radius * 1.18 + .3 * c.u};
+constexpr float BRASS_LEGEND_FLOOR = 1.95f;
+// Set while a cockpit painter letters a group of lamps at one size (CockpitPainter::sizing_legend): the bulb is
+// sized for the group's longest legend, so the group keeps one bulb size and one legend column.
+thread_local const std::string* bulb_sizing = nullptr;
+Bulb brass_bulb(Canvas& c, const Rect& r, const std::string& legend = "", float units = 0, double reserve = 0) {
+    const double u = c.u, full = std::min({r.h * .34, r.w * .16, 3.2 * u});
+    auto room = [&](double radius) { return r.w - .95 * u - 2.36 * radius - reserve; };  // text_x .. right - .2u
+    double radius = full;
+    if (!legend.empty() && units > 0) {
+        const std::string& sized = bulb_sizing && !bulb_sizing->empty() ? *bulb_sizing : legend;
+        const double need = spaced_width(c, sized, std::min(units, BRASS_LEGEND_FLOOR), .03f);
+        if (room(full) < need) radius = std::max(full * .6, (r.w - .95 * u - reserve - need) / 2.36);
+    }
+    const double cx = r.x + radius * 1.18 + .3 * u;
+    return {radius, cx, cx + radius * 1.18 + .45 * u};
+}
+
+// A Steampunk bulb at (cx, cy): brass rim (1.18 radius), glass lit in `lit` or dark.
+void brass_bulb_at(Canvas& c, double cx, double cy, double radius, const Color* lit) {
+    const Color glow = lit ? *lit : Color{53, 36, 15};
+    c.circle(float(cx), float(cy), float(radius * 1.18), Color{31, 20, 10});
+    c.circle(float(cx), float(cy), float(radius * 1.04), Color{173, 113, 43});
+    c.circle(float(cx), float(cy), float(radius * .88), Color{60, 39, 13});
+    for (int i = 0; i < 7; ++i)
+        c.circle(float(cx - radius * .04 * i), float(cy - radius * .04 * i), float(radius * (.78 - i * .07)),
+                 mix(glow, Color{9, 8, 4}, .40 - i * .05));
+    c.circle(float(cx - radius * .24), float(cy - radius * .27), float(radius * .15),
+             lit ? Color{255, 231, 164} : Color{104, 77, 37});
 }
 
 // Square backlit annunciator. Art: housing and the unlit legend; live: the lit face over it. `check`: a check mark
@@ -412,20 +440,13 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
         return;
     }
     if (brass) {
-        const Bulb bulb = brass_bulb(c, r);
+        const double reserve = check ? lamp_check_room(c, units) : 0;
+        const Bulb bulb = brass_bulb(c, r, legend, units, reserve);
         const double radius = bulb.radius, cx = bulb.cx, cy = r.centery();
         if (art || lit) {
-            const Color glow = lit ? *lit : Color{53, 36, 15};
-            c.circle(float(cx), float(cy), float(radius * 1.18), Color{31, 20, 10});
-            c.circle(float(cx), float(cy), float(radius * 1.04), Color{173, 113, 43});
-            c.circle(float(cx), float(cy), float(radius * .88), Color{60, 39, 13});
-            for (int i = 0; i < 7; ++i)
-                c.circle(float(cx - radius * .04 * i), float(cy - radius * .04 * i), float(radius * (.78 - i * .07)),
-                         mix(glow, Color{9, 8, 4}, .40 - i * .05));
-            c.circle(float(cx - radius * .24), float(cy - radius * .27), float(radius * .15),
-                     lit ? Color{255, 231, 164} : Color{104, 77, 37});
-            const double x = cx + radius + .45 * u;
-            const double room = r.right() - x - .2 * u - (check ? lamp_check_room(c, units) : 0);
+            brass_bulb_at(c, cx, cy, radius, lit);
+            const double x = bulb.text_x;
+            const double room = r.right() - x - .2 * u - reserve;
             const float fu = fit(c, {legend}, units, room);
             const Color ink = lit ? palette.INK : palette.DIM_INK;
             label(c, legend, fu, x, cy, Anchor::MidLeft, ink, false, .03f);
@@ -717,9 +738,8 @@ void panel_frame(Canvas& c, const Rect& r, const std::string& title) { frame(c, 
 // The size a steampunk bulb lamp letters `legend` at: beside its bulb, inside `r` (lamp() below).
 float brass_lamp_units(Canvas& c, const Rect& r, const std::string& legend, float units) {
     const double u = c.u;
-    const Bulb bulb = brass_bulb(c, r);
-    const double x = bulb.cx + bulb.radius + .45 * u;
-    return fit(c, {legend}, units, r.right() - x - .2 * u);
+    const Bulb bulb = brass_bulb(c, r, legend, units);
+    return fit(c, {legend}, units, r.right() - bulb.text_x - .2 * u);
 }
 
 // S-009: a steampunk ribbon tab: a cream legend #F4E3BC on the dark brass (7.8:1), no bulb, so the legend gets the
@@ -740,6 +760,8 @@ void panel_lamp(Canvas& c, const Rect& r, const std::string& legend, float units
 /// The cockpit panel in this skin's materials: white group lines (brass plates in steampunk), backlit lamp
 /// tiles, segment windows and a metal bat toggle on a hex nut.
 class InstrumentCockpitPainter : public CockpitPainter {
+    static constexpr float SPLIT_SWITCH_BELOW = 1.6f;
+
 public:
     Color ink() const override { return palette.INK; }
     Color dim_ink() const override { return palette.DIM_INK; }
@@ -749,6 +771,32 @@ public:
     Color face_ink(Lamp lit) const override {
         if (brass) return lit != Lamp::Off ? palette.INK : palette.DIM_INK;
         return CockpitPainter::face_ink(lit);
+    }
+    bool bulb_lamps() const override { return brass && !ribbon; }
+    /// The tallest legend for a lamp of height h: half of it on a lamp face; a Steampunk legend beside its bulb
+    /// (no face around it) up to 0.8 of it, so the stacked chute lamps (SP-01) keep a readable legend.
+    float height_share() const { return brass && !ribbon ? .8f : .5f; }
+    /// Steampunk: when the switch's legend beside a bulb would be lettered below 1.6u (the touch panel's narrow
+    /// SYSTEMS cells: RADIATOR, CARGO BAY at 7 px, SP-02), the legend takes the cell's whole width on the lamp row and
+    /// the bulb moves to the lever row's top-left corner, clear of the lever and its nut.
+    void switch_lamp(Canvas& c, const Rect& face, const Rect& lamp_rect, const Rect& lever_rect,
+                     const std::string& legend, Lamp lit, bool art) override {
+        const double u = c.u;
+        const std::string& sized = sizing_legend.empty() ? legend : sizing_legend;
+        if (!brass || lamp_units(c, lamp_rect, sized) >= SPLIT_SWITCH_BELOW) {
+            lamp(c, lamp_rect, legend, lit, art);
+            return;
+        }
+        const Color color = lamp_color(lit);
+        const Color* glow = lit == Lamp::Off ? nullptr : &color;
+        if (!art && !glow) return;  // the art shows the unlit switch
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, lamp_rect, {}, {}, legend});
+        const double room = face.w - .8 * u;
+        const float units = std::max(.8f, std::min(float(lamp_rect.h / u * .8), fit(c, {sized}, readable_units(1.6f), room)));
+        label(c, legend, fit(c, {legend}, units, room), face.centerx(), lamp_rect.centery(), Anchor::Center,
+              glow ? palette.INK : palette.DIM_INK, false, .03f);
+        const double radius = std::min({lamp_rect.h * .3, face.w * .085, 1.6 * u});
+        brass_bulb_at(c, face.x + .3 * u + radius * 1.18, lever_rect.y + .2 * u + radius * 1.18, radius, glow);
     }
     Color well() const override { return palette.WELL; }
     Color key_fill() const override { return palette.BEZEL; }
@@ -788,11 +836,17 @@ public:
         }
         label(c, shown, readable_units(size), x, y, a, color, false, .06f);
     }
+    struct Sizing {  // brass_bulb() sizes the bulb for sizing_legend while a group is lettered at one size
+        const std::string* keep = bulb_sizing;
+        explicit Sizing(const std::string& legend) { bulb_sizing = &legend; }
+        ~Sizing() { bulb_sizing = keep; }
+    };
     void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
         const double u = c.u;
+        const Sizing sizing(sizing_legend);
         // Legends as readable as the scenes' text (readable_units), never taller than the lamp or wider than its face.
         const float base = legend_base > 0 ? legend_base : readable_units(1.6f);
-        float units = std::min(float(r.h / u * .5), fit(c, {legend.empty() ? " " : legend}, base, r.w - 1.8 * u));
+        float units = std::min(float(r.h / u * height_share()), fit(c, {legend.empty() ? " " : legend}, base, r.w - 1.8 * u));
         if (legend_units > 0) units = std::min(units, legend_units);
         const Color color = lamp_color(lit);
         if (brass && ribbon) {  // S-009: steampunk tabs, cream legends on the dark brass; the shown tab a cream plate
@@ -802,7 +856,8 @@ public:
         panel_lamp(c, r, legend, std::max(.8f, units), art, lit == Lamp::Off ? nullptr : &color);
     }
     float lamp_units(Canvas& c, const Rect& r, const std::string& legend) override {
-        const float units = std::max(.8f, std::min(float(r.h / c.u * .5), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * c.u)));
+        const Sizing sizing(sizing_legend);
+        const float units = std::max(.8f, std::min(float(r.h / c.u * height_share()), fit(c, {legend.empty() ? " " : legend}, readable_units(1.6f), r.w - 1.8 * c.u)));
         if (!brass) return units;
         if (ribbon) return fit(c, {legend}, readable_units(1.6f), steam_tab_room(c, r));
         return brass_lamp_units(c, r, legend, units);
@@ -1155,12 +1210,15 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
                 steam_art->panel(nameplate, 1.4 * u);
                 steam_art->panel(clockplate, 1.4 * u);
             }
-            label(c, "UNIVERSAL TIME", 1.25f, clockplate.centerx(), clockplate.y + 1.25 * u, Anchor::Center,
-                  palette.DIM_INK, false, .04f);
+            // SP-07 (visual QA 2026-12-06): Steampunk's caption at 1.5u (9 px capitals at 1.25u on the main screen)
+            label(c, "UNIVERSAL TIME", brass ? 1.5f : 1.25f, clockplate.centerx(), clockplate.y + (brass ? 1.4 : 1.25) * u,
+                  Anchor::Center, palette.DIM_INK, false, .04f);
             for (int i = 0; i < 4; ++i)
                 if (!((i == 1 || i == 2) && screen == FLIGHT && s.eva()))  // a kerbal on EVA has no SAS or RCS
                     lamp(c, status(i), i == 3 ? "" : legends[i], 1.8f, true, nullptr);
-            groove(c, 0, c.w, (tall ? 12.1 : 7.0) * u);
+            // SP-03 (visual QA 2026-12-06): no Apollo aluminium groove under Steampunk's brass header: it crossed the
+            // whole width as a stray grey rule, in the margins outside the brass frames too.
+            if (!brass) groove(c, 0, c.w, (tall ? 12.1 : 7.0) * u);
             return;
         }
         std::string title = "KSP KONTROLLER", subtitle = "FLIGHT DATA DISPLAY";
@@ -1358,7 +1416,9 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
         const InstrumentsPortrait P = instruments_portrait(c, false);
         const double gap = .8 * u, bank_x = tall ? P.telemetry.x : x0, bank_y = tall ? P.telemetry.y : top;
         const double width = ((tall ? P.telemetry.right() : left_w) - bank_x - 4 * gap) / 5;
-        const double height = tall ? (P.telemetry.h - gap) / 2 : 17.5 * u;
+        // SP-04 (visual QA 2026-12-06): on the portrait canvas the lower row's plaques sat on the frame's bottom pipe;
+        // the rows give up 0.9u for a margin above it.
+        const double height = tall ? (P.telemetry.h - gap - .9 * u) / 2 : 17.5 * u;
         const auto dials = steam_dials(s);
         if (art && steam_art)
             steam_art->panel(tall ? P.telemetry.inflate(1.0 * u, 1.2 * u) : Rect::f(2 * u, 7.4 * u, left_w - 1.7 * u, 37.6 * u),
@@ -1460,17 +1520,29 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
     Rect orbit_well = bezel(c, orbit, "ORBIT", art);
     if (!card_moved) vessel(c, art, layout.vessel, s);
     navball(c, art, layout.navball, s);
+    // Steampunk (visual QA 2026-12-06 SP-08, T-02): the pipe rail holds only the name plate. INERTIAL sits at the
+    // left of the well's top band (the plot starts 5u below the well's top; the body's name is at its right), and the
+    // DESCENT chips take the rest of the band up to the right third: on the rail they straddled the pipe, and at
+    // 1260x840 with wider glyphs (the Mac) the IMPACT countdown found no room right of the plate.
+    const float inertial_units = brass ? 1.6f : 1.3f;
+    const double inertial_w = spaced_width(c, "INERTIAL", inertial_units, .08f);
     if (art) {
-        label(c, "INERTIAL", 1.3f, orbit.right() - 2.6 * u, orbit.y + 1.3 * u, Anchor::MidRight, palette.DIM_INK, true,
-              .08f);
+        if (brass)
+            label(c, "INERTIAL", inertial_units, orbit_well.x + 1.2 * u, orbit_well.y + 1.9 * u, Anchor::MidLeft,
+                  palette.DIM_INK, true, .08f);
+        else
+            label(c, "INERTIAL", inertial_units, orbit.right() - 2.6 * u, orbit.y + 1.3 * u, Anchor::MidRight,
+                  palette.DIM_INK, true, .08f);
         return;
     }
     // 2.6u here, starting right of the centred ORBIT plate and shrinking to the room left (it read "OI" under the
     // chips at 2520x1680 and vanished at 1024x768, 2026-12-05).
     // The chips end left of the art's INERTIAL tag (visual QA 2026-12-05: IMPACT ran over it in Steampunk).
-    const double inertial = spaced_width(c, "INERTIAL", 1.3f, .08f) + 3.6 * u;
-    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - inertial, 2.0 * u), 2.6f,
-                                  bezel_title_extent(c, orbit, "ORBIT"));
+    const double inertial = inertial_w + 3.6 * u;
+    const double row_x = orbit_well.x + inertial_w + 3.0 * u;
+    const Rect row = brass ? Rect::f(row_x, orbit_well.y + .3 * u, orbit_well.x + orbit_well.w * .68 - row_x, 3.2 * u)
+                           : Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - inertial, 2.0 * u);
+    const DescentTitleScope title(d_, row, 2.6f, brass ? Rect() : bezel_title_extent(c, orbit, "ORBIT"));
     orbit_view(c, orbit_well, s);
 }
 
@@ -1837,7 +1909,11 @@ void ApolloSkin::resources(Canvas& c, bool art, const Rect& rect, const Snapshot
 
 void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& s) {
     const double u = c.u;
-    const double row0 = rect.y + 3.9 * u, pitch = brass ? 2.8 * u : 3.15 * u;
+    // SP-06 (visual QA 2026-12-06): Steampunk's column headers go below its centred STAGING plate (DELTA-V ran into
+    // it), at 1.5u (SP-07), and the rows follow them down.
+    const double head_y = rect.y + (brass ? 2.5 : 1.6) * u;
+    const float head_units = brass ? 1.5f : 1.3f;
+    const double row0 = rect.y + (brass ? 4.7 : 3.9) * u, pitch = brass ? 2.8 * u : 3.15 * u;
     const float dh = rnd(1.9 * u);
     const seg::Layout stage = seg::layout("88", dh), parts = seg::layout("888", dh), dv = seg::layout("888888", dh);
     const double lamp_x = rect.x + 1.4 * u, lamp_w = 7.0 * u;
@@ -1847,9 +1923,9 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     const auto& data = s.systems;
     if (art) {
         frame(c, rect, "STAGING");
-        label(c, "STAGE", 1.3f, sx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
-        label(c, "PARTS", 1.3f, ppx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
-        label(c, "DELTA-V  m/s", 1.3f, dx, rect.y + 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
+        label(c, "STAGE", head_units, sx, head_y, Anchor::TopLeft, palette.DIM_INK, true, .08f);
+        label(c, "PARTS", head_units, ppx, head_y, Anchor::TopLeft, palette.DIM_INK, true, .08f);
+        label(c, "DELTA-V  m/s", head_units, dx, head_y, Anchor::TopLeft, palette.DIM_INK, true, .08f);
         label(c, "CURRENT", 1.5f, cx + current.w / 2, cy + current.h + .5 * u, Anchor::MidTop);
         instrument_window(c, cx, cy, current);
         // R-016: a row per stage only (none beyond the last one), ACTIVE on the current stage and PENDING on the
@@ -1858,7 +1934,7 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         for (int i = 0; i < rows; ++i) {
             double y = row0 + i * pitch;
             lamp(c, Rect::f(lamp_x, y + (stage.h - 2.7 * u) / 2, lamp_w, 2.7 * u), i == active_row ? "ACTIVE" : "PENDING",
-                 1.15f, true, nullptr);
+                 brass ? 1.5f : 1.15f, true, nullptr);  // SP-07: Steampunk's legends at 1.5u
             instrument_window(c, float(sx), float(y), stage);
             instrument_window(c, float(ppx), float(y), parts);
             instrument_window(c, float(dx), float(y), dv);
@@ -1880,7 +1956,7 @@ void ApolloSkin::staging(Canvas& c, bool art, const Rect& rect, const Snapshot& 
         bool active = data->current_stage && st.number == *data->current_stage;
         Color lit = palette.L_GREEN;
         if (active)
-            lamp(c, Rect::f(lamp_x, y + (stage.h - 2.7 * u) / 2, lamp_w, 2.7 * u), "ACTIVE", 1.15f, false, &lit);
+            lamp(c, Rect::f(lamp_x, y + (stage.h - 2.7 * u) / 2, lamp_w, 2.7 * u), "ACTIVE", brass ? 1.5f : 1.15f, false, &lit);
         instrument_digits(c, float(sx), float(y), stage, fmt::str("%02d", st.number), seg::GREEN);
         instrument_digits(c, float(ppx), float(y), parts, st.parts ? std::to_string(*st.parts) : "--", seg::GREEN);
         instrument_digits(c, float(dx), float(y), dv, st.delta_v ? fmt::str("%.0f", *st.delta_v) : "--", seg::GREEN);
@@ -2099,8 +2175,9 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     // Apollo's frame title is 2.6u since S-017: the lamps start 1u lower to clear it (Steampunk's sits on the rail).
     const double dest_top = rtop + 1.4 * u + title_room;
     const double notes_y = dest_top + dest_rows * (lamp_h + lamp_gap) + .2 * u;  // two live lines under the lamps
+    // SP-22 (visual QA 2026-12-06): Steampunk's pipe frame is thicker than Apollo's line: 1u more under the notes.
     const Rect dest_frame = Rect::f(x1 - .8 * u, rtop - .9 * u, rw + 1.3 * u,
-                                    2.3 * u + title_room + dest_rows * (lamp_h + lamp_gap) + 5.0 * u);
+                                    2.3 * u + title_room + dest_rows * (lamp_h + lamp_gap) + (brass ? 6.0 : 5.0) * u);
     // R-005: out of reach the legend ends with the shortfall ("DUNA ORBIT 5090  -20"), reached it ends with a
     // check mark; both in the art (the key carries them) and on the lit face, beside the approved green / red.
     std::vector<std::string> legends;
@@ -2167,7 +2244,8 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
             const Rect lr = lamp_rect(i);
             if (target && dests[i].key == target->key) {
                 if (brass) {
-                    const Bulb bulb = brass_bulb(c, lr);
+                    const Bulb bulb = brass_bulb(c, lr, legends[i], legend_units,
+                                                 checks[i] ? lamp_check_room(c, legend_units) : 0);
                     c.ring(float(bulb.cx), float(lr.centery()), float(bulb.radius * 1.4),
                            std::max(1.0f, float(.15 * u)), palette.INK);
                 } else
@@ -2188,7 +2266,7 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
         }
         if (!brass && (pending || !r))
             for (int i = 0; i < n; ++i) dest_legend(i, palette.LAMP_LEGEND);
-        const double room = rw - .8 * u;
+        const double room = rw - (brass ? 2.4 : .8) * u;  // SP-22: clear of the pipe frame's corner ornament
         const std::string basis = "MISSION \xCE\x94V " + (pending ? std::string("-----") : clamp_dv(mtotal)) +
                                   " m/s  \xC2\xB7  " + mission_basis(*r, mission);
         label(c, basis, std::min(1.4f, fit(c, {basis}, 1.4f, room)), x1 + .4 * u, notes_y, Anchor::TopLeft,
@@ -2320,6 +2398,14 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
     std::string hint = no_vessel ? "Launch or switch to a vessel to see its orbit"
                                  : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)";
     const std::string shown = brass ? hint : upper(hint);  // S-025: steampunk sets a sentence in Crimson Pro, as written
+    if (brass) {  // W-05 / SP-25 (visual QA 2026-12-06): the bulb and its legend as one group, centred on the screen
+        for (int pass = 0; pass < 2; ++pass) {  // the bulb follows the lamp's width: settle it once more
+            const Bulb bulb = brass_bulb(c, annunciator, legend, 3.0f);
+            const double text = spaced_width(c, legend, 3.0f, .03f);
+            const double width = bulb.text_x - annunciator.x + text + .2 * u + 2;
+            annunciator.x = int(std::lround(cx - width / 2)), annunciator.w = int(std::ceil(width));
+        }
+    }
     // The dial holds a planet only from the game's own look of Kerbin in the look cache (user, 2026-12-05), never the
     // stock illustration: without it the dial goes and the annunciator and sentences fill the TELEMETRY LINK frame,
     // centred in it (the 1 Hz annunciator tells a frozen screen).
@@ -2355,9 +2441,12 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
             const Color grid = brass ? Color{53, 88, 84} : Color{22, 83, 37};
             c.ring(float(cx), float(sy), float(11 * k * u), std::max(1.0f, rnd(.2 * u)), grid);
             c.line({float(cx - sr + 2 * u), float(sy)}, {float(cx + sr - 2 * u), float(sy)}, 1, grid);
-            c.line({float(cx), float(sy - sr + 2 * u)}, {float(cx), float(sy + sr - 2 * u)}, 1, grid);
-            label(c, "LINK SEARCH / ILLUSTRATION", 1.1f, cx, sy + 14 * k * u, Anchor::Center,
-                  brass ? palette.DIM_INK : Color{93, 191, 114}, false);
+            // W-01 (visual QA 2026-12-06): the vertical hair stops above the caption (it ran through it), which is
+            // lettered at 1.5u (it was 1.1u, about 10 px of capitals on the main screen).
+            const Rect caption = label(c, "LINK SEARCH / ILLUSTRATION", 1.5f, cx, sy + 14 * k * u, Anchor::Center,
+                                       brass ? palette.DIM_INK : Color{93, 191, 114}, false);
+            c.line({float(cx), float(sy - sr + 2 * u)}, {float(cx), float(std::min(sy + sr - 2 * u, caption.y - 1.2 * u))},
+                   1, grid);
         }
         lamp(c, annunciator, legend, 3.0f, true, nullptr);
         return;
@@ -2367,7 +2456,7 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
         const double ang = waiting_sweep_angle(brass ? "steampunk" : "apollo", now);  // the radar ping follows it
         const Color scan = brass ? palette.L_AMBER : Color{114, 246, 145};
         c.circle(float(cx + 11 * k * u * std::cos(ang)), float(sy + 11 * k * u * std::sin(ang)), float(.6 * k * u), scan);
-        if (!brass) orbit_art_->glass(c, Rect::f(cx - 12 * k * u, sy - 12 * k * u, 24 * k * u, 24 * k * u));
+        // W-02 (visual QA 2026-12-06): no CRT glass here: its square of scan lines showed inside the round scope.
     }
     // the annunciator blinks at 1 Hz, as a master caution
     if (waiting_lamp_lit(now)) {  // the lamp click follows it

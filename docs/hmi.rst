@@ -2668,6 +2668,18 @@ panel material. Steampunk's changing caution legend is drawn only in the live pa
 with an unavailable-clock placeholder outside flight. Critical warnings remain red,
 and VAB destination jewels retain green/red reachability and a circular selection ring.
 
+Visual QA of the dual screens (2026-12-06, ``docs/design-reviews/visual-qa-dual-20261206.md``): a Steampunk bulb
+lamp's legend starts 0.45u clear of the bulb's rim; when a legend would fall below 1.95u beside a full-size bulb, the
+bulb shrinks first (down to 0.6 of its size). In the cockpit (``CockpitPainter::bulb_lamps``) each group of lamps
+(SAS / RCS / WHEELS, the SYSTEMS switches, the chute states, the chute safety) is lettered at one size with one
+bulb size, the four chute state lamps stand in one column across their block, and a SYSTEMS switch whose legend
+would be lettered below 1.6u beside its bulb (the touch panel's narrow cells) carries the legend across the cell
+and its bulb at the top-left corner of the lever. The DESCENT countdown chips and ``INERTIAL`` sit inside the ORBIT
+well's top band (the pipe rail holds only the name plate); STAGING's column headers sit below its plate; the header
+has no aluminium groove; the waiting screen centres its lamp and legend as one group. Apollo's waiting scope has no
+square CRT glass, and on both the vertical hair stops above the 1.5u ``LINK SEARCH / ILLUSTRATION`` caption.
+Tests: ``ksphmi_skins_qa_tests`` (``tests/test_skins_qa.cpp``).
+
 ``KSPHMI_SHOTS=DIR ./ci test_hmi`` now captures the three skins' waiting/no-vessel
 screens, every facility, VAB report variants, editor modes and flight cautions. These
 are fixture-driven renderer captures, not game sessions; review them together when

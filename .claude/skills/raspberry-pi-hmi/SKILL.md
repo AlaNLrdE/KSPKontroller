@@ -1197,6 +1197,22 @@ the cockpit layout render test): update them.
   `source = "sim"`, then `"game"` from a background `sleep 20`, `--screenshot X --seconds 32` lands on the waiting
   screen. Start kspsim with `exec` in its subshell or `kill $!` leaves python running on the ports.
 
+## Steampunk legends and the Mac's glyph widths (visual QA 2026-12-06)
+
+- Steampunk letters each glyph as its own `c.text()`, so `on_text` reports single letters ("S 13 px" in a census
+  failure is the first letter of STOWED). Fits are width-based: the Mac's FreeType gives slightly wider Cinzel than
+  the Pi's, so a legend fitted at the edge on the Pi drops below the census floor on the Mac. Fix such cases with
+  room (bulb shrinks, column layouts, legend across the cell), never with a Mac-only branch.
+- `CockpitPainter::bulb_lamps()` (Steampunk): one legend size and one bulb per lamp group, chute lamps in one column,
+  narrow SYSTEMS cells put the legend across the cell (`switch_lamp`). Indicator rects can move per painter; control
+  rects (`face`) are hit areas and stay in the shared layout.
+- Steampunk DESCENT chips live in the ORBIT well's top band (`DescentTitleScope` with an empty keepout); the
+  plot starts 5u below the well's top, so the band is free.
+- Waiting screens with a planet need a look cache: copying `~/.cache/ksphmi/looks` into a temp
+  `XDG_CACHE_HOME/ksphmi/looks` is enough for local renders (never commit the renders: game art).
+- The session scratchpad can be shared with other agents of the same hub: keep scripts in your own subfolder.
+- Regression tests for these: `hmi-cpp/tests/test_skins_qa.cpp` (ctest `skins_qa`).
+
 ## Contract popups, scene text sizes and out-of-tree ctest (2026-12-05, P2 R-013/R-017/R-031/R-032)
 
 - `ctest` with a build dir outside `hmi-cpp/` (e.g. `~/wk/devKSP/p2-builds/X`) cannot find `assets/` ("font not
