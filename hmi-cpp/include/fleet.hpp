@@ -23,6 +23,9 @@ struct FleetRow {
 /// The fleet list in display order: COMING DOWN (decaying vessels) first, then one group per body in the order of
 /// the planets (each planet followed by its moons), Kerbol's own vessels last; crewed vessels first in a group.
 std::vector<FleetRow> fleet_rows(const Fleet& f);
+/// fleet_rows split into pages of at most `per_page` rows (at least 2): no page ends with a group heading, and a page
+/// that starts inside a group begins with that group's heading again.
+std::vector<std::vector<FleetRow>> fleet_pages(const std::vector<FleetRow>& rows, size_t per_page);
 
 /// A whole number with thousands separators for the program strip ("2,087,801").
 std::string program_value(double v);
