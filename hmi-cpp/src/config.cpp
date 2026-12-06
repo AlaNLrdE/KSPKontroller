@@ -297,6 +297,7 @@ void apply_toml(Config& c, const TomlValues& m) {
         throw std::runtime_error("tui.theme must be stock, phosphor or amber");
     c.tui.bell = to_bool(m, "tui.bell", c.tui.bell);
     c.tui.notify = to_bool(m, "tui.notify", c.tui.notify);
+    c.tui.commands = to_bool(m, "tui.commands", c.tui.commands);
     // [audio]: master and category gains are finite and within 0..1
     c.audio.enabled = to_bool(m, "audio.enabled", c.audio.enabled);
     for (auto [key, field] : {std::pair<const char*, double*>{"audio.volume", &c.audio.volume},

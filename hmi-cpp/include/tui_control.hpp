@@ -4,7 +4,7 @@
 //
 // Game commands go through the HMI's own logic: COCKPIT controls through CockpitInput (cockpitinput.hpp), MechJeb
 // settings and actions through MechJebInput (mechjebinput.hpp), and every Command leaves through the same
-// Source::command queue as ksphmi's. Nothing is sent unless the gate allows it ([input] hmi_shortcuts, a fresh
+// Source::command queue as ksphmi's. Nothing is sent unless the gate allows it ([tui] commands, a fresh
 // flight snapshot); every send and every refusal is logged. No terminal here: the tests drive it directly.
 #pragma once
 
@@ -47,7 +47,7 @@ private:
     double since_ = -1, until_ = -1;
 };
 
-/// Why no game command can be sent now ("" = they can): [input] hmi_shortcuts off, no game link or not in flight,
+/// Why no game command can be sent now ("" = they can): [tui] commands off, no game link or not in flight,
 /// stale telemetry, a kerbal on EVA.
 std::string gate_refusal(const Snapshot* s, bool shortcuts, double now);
 
@@ -123,7 +123,7 @@ const std::vector<MjChoice>* mj_row_choices(const std::string& key);
 
 /// Everything the interactive scenes show besides the Snapshot.
 struct Ui {
-    bool shortcuts = false;        ///< [input] hmi_shortcuts
+    bool shortcuts = false;        ///< [tui] commands
     bool kitty_keys = false;       ///< the terminal reports key releases: F12 can be held
     Guard guard;
     CommandLine cmd;
@@ -136,6 +136,7 @@ struct Ui {
     // MAP
     MapControl map;
     std::optional<MapPose> map_pose;
+    bool map_following = false;  ///< the pose is KSP's map camera (FOLLOW GAME); else the fitted / free view
     double map_t = 0;      ///< game time the pose and the picture are for
     int map_body = -1;     ///< selected row of the body tree (-1: the vessel's body)
     std::shared_ptr<const BodyLooks> looks;  ///< the bodies' looks held from the source (no game art in the repo)
@@ -149,6 +150,11 @@ struct Ui {
     std::shared_ptr<const CameraFeedState> cameras;
 };
 
+/// MAP's own view when it does not follow KSP's camera: around `body` (null: the active vessel's, or the target's
+/// with `target`), looking down on the vessel's orbit plane, far enough that the body and that orbit fill the panel;
+/// `yaw` / `pitch` (MapControl's, turned by the keys) and `zoom` move it.
+std::optional<MapPose> map_fit_pose(const MapReport& r, double t, const MapBody* body, bool target, double yaw,
+                                    double pitch, double zoom);
 /// The body tree MAP lists: (name, depth) in the report's order, the Sun first, each body's moons under it.
 std::vector<std::pair<std::string, int>> map_body_tree(const MapReport& r);
 

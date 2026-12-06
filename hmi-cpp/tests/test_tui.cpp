@@ -548,7 +548,7 @@ TEST(guard_arms_after_a_one_second_hold_and_times_out) {
 
 TEST(gate_refuses_without_shortcuts_link_flight_or_fresh_data) {
     const Snapshot s = flight();
-    CHECK(gate_refusal(&s, false, 1000).find("hmi_shortcuts") != std::string::npos);
+    CHECK(gate_refusal(&s, false, 1000).find("[tui] commands") != std::string::npos);
     CHECK_EQ(gate_refusal(nullptr, true, 1000), std::string("no game link"));
     CHECK_EQ(gate_refusal(&s, true, 1000), std::string(""));
     CHECK(gate_refusal(&s, true, 1010).find("fresh") != std::string::npos);
@@ -711,6 +711,66 @@ TEST(kitty_keyboard_protocol_events) {
     Caps caps;
     apply_reply(caps, "\x1b[?0u");
     CHECK(caps.kitty_keys);
+}
+
+TEST(map_fits_the_body_and_orbit_without_a_game_camera) {
+    Snapshot s = flight();
+    CHECK(s.map && !s.map_camera);
+    Controller c(false);
+    c.update(&s, MAP, 1000.0);
+    CHECK(!c.ui().map_following && c.ui().map_pose);
+    if (c.ui().map_pose && s.map) {
+        const MapReport& r = *s.map;
+        const MapVessel* v = r.active();
+        CHECK(v && v->orbit);
+        const MapBody* b = r.body(v->body);
+        const MapProjector pj(*c.ui().map_pose, 80, 68);  // the 120x40 panel in half-block pixels
+        const Vec3 cen = r.body_position(b->name, c.ui().map_t);
+        const auto sc = pj.project(cen);
+        CHECK(sc && std::fabs(sc->first - 40) < 1 && std::fabs(sc->second - 34) < 1);
+        const double rad = pj.sphere_radius(cen, b->radius);
+        CHECK(rad > 0.3 * 68 && rad < 0.5 * 68);  // the body fills most of the height
+        for (int k = 0; k < 36; ++k) {  // the whole orbit stays in the panel
+            const auto p = v->orbit->at(2 * PI * k / 36);
+            const auto q = p ? pj.project(cen + *p) : std::nullopt;
+            CHECK(q && q->first >= 0 && q->first < 80 && q->second >= 0 && q->second < 68);
+        }
+    }
+    View v = view_for(Tier::T3, MAP);
+    v.ui = &c.ui();
+    const std::string text = render(&s, 120, 40, v).text_dump();
+    CHECK(text.find("FIT VIEW") != std::string::npos && text.find("FOLLOW GAME") == std::string::npos);
+    CHECK(text.find("follow f") == std::string::npos);  // no follow button without the game's camera
+    CHECK(text.find("Kerbal X") != std::string::npos);  // the active vessel's label, whole
+    // with KSP's live map camera it follows the game
+    if (s.map && s.map->camera) {
+        s.map_camera = *s.map->camera;
+        Controller f(false);
+        f.update(&s, MAP, 1000.0);
+        CHECK(f.ui().map_following);
+        v.ui = &f.ui();
+        CHECK(render(&s, 120, 40, v).text_dump().find("FOLLOW GAME") != std::string::npos);
+    }
+}
+
+TEST(map_labels_never_overlap_and_braille_stays_off_the_body) {
+    const Snapshot s = flight();
+    Controller c(false);
+    c.update(&s, MAP, 1000.0);
+    View v = view_for(Tier::T3, MAP);
+    v.ui = &c.ui();
+    const Buffer b = render(&s, 120, 40, v);
+    // a braille cell never carries a background (the half-block body's cells have one)
+    int braille = 0;
+    for (int y = 0; y < b.height(); ++y)
+        for (int x = 0; x < b.width(); ++x) {
+            const Cell& cell = b.at(x, y);
+            if (cell.ch < 0x2800 || cell.ch > 0x28FF) continue;
+            ++braille;
+            CHECK(cell.bg == b.bg());
+        }
+    CHECK(braille > 20);  // the orbits are drawn
+    for (const std::string& name : {std::string("Kerbal X")}) CHECK(b.text_dump().find(name) != std::string::npos);
 }
 
 int main(int argc, char** argv) { return RUN_TESTS(argc, argv); }

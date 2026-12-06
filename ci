@@ -28,7 +28,7 @@
 #   ./ci test_hmi [--sim]    Build it and run its tests (ctest); --sim also runs it against ./ci sim --no-board (WSL/Linux)
 #   ./ci tui [--sim [--commands]] [ARGS]  Build and run ksptui, the terminal HMI (docs/tui.rst), in this terminal:
 #                            ARGS as ksptui --help (--demo: no KSP needed); --sim starts tools/kspsim headless on
-#                            127.0.0.1 and reads it (--commands: [input] hmi_shortcuts = true, commands reach kspsim;
+#                            127.0.0.1 and reads it (--commands: [tui] commands = true, commands reach kspsim;
 #                            else commands are off). Log in build/hmi-logs/ksptui.log. Never on the Pi's HMI screens
 #   ./ci test_tui            Build ksptui and run its tests (golden frames of every scene, tier and size; no terminal)
 #   ./ci test_hmi_container Run HMI tests and kspsim in Debian Bookworm, without the Pi (needs Docker)
@@ -1210,7 +1210,7 @@ tui() {
   for a in "$@"; do
     case "$a" in
       --sim) sim=1 ;;
-      --commands) commands=1 ;;  # with --sim: [input] hmi_shortcuts = true, commands reach kspsim
+      --commands) commands=1 ;;  # with --sim: [tui] commands = true, commands reach kspsim
       *) args+=("$a") ;;
     esac
   done
@@ -1232,7 +1232,7 @@ tui() {
     sim_pid=$!
     sleep 2
     printf '[krpc]\ndiscovery = false\nrpc_port = %d\nstream_port = %d\n' "$port" "$((port + 1))" > "$BUILD/hmi-logs/ksptui-sim.toml"
-    [ "$commands" = 1 ] && printf '[input]\nhmi_shortcuts = true\n' >> "$BUILD/hmi-logs/ksptui-sim.toml"
+    [ "$commands" = 1 ] && printf '[tui]\ncommands = true\n' >> "$BUILD/hmi-logs/ksptui-sim.toml"
     args=(--address 127.0.0.1 --config "$BUILD/hmi-logs/ksptui-sim.toml" ${args[@]+"${args[@]}"})
   fi
   "$exe" --log "$BUILD/hmi-logs/ksptui.log" ${args[@]+"${args[@]}"} || rc=$?

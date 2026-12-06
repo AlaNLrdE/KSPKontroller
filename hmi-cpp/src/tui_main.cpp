@@ -1,7 +1,7 @@
 // ksptui: the KSPKontroller flight display in a terminal (docs/tui.rst). Links only ksphmi_core (no SDL): the same
 // sources as ksphmi (kRPC, KSP 2 Redux, the Pi's GAME / SIMULATOR switch, the demo), drawn with characters.
 // Commands (phase 2) go through the Controller (tui_control.hpp) and the source's command queue, only with
-// [input] hmi_shortcuts = true; STAGE and ABORT stay locked until armed (hold F12, or type the word in capitals).
+// [tui] commands = true; STAGE and ABORT stay locked until armed (hold F12, or type the word in capitals).
 //
 //   ksptui [--demo | --demo-waiting search|lost|noflight|sim | --demo-scene vab|sph|tracking] [--address HOST]
 //          [--config FILE] [--tier t0..t3] [--theme stock|phosphor|amber] [--scene N] [--no-motion]
@@ -64,7 +64,7 @@ void usage(FILE* out) {
         "keys: F1-F9, F11 scenes (Esc then 1-9 where F-keys do not arrive), F10 / Esc 0 / Ctrl+C quit, Ctrl+T theme,\n"
         "      Ctrl+L redraw, ':' command line (:help), F12 held 1 s arms STAGE / ABORT; mouse: the F-key bar,\n"
         "      [ buttons ], ( ) choices, the throttle bar (drag), the wheel zooms ORBIT and MAP.\n"
-        "commands reach the game only with [input] hmi_shortcuts = true (docs/tui.rst \"Commands\")\n",
+        "commands reach the game only with [tui] commands = true (docs/tui.rst \"Commands\")\n",
         out);
 }
 
@@ -158,12 +158,12 @@ int run(int argc, char** argv) {
     add_hidden_name(cfg.krpc.address);
     log::info(LOG, fmt::str("ksptui %s build %s, source %s, settings %s, commands %s", KSPHMI_VERSION, build_id(),
                             source->name(), cfg.loaded.empty() ? "defaults" : cfg.loaded.front().c_str(),
-                            cfg.input.hmi_shortcuts ? "on ([input] hmi_shortcuts)" : "off"));
+                            cfg.tui.commands ? "on ([tui] commands)" : "off"));
     source->start();
     NetInfo net(cfg.krpc.address);
 
     // Commands, the guard and the interactive scenes' state; the CAMERAS list (connected only while it shows).
-    Controller controller(cfg.input.hmi_shortcuts);
+    Controller controller(cfg.tui.commands);
     view.ui = &controller.ui();
     std::unique_ptr<CameraFeed> cameras;
     if (args.demo || cfg.source == "demo") {
