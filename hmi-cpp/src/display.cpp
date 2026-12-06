@@ -259,6 +259,9 @@ SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
         const double w = std::min(32 * u, double(l.vessel.right() - l.orbit.x));
         box = Rect::f((l.orbit.x + l.vessel.right()) / 2 - w / 2, l.orbit.y - 5.4 * u, w, 4.4 * u);
     } else box = Rect::f(W / 2 - 17 * u, 3.0 * u, 34 * u, 4.6 * u);  // classic: the header's free centre
+    // A pixel skin letters the name in its 5x7 face whatever u is: the box is at least the two arrows and the longest
+    // label ("INSTRUMENTS 10/10", 6 px a character) wide.
+    if (pixel_scale_of(skin) > 1) box.w = std::max(box.w, std::min(int(W * .45), int(2 * box.h + 1.6 * u) + 17 * 6));
     SceneIndicator si;
     si.box = box;
     const double a = std::min(double(box.h), box.w / 4.0);
@@ -999,7 +1002,7 @@ void Display::draw(const Snapshot& snap, double now) {
     // A pixel skin (retro_pixel.hpp) draws the whole frame on a logical canvas: chosen before the layer, which has
     // the canvas's size. The frame is copied to the screen once, at the end (present_pixels).
     resolve_skin(snap);
-    if (const int px = pixel_scale_of(skin_); px != c_.pixels()) {
+    if (const int px = pixel_scale_of(skin_, c_.real_w(), c_.real_h()); px != c_.pixels()) {
         c_.flush();
         free_layer();
         if (!c_.set_pixels(px)) {

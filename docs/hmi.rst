@@ -2810,9 +2810,12 @@ it with ``[display] skin = "bit8"``, ``--skin bit8`` or Ctrl+Shift+2; ``auto`` n
 ``RetroSkin::draw`` only hands over to ``PixelSkin``.
 
 * **Pixel pipeline** (shared by every pixel variant; ``bit16`` plugs in with its own ``PixelStyle``). The whole
-  frame is drawn on a logical canvas of W/4 x H/4 pixels (``Canvas::set_pixels``: main 420x630, touch 270x480; a
-  remainder of other sizes is left black) and copied to the screen once per frame with nearest-neighbour by exactly 4
-  (``Canvas::present_pixels``). The canvas unit ``u`` is divided as well, so every layout and shared composition
+  frame is drawn on a logical canvas of W/s x H/s pixels (``Canvas::set_pixels``: main 420x630, touch 270x480; a
+  remainder of other sizes is left black) and copied to the screen once per frame with nearest-neighbour by exactly
+  ``s`` (``Canvas::present_pixels``). The pixel size ``s`` is chosen per screen (``pixel_scale_of(skin, w, h)``):
+  4, or 3, or 2 when the logical canvas would be too small for the layouts. Rule: a landscape screen needs a
+  logical height of at least 360 pixels, a portrait one a logical width of at least 270. So both Pi screens and
+  2520x1680 draw at 4, 1920x1080 and 1600x1200 at 3, 1280x800 at 2; the block test checks the chosen size. The canvas unit ``u`` is divided as well, so every layout and shared composition
   runs unchanged. ``Display::draw`` chooses the mode before its layer cache, so the cached art, the layer and the
   NavBall-only ``animate()`` path all live in logical pixels. Without render targets the skin falls back to
   ``terminal`` with a warning.
@@ -2837,9 +2840,20 @@ it with ``[display] skin = "bit8"``, ``--skin bit8`` or Ctrl+Shift+2; ``auto`` n
   lines (a tiny label over its value); the strip's previous / next are chunky arrow sprites. Hit boxes are the
   same layouts (logical rects; ``main.cpp`` divides a screen point by ``Canvas::pixels()``).
   It also takes the hooks the terminal skin introduced: ``module_row`` (MechJeb's menu column as menu entries,
-  green blocks for a working module), ``badge`` (a finished contract as a lit tile), ``meter`` (GLANCE's throttle
+  green blocks for a working module; the touch screen's module list as a list window of entries with the blinking
+  cursor and RUNNING / FLYING on a working one), ``badge`` (a finished contract as a lit tile), ``meter`` (GLANCE's throttle
   as a block meter) and ``ChromeStyle::painter`` (``pixel_chrome``: the touch chrome through the shared entry
   points, on the overlay's logical canvas).
+* **Text that does not fit.** A key or lamp legend is never cut with dots: it takes the tiny face, then two rows,
+  then its short form from ``pixel::short_legend`` (whole words and standard abbreviations: STOW, ANT, RAD, BAY,
+  INTK; a narrow keycap shows ``^6`` for Ctrl+6). Free text is cut after a whole word when at least two fifths of it
+  stay and nothing with a figure is dropped; only then is a text cut inside, ending in "..". A row of cells shares
+  one face for its values and one for its captions. The test ``bit8_key_legends_are_never_cut_with_dots`` walks
+  every key legend of every scene. The VAB's destinations are two-row keys: the name over its delta-v, with the
+  shortfall as its own red text or a check.
+* **Waiting screens** are a title screen in our own style: a twinkling starfield (three palette steps, a few dozen
+  single pixels), a planet's limb with a small rocket over it (two flame frames) and the status as a prompt line
+  blinking at 1 Hz ("SEARCHING FOR KSP"); link state, detail, network and build lines stay as they were.
 * **No 3D, no photographs** (decision D5). The NavBall is a two-tone disc computed per logical pixel from the
   attitude with sprite markers (``Navball::Wire::disc`` / ``symbol``); planets are procedural two-tone sprite globes
   (``pixel::globe``, also MAP VIEW through ``Canvas::Retro::globe``); VESSEL offers WIRE / FUEL / HEAT / STATE only

@@ -44,6 +44,12 @@ std::string upper(std::string s) {
 std::string number(double v, int dp = 0) { return std::isfinite(v) ? fmt::str("%.*f", dp, v) : "--"; }
 
 // ---------------------------------------------------------------------------------------------- lettering
+// Three rules for text that does not fit (owner, 2026-12-06):
+//  * a key or lamp legend is never cut with dots: the tiny face, then two rows, then its short form
+//    (pixel::short_legend), then (a legend the table does not know) whole characters without dots;
+//  * free text (a part name, a contract title) is cut after a whole word, without dots, when a good part of it
+//    stays and nothing with a figure is dropped;
+//  * only a single long word is cut inside, and then it ends in "..".
 // The faces by the size that selects them on this canvas (Canvas::bitmap_font): the tiny 3x5 face, and 5x7 at 1x,
 // 2x and 3x.
 enum Face { TINY, ONE, TWO, THREE };
@@ -62,6 +68,18 @@ Face face_of(const Canvas& c, float units) {
 }
 int width_of(Canvas& c, const std::string& s, Face f) { return c.text_width(c.font(units_of(c, f)), s); }
 int height_of(Face f) { return f == TINY ? 5 : 7 * int(f); }
+/// A key legend for `room` pixels: as written when it fits in the tiny face, else its short form, else whole
+/// characters of it (never dots).
+std::string legend_for(Canvas& c, const std::string& s, double room) {
+    if (width_of(c, s, TINY) <= room) return s;
+    std::string t = pixel::short_legend(s);
+    while (t.size() > 1 && width_of(c, t, TINY) > room) {
+        t.pop_back();
+        while (!t.empty() && (static_cast<unsigned char>(t.back()) & 0xC0) == 0x80) t.pop_back();
+    }
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    return t;
+}
 /// The largest face, from `most` down, at which `s` is at most `room` wide (TINY when none is).
 Face fitting(Canvas& c, const std::string& s, Face most, double room) {
     for (int f = most; f > TINY; --f)
@@ -74,14 +92,26 @@ Rect put(Canvas& c, const std::string& s, Face most, Color ink, double x, double
     const Face f = fitting(c, s, most, room);
     std::string shown = s;
     if (width_of(c, shown, f) > room) {
-        if (width_of(c, "..", f) > room) return Rect();
-        while (!shown.empty() && width_of(c, shown + "..", f) > room) {
-            size_t end = shown.size() - 1;
-            while (end > 0 && (static_cast<unsigned char>(shown[end]) & 0xc0) == 0x80) --end;
-            shown.resize(end);
+        // whole words first: cut after the last word that fits when at least two fifths of the text stay
+        std::string words = s;
+        while (!words.empty() && width_of(c, words, f) > room) {
+            const size_t space = words.find_last_of(' ');
+            words.resize(space == std::string::npos ? 0 : space);
+            while (!words.empty() && words.back() == ' ') words.pop_back();
         }
-        while (!shown.empty() && shown.back() == ' ') shown.pop_back();
-        shown += "..";
+        // ... and what is dropped holds no figure (a value is never shortened silently)
+        const bool figures = s.find_first_of("0123456789", words.size()) != std::string::npos;
+        if (!words.empty() && !figures && words.size() * 5 >= s.size() * 2) shown = words;
+        else {
+            if (width_of(c, "..", f) > room) return Rect();
+            while (!shown.empty() && width_of(c, shown + "..", f) > room) {
+                size_t end = shown.size() - 1;
+                while (end > 0 && (static_cast<unsigned char>(shown[end]) & 0xc0) == 0x80) --end;
+                shown.resize(end);
+            }
+            while (!shown.empty() && shown.back() == ' ') shown.pop_back();
+            shown += "..";
+        }
     }
     // whole pixels: a centred text of odd height sits on the pixel row, not between two
     const double ay = a == Anchor::Center || a == Anchor::MidLeft || a == Anchor::MidRight ? std::floor(y) + .5 : std::floor(y);
@@ -165,22 +195,29 @@ struct Mat {
         fill(c, r.inflate(-2, -2), lit ? *lit : S.key);
         if (lit && r.h >= 6) fill(c, Rect(r.x + 1, r.bottom() - 2, r.w - 2, 1), S.black);
         const Color ink = lit ? S.black : S.edge;
-        const std::string s = upper(label);
+        std::string s = label;  // as written (text hooks and tests look it up); the faces fold it to capitals
         if (s.empty()) return;
         double room = r.w - 4;
         const int cy = r.y + (r.h - (lit ? 1 : 0)) / 2;
         Face f = r.h >= 9 ? fitting(c, s, r.h >= 18 ? most : std::min(most, ONE), room) : TINY;
         if (f == TINY) room = r.w - 2;  // the tiny face ends in its own blank column
-        // two rows at 5x7 before one row at 3x5, when the legend has two words and the tile the height
+        // two rows at 5x7 before one row at 3x5, when the legend has two words and the tile the height; two rows
+        // at 3x5 before a short form
         const size_t space = s.find(' ');
-        if (f == TINY && r.h >= 20 && space != std::string::npos && s.find(' ', space + 1) == std::string::npos) {
+        if (f == TINY && space != std::string::npos && s.find(' ', space + 1) == std::string::npos) {
             const std::string a = s.substr(0, space), b = s.substr(space + 1);
-            if (width_of(c, a, ONE) <= room && width_of(c, b, ONE) <= room) {
+            if (r.h >= 20 && most >= ONE && width_of(c, a, ONE) <= room && width_of(c, b, ONE) <= room) {
                 put(c, a, ONE, ink, r.centerx(), cy - 4, Anchor::Center, room);
                 put(c, b, ONE, ink, r.centerx(), cy + 5, Anchor::Center, room);
                 return;
             }
+            if (r.h >= 15 && width_of(c, s, TINY) > room && width_of(c, a, TINY) <= room && width_of(c, b, TINY) <= room) {
+                put(c, a, TINY, ink, r.centerx(), cy - 3, Anchor::Center, room);
+                put(c, b, TINY, ink, r.centerx(), cy + 4, Anchor::Center, room);
+                return;
+            }
         }
+        if (f == TINY) s = legend_for(c, s, room);
         const int tw = std::min(int(room), width_of(c, s, f));
         if ((caution || warning) && lit && tw + 14 <= room) {  // the non-hue mark (S-004)
             if (warning) pixel::sprite(c, WARNING_MARK, r.centerx() - tw / 2 - 4, cy + 1, S.black);
@@ -190,17 +227,20 @@ struct Mat {
         }
         put(c, s, f, ink, r.centerx(), cy, Anchor::Center, room);
     }
-    void button(const Rect& r, const std::string& label, bool active, Color on) {
+    void button(const Rect& r, const std::string& label, bool active, Color on, Face most = ONE) {
         const bool caution = on == AMBER, warning = on == RED;
-        tile(r, label, active ? std::optional<Color>(ink_of(on)) : std::nullopt, caution, warning);
+        tile(r, label, active ? std::optional<Color>(ink_of(on)) : std::nullopt, caution, warning, most);
     }
     /// A boxed value cell: the grey caption top left, the value below it as a large number and a small unit.
-    void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art, Face most = THREE) {
+    /// `most` and `caption`: the faces a row of cells shares (its smallest), so no cell letters larger than its
+    /// neighbours.
+    void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art, Face most = THREE,
+                Face caption = ONE) {
         if (art) {
             rim(c, r, S.dim);
             const Rect title = Rect(r.x, r.y, r.w, 10);
             const Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, title, title, label});
-            put(c, label, ONE, S.dim, r.x + 3, r.y + 2, Anchor::TopLeft, r.w - 6);
+            put(c, label, caption, S.dim, r.x + 3, r.y + 2, Anchor::TopLeft, r.w - 6);
             return;
         }
         const bool caution = ink == AMBER, warning = ink == RED;
@@ -376,7 +416,10 @@ void PixelPainter::readout(Canvas& c, const Rect& r, const std::string&, const s
 void PixelPainter::keycap(Canvas& c, const Rect& r, const std::string& key) {
     if (c.main_of_two) return;  // D-007: nothing on the main screen of two displays is pressed (no key hints)
     const Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
-    put(c, key, TINY, st_.dim, r.centerx(), r.centery(), Anchor::Center, r.w - 2);
+    // a narrow keycap takes the caret notation ("^6" for Ctrl+6), never a cut word
+    std::string shown = key;
+    if (width_of(c, shown, TINY) > r.w - 2 && shown.rfind("Ctrl+", 0) == 0) shown = "^" + shown.substr(5);
+    put(c, legend_for(c, shown, r.w - 2), TINY, st_.dim, r.centerx(), r.centery(), Anchor::Center, r.w - 2);
 }
 
 void PixelPainter::bar(Canvas& c, const Rect& r, double fraction, bool art) {
@@ -404,18 +447,19 @@ bool PixelPainter::guard_cover(Canvas& c, const Rect& r, const std::string& lege
     fill(c, plate.inflate(-2, -2), lit != Lamp::Off ? lamp_color(lit) : st_.key);
     const Color ink = lit != Lamp::Off ? st_.black : st_.ink;
     const double room = plate.w - 3;
-    const Face f = fitting(c, legend, ONE, room);
+    const std::string word = legend_for(c, legend, room);
+    const Face f = fitting(c, word, ONE, room);
     const Color mark = lit != Lamp::Off ? st_.black : st_.caution;
     const int lw = width_of(c, "LOCK", TINY);
     if (plate.h >= 22 && plate.w >= lw + 12) {  // the padlock and LOCK over the legend
         pixel::sprite(c, PADLOCK, plate.centerx() - lw / 2 - 3, plate.y + 7, mark);
         put(c, "LOCK", TINY, mark, plate.centerx() + 4, plate.y + 6, Anchor::Center);
-        put(c, legend, f, ink, plate.centerx() + 1, plate.y + 11 + (plate.h - 13) / 2, Anchor::Center, room);
+        put(c, word, f, ink, plate.centerx() + 1, plate.y + 11 + (plate.h - 13) / 2, Anchor::Center, room);
     } else if (plate.h >= 20) {  // a narrow plate: the padlock alone
         pixel::sprite(c, PADLOCK, plate.centerx(), plate.y + 7, mark);
-        put(c, legend, f, ink, plate.centerx() + 1, plate.y + 11 + (plate.h - 13) / 2, Anchor::Center, room);
+        put(c, word, f, ink, plate.centerx() + 1, plate.y + 11 + (plate.h - 13) / 2, Anchor::Center, room);
     } else
-        put(c, legend, f, ink, plate.centerx() + 1, plate.centery(), Anchor::Center, room);
+        put(c, word, f, ink, plate.centerx() + 1, plate.centery(), Anchor::Center, room);
     return true;
 }
 
@@ -452,13 +496,17 @@ void PixelPainter::sas_mode(Canvas& c, const Rect& r, int index, const std::stri
         for (int x = bar.x; x < bar.right(); x += 2) c.fill_rect(float(x), float(r.bottom() - 1), 1, 1, st_.key);
     }
     const Color ink = chosen ? st_.black : st_.edge;
-    const bool icon = index >= 0 && index < 10 && bar.w >= 9 + width_of(c, legend, TINY) + 4 && r.h >= 9;
+    // the icon only where the legend keeps its 5x7 face beside it (a row never mixes faces for an icon's sake)
+    const bool icon = index >= 0 && index < 10 && r.h >= 9 &&
+                      (width_of(c, legend, ONE) + 13 <= bar.w ||
+                       (width_of(c, legend, ONE) > bar.w - 2 && width_of(c, legend, TINY) + 13 <= bar.w));
     const double room = bar.w - (icon ? 11 : 2);
-    const Face f = r.h >= 9 ? fitting(c, legend, ONE, room) : TINY;
-    const int tw = std::min(int(room), width_of(c, legend, f)), total = tw + (icon ? 10 : 0);
+    const std::string word = legend_for(c, legend, room);
+    const Face f = r.h >= 9 ? fitting(c, word, ONE, room) : TINY;
+    const int tw = std::min(int(room), width_of(c, word, f)), total = tw + (icon ? 10 : 0);
     const int x = bar.centerx() - total / 2;
     if (icon) pixel::sprite(c, MODE_ICONS[index], 7, x + 4, r.centery() + 1, ink);
-    put(c, legend, f, ink, x + (icon ? 10 : 0), r.centery(), Anchor::MidLeft, room);
+    put(c, word, f, ink, x + (icon ? 10 : 0), r.centery(), Anchor::MidLeft, room);
 }
 
 void PixelPainter::choice(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) {
@@ -484,16 +532,49 @@ void PixelPainter::group_key(Canvas& c, const Rect& r, const std::string& legend
 }
 
 // MechJeb's menu column: a menu entry per module, the shown page chosen (palette swap and cursor); a working module
-// carries a green block at its right edge (two blocks while it flies the ship). The touch screen's home list keeps
-// the shared rows.
-bool PixelPainter::module_row(Canvas& c, const Rect& face, const std::string& legend, const std::string&,
-                              const std::string&, bool home, bool shown, int run, bool art) {
-    if (home) return false;
+// carries a green block at its right edge (two blocks while it flies the ship). The touch screen's home list is a
+// list window of menu entries (title over its one-line description, a dotted rule between entries); a working
+// module has the blinking cursor at its left and RUNNING / FLYING at its right.
+bool PixelPainter::module_row(Canvas& c, const Rect& face, const std::string& legend, const std::string& title,
+                              const std::string& summary, bool home, bool shown, int run, bool art) {
+    if (home) {
+        const int tx = face.x + 12, ty = face.y + int(face.h * .36), sy = face.y + int(face.h * .72);
+        const double room = face.w * .62;
+        if (art) {
+            if (title == MJ_MODULES[MJ_HOME_ORDER[0]].title) {  // the list's window, once: around every row
+                const MechJebLayout l = mechjeb_layout(c, MjPage::Menu, -1, 0, true);
+                int x0 = face.x, y0 = face.y, x1 = face.right(), y1 = face.bottom();
+                for (const MjItem& item : l.items)
+                    if (item.ctl.kind == MjControl::Module)
+                        x0 = std::min(x0, item.face.x), y0 = std::min(y0, item.face.y), x1 = std::max(x1, item.face.right()),
+                        y1 = std::max(y1, item.face.bottom());
+                const Rect all(x0, y0, x1 - x0, y1 - y0);
+                fill(c, all.inflate(4, 4), st_.ink);  // (inflate grows by half its argument a side)
+                fill(c, all.inflate(2, 2), st_.black);
+            }
+            const Canvas::Owned own(c, {Canvas::LayoutBox::Key, face, {}, {}, title});
+            {
+                const Canvas::RetroRaw raw(c);
+                for (int x = face.x + 3; x < face.right() - 3; x += 2) c.fill_rect(float(x), float(face.bottom() - 1), 1, 1, st_.key);
+                c.fill_rect(float(face.x + 4), float(ty - 1), 3, 3, st_.dim);  // the entry's bullet
+                c.fill_rect(float(face.x + 5), float(ty), 1, 1, st_.black);
+            }
+            put(c, title, ONE, st_.ink, tx, ty, Anchor::MidLeft, room);
+            put(c, summary, ONE, st_.dim, tx, sy, Anchor::MidLeft, face.w - 16);
+        } else if (run) {
+            const Rect mark(face.x + 2, ty - 5, 9, 11);
+            fill(c, mark, st_.black);
+            c.layout_box({Canvas::LayoutBox::Cover, mark, {}, {}, ""});
+            pixel::cursor(c, st_, face.x + 7, ty, now_, st_.good);
+            put(c, run == 2 ? "FLYING" : "RUNNING", ONE, st_.good, face.right() - 4, ty, Anchor::MidRight, face.w * .3);
+        }
+        return true;
+    }
     choice(c, face, legend, shown && !art ? Lamp::White : Lamp::Off, art);
     if (!art && run) {
         const int h = std::max(3, std::min(5, face.h - 4));
         for (int i = 0; i < run; ++i) {
-            const Rect b = Rect(face.right() - 5 - i * 5, face.centery() - h / 2, 4, h);
+            const Rect b = Rect(face.right() - 8 - i * 5, face.centery() - h / 2, 4, h);
             fill(c, b.inflate(1, 1), st_.black);
             fill(c, b, st_.good);
         }
@@ -515,6 +596,69 @@ bool PixelPainter::meter(Canvas& c, const Rect& r, double fraction) {
     pixel::meter(c, st_, r, fraction, st_.good, false);
     return true;
 }
+
+// ---------------------------------------------------------------------------------------------- title screen
+// The waiting screens as an 8-bit title screen in our own style (owner, 2026-12-06): a slow twinkling starfield, a
+// planet horizon with a small rocket over it, and the status as a blinking prompt line. All live-pass sprites and
+// single pixels (a few dozen stars), kept out of every text row.
+namespace {
+/// `count` stars at fixed places of `area`, each stepping key -> dim -> ink -> dim on its own phase (about 3 s a
+/// cycle); every eighth one is a four-point star while it is brightest.
+void title_stars(Canvas& c, const PixelStyle& st, const Rect& area, double now, int count, uint32_t seed) {
+    if (area.w < 8 || area.h < 4) return;
+    const Canvas::RetroRaw raw(c);
+    uint32_t h = seed * 2654435761u + 0x9E3779B9u;
+    auto next = [&h] {
+        h ^= h << 13, h ^= h >> 17, h ^= h << 5;
+        return h;
+    };
+    for (int i = 0; i < count; ++i) {
+        const int x = area.x + 1 + int(next() % uint32_t(area.w - 2)), y = area.y + 1 + int(next() % uint32_t(area.h - 2));
+        const int step = int(std::floor(now * 1.3 + (next() % 400) / 100.0)) & 3;
+        const Color ink = step == 0 ? st.key : step == 2 ? st.ink : st.dim;
+        c.fill_rect(float(x), float(y), 1, 1, ink);
+        if (i % 8 == 0 && step == 2 && x > area.x + 1 && x < area.right() - 2 && y > area.y + 1 && y < area.bottom() - 2) {
+            c.fill_rect(float(x - 1), float(y), 3, 1, ink);
+            c.fill_rect(float(x), float(y - 1), 1, 3, ink);
+        }
+    }
+}
+/// A planet's limb along the foot of `area` (sea with land patches under a light rim) and a small rocket climbing
+/// over it, its flame flickering between two frames.
+void title_horizon(Canvas& c, const PixelStyle& st, const Rect& area, double now) {
+    if (area.w < 30 || area.h < 24) return;
+    {
+        const Canvas::RetroRaw raw(c);
+        const int sag = std::min(8, area.h / 4);  // how far the limb falls from its crest to the edges
+        const double half = area.w / 2.0;
+        for (int x = area.x; x < area.right(); ++x) {
+            const double t = (x + .5 - area.centerx()) / half;
+            const int top = area.bottom() - sag - 3 + int(std::lround(sag * t * t));
+            const uint32_t n = uint32_t(x - area.x) * 2654435761u;
+            const bool land = ((x - area.x) / 9 + (n >> 28) / 9) % 3 == 1;
+            c.fill_rect(float(x), float(top), 1, 1, st.accent);
+            if (area.bottom() - top - 1 > 0) c.fill_rect(float(x), float(top + 1), 1, float(area.bottom() - top - 1), land ? st.land : st.sea);
+        }
+    }
+    static const char* const ROCKET[11] = {"...#...", "..###..", "..###..", ".#####.", ".#.#.#.", ".#####.",
+                                           ".#####.", ".#####.", "#######", "##.#.##", "#..#..#"};
+    static const char* const FLAME_A[4] = {".###.", ".###.", "..#..", "..#.."};
+    static const char* const FLAME_B[3] = {".###.", "..#..", "....."};
+    const int bob = std::fmod(now, 2.0) < 1.0 ? 0 : 1;
+    const double rx = area.centerx() + area.w * .18, ry = area.bottom() - std::min(8, area.h / 4) - 16 - bob;
+    pixel::sprite(c, ROCKET, rx, ry, st.ink);
+    {
+        const Canvas::RetroRaw raw(c);
+        c.fill_rect(float(std::floor(rx)), float(std::floor(ry) - 1), 1, 1, st.warning);  // the porthole
+    }
+    if (std::fmod(now, .4) < .2) pixel::sprite(c, FLAME_A, rx, ry + 8, st.caution);
+    else pixel::sprite(c, FLAME_B, rx, ry + 7, st.caution);
+}
+/// The prompt line: `text` shown for the first half of every second (1 Hz).
+void title_prompt(Canvas& c, const std::string& text, Color ink, double cx, double y, double room, double now) {
+    if (std::fmod(now, 1.0) < .5) put(c, text, ONE, ink, cx, y, Anchor::Center, room);
+}
+}  // namespace
 
 // ================================================================================================ the skin
 PixelSkin::PixelSkin(Display& display, RetroVariant variant)
@@ -611,6 +755,21 @@ void PixelSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     PixelPainter painter(variant_, now);
     if (touch_panel_shown(c, s)) {  // the touch screen outside flight (facilitytouch.hpp)
         paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now}, painter);
+        if (!art && touch_panel_kind(s) == TouchPanel::Status) {  // the title screen (see title_stars)
+            const TouchPanelLayout l = touch_panel_layout(c, TouchPanel::Status);
+            const double u = c.u;
+            const int top = l.info.y + 8, lamp = l.state_lamp.y - int(2 * u);
+            title_stars(c, st_, Rect(l.info.x + 4, top, l.info.w - 8, lamp - top), now, 30, 5);
+            // below the status lines (touch_status_lines: at most four rows, 5u apart from 28u under the lamp)
+            const int free = int(l.state_lamp.y + (28 + 4 * 5 + 2) * u), bottom = l.info.bottom() - 4;
+            if (bottom - free >= 40) {
+                title_prompt(c, s.state == State::Connecting ? "SEARCHING FOR KSP" : "STANDING BY", st_.accent, l.info.centerx(),
+                             free + 6, l.info.w - 4 * u, now);
+                const Rect ground(l.info.x + 4, free + 14, l.info.w - 8, bottom - free - 14);
+                title_stars(c, st_, Rect(ground.x, ground.y, ground.w, ground.h - 10), now, 24, 7);
+                title_horizon(c, st_, ground, now);
+            }
+        }
         return;
     }
     if (!bare_flight(c, s)) header(c, art, s, now);
@@ -675,9 +834,9 @@ void PixelSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
         paint_scene_indicator(c, scene_indicator(c, retro_skin_name(variant_)),
                               SceneIndicatorStyle{st_.key, st_.key, st_.ink, st_.ink}, scene_indicator_label(c));
     else if (waiting)
-        field("KSP KONTROLLER", "8-BIT", TWO, st_.caution, r.x + u, name_room, value_y);
+        field("KSP KONTROLLER", "8-BIT", ONE, st_.caution, r.x + u, name_room, value_y);
     else
-        field("VESSEL", title, TWO, st_.ink, r.x + u, name_room, value_y);
+        field("VESSEL", title, ONE, st_.ink, r.x + u, name_room, value_y);  // 5x7 on every screen (the portrait has no room for 2x)
     const std::string where = flight     ? upper(s.body) + " \xC2\xB7 " + upper(fmt::situation(s.situation))
                               : s.ship   ? std::string(s.scene == "sph" ? "SPH" : "VAB") + " \xC2\xB7 " +
                                              editor_mode_label(s.ship->editor_mode)
@@ -778,11 +937,13 @@ void PixelSkin::flight(Canvas& c, bool art, const Snapshot& s, double now) {
     Face common = TWO;  // one size for the ten figures
     if (!art)
         for (const Metric& m : data) common = std::min(common, p.value_face(m.value, TWO, width - 6));
+    Face caption = ONE;  // and one for the ten captions
+    for (const Metric& m : data) caption = std::min(caption, fitting(c, m.label, ONE, int(width) - 6));
     for (int i = 0; i < 10; ++i) {
         const Rect r =
             Rect::f(metrics.x + .8 * u + (i % 5) * (width + .7 * u), start + (i / 5) * step, width, step - .7 * u);
         if (!art && d_.on_tile_begin) d_.on_tile_begin(r);
-        p.metric(r, data[i].label, data[i].value, data[i].ink, art, common);
+        p.metric(r, data[i].label, data[i].value, data[i].ink, art, common, caption);
         if (!art && d_.on_tile_end) d_.on_tile_end(r);
     }
     const Rect res = portrait ? tall.resources : Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
@@ -884,20 +1045,29 @@ void PixelSkin::flight(Canvas& c, bool art, const Snapshot& s, double now) {
     const double side = std::max(7 * u, std::min(globe.cx - globe.r - 5.5 * u - layout.navball.x,
                                                  layout.navball.right() - globe.cx - globe.r - 5.5 * u));
     const char* labels[] = {"SPEED", "PITCH", "THROTTLE", "HEADING", "ROLL", "G-FORCE"};
+    std::string readings[6];
+    // One face for the six figures and one for their captions: the widest worst case decides (SPEED), so the face
+    // does not change while flying.
+    Face figures = int(8.5 * u) - 7 >= 27 ? TWO : ONE, captions = ONE;
+    for (int i = 0; i < 6; ++i) {
+        readings[i] = "--";
+        if (s.nav) {
+            const auto& n = *s.nav;
+            if (i == 0) readings[i] = n.speed ? number(*n.speed, 1) + " m/s" : "--";
+            if (i == 1) readings[i] = number(n.pitch, 1) + "\xC2\xB0";
+            if (i == 2) readings[i] = number(n.throttle * 100) + "%";
+            if (i == 3) readings[i] = number(n.heading, 1) + "\xC2\xB0";
+            if (i == 4) readings[i] = number(n.roll, 1) + "\xC2\xB0";
+            if (i == 5) readings[i] = number(n.g_force, 2) + " g";
+        }
+        captions = std::min(captions, fitting(c, labels[i], ONE, int(side) - 6));
+    }
+    figures = std::min(figures, p.value_face("8888.8 m/s", figures, int(side) - 6));
     for (int i = 0; i < 6; ++i) {
         if (i == 2 && s.eva()) continue;  // THROTTLE
         const double x = i < 3 ? layout.navball.x + 1.4 * u : layout.navball.right() - side - 1.4 * u;
         Rect r = Rect::f(x, layout.navball.y + (8.4 + (i % 3) * 10.6) * u, side, 8.5 * u);
-        std::string value = "--";
-        if (s.nav) {
-            const auto& n = *s.nav;
-            if (i == 0) value = n.speed ? number(*n.speed, 1) + " m/s" : "--";
-            if (i == 1) value = number(n.pitch, 1) + "\xC2\xB0";
-            if (i == 2) value = number(n.throttle * 100) + "%";
-            if (i == 3) value = number(n.heading, 1) + "\xC2\xB0";
-            if (i == 4) value = number(n.roll, 1) + "\xC2\xB0";
-            if (i == 5) value = number(n.g_force, 2) + " g";
-        }
+        const std::string& value = readings[i];
         if (i == 2) {  // THROTTLE: its block meter along the cell's foot
             const Rect m = Rect(r.x + 2, r.bottom() - 8, r.w - 4, 6);
             if (art) p.bar(m, 0, st_.good, true);
@@ -908,7 +1078,7 @@ void PixelSkin::flight(Canvas& c, bool art, const Snapshot& s, double now) {
                 rim(c, whole, st_.dim);
             }
         }
-        p.metric(r, labels[i], value, st_.ink, art);
+        p.metric(r, labels[i], value, st_.ink, art, figures, captions);
     }
     if (!art) {
         const auto buttons = instrument_buttons(c, retro_skin_name(variant_), s.eva());
@@ -922,9 +1092,14 @@ void PixelSkin::flight(Canvas& c, bool art, const Snapshot& s, double now) {
             if (!on) p.button(instrument_face(buttons, ctl[i]), modes[i], false, st_.good);
         }
         const auto& modes = Navball::sas_modes();
+        Face mode_face = ONE;  // one face for the ten SAS modes
+        for (int i = 0; i < int(modes.size()); ++i) {
+            const Rect f = instrument_face(buttons, ctl_at(Ctl::Mode0, i));
+            mode_face = std::min(mode_face, f.h >= 9 ? fitting(c, upper(modes[i].second), ONE, f.w - 4) : TINY);
+        }
         for (int i = 0; i < int(modes.size()) && !s.eva(); ++i) {
             const bool on = s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first;
-            p.button(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second, on, st_.good);
+            p.button(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second, on, st_.good, mode_face);
         }
         auto& n = d_.navball();
         const bool chrome = n.chrome;
@@ -1079,6 +1254,16 @@ void PixelSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     } else {
         const double ang = waiting_sweep_angle(retro_skin_name(variant_), now);
         const std::string detail = shown_address(s.detail, {d_.config().krpc.address});
+        // the title screen's sky: stars around the globe (above the hint's rows) and over the planet's limb at the
+        // foot of LINK STATUS, where the rocket climbs
+        const int sky_top = int(middle.y + 3 * u), sky_bottom = int(globe_y + track_r + 2 * u);
+        title_stars(c, st_, Rect(middle.x + 4, sky_top, middle.w - 8, sky_bottom - sky_top), now, 36, 11);
+        const int foot = int(left.y + 46 * u);
+        if (left.bottom() - 4 - foot >= 24) {
+            const Rect ground(left.x + 4, foot, left.w - 8, left.bottom() - 4 - foot);
+            title_stars(c, st_, Rect(ground.x, ground.y, ground.w, ground.h - 10), now, 10, 23);
+            title_horizon(c, st_, ground, now);
+        }
         c.ring(float(cx), float(globe_y), float(track_r), 1, st_.key);
         pixel::globe(c, st_, cx, globe_y, globe_r, "Kerbin", std::fmod(now * 14.0, 360.0));
         const double dx = cx + track_r * std::cos(ang), dy = globe_y + track_r * std::sin(ang);
@@ -1100,9 +1285,8 @@ void PixelSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
         // the prompt line blinks (a title screen's), never the status word itself
         put(c, searching ? "WAITING FOR GAME" : "NOT IN FLIGHT", ONE, searching ? st_.caution : st_.ink, left.centerx(),
             left.y + 29 * u, Anchor::Center, left.w - 3 * u);
-        if (std::fmod(now, 1.0) < .6)
-            put(c, searching ? "- SEARCHING -" : "- STAND BY -", ONE, st_.accent, left.centerx(), left.y + 34 * u, Anchor::Center,
-                left.w - 3 * u);
+        title_prompt(c, searching ? "SEARCHING FOR KSP" : "STANDING BY", st_.accent, left.centerx(), left.y + 34 * u,
+                     left.w - 3 * u, now);
         put(c, "NO FLIGHT DATA", ONE, st_.dim, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
         put(c, net_.line(), ONE, st_.dim, c.w / 2.0, tall ? P.net_y : 94 * u, Anchor::Center, c.w - 5 * u);
         put(c, std::string("KSP KONTROLLER HMI BUILD ") + build_id(), ONE, st_.dim, c.w / 2.0, tall ? P.build_y : 98 * u,
@@ -1269,28 +1453,36 @@ void PixelSkin::construction(Canvas& c, bool art, const Snapshot& s) {
     // unlit key with its shortfall; the chosen target has the cursor.
     const auto& ds = d_.config().vab.destinations;
     const double cellw = (destinations.w - 2 * u) / 3;
-    auto legend_of = [&](const auto& d) {
-        const ReachMark mark = reach_mark(mission.total, d.delta_v, pending);
-        return destination_label(d.key) + " " + number(d.delta_v) + (mark.known && !mark.reach ? " " + mark.shortfall : "");
-    };
-    Face dest_face = ONE;  // one size for every destination
-    for (const auto& d : ds) dest_face = std::min(dest_face, fitting(c, upper(legend_of(d)), ONE, cellw - .7 * u - 13));
+    // Two rows a key: the name over its delta-v, with the shortfall (its own text, as Classic) or the check at the
+    // right. One face for every name.
+    Face dest_face = ONE;
+    for (const auto& d : ds) dest_face = std::min(dest_face, fitting(c, destination_label(d.key), ONE, cellw - .7 * u - 6));
     for (size_t i = 0; i < ds.size(); ++i) {
         const auto& d = ds[i];
         const Rect r = Rect::f(destinations.x + u + (i % 3) * cellw, destinations.y + (5 + (i / 3) * 5.5) * u, cellw - .7 * u, 4.4 * u);
         const ReachMark mark = reach_mark(mission.total, d.delta_v, pending);
         const bool reach = !pending && mark.known && mark.reach;
-        const std::string legend = upper(legend_of(d));
+        const std::string name = destination_label(d.key);  // as written: the faces fold it to capitals
         c.layout_box({Canvas::LayoutBox::Cover, r, {}, {}, ""});
-        const Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legend});
+        const Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, name});
         fill(c, r, reach ? st_.ink : st_.dim);
         fill(c, r.inflate(-2, -2), reach ? st_.good : st_.key);
         const Color ink = reach ? st_.black : pending ? st_.dim : st_.edge;
-        const double room = r.w - 6 - (reach ? 7 : 0);
-        const Face f = dest_face;
-        const int tw = std::min(int(room), width_of(c, legend, f)), x = r.centerx() - (tw + (reach ? 7 : 0)) / 2;
-        put(c, legend, f, ink, x, r.centery(), Anchor::MidLeft, room);
-        if (reach) pixel::sprite(c, CHECK, x + tw + 4, r.centery() + 1, st_.black);
+        const bool rows = r.h >= 15;
+        const Face nf = rows && r.h < 17 ? TINY : dest_face;
+        const int top = r.y + (r.h - (height_of(nf) + 1 + 5)) / 2;
+        if (rows) {
+            put(c, legend_for(c, name, r.w - 6), nf, ink, r.x + 3, top, Anchor::TopLeft, r.w - 6);
+            const int y2 = top + height_of(nf) + 1;
+            put(c, number(d.delta_v), TINY, ink, r.x + 3, y2, Anchor::TopLeft, r.w * .5);
+            if (reach) pixel::sprite(c, CHECK, r.right() - 7, y2 + 2, st_.black);
+            else if (mark.known && !mark.reach) put(c, mark.shortfall, TINY, pending ? st_.dim : st_.warning, r.right() - 3, y2, Anchor::TopRight, r.w * .45);
+        } else {  // a low key: the name, and the shortfall or the check
+            const int side = reach ? 8 : mark.known && !mark.reach ? width_of(c, mark.shortfall, TINY) + 3 : 0;
+            put(c, legend_for(c, name, r.w - 6 - side), TINY, ink, r.x + 3, r.centery(), Anchor::MidLeft, r.w - 6 - side);
+            if (reach) pixel::sprite(c, CHECK, r.right() - 6, r.centery() + 1, st_.black);
+            else if (side) put(c, mark.shortfall, TINY, pending ? st_.dim : st_.warning, r.right() - 3, r.centery(), Anchor::MidRight);
+        }
         if (dest && dest->key == d.key) rim(c, r.inflate(4, 4), st_.caution);
     }
     auto v = [&](const std::optional<double>& x) { return x ? number(*x, 1) : "--"; };

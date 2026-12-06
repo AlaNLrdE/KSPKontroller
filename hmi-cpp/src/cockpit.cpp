@@ -159,8 +159,10 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     const double u = c.u;
     if (art) {
         c.rounded_rect(r.ribbon, float(.5 * u), p.ribbon_fill());
-        p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft);
-        p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight);
+        // a pixel skin's smallest readable face can be wider than the caption's 13u at a small pixel size: fitted there
+        const double room = c.retro && c.retro->flat ? 11.4 * u : 0;
+        p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft, room);
+        p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight, room);
     }
     // S-009: one legend size for the whole ribbon, the largest at which its longest legend still fits.
     float units = 1e9f;
@@ -741,7 +743,7 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
             c.layout_box({Canvas::LayoutBox::Cover, plate, {}, {}, ""});
             const double room = plate.w - .8 * u;
             // a pixel skin's rows are whole glyph rows apart (5 px and a gap)
-            const double gap = std::max(std::min(1.9 * u, plate.h * .22), c.pixels() > 1 ? 7.0 : 0.0);
+            const double gap = std::max(std::min(1.9 * u, plate.h * .22), c.retro && c.retro->flat ? 7.0 : 0.0);
             p.text(c, "NOT", 1.3f, p.key_ink(), plate.centerx(), plate.centery() - gap / 2 - .1 * u, Anchor::Center, room);
             p.text(c, "FITTED", 1.3f, p.key_ink(), plate.centerx(), plate.centery() + gap / 2 + .1 * u, Anchor::Center, room);
         }

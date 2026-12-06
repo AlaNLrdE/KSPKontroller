@@ -79,6 +79,14 @@ int pixel_scale_of(const std::string& skin) {
     return v && is_pixel_variant(*v) ? pixel_style(*v).scale : 1;
 }
 
+int pixel_scale_of(const std::string& skin, int w, int h) {
+    int scale = pixel_scale_of(skin);
+    // The layouts need room: a landscape screen at least PIXEL_MIN_LANDSCAPE_H logical pixels high, a portrait one at
+    // least PIXEL_MIN_PORTRAIT_W wide. A smaller screen takes a smaller pixel (never under 2: still a pixel look).
+    while (scale > 2 && (w > h ? h / scale < PIXEL_MIN_LANDSCAPE_H : w / scale < PIXEL_MIN_PORTRAIT_W)) --scale;
+    return scale;
+}
+
 Canvas::Retro pixel_guard(RetroVariant v) {
     const PixelStyle& st = pixel_style(v);
     Canvas::Retro g;
@@ -305,6 +313,25 @@ void cursor(Canvas& c, const PixelStyle& st, double x, double cy, double now, Co
     sprite(c, ARROW, 7, x - 2, cy + 1, ink);
 }
 
+std::string short_legend(const std::string& s) {
+    static const std::pair<const char*, const char*> TABLE[] = {
+        {"STOWED", "STOW"},       {"ANTENNA", "ANT"},        {"RADIATORS", "RAD"},     {"RADIATOR", "RAD"},     {"CARGO BAY", "BAY"},
+        {"INTAKES", "INTK"},      {"DEPLOYED", "DEPL"},      {"DEPLOY", "DEPL"},       {"REACTION WHEELS", "WHEELS"},
+        {"INSTRUMENTS", "INST"},  {"CONTRACTS", "CNTR"},     {"MAP VIEW", "MAP"},      {"MECHJEB", "MJ"},
+        {"COCKPIT", "CKPT"},      {"DOCKING", "DOCK"},       {"CAMERAS", "CAM"},       {"VESSEL", "VSL"},
+        {"SURFACE", "SURF"},      {"TARGET", "TGT"},         {"QUICK SAVE", "QSAVE"},  {"QUICK LOAD", "QLOAD"},
+        {"RETROGRADE", "RETRO"},  {"PROGRADE", "PRO"},       {"MANEUVER", "MNVR"},     {"PARACHUTES", "CHUTES"},
+        {"DISENGAGE", "DISENG"},  {"ENGAGE", "ENG"},         {"EXECUTE", "EXEC"},      {"TOO FAST", "FAST"},
+        {"LANDING GEAR", "GEAR"}, {"SOLAR PANELS", "SOLAR"}, {"NEXT PAGE", "NEXT"},    {"PREVIOUS", "PREV"},
+        {"FOLLOW GAME", "FOLLOW"}, {"SPACE CENTER", "KSC"},  {"TRACKING STATION", "TRACKING"},
+    };
+    std::string key = s;
+    for (char& ch : key) ch = char(std::toupper(static_cast<unsigned char>(ch)));
+    for (const auto& [full, brief] : TABLE)
+        if (key == full) return brief;
+    return s;
+}
+
 }  // namespace pixel
 
 // ================================================================================================ touch chrome
@@ -321,10 +348,16 @@ void fit(Canvas& c, const std::string& s, const Rect& r, Color ink, bool big = f
     std::string t = s;
     float units = 0;
     const float one = float(std::max(8.0, 2.0 * c.u + .5));  // above the tiny face's floor on this canvas
-    for (const float px : {big ? 17.5f : 0.0f, one, 5.0f}) {
-        if (px <= 0) continue;
-        units = float(px / c.u);
-        if (c.text_width(c.font(units), t) <= r.w - 2 && c.font(units).height() <= r.h) break;
+    for (int pass = 0; pass < 2; ++pass) {  // as written, then its short form (pixel::short_legend)
+        bool fits = false;
+        for (const float px : {big ? 17.5f : 0.0f, one, 5.0f}) {
+            if (px <= 0) continue;
+            units = float(px / c.u);
+            if ((fits = c.text_width(c.font(units), t) <= r.w - 2 && c.font(units).height() <= r.h)) break;
+        }
+        if (fits || pass) break;
+        t = pixel::short_legend(s);
+        if (t == s) break;
     }
     while (t.size() > 1 && c.text_width(c.font(units), t) > r.w - 2) {
         t.pop_back();

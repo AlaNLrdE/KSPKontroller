@@ -169,5 +169,7 @@ background, never with copied rows, which ghost the neighbouring line). Check th
   `real/bit8/` on the Mac; shoot the waiting screens from a `-DKSPHMI_HIDE_ADDRESSES=ON` build (a second build
   directory, `cmake -S hmi-cpp -B build/hmi-cpp-hidden -DKSPHMI_HIDE_ADDRESSES=ON`), or they show the LAN address.
   In dual captures MECHJEB and COCKPIT are touch-screen scenes: `mechjeb-main.png` shows INSTRUMENTS. Read the
-  PNGs at half size with nearest-neighbour; a smooth downscale invents colours. Landscape single-window bit8 draws
-  but is not fitted (its landscape tests are skipped).
+  PNGs at half size with nearest-neighbour; a smooth downscale invents colours. On one landscape screen the pixel
+  size follows the screen (`pixel_scale_of(skin, w, h)`: 4 at 2520x1680, 3 at 1920x1080 and 1600x1200, 2 at
+  1280x800), so check blocks of that size there. The waiting screens' prompt line blinks at 1 Hz: half of the
+  captures show none. A key legend ending in ".." is a defect (`bit8_key_legends_are_never_cut_with_dots`).

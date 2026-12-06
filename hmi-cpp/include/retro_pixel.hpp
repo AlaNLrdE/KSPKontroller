@@ -60,6 +60,12 @@ const PixelStyle& pixel_style(RetroVariant v);
 inline bool is_pixel_variant(RetroVariant v) { return v != RetroVariant::Terminal; }
 /// Screen pixels per logical pixel for a skin name: 4 for "bit8", 1 for every skin without the pixel pipeline.
 int pixel_scale_of(const std::string& skin);
+/// The pixel size a screen of w x h really gets: the skin's own (4) when the logical canvas is big enough for the
+/// layouts, else 3 or 2. Rule: a landscape screen (w > h) needs a logical height of at least 360 pixels, a portrait
+/// one a logical width of at least 270 (the touch screen, 1080 / 4). So 2520x1680 and both Pi screens draw at 4,
+/// 1920x1080 and 1600x1200 at 3, 1280x800 at 2. 1 for every skin without the pixel pipeline.
+inline constexpr int PIXEL_MIN_LANDSCAPE_H = 360, PIXEL_MIN_PORTRAIT_W = 270;
+int pixel_scale_of(const std::string& skin, int w, int h);
 /// The Canvas guard of a pixel variant (flat palette, bitmap faces, whole-pixel primitives, the globe hook).
 Canvas::Retro pixel_guard(RetroVariant v);
 
@@ -91,6 +97,10 @@ void stripes(Canvas& c, const Rect& r, Color a, Color b);
 void window(Canvas& c, const PixelStyle& st, const Rect& r, const std::string& title);
 /// The blinking menu cursor (an arrow sprite) with its tip at (x, cy); shown for the first 0.6 s of every second.
 void cursor(Canvas& c, const PixelStyle& st, double x, double cy, double now, Color ink);
+/// The short form of a key legend that does not fit its key even in the tiny face: a whole word or a standard
+/// abbreviation ("STOWED" -> "STOW", "ANTENNA" -> "ANT"), never a cut word with dots. `s` itself when the table has
+/// none (compared without case).
+std::string short_legend(const std::string& s);
 }  // namespace pixel
 
 /// The shared compositions' materials in a pixel variant.

@@ -90,7 +90,7 @@ struct Screen {
         cfg.display.skin = skin;
         // A pixel skin (bit8): the logical canvas from the start, so layouts taken before the first frame are the
         // frame's own. pixel() and every rect of these tests are in canvas pixels (one logical pixel = k x k real).
-        canvas->set_pixels(pixel_scale_of(skin));
+        canvas->set_pixels(pixel_scale_of(skin, w, h));
         display = std::make_unique<Display>(cfg, *canvas);
         display->hold_vessel_spin(30);  // frames drawn at different times stay comparable
         display->set_vessel_render_thread(false);  // the 3D view's renders finish within their draw()
@@ -132,6 +132,10 @@ struct Screen {
 /// design no 3D model, no textures and no unit-sized lettering (four bitmap faces): the tests of those skip it where
 /// marked "pixel skin".
 bool pixel_skin(const std::string& skin) { return pixel_scale_of(skin) > 1; }
+struct Screen;
+/// One more pixel of rounding on a pixel skin's logical canvas: a rect's y and h are rounded separately, and at
+/// u = 2.7 (the touch screen) or 4.2 the two roundings add up to 2 logical pixels where a real screen loses 1.
+int logical_slack(const Screen& s);
 
 const std::pair<int, int> SIZES[] = {{1260, 840}, {1920, 1080}, {2520, 1680}};
 constexpr Color FILL{1, 2, 3};
@@ -1522,7 +1526,6 @@ TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
     };
     const std::pair<int, int> sizes[] = {{2520, 1680}, {1920, 1080}, {1260, 840}, {1024, 600}};
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
-        if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
         const std::string name = skin;
         for (const auto& [width, height] : sizes) {
             Screen s(width, height, skin);
@@ -2277,7 +2280,6 @@ TEST(vab_destinations_carry_the_shortfall_or_a_check_in_every_skin) {
     const Config cfg = repo_config();
     for (const char* skin : {"classic", "ksp1", "ksp2", "apollo", "steampunk", "terminal", "bit8"})
         for (const auto& [width, height] : {std::pair<int, int>{2520, 1680}, {1024, 600}}) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             Screen s(width, height, skin, cfg);
             std::vector<std::pair<std::string, Rect>> texts;
             s.canvas->on_text = [&](const std::string& t, const Rect& r) { texts.emplace_back(t, r); };
@@ -2296,7 +2298,8 @@ TEST(vab_destinations_carry_the_shortfall_or_a_check_in_every_skin) {
                 if (mission >= d.delta_v) continue;
                 const std::string mark = reach_mark(mission, d.delta_v, false).shortfall;
                 for (const auto& [t, r] : texts) {
-                    const bool hit = name == "classic" ? t == mark
+                    // bit8: two rows a key, the shortfall its own text at the right of the second row
+                    const bool hit = name == "classic" || name == "bit8" ? t == mark
                                                        : t.size() > mark.size() + 2 &&
                                                              t.compare(t.size() - mark.size() - 2, std::string::npos,
                                                                        "  " + mark) == 0 &&
@@ -2757,7 +2760,6 @@ TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
     // R-027: ABORT, CUT and LOAD sit whole on a solid plate 0.8u inside the stripes, clear of the corner glint.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : SIZES) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
             CockpitInput input;
@@ -3426,7 +3428,6 @@ TEST(cockpit_small_controls_have_large_click_areas) {
 TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : SIZES) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
             const Canvas& c = *s.canvas;
@@ -3765,7 +3766,6 @@ TEST(mechjeb_engaged_autopilot_chip_fits_the_page_bar) {
     CHECK(both == "AUTOPILOT ENGAGED  \xC2\xB7  ASCENT + SMART A.S.S.");
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : {std::pair<int, int>{1280, 800}, {1920, 1080}, {2520, 1680}}) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             Screen s(size.first, size.second, skin);
             MechJebInput input;
             input.set_page(MjPage::Ascent);
@@ -4401,7 +4401,6 @@ TEST(descent_chips_never_cover_the_panel_title) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : {std::pair<int, int>{2520, 1680}, {1260, 840}, {1280, 800}, {1920, 1080}, {1024, 768}})
             for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Orbit}) {
-                if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
                 const std::string where = std::string(skin) + " " + std::to_string(size.first) + "x" +
                                           std::to_string(size.second) + (scene == FlightScene::Orbit ? " scene" : " panel");
                 Screen s(size.first, size.second, skin);
@@ -4442,7 +4441,6 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
     (*looks)["Mun"] = std::make_shared<const BodyLook>(moon);
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : SIZES) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             std::set<std::string> seen;
@@ -4534,7 +4532,6 @@ TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
         for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : SIZES) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             std::set<std::string> seen;
@@ -4663,7 +4660,6 @@ TEST(docking_scene_fits_every_screen_in_every_state) {
     const uint32_t accent = uint32_t(theme::ACCENT.r) << 16 | uint32_t(theme::ACCENT.g) << 8 | theme::ACCENT.b;
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : SIZES) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             std::set<std::string> seen;
@@ -4705,9 +4701,18 @@ TEST(docking_scene_fits_every_screen_in_every_state) {
                 seen.clear();
                 s.display->draw(snap, 1);
                 CHECK(s.display->docking_shown());
+                // bit8: a lamp legend that does not fit one row is two rows, a word each ("TOO" over "FAST")
+                auto has_words = [&](const std::string& e) {
+                    if (!pixel_skin(skin)) return false;
+                    std::istringstream words(e);
+                    for (std::string w; words >> w;)
+                        if (!has(w)) return false;
+                    return true;
+                };
                 if (!lettered)
                     for (const std::string& e : c.expect)
-                        if (!has(e)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + c.name + ": no text " + e);
+                        if (!has(e) && !has_words(e))
+                            check::fail(__FILE__, __LINE__, std::string(skin) + " " + c.name + ": no text " + e);
                 if (std::string(c.name) == "approach") {
                     bool port = false;  // the target port marker, drawn in the accent colour inside the well
                     for (int y = l.well.y; y < l.well.bottom() && !port; ++y)
@@ -4792,7 +4797,6 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
     sizes.push_back({1280, 800});
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : sizes) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             const int w = size.first, h = size.second;
             for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Contracts}) {
                 Screen s(w, h, skin);
@@ -4952,7 +4956,6 @@ TEST(vessel_scene_fits_every_screen_in_every_skin) {
     // fuel and heat, a kerbal on EVA, every skin and size: text on screen, tabs and buttons hit.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : SIZES) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             std::set<std::string> seen;
@@ -6215,7 +6218,6 @@ TEST(cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture) {
     // when the scene is left (the Pi's GPU texture rules).
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
         for (const auto& size : SIZES) {
-            if (pixel_skin(skin)) continue;  // pixel skin: the landscape window is not fitted
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
             std::set<std::string> seen;
@@ -6491,9 +6493,13 @@ const std::vector<FlightScene> MAIN_PORTRAIT_SCENES = {FlightScene::Instruments,
 
 /// Each string's smallest drawn height in units (on_text boxes) over a draw of `scene`. MAP VIEW's own labels (pins
 /// placed where the view has room, the same sizes in units on every canvas) are left out: only its panels count.
+int logical_slack(const Screen& s) { return s.canvas->pixels() > 1 ? 1 : 0; }
+/// How much smaller than in landscape a portrait text may be. A pixel skin has four bitmap faces and nothing between
+/// them, so a text that needs less width steps a whole face down: from 5x7 to the 3x5 tiny face (5 / 7 = 0.71) is
+/// allowed there, a 2x figure drawn at 1x (0.5) is not.
+double portrait_floor(const Screen& s, double base) { return pixel_skin(s.display->skin()) ? .7 : base; }
 std::map<std::string, double> text_heights(Screen& s, FlightScene scene, const Snapshot& snap) {
     std::map<std::string, double> out;
-    if (pixel_skin(s.display->skin())) return out;  // pixel skin: four bitmap faces, no unit sizes to compare
     const Rect skip = scene == FlightScene::Map ? map_scene_layout(*s.canvas).viewport : Rect();
     s.canvas->on_text = [&](const std::string& t, const Rect& r) {
         if (skip.w > 0 && skip.contains(r)) return;
@@ -6622,7 +6628,7 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
                     if (t.size() < 3) continue;  // Steampunk / Apollo letter tracked labels one glyph at a time
                     const auto it = wide.find(t);
                     // terminal's monospaced face is wider: a fitted text may shrink a little more there
-                    if (it != wide.end() && h < it->second * (is_retro_skin(std::string(skin)) ? .85 : .9) - .05)
+                    if (it != wide.end() && h < it->second * portrait_floor(s, is_retro_skin(std::string(skin)) ? .85 : .9) - .05)
                         check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + t + " " + std::to_string(h) +
                                                             "u vs " + std::to_string(it->second) + "u");
                 }
@@ -6931,7 +6937,7 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamp
         const auto tall = text_heights(s, FlightScene::Cameras, snap), wide = text_heights(flat, FlightScene::Cameras, snap);
         for (const auto& [t, h] : tall) {
             const auto it = wide.find(t);
-            if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+            if (t.size() >= 3 && it != wide.end() && h < it->second * portrait_floor(s, .9) - .05)
                 check::fail(__FILE__, __LINE__, sk + ": smaller than in landscape: " + t);
         }
         for (const int rotation : {90, 270}) {
@@ -7002,7 +7008,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) 
         const ContractsSceneLayout l = contracts_scene_layout(*s.canvas);
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
         CHECK(screen.contains(l.summary) && screen.contains(l.list) && !l.summary.collides(l.list));
-        CHECK(l.summary.y > l.ribbon.ribbon.bottom() && s.canvas->h - l.list.bottom() <= 2 * u + 2);  // + rounding of y and h
+        CHECK(l.summary.y > l.ribbon.ribbon.bottom() && s.canvas->h - l.list.bottom() <= 2 * u + 1 + logical_slack(s));
         CHECK(l.next.w == 0 && l.summary.contains(l.page) && l.cells.size() == 5);  // no NEXT PAGE key there
         // the readouts are wider than the landscape strip's, and never under NEXT PAGE
         Screen flat(2520, 1680, skin);
@@ -7027,7 +7033,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) 
         const auto tall = text_heights(s, FlightScene::Contracts, snap), wide = text_heights(flat, FlightScene::Contracts, snap);
         for (const auto& [t, h] : tall) {
             const auto it = wide.find(t);
-            if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+            if (t.size() >= 3 && it != wide.end() && h < it->second * portrait_floor(s, .9) - .05)
                 check::fail(__FILE__, __LINE__, sk + ": smaller than in landscape: " + t);
         }
         d.set_flight_scene(FlightScene::Contracts);
@@ -7061,7 +7067,7 @@ TEST(main_portrait_facility_screens_fill_the_canvas_in_every_skin) {
         const TrackingLayout t = tracking_layout(*s.canvas, 12.0 * u), tw = tracking_layout(*flat.canvas, 12.0 * u);
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
         for (const Rect& r : {t.status, t.map, t.fleet}) CHECK(screen.contains(r) && r.w >= s.canvas->w - 6 * u);
-        CHECK(!t.status.collides(t.map) && !t.map.collides(t.fleet) && s.canvas->h - t.fleet.bottom() <= 2 * u + 2);  // + rounding of y and h
+        CHECK(!t.status.collides(t.map) && !t.map.collides(t.fleet) && s.canvas->h - t.fleet.bottom() <= 2 * u + 1 + logical_slack(s));
         CHECK(std::min(t.map.w, t.map.h) / u >= std::min(tw.map.w, tw.map.h) / flat.canvas->u - .5);
         for (const auto& view : views()) {
             for (const bool fleet : {true, false}) {
@@ -7082,7 +7088,7 @@ TEST(main_portrait_facility_screens_fill_the_canvas_in_every_skin) {
                 const auto wide = text_heights(flat, FlightScene::Instruments, snap);
                 for (const auto& [text, h] : tall) {
                     const auto it = wide.find(text);
-                    if (text.size() >= 3 && it != wide.end() && h < it->second * (is_retro_skin(std::string(skin)) ? .85 : .9) - .05)
+                    if (text.size() >= 3 && it != wide.end() && h < it->second * portrait_floor(s, is_retro_skin(std::string(skin)) ? .85 : .9) - .05)
                         check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + text + " " +
                                                             std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
                 }
@@ -7137,7 +7143,7 @@ TEST(main_portrait_waiting_screens_fill_the_canvas_in_every_skin) {
                 if (it == wide.end())
                     it = std::find_if(wide.begin(), wide.end(),
                                       [&](const auto& w) { return w.first.find(text) != std::string::npos; });
-                if (text.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                if (text.size() >= 3 && it != wide.end() && h < it->second * portrait_floor(s, .9) - .05)
                     check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + text + " " +
                                                         std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
             }
@@ -7199,7 +7205,7 @@ TEST(main_portrait_editor_fills_the_canvas_in_every_skin) {
                 const auto wide = text_heights(flat, FlightScene::Instruments, snap);
                 for (const auto& [t, h] : tall) {
                     const auto it = wide.find(t);
-                    if (t.size() >= 3 && it != wide.end() && h < it->second * .9 - .05)
+                    if (t.size() >= 3 && it != wide.end() && h < it->second * portrait_floor(s, .9) - .05)
                         check::fail(__FILE__, __LINE__, who + ": smaller than in landscape: " + t + " " +
                                                             std::to_string(h) + "u vs " + std::to_string(it->second) + "u");
                 }
@@ -7419,9 +7425,6 @@ TEST(layout_audit_every_scene_keeps_texts_and_keys_inside_their_frames) {
     // Single screen, landscape.
     for (const char* skin : AUDIT_SKINS)
         for (const auto& size : sizes) {
-            // pixel skin: the landscape window is not fitted (known there: the MechJeb list's state word over a long
-            // module name, the descent chips' run, a tracking row's crew count, TIME WARP beside the warp keys)
-            if (pixel_skin(skin)) continue;
             const std::string base = std::string(skin) + " " + std::to_string(size.first) + "x" + std::to_string(size.second) + " ";
             for (int f = 0; f < FLIGHT_SCENES; ++f) {
                 const FlightScene scene = static_cast<FlightScene>(f);
@@ -8325,12 +8328,13 @@ TEST(terminal_glyph_flicker_touches_only_static_captions_and_keeps_every_extent)
 namespace {
 /// Every screen kind and scene of the bit8 skin, drawn once: `frame` after each frame, `text` for each text drawn.
 void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
-               const std::function<void(const std::string&)>& text) {
+               const std::function<void(const std::string&)>& text,
+               const std::function<void(const std::string&, const std::string&, const Canvas::LayoutBox*)>& lettered = nullptr) {
     const FlightScene scenes[] = {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Orbit,    FlightScene::Map,
                                   FlightScene::Vessel,      FlightScene::Docking, FlightScene::Contracts, FlightScene::Cameras,
                                   FlightScene::Glance,      FlightScene::MechJeb};
     // the main portrait screen, the touch portrait screen, a landscape window, and a size that is no multiple of 4
-    for (int kind = 0; kind < 4; ++kind) {
+    for (int kind = 0; kind < 6; ++kind) {
         std::unique_ptr<Screen> flat;
         std::unique_ptr<PortraitMain> main;
         std::unique_ptr<PortraitTouch> touch;
@@ -8339,9 +8343,15 @@ void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
         if (kind == 1) touch = std::make_unique<PortraitTouch>("bit8");
         if (kind == 2) flat = std::make_unique<Screen>(1920, 1080, "bit8");
         if (kind == 3) flat = std::make_unique<Screen>(1262, 843, "bit8");
+        if (kind == 4) flat = std::make_unique<Screen>(2520, 1680, "bit8");
+        if (kind == 5) flat = std::make_unique<Screen>(1280, 800, "bit8");
         Screen& s = kind == 0 ? main->screen : kind == 1 ? touch->screen : *flat;
-        const std::string name = kind == 0 ? "main" : kind == 1 ? "touch" : kind == 2 ? "landscape" : "odd";
+        const std::string name = kind == 0 ? "main" : kind == 1 ? "touch" : kind == 2 ? "landscape" : kind == 3 ? "odd" : kind == 4 ? "wide" : "small";
         s.canvas->on_text = [&](const std::string& t, const Rect&) { text(t); };
+        if (lettered)
+            s.canvas->on_layout_text = [&](const std::string& t, const Rect&, const Canvas::LayoutBox* owner) {
+                lettered(name, t, owner);
+            };
         s.display->set_cameras(camera_state(3, 0xc02040u));
         for (FlightScene scene : scenes) {
             if (!(s.canvas->scene_mask & (1u << int(scene)))) continue;
@@ -8357,6 +8367,10 @@ void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
         if (kind == 1) {  // outside flight the touch screen is its own panel, without the strip
             panel = std::make_unique<TouchPanelScreen>("bit8");
             panel->screen.canvas->on_text = [&](const std::string& t, const Rect&) { text(t); };
+            if (lettered)
+                panel->screen.canvas->on_layout_text = [&](const std::string& t, const Rect&, const Canvas::LayoutBox* owner) {
+                    lettered(name, t, owner);
+                };
         }
         Screen& out = panel ? panel->screen : s;
         for (const char* waiting : {"search", "lost", "noflight", "sim"}) {
@@ -8367,8 +8381,8 @@ void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
             out.display->draw(demo_facility(facility), 2);
             frame(out, name + "_" + facility);
         }
-        s.canvas->on_text = nullptr;
-        if (panel) panel->screen.canvas->on_text = nullptr;
+        s.canvas->on_text = nullptr, s.canvas->on_layout_text = nullptr;
+        if (panel) panel->screen.canvas->on_text = nullptr, panel->screen.canvas->on_layout_text = nullptr;
     }
 }
 }  // namespace
@@ -8377,6 +8391,15 @@ TEST(bit8_frames_use_only_the_palette_on_whole_pixel_blocks) {
     CHECK(Display::known_skin("bit8") && is_retro_skin("bit8") && retro_variant("bit8") == RetroVariant::Bit8);
     CHECK(Display::auto_skin("") != "bit8" && Display::auto_skin("ksp2") != "bit8");  // auto never picks it
     CHECK_EQ(pixel_scale_of("bit8"), 4);
+    // the pixel size per screen: 4 where the logical canvas is big enough, else 3 or 2 (retro_pixel.hpp)
+    CHECK_EQ(pixel_scale_of("bit8", 1680, 2520), 4);
+    CHECK_EQ(pixel_scale_of("bit8", 1080, 1920), 4);
+    CHECK_EQ(pixel_scale_of("bit8", 2520, 1680), 4);
+    CHECK_EQ(pixel_scale_of("bit8", 1920, 1080), 3);
+    CHECK_EQ(pixel_scale_of("bit8", 1600, 1200), 3);
+    CHECK_EQ(pixel_scale_of("bit8", 1280, 800), 2);
+    CHECK_EQ(pixel_scale_of("bit8", 640, 360), 2);
+    CHECK_EQ(pixel_scale_of("ksp1", 1920, 1080), 1);
     CHECK_EQ(pixel_scale_of("terminal"), 1);
     CHECK_EQ(pixel_scale_of("ksp1"), 1);
     const PixelStyle& st = pixel_style(RetroVariant::Bit8);
@@ -8391,8 +8414,8 @@ TEST(bit8_frames_use_only_the_palette_on_whole_pixel_blocks) {
             s.canvas->flush();
             ++frames;
             const int k = s.canvas->pixels(), W = s.surface->w, H = s.surface->h;
-            CHECK_EQ(k, 4);
-            CHECK(s.canvas->w == W / 4 && s.canvas->h == H / 4);  // the logical canvas (a remainder is left black)
+            CHECK_EQ(k, pixel_scale_of("bit8", W, H));  // 4, or less on a screen too small for the layouts
+            CHECK(s.canvas->w == W / k && s.canvas->h == H / k);  // the logical canvas (a remainder is left black)
             long stray = 0, split = 0;
             uint32_t first = 0;
             std::set<uint32_t> used;
@@ -8403,15 +8426,15 @@ TEST(bit8_frames_use_only_the_palette_on_whole_pixel_blocks) {
                     if (!palette.count(p)) {
                         if (!stray++) first = p;
                     }
-                    // every real pixel equals the top-left pixel of its 4x4 block; the remainder past the last
+                    // every real pixel equals the top-left pixel of its k x k block; the remainder past the last
                     // whole block is black
-                    if (x >= s.canvas->w * 4 || y >= s.canvas->h * 4) split += p != 0;
-                    else split += p != s.real_pixel(x / 4 * 4, y / 4 * 4);
+                    if (x >= s.canvas->w * k || y >= s.canvas->h * k) split += p != 0;
+                    else split += p != s.real_pixel(x / k * k, y / k * k);
                 }
             if (stray)
                 check::fail(__FILE__, __LINE__, who + ": " + std::to_string(stray) + " pixels off the palette, first #" +
                                                     fmt::str("%06X", first));
-            if (split) check::fail(__FILE__, __LINE__, who + ": " + std::to_string(split) + " pixels differ inside a 4x4 block");
+            if (split) check::fail(__FILE__, __LINE__, who + ": " + std::to_string(split) + " pixels differ inside a pixel block");
             if (used.size() < 3) check::fail(__FILE__, __LINE__, who + ": nearly empty frame");
             if (const char* dir = std::getenv("KSPHMI_SHOTS")) save_png(s.surface, std::string(dir) + "/bit8_" + who + ".png");
         },
@@ -8437,6 +8460,26 @@ TEST(bit8_faces_cover_every_character_the_scenes_draw) {
     // lower case folds to capitals; an unknown character has no glyph of its own (the placeholder box is drawn)
     CHECK(pixfont::has(pixfont::Face::Normal, 'a') && pixfont::has(pixfont::Face::Tiny, 'z'));
     CHECK(!pixfont::has(pixfont::Face::Normal, 0x4E2D) && pixfont::row(pixfont::Face::Normal, 0x4E2D, 0) != 0);
+}
+
+TEST(bit8_key_legends_are_never_cut_with_dots) {
+    // Owner, 2026-12-06: a lamp or key legend that does not fit takes the tiny face, two rows or its short form (a
+    // whole word or a standard abbreviation, pixel::short_legend), never a cut word ending in "..". Every key
+    // legend of every scene on the two portrait screens (and the landscape windows of the tour).
+    CHECK_EQ(pixel::short_legend("STOWED"), std::string("STOW"));
+    CHECK_EQ(pixel::short_legend("Antenna"), std::string("ANT"));
+    CHECK_EQ(pixel::short_legend("CARGO BAY"), std::string("BAY"));
+    CHECK_EQ(pixel::short_legend("GEAR"), std::string("GEAR"));  // no entry: as written
+    std::set<std::string> cut;
+    long keys = 0;
+    bit8_tour([](Screen&, const std::string&) {}, [](const std::string&) {},
+              [&](const std::string& screen, const std::string& t, const Canvas::LayoutBox* owner) {
+                  if (!owner || owner->kind != Canvas::LayoutBox::Key) return;
+                  ++keys;
+                  if (t.size() >= 2 && t.compare(t.size() - 2, 2, "..") == 0) cut.insert(screen + ": " + t);
+              });
+    CHECK(keys > 500);
+    for (const std::string& c : cut) check::fail(__FILE__, __LINE__, "key legend cut with dots: " + c);
 }
 
 TEST(bit8_navball_only_frames_and_the_fallback_keep_working) {
