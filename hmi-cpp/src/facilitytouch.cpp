@@ -426,12 +426,7 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
                s.state != State::Connecting ? Lamp::Green : s.link_lost ? Lamp::Red : Lamp::Amber, false);
         const double y0 = l.info.y + l.info.h * .3;
         p.text(c, state, 6.0f, p.ink(), l.info.centerx(), y0, Anchor::Center, l.info.w - 4 * u);
-        std::vector<std::string> lines;
-        if (!s.server.empty()) lines.push_back(s.server);
-        if (!s.detail.empty()) lines.push_back(s.detail);
-        lines.push_back(s.state == State::Connecting ? "WAITING FOR KSP ON THE GAME PC"
-                                                     : "FLIGHT CONTROLS APPEAR HERE IN FLIGHT");
-        lines.push_back("SPACE CENTER KEYS APPEAR AT THE KSC");
+        const std::vector<std::string> lines = touch_status_lines(s);
         for (size_t i = 0; i < lines.size(); ++i)
             p.text(c, lines[i], 2.6f, p.dim_ink(), l.info.centerx(), y0 + 10 * u + double(i) * 5 * u, Anchor::Center,
                    l.info.w - 4 * u);
@@ -459,6 +454,20 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
         line(kind == TouchPanel::Editor ? "PAGE KEYS STEP LIKE THE BOARD'S SAS / RCS" : "A KEY OPENS THAT BUILDING IN KSP",
              2.2f, p.dim_ink(), std::nullopt);
     }
+}
+
+std::vector<std::string> touch_status_lines(const Snapshot& s, bool hide) {
+    // The address-hidden build hides the link details here too, as on the main screen (visual QA CL-13, SIM-05).
+    std::vector<std::string> lines;
+    if (!s.server.empty()) lines.push_back(shown_address(s.server, {}, hide));
+    if (!s.detail.empty()) lines.push_back(shown_address(s.detail, {}, hide));
+    // With the simulator as the source the main screen says it follows kspsim: no "game PC" here (CL-21).
+    const bool sim = !s.source_label.empty();
+    lines.push_back(s.state != State::Connecting ? "FLIGHT CONTROLS APPEAR HERE IN FLIGHT"
+                    : sim                        ? "WAITING FOR KSPSIM, THE SIMULATOR"
+                                                 : "WAITING FOR KSP ON THE GAME PC");
+    lines.push_back("SPACE CENTER KEYS APPEAR AT THE KSC");
+    return lines;
 }
 
 }  // namespace ksphmi

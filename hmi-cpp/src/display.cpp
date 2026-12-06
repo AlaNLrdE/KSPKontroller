@@ -143,6 +143,7 @@ Display::Display(const Config& cfg, Canvas& canvas)
       cfg_(cfg),
       config_skin_(known_skin(cfg.display.skin) || cfg.display.skin == "auto" ? cfg.display.skin : "auto"),
       skin_(config_skin_ == "auto" ? auto_skin("") : config_skin_) {
+    add_hidden_name(cfg.krpc.address);  // the touch panel of every skin hides it too (visual QA CL-13 / SIM-05)
     orbit_art_ = std::make_unique<OrbitArt>();
     target_art_ = std::make_unique<OrbitArt>();
     if (const char* file = std::getenv("KSPHMI_GAME_ART"); file && *file) {  // --demo / screenshots: a synthetic atlas
@@ -426,7 +427,10 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
         const Rect& r = cells[size_t(i)];
         // D-007: on the main screen of two displays (no touch) the unlit modes are dark lamps, not raised buttons
         c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : c_.main_of_two ? BG : Color{36, 44, 58});
-        c_.text(vessel_mode_name(static_cast<VesselMode>(i)), 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
+        // CL-10: 1.2u read ~9 px on the main portrait canvas; there the legends take what their cell allows.
+        const std::string name = vessel_mode_name(static_cast<VesselMode>(i));
+        const float units = main_portrait(c_) ? fit_units(c_, name, 1.7f, r.w - .6 * u, 1.2f) : 1.2f;
+        c_.text(name, units, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
     }
     vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 7.5 * u, rect.w - 2.4 * u, rect.h - 8.7 * u), s,
                     VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
@@ -622,8 +626,12 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
     const bool will_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
     const bool caption = (offer_3d && !vessel_mode_plain(vessel_mode_)) ||
                          (vessel_mode_ == VesselMode::Real && !(offer_3d && will_3d && model_ready(model)));
+    // The main portrait canvas letters the caption at the VALUE_FLOOR size (visual QA CL-10, K1-29, K2-04, SP-07:
+    // ~9 px there), and its row is always kept clear: the mini panel's craft covered "WIREFRAME" (AP-02).
+    const float caption_units = main_portrait(c_) ? VALUE_FLOOR : 1.4f;
+    const double caption_row = caption_units * u + .6 * u;
     const double caption_y = plot.y + .1 * u;
-    if (caption && plot.h > 12 * u) plot.y += int(2.0 * u), plot.h -= int(2.0 * u);
+    if (caption && plot.h > 3 * caption_row) plot.y += int(caption_row), plot.h -= int(caption_row);
     model_drawn_ = false;
     if (plot.w > 4 && plot.h > 4) {
         vessel_spinning_ = !spin_hold_;
@@ -658,10 +666,10 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         }
         if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
-            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, caption_y);
+            c_.text(tag, caption_units, Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         } else if (vessel_mode_ == VesselMode::Real && !model_drawn_) {  // REAL without a model: the wireframe, and why
             const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
-            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, caption_y);
+            c_.text(note, fit_units(c_, note, caption_units, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         }
     }
     // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
@@ -1442,6 +1450,15 @@ void Display::header(const Snapshot& snap, double now) {
     } else if (snap.state == State::NoVessel && find_view(snap.scene)) {
         c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
         c_.text(find_view(snap.scene)->subtitle, 3.0, LABEL, 2.5 * u, top + 5.4 * u);
+    } else if (!tracking_shown(snap)) {
+        // The waiting screens carry the facility screens' title too (visual QA CL-20: the header was empty).
+        const bool sim = !snap.source_label.empty();
+        const char* sub = snap.state == State::NoVessel ? "NOT IN FLIGHT"
+                          : snap.link_lost              ? "LINK LOST"
+                          : sim                         ? "LINK SEARCH  \xC2\xB7  SIMULATOR"
+                                                        : "LINK SEARCH";
+        c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
+        c_.text(sub, 3.0, LABEL, 2.5 * u, top + 5.4 * u);
     }
     // One link vocabulary in every skin (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, LIVE / CONNECTED.
     const LinkStatus link = link_status(snap, now);
@@ -1955,7 +1972,7 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
     c_.text(snap.eva()  ? "CARRIED BY THE KERBAL \xC2\xB7 KSP UNITS"
             : native ? "VESSEL TOTALS \xC2\xB7 NATIVE UNITS"
                      : "VESSEL TOTALS \xC2\xB7 KSP UNITS",
-            1.7, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);
+            main_portrait(c_) ? VALUE_FLOOR : 1.7f, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);  // CL-10
     if (!snap.systems) {
         c_.text("Resource data unavailable", 2.4, MUTED, rect.centerx(), rect.centery(), Anchor::Center);
         return;
@@ -1983,10 +2000,14 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
         auto l = gauges::layout(rect.x + .6 * u, rect.y + 4.2 * u, rect.w - 1.2 * u, rect.h - 4.6 * u,
                                 static_cast<int>(names.size()), text_h, .4 * u);
         g.radius = l.radius;
+        // The labels may use the cell's width less a small margin on the main portrait canvas, whose four cells are
+        // narrower in units than landscape's: with a wider fallback font (Arial on a Mac) the labels shrank below
+        // the landscape size there (visual QA T-03). A label that fits at full size is unchanged.
+        const double margin = main_portrait(c_) ? .8 * u : 2 * u;
         double room = 1e300;
         for (const auto& cell : l.cells) {
             g.cells.push_back({cell.cx, cell.cy, cell.cell_x, cell.cell_w});
-            room = std::min(room, cell.cell_w - 2 * u);
+            room = std::min(room, cell.cell_w - margin);
         }
         int widest = 1;
         for (int n : names) widest = std::max(widest, c_.text_width(c_.font(GAUGE_LABEL), resource_labels[n]));

@@ -135,7 +135,7 @@ void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st) {
         c.rounded_rect(Rect(s.caution.x, s.caution.y, s.caution.w, s.caution.h), float(s.caution.h) * .2f, theme::GRID);
         c.rounded_rect(Rect(s.caution.x + 2, s.caution.y + 2, s.caution.w - 4, s.caution.h - 4), float(s.caution.h) * .2f - 2,
                        theme::PANEL);
-        fit_text(c, "NO CAUTION", s.caution, px * .8, theme::MUTED, true);
+        fit_text(c, "NO CAUTION", s.caution, px * .9, theme::MUTED, true);  // CL-12: .8 read ~10 px
     }
     // Right: the main screen's contract popup as one line (D-003), else the vessel and its situation.
     if (!st.notice.empty()) {
