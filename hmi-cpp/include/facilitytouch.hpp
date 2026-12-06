@@ -52,8 +52,8 @@ struct TouchPanelLayout {
     TouchPanel kind = TouchPanel::Status;
     Rect title;    ///< the title band at the top (building name, KSP KONTROLLER)
     Rect info;     ///< the editor's CRAFT data or the status panel's text (empty on the KSC panel)
-    Rect notice;   ///< the reply line at the bottom (what KSPSerialIO answered)
-    Rect notice_lamp;  ///< its lamp: green done, amber asking / busy / unsaved, red refused
+    Rect notice;       ///< the GAME REPLY group at the bottom (what KSPSerialIO answered)
+    Rect notice_text;  ///< its line, below the group's title band (a caution mark leads a refusal)
     Rect state_lamp;   ///< the status panel's LINK lamp (amber searching, red lost, green game answering)
     std::vector<TouchGroup> groups;
     std::vector<TouchButton> buttons;

@@ -3094,7 +3094,7 @@ TEST(touch_panel_outside_flight_has_no_strip_and_places_every_key_finger_sized) 
     const Rect screen(0, 0, c.w, c.h);
     for (const TouchPanel kind : {TouchPanel::Ksc, TouchPanel::Editor, TouchPanel::Status}) {
         const TouchPanelLayout l = touch_panel_layout(c, kind);
-        CHECK(screen.contains(l.title) && screen.contains(l.notice) && l.notice.contains(l.notice_lamp));
+        CHECK(screen.contains(l.title) && screen.contains(l.notice) && l.notice.contains(l.notice_text));
         for (size_t i = 0; i < l.buttons.size(); ++i) {
             const Rect& r = l.buttons[i].r;
             const std::string name = touch_key_legend(l.buttons[i].key);

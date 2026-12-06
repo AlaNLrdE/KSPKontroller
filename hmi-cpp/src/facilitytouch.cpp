@@ -6,6 +6,7 @@
 #include "fmt.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
+#include "theme.hpp"
 
 namespace ksphmi {
 
@@ -83,7 +84,8 @@ TouchPanelLayout touch_panel_layout(const Canvas& c, TouchPanel kind) {
     l.title = Rect::f(m, 1.5 * u, w, 11 * u);
     // The reply line and SPACE CENTER sit at the bottom, where the thumb rests; the groups share what is left.
     l.notice = Rect::f(m, c.h - 13.5 * u, w, 11 * u);
-    l.notice_lamp = Rect::f(l.notice.x + 1.5 * u, l.notice.y + 3.2 * u, 12 * u, l.notice.h - 4.6 * u);
+    // Below the group's title band in every skin (KSP1's bar ends 4.1u down, Classic's title about 3.6u).
+    l.notice_text = Rect::f(l.notice.x + 2 * u, l.notice.y + 5 * u, l.notice.w - 4 * u, l.notice.h - 6.2 * u);
     if (kind == TouchPanel::Status) {
         l.info = Rect::f(m, l.title.bottom() + gap, w, l.notice.y - gap - (l.title.bottom() + gap));
         l.state_lamp = Rect::f(l.info.centerx() - 14 * u, l.info.y + l.info.h * .3 - 18 * u, 28 * u, 9 * u);
@@ -263,12 +265,11 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
     } restore{p, keep_base};
     if (art) {
         for (const TouchGroup& g : l.groups) p.frame(c, g.r, g.title);
-        p.frame(c, l.notice, "KSP");
+        p.frame(c, l.notice, "GAME REPLY");
         if (kind == TouchPanel::Status) {
             p.frame(c, l.info, "STATUS");
             p.lamp(c, l.state_lamp, "LINK", Lamp::Off, true);
         }
-        p.lamp(c, l.notice_lamp, "KSP", Lamp::Off, true);
         for (const TouchButton& b : l.buttons) p.lamp(c, b.r, touch_key_legend(b.key), Lamp::Off, true);
         return;
     }
@@ -332,21 +333,28 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
             p.text(c, lines[i], 2.6f, p.dim_ink(), l.info.centerx(), y0 + 10 * u + double(i) * 5 * u, Anchor::Center,
                    l.info.w - 4 * u);
     }
-    // The reply line.
-    // The reply line: a lamp for its colour (lamp faces read in every skin) and the text in the panel's ink.
+    // The reply line (visual QA 2026-12-05): one line under the GAME REPLY title, no lamp-shaped key (a "KSP" lamp sat
+    // on the group's title band and read as a button). A refusal or a question leads with the caution mark (triangle:
+    // amber, square: red); the pending key itself is lit amber above.
     const auto note = v.input ? v.input->notice(v.now) : std::nullopt;
-    const Rect text = Rect(l.notice_lamp.right() + int(2 * u), l.notice.y + int(1.6 * u),
-                           l.notice.right() - l.notice_lamp.right() - int(3.5 * u), l.notice.h - int(1.6 * u));
+    const Rect& text = l.notice_text;
+    auto line = [&](const std::string& s, float units, Color ink, std::optional<Lamp> mark) {
+        double x = text.x, room = text.w;
+        if (mark) {
+            const double size = 2.2 * u;
+            theme::caution_mark(c, x, text.centery(), size, *mark == Lamp::Red, p.lamp_color(*mark));
+            x += size + 1.2 * u, room -= size + 1.2 * u;
+        }
+        p.text(c, s, units, ink, x, text.centery(), Anchor::MidLeft, room);
+    };
     if (note) {
-        p.lamp(c, l.notice_lamp, "KSP", note->lamp, false);
-        p.text(c, note->text, 2.6f, p.ink(), text.centerx(), text.centery(), Anchor::Center, text.w);
+        const bool trouble = note->lamp == Lamp::Amber || note->lamp == Lamp::Red;
+        line(note->text, 2.6f, p.ink(), trouble ? std::optional<Lamp>(note->lamp) : std::nullopt);
     } else if (pending) {
-        p.lamp(c, l.notice_lamp, "KSP", Lamp::Amber, false);
-        p.text(c, std::string("ASKING KSP: ") + touch_key_legend(*pending), 2.6f, p.ink(), text.centerx(),
-               text.centery(), Anchor::Center, text.w);
+        line(std::string("ASKING KSP: ") + touch_key_legend(*pending), 2.6f, p.ink(), std::nullopt);
     } else if (kind != TouchPanel::Status) {
-        p.text(c, kind == TouchPanel::Editor ? "PAGES STEP AS THE BOARD'S SAS / RCS" : "KEYS ACT AS A CLICK ON THE BUILDING",
-               2.2f, p.dim_ink(), text.centerx(), text.centery(), Anchor::Center, text.w);
+        line(kind == TouchPanel::Editor ? "PAGE KEYS STEP LIKE THE BOARD'S SAS / RCS" : "A KEY OPENS THAT BUILDING IN KSP",
+             2.2f, p.dim_ink(), std::nullopt);
     }
 }
 
