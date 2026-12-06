@@ -39,7 +39,7 @@ constexpr const char* LOG = "ksptui";
 
 struct Args {
     bool demo = false, no_motion = false, hide = false, help = false;
-    std::string waiting, demo_scene, address, config, tier, theme, scene, log, dump, exec;
+    std::string waiting, demo_scene, address, sim_host, config, tier, theme, scene, log, dump, exec;
     double seconds = 0;
 };
 
@@ -50,6 +50,7 @@ void usage(FILE* out) {
         "  --demo-waiting W    a waiting screen: search (LINK SEARCH), lost (LINK LOST), noflight, sim\n"
         "  --demo-scene F      a demo facility screen: vab, sph or tracking\n"
         "  --address HOST      kRPC server address (overrides the settings, disables discovery)\n"
+        "  --sim-host HOST     the simulator kspsim-web.service runs on HOST (the Pi: kRPC 50010/50011), not the game\n"
         "  --config FILE       settings file instead of config.toml + config.local.toml\n"
         "  --tier T            t0 (VT100), t1 (16 colours), t2 (256 colours), t3 (truecolor); default: detected\n"
         "  --theme NAME        stock, phosphor or amber (default [tui] theme); Ctrl+T cycles\n"
@@ -81,6 +82,7 @@ void parse(int argc, char** argv, Args& a) {
         else if (k == "--demo-scene") a.demo = true, value(a.demo_scene);
         else if (k == "--exec") value(a.exec);
         else if (k == "--address") value(a.address);
+        else if (k == "--sim-host") value(a.sim_host);
         else if (k == "--config") value(a.config);
         else if (k == "--tier") value(a.tier);
         else if (k == "--theme") value(a.theme);
@@ -152,6 +154,10 @@ int run(int argc, char** argv) {
         else if (args.demo_scene == "vab" || args.demo_scene == "sph") demo->facility = args.demo_scene;
         else if (!args.demo_scene.empty()) throw std::runtime_error("--demo-scene must be vab, sph or tracking");
         source = std::move(demo);
+    } else if (!args.sim_host.empty()) {
+        if (!args.address.empty()) throw std::runtime_error("--sim-host and --address exclude each other");
+        cfg.krpc.address = args.sim_host;  // the waiting screen's network line and hidden names
+        source = make_simulator_source(cfg, args.sim_host);
     } else {
         source = make_game_source(cfg, !args.address.empty());
     }

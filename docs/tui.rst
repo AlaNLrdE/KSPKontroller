@@ -21,6 +21,7 @@ Running it
    ./ci tui --demo            # simulated orbit, no game
    ./ci tui --sim             # tools/kspsim headless on 127.0.0.1, read over kRPC
    ./ci tui                   # the game ([krpc] settings, discovery)
+   ./ci tui --sim-host kspKontrollerPi.local   # the Pi's simulator (kspsim-web.service, kRPC 50010/50011)
    ./ci test_tui              # golden frames and engine tests, no terminal needed
 
 Options (``ksptui --help``): ``--tier t0|t1|t2|t3`` overrides the detected tier, ``--theme stock|phosphor|amber``,
@@ -29,6 +30,28 @@ waiting screens; a build with ``-DKSPHMI_HIDE_ADDRESSES=ON`` always hides them),
 ``--dump WxH`` (one frame as text, without a terminal) and ``--exec "CMD; CMD"`` (command lines run as if typed after
 ``:``; with ``--dump`` they run on the first flight sample and the frame is taken 1.5 s later, after the source sent
 them). The log goes to a file because the screen is the terminal: ``build/hmi-logs/ksptui.log`` with ``./ci tui``.
+
+**The game on another computer** (the usual case on the Mac: KSP runs on the gaming PC). ``[krpc] address`` is
+``localhost`` by default and ``ksptui`` finds the game by discovery: a broadcast to UDP 50002 that only
+**KSPSerialIO** answers, so the PC needs the plugin in its ``GameData`` and the game running. Without it (or on a
+network that drops broadcasts) LINK SEARCH stays on ``kRPC at localhost:50000: Connection refused`` and the waiting
+screen says ``Game on another PC? ./ci tui --address HOST``. Give the PC's LAN address or name in any of these ways:
+
+.. code-block:: bash
+
+   ./ci tui --address 192.168.1.20                    # this run only (disables discovery)
+   KSPHMI_KRPC_ADDRESS=gaming-pc.local ./ci tui       # environment, as the Pi's ~/dev/run/ksphmi/env
+   printf '[krpc]\naddress = "192.168.1.20"\n' > hmi-cpp/config.local.toml   # every run (not committed)
+
+On the PC, kRPC must listen on **Any** address (``address = 0.0.0.0``, as ``tools/krpc/settings.cfg`` sets it), and the firewall must
+let TCP 50000/50001 (and UDP 50002 for discovery) in from the LAN. When the address is right but refused, the
+waiting screen says ``Refused? kRPC must listen on Any``.
+
+**The Pi's simulator from another computer.** ``kspsim-web.service`` on the Pi (control page ``:8090``,
+``docs/simulator.rst``) serves kRPC on **50010/50011** and the scene context on UDP 50012, not the game's
+50000-50002, so neither discovery nor ``--address`` reaches it. ``--sim-host HOST`` connects to it there with the
+same settings as the Pi screen's SIMULATOR choice (badge *SIMULATOR*, no discovery); the scenario is picked on the
+control page. ``--sim-host`` and ``--address`` exclude each other. Commands still need ``[tui] commands = true``.
 
 Keys: **F1** to **F9** and **F11** pick a scene, **F10** quits; where F-keys do not arrive (some SSH clients, a VT100)
 press **Esc** then a digit (**Esc 0** quits) or type ``:scene vessel``. **Ctrl+C** quits, **Ctrl+T** cycles the theme,

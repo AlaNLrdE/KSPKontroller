@@ -64,6 +64,16 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
 - Not yet run on the real Pi (2026-12-06): the first deploy_hmi with ksptui is the first aarch64 run of its goldens
   (`-ffp-contract=off` is global, so FMA should not change them).
 
+## The game on another computer (2026-12-06)
+
+- `[krpc] address` defaults to `localhost`; the game is found only by discovery (UDP 50002 broadcast that only
+  KSPSerialIO answers). A PC without KSPSerialIO in GameData (or KSP not running) leaves LINK SEARCH on
+  `kRPC at localhost:50000: Connection refused` (the Mac, 2026-12-06). Fix: `./ci tui --address HOST`,
+  `KSPHMI_KRPC_ADDRESS=HOST`, or `[krpc] address` in the ignored `hmi-cpp/config.local.toml`; kRPC on the PC must
+  listen on 0.0.0.0. The waiting screen prints the matching hint (docs/tui.rst "The game on another computer").
+- The Pi's web simulator (http://kspKontrollerPi.local:8090/) is kRPC 50010/50011, context 50012: reach it with
+  `./ci tui --sim-host kspKontrollerPi.local` (`make_simulator_source`, label SIMULATOR), never `--address`.
+
 ## Tiers and terminal facts
 
 - t0 VT100 (DEC graphics via the `DECGFX` attribute, DECDHL lines, reverse video), t1 Linux console (VGA palette set
