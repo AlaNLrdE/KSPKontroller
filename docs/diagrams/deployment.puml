@@ -7,6 +7,7 @@ node "Game PC" {
     artifact "PsimaxSerial.dll" as Serial
     component "HmiContext" as Context
     component "kRPC mod" as RPC
+    artifact "KSPSerialIO.Hmi.dll\nKSPHMI / KSPHMIFlight / KSPHMIBodies" as HmiDll
   }
   artifact "config.xml" as Config
 }
@@ -23,8 +24,12 @@ node "Raspberry Pi / Linux" {
   artifact "ksphmi (C++17)" as HMI
   artifact "config.toml + local overrides" as PiCfg
   component "SDL kmsdrm / fbdev fallback" as Output
+  component "ksphmi-web.service\n(browser HMI, HTTPS 8443)" as Web
+  component "kspsim-web.service\n(simulator, control page 8090)" as Sim
 }
-node "Physical monitor" as Monitor
+node "Touch screen 15.6in\nHDMI-A-1, portrait 1080x1920" as Touch
+node "Main screen 16in\nHDMI-A-2, portrait 1680x2520" as Monitor
+node "Browser (PC, tablet, phone)" as Browser
 Mod ..> Serial : serial I/O library
 Mod ..> Config : reads
 Mod *-- Context : same assembly
@@ -34,9 +39,16 @@ FW --> LEDs : GPIO
 FW --> Matrix : matrix library
 Service --> HMI : launches / restarts
 HMI ..> PiCfg : reads
-HMI --> RPC : TCP 50000 / 50001
-HMI <--> Context : UDP 50002
+HMI --> RPC : TCP 50000 / 50001\n(telemetry, cockpit and MechJeb commands)
+RPC *-- HmiDll : hosts services
+HMI <--> Context : UDP 50002\n(scene context, facility GO)
 HMI --> Output : frames
 Output --> Monitor : scanout
+Output --> Touch : scanout
+Touch --> HMI : multitouch (evdev)
+Browser --> Web : HTTPS / WebSocket
+Web --> RPC : read-only unless PIN-unlocked
+HMI ..> Sim : optional source\n(Pi screen: SIMULATOR)
+note bottom of Monitor : With one monitor connected ksphmi draws\none landscape screen with every scene.
 note bottom of FW : Stage, CG1 and throttle pins are disabled by default.\nWi-Fi is not the application's transport.
 @enduml
