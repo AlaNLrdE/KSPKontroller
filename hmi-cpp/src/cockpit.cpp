@@ -564,6 +564,7 @@ void CockpitPainter::readout(Canvas& c, const Rect& r, const std::string&, const
 }
 
 void CockpitPainter::keycap(Canvas& c, const Rect& r, const std::string& key) {
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
     c.rounded_rect(r, float(.35 * c.u), key_fill());
     text(c, key, float(r.h / c.u * .58), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
 }
@@ -622,6 +623,8 @@ void paint_guarded(Canvas& c, CockpitPainter& p, const Rect& r, const std::strin
     const Rect plate = guard_plate(c, r);
     const double corner = std::min(2.0 * u, std::min(plate.w, plate.h) * .32);
     c.rounded_rect(plate, float(std::min(.5 * u, plate.h * .2)), p.key_fill());
+    c.layout_box({Canvas::LayoutBox::Cover, r, {}, {}, ""});  // the closed cover hides the key's own legend
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, plate, {}, {}, legend});
     // The legend is centred and stays clear of the corner glint: when its half height does not fit below the
     // corner, it is centred in the columns right of the corner instead.
     const float units = float(std::min(2.8, plate.h / u * .5));
@@ -826,6 +829,8 @@ Color ClassicCockpitPainter::dim_ink() const { return theme::LABEL; }
 
 void ClassicCockpitPainter::frame(Canvas& c, const Rect& r, const std::string& title) {
     theme::panel(c, r);
+    const Rect band = title.empty() ? Rect() : Rect::f(r.x, r.y, r.w, 1.0 * c.u + c.font(readable_units(2.0f)).height());
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, band, band, title});
     text(c, title, 2.0f, theme::LABEL, r.x + 1.6 * c.u, r.y + 1.0 * c.u, Anchor::TopLeft, r.w - 3.2 * c.u);
 }
 
@@ -834,6 +839,7 @@ float ClassicCockpitPainter::lamp_units(Canvas& c, const Rect& r, const std::str
 }
 
 void ClassicCockpitPainter::lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) {
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legend});
     const double u = c.u;
     const float rad = float(std::min(.9 * u, r.h * .3));
     float units = std::min(1.7f, float(r.h / u * .5));

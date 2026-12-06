@@ -84,6 +84,8 @@ void text(Canvas& c, const std::string& s, float units, Color ink, double x, dou
 }
 void group(Canvas& c, Art& a, const Rect& r, const char* title, bool dark = false) {
     sliced(c, dark ? a.module : a.panel, r, 2.4 * c.u);
+    const Rect band = Rect::f(r.x, r.y, r.w, 3.6 * c.u);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, *title ? band : Rect(), band, title});
     text(c, title, 3.2f, dark ? WHITE : INK, r.x + 2 * c.u, r.y + 1.8 * c.u, Anchor::MidLeft, r.w - 4 * c.u);
 }
 void glass(Canvas& c, const Rect& r) {

@@ -150,6 +150,7 @@ public:
     /// Copy u and the screen's role (above) from the live canvas into an art canvas of the same size.
     void same_screen_as(const Canvas& o) {
         u = o.u, scene_mask = o.scene_mask, touch_panel = o.touch_panel, main_portrait = o.main_portrait;
+        on_box = o.on_box, on_layout_text = o.on_layout_text;  // layout tests see the cached art too
     }
 
     void clear(Color c);
@@ -232,6 +233,40 @@ public:
     std::function<void(const std::string&, const Rect&)> on_text;
     /// Called with the text of every lit seven-segment readout (seg::draw) and its window (layout tests).
     std::function<void(const std::string&, const Rect&)> on_segments;
+    /// Layout tests (tests/test_render.cpp "layout boxes"): a framed group or a key (button, lamp, tab) as a painter
+    /// draws it. A frame's contents must stay inside `r` and out of `band` (its title band); its own title stays
+    /// inside `label` (or `r`); a key's legend stays inside its face.
+    struct LayoutBox {
+        /// Cover: an opaque overlay (popup, keypad, sheet) that hides what was drawn under it before.
+        enum Kind { Frame, Key, Cover } kind = Frame;
+        Rect r;      ///< the frame's outer edge / the key's face
+        Rect band;   ///< Frame: the header its contents keep out of (empty: none)
+        Rect label;  ///< where its own title / legend must stay (empty: inside r)
+        std::string title;
+    };
+    std::function<void(const LayoutBox&)> on_box;
+    /// Every text rectangle with the frame / key lettering it (text_owner, null for free text); copied into art
+    /// canvases by same_screen_as, so the cached art's lettering is reported too.
+    std::function<void(const std::string&, const Rect&, const LayoutBox*)> on_layout_text;
+    /// While a painter letters a frame's title or a key's legend: that box (on_text hooks attribute the text to it).
+    const LayoutBox* text_owner = nullptr;
+    /// Reports `b` (on_box) and owns the text drawn while alive.
+    struct Owned {
+        Canvas& c;
+        const LayoutBox* was;
+        LayoutBox b;
+        Owned(Canvas& canvas, LayoutBox box) : c(canvas), was(canvas.text_owner), b(std::move(box)) {
+            if (c.on_box && !c.measuring_) c.on_box(b);
+            c.text_owner = &b;
+        }
+        ~Owned() { c.text_owner = was; }
+        Owned(const Owned&) = delete;
+        Owned& operator=(const Owned&) = delete;
+    };
+    /// A frame / key without lettering of its own (reported only).
+    void layout_box(const LayoutBox& b) {
+        if (on_box && !measuring_) on_box(b);
+    }
     /// When set, every text rectangle drawn is appended (Display: where stale tags may go without covering text).
     std::vector<Rect>* text_log = nullptr;
     /// Stale telemetry (Display, live pass only): text and lit segment digits are drawn in this dim value colour

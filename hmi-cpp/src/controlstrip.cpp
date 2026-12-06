@@ -19,6 +19,7 @@ namespace {
 
 /// Text `px` pixels tall in a box, shrunk until it fits the width.
 void label(Canvas& c, const std::string& s, const Rect& r, double px, Color ink) {
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, s});
     float units = float(px / c.u);
     for (int i = 0; i < 6 && c.text_width(c.font(units), s) > r.w * .9; ++i) units *= .88f;
     c.text(s, units, ink, r.centerx(), r.centery(), Anchor::Center);
@@ -68,6 +69,7 @@ void paint_control_strip(Canvas& c, const ControlStrip& strip, const StripView& 
     // The picker: the touch screen's scene dimmed, one row per main-screen scene just above the strip.
     const Rect area = to_rect(strip.picker());
     c.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), {0, 0, 0, 190});
+    c.layout_box({Canvas::LayoutBox::Cover, area, {}, {}, ""});
     const auto& rows = strip.rows();
     const auto& scenes = strip.scenes();
     for (size_t i = 0; i < rows.size(); ++i) {

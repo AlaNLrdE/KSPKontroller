@@ -137,6 +137,7 @@ Rect paint_contract_popup(Canvas& c, CockpitPainter& p, const ContractEvent& e, 
     const Color accent = bad(e.kind) ? red : e.kind == Kind::Withdrawn || e.kind == Kind::Finished ? amber : good;
     c.rounded_rect(Rect::f(r.x - .5 * u, r.y - .5 * u, r.w + u, r.h + u), float(.8 * u), Color{0, 0, 0, 150});
     c.rounded_rect(r, float(.6 * u), back);
+    c.layout_box({Canvas::LayoutBox::Cover, r.inflate(u, u), {}, {}, ""});
     p.frame(c, r, "");
     c.fill_rect(float(r.x + .6 * u), float(r.y + .6 * u), float(1.0 * u), float(r.h - 1.2 * u), accent);
     // A panel about 30u wide: the headline on two lines ("CONTRACT" / "COMPLETED"), the texts wrapped, one reward

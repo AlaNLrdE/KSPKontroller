@@ -6963,3 +6963,389 @@ TEST(main_portrait_editor_fills_the_canvas_in_every_skin) {
         }
     }
 }
+
+// ------------------------------------------------------------------------------------------------------------------
+// Layout audit (visual QA, 2026-12-05; docs/design-reviews/visual-qa-20261205.md): every scene, skin and screen
+// shape is drawn with Canvas::on_box / on_layout_text and the reported texts, frames and keys must keep the layout
+// rules: a key's legend and a frame's title stay inside their own box, nothing crosses a frame's border or sits on
+// its title band, keys do not overlap each other, texts do not overlap each other and nothing leaves the canvas.
+// KSPHMI_LAYOUT_CASE=substring runs only the matching cases; KSPHMI_LAYOUT_REPORT=FILE writes every defect.
+namespace {
+
+struct LayoutAudit {
+    struct Item {
+        enum What { Text, Box } what = Text;
+        std::string s;
+        Rect r;                   ///< a text's ink box, a box's rect
+        Canvas::LayoutBox box;    ///< Box: itself
+        bool owned = false;
+        Canvas::LayoutBox owner;  ///< Text: the frame / key lettering it
+        Rect clip;
+        int order = 0;
+    };
+    std::vector<Item> items;
+    int tol = 2, w = 0, h = 0;
+    const Canvas* canvas = nullptr;
+
+    /// The capitals' ink of a text box (line box minus ascender room and descender).
+    static Rect ink(const Rect& r) {
+        const int top = r.y + int(r.h * .2), bottom = r.y + int(std::ceil(r.h * .8));
+        return Rect(r.x + 1, top, std::max(1, r.w - 2), std::max(1, bottom - top));
+    }
+    void attach(Canvas& c) {
+        canvas = &c, w = c.w, h = c.h;
+        tol = std::max(2, int(.25 * c.u));
+        c.on_box = [this](const Canvas::LayoutBox& b) {
+            for (const Item& i : items)  // a box drawn again (art then live, a second frame)
+                if (i.what == Item::Box && i.box.kind == b.kind && i.r == b.r && i.box.band == b.band && i.s == b.title) return;
+            Item i;
+            i.what = Item::Box, i.box = b, i.r = b.r, i.s = b.title, i.order = int(items.size());
+            items.push_back(i);
+        };
+        c.on_layout_text = [this](const std::string& s, const Rect& r, const Canvas::LayoutBox* o) {
+            if (s.find_first_not_of(' ') == std::string::npos || r.w <= 0 || r.h <= 0) return;
+            const Rect k = ink(r);
+            for (const Item& i : items)  // the same text again, or its shadow a pixel or two away
+                if (i.what == Item::Text && i.s == s && std::abs(i.r.x - k.x) <= 3 && std::abs(i.r.y - k.y) <= 3) return;
+            Item i;
+            i.what = Item::Text, i.s = s, i.r = k, i.order = int(items.size());
+            if (o) i.owned = true, i.owner = *o;
+            const Rect cl = canvas->clip();
+            i.clip = cl.w > 0 && cl.h > 0 ? cl : Rect(0, 0, w, h);
+            items.push_back(i);
+        };
+    }
+    static void detach(Canvas& c) { c.on_box = nullptr, c.on_layout_text = nullptr; }
+
+    static std::string at(const Rect& r) {
+        return std::to_string(r.x) + "," + std::to_string(r.y) + " " + std::to_string(r.w) + "x" + std::to_string(r.h);
+    }
+    bool hidden(const Item& x) const {
+        for (const Item& c : items)
+            if (c.what == Item::Box && c.box.kind == Canvas::LayoutBox::Cover && c.order > x.order &&
+                c.r.contains(Rect(x.r.centerx(), x.r.centery(), 1, 1)))
+                return true;
+        // Text drawn outside the clip is not on screen (ORBIT and MAP clip their markers to the panel).
+        return x.what == Item::Text && !x.clip.collides(x.r);
+    }
+    /// `a` crosses `b` by more than the tolerance in both directions.
+    bool overlaps(const Rect& a, const Rect& b) const {
+        const Rect i = a.clip(b);
+        return i.w > tol && i.h > tol;
+    }
+    bool within(const Rect& outer, const Rect& inner) const { return outer.inflate(2 * tol, 2 * tol).contains(inner); }
+
+    std::vector<std::string> defects() const {
+        std::vector<std::string> out;
+        std::vector<const Item*> texts, frames, keys;
+        for (const Item& i : items) {
+            if (hidden(i)) continue;
+            if (i.what == Item::Text) texts.push_back(&i);
+            else if (i.box.kind == Canvas::LayoutBox::Frame) frames.push_back(&i);
+            else if (i.box.kind == Canvas::LayoutBox::Key && i.r.w > 0) keys.push_back(&i);
+        }
+        const Rect screen(0, 0, w, h);
+        auto q = [](const std::string& s) { return "'" + s + "'"; };
+        for (const Item* t : texts) {
+            if (!within(screen, t->r)) out.push_back("off screen: " + q(t->s) + " at " + at(t->r));
+            else if (!within(t->clip, t->r)) out.push_back("cut by its clip: " + q(t->s) + " at " + at(t->r));
+            if (t->owned) {
+                const Rect area = t->owner.label.w > 0 ? t->owner.label : t->owner.r;
+                if (area.w > 0 && !within(area, t->r))
+                    out.push_back(std::string(t->owner.kind == Canvas::LayoutBox::Key ? "legend outside its key " : "title outside its band ") +
+                                  q(t->owner.title) + ": " + q(t->s) + " at " + at(t->r) + " in " + at(area));
+            }
+        }
+        // Frames: their contents inside the border and off the title band.
+        for (const Item* f : frames) {
+            auto check_item = [&](const Rect& x, const std::string& what) {
+                if (f->r.w > 0 && (x.contains(f->r) || f->r.contains(x) && x == f->r)) return;
+                if (f->r.w > 0 && overlaps(x, f->r) && !within(f->r, x))
+                    out.push_back(what + " crosses the border of frame " + q(f->s) + " " + at(f->r) + " at " + at(x));
+                // On the band: straddling its edge (an item wholly inside the band is a header-row chip by design; it
+                // must still keep off the title, which the overlap checks below see).
+                if (f->box.band.w > 0 && overlaps(x, f->box.band) && !(f->r.w > 0 && x.contains(f->r)) &&
+                    !x.contains(f->box.band) && !within(f->box.band, x))
+                    out.push_back(what + " across the title band of " + q(f->s) + " " + at(f->box.band) + " at " + at(x));
+            };
+            for (const Item* t : texts) {
+                if (t->owned && t->owner.kind == Canvas::LayoutBox::Frame) continue;  // a title: checked above
+                if (t->owned) continue;  // a legend: its key is checked
+                if (t->s == f->s) continue;  // the title lettered again (a caution tab)
+                check_item(t->r, "text " + q(t->s));
+            }
+            for (const Item* k : keys) check_item(k->r, "key " + q(k->s));
+            for (const Item* g : frames)
+                if (g != f && g->r.w > 0 && !(g->r == f->r) && g->s != f->s) check_item(g->r, "frame " + q(g->s));
+        }
+        // Keys do not overlap; free text does not straddle a key's edge.
+        for (size_t i = 0; i < keys.size(); ++i) {
+            for (size_t j = i + 1; j < keys.size(); ++j) {
+                const Rect &a = keys[i]->r, &b = keys[j]->r;
+                if (a == b || a.contains(b) || b.contains(a)) continue;
+                if (overlaps(a, b)) out.push_back("keys overlap: " + q(keys[i]->s) + " " + at(a) + " / " + q(keys[j]->s) + " " + at(b));
+            }
+            for (const Item* t : texts)
+                if (!t->owned && overlaps(t->r, keys[i]->r) && !within(keys[i]->r, t->r))
+                    out.push_back("text " + q(t->s) + " over the edge of key " + q(keys[i]->s) + " " + at(keys[i]->r) + " at " + at(t->r));
+        }
+        // Texts do not overlap each other (a shadow under its own text is one text).
+        for (size_t i = 0; i < texts.size(); ++i)
+            for (size_t j = i + 1; j < texts.size(); ++j) {
+                const Item &a = *texts[i], &b = *texts[j];
+                if (a.s == b.s && std::abs(a.r.x - b.r.x) <= 3 && std::abs(a.r.y - b.r.y) <= 3) continue;
+                // One key's legend in the art and again on its lit face (which covers the art) is one legend.
+                if (a.owned && b.owned && a.owner.kind == b.owner.kind && a.owner.r == b.owner.r) continue;
+                if (overlaps(a.r, b.r)) out.push_back("texts overlap: " + q(a.s) + " " + at(a.r) + " / " + q(b.s) + " " + at(b.r));
+            }
+        return out;
+    }
+};
+
+/// Collects defects per case; fails once at the end with every defect listed (and in KSPHMI_LAYOUT_REPORT).
+struct AuditRun {
+    std::map<std::string, std::vector<std::string>> found;  // case -> defects
+    int cases = 0;
+    const char* only = std::getenv("KSPHMI_LAYOUT_CASE");
+    bool wanted(const std::string& who) const { return !only || who.find(only) != std::string::npos; }
+    void take(const std::string& who, const LayoutAudit& a) {
+        ++cases;
+        std::vector<std::string> d = a.defects();
+        std::sort(d.begin(), d.end());
+        d.erase(std::unique(d.begin(), d.end()), d.end());
+        if (!d.empty()) found[who] = d;
+    }
+    void finish(const char* file, int line) {
+        size_t n = 0;
+        std::string all;
+        for (const auto& [who, list] : found)
+            for (const auto& d : list) all += who + ": " + d + "\n", ++n;
+        if (const char* path = std::getenv("KSPHMI_LAYOUT_REPORT")) {
+            std::ofstream f(path);
+            f << all;
+        }
+        std::printf("layout audit: %d cases, %zu with defects, %zu defects\n", cases, found.size(), n);
+        if (n) {
+            size_t shown = 0;
+            for (const auto& [who, list] : found)
+                for (const auto& d : list)
+                    if (shown++ < 60) check::fail(file, line, who + ": " + d);
+            if (shown > 60) check::fail(file, line, std::to_string(shown - 60) + " more layout defects (KSPHMI_LAYOUT_REPORT=FILE)");
+        }
+    }
+};
+
+const char* const AUDIT_SKINS[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2"};
+
+/// Draws `snap` twice on `s` (the art pass, then live frames) with the audit attached.
+void audit_draw(AuditRun& run, const std::string& who, Screen& s, const Snapshot& snap, double now = 100.0) {
+    LayoutAudit a;
+    a.attach(*s.canvas);
+    s.display->draw(snap, now);
+    s.display->draw(snap, now + .1);
+    LayoutAudit::detach(*s.canvas);
+    run.take(who, a);
+}
+
+Snapshot audit_waiting(const std::string& kind) { return demo_waiting(kind); }
+
+}  // namespace
+
+TEST(layout_audit_every_scene_keeps_texts_and_keys_inside_their_frames) {
+    AuditRun run;
+    const std::pair<int, int> sizes[] = {{1920, 1080}, {2520, 1680}, {1600, 1200}};
+    const char* waits[] = {"search", "lost", "noflight", "sim"};
+    // Single screen, landscape.
+    for (const char* skin : AUDIT_SKINS)
+        for (const auto& size : sizes) {
+            const std::string base = std::string(skin) + " " + std::to_string(size.first) + "x" + std::to_string(size.second) + " ";
+            for (int f = 0; f < FLIGHT_SCENES; ++f) {
+                const FlightScene scene = static_cast<FlightScene>(f);
+                const std::string who = base + flight_scene_name(scene);
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                MechJebInput mj;
+                CockpitInput ci;
+                s.display->set_mechjeb_input(&mj);
+                s.display->set_cockpit_input(&ci);
+                s.display->set_flight_scene(scene);
+                audit_draw(run, who, s, demo(600));
+            }
+            for (int p = 1; p < MJ_PAGE_COUNT; ++p) {
+                const std::string who = base + "mechjeb " + mj_page_name(static_cast<MjPage>(p));
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                MechJebInput mj;
+                mj.set_page(static_cast<MjPage>(p));
+                s.display->set_mechjeb_input(&mj);
+                s.display->set_flight_scene(FlightScene::MechJeb);
+                audit_draw(run, who, s, demo(600));
+            }
+            const std::vector<std::pair<std::string, Snapshot>> others = {
+                {"eva", demo_eva(30)}, {"descent", demo_descent(30)}, {"tracking demo", demo_tracking(30)}};
+            for (const auto& [name, snap] : others) {
+                for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Map}) {
+                    const std::string who = base + name + " " + flight_scene_name(scene);
+                    if (!run.wanted(who)) continue;
+                    Screen s(size.first, size.second, skin);
+                    CockpitInput ci;
+                    s.display->set_cockpit_input(&ci);
+                    s.display->set_flight_scene(scene);
+                    audit_draw(run, who, s, snap);
+                }
+            }
+            for (const auto& view : views()) {
+                const std::string who = base + "facility " + view.key;
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                audit_draw(run, who, s, demo_facility(view.key));
+            }
+            for (const char* scene : {"vab", "sph"})
+                for (const char* mode : {"actions", "crew"}) {
+                    const std::string who = base + "editor " + scene + " " + mode;
+                    if (!run.wanted(who)) continue;
+                    Screen s(size.first, size.second, skin);
+                    audit_draw(run, who, s, demo_facility(scene, mode));
+                }
+            for (const char* wait : waits) {
+                const std::string who = base + "waiting " + wait;
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                audit_draw(run, who, s, audit_waiting(wait));
+            }
+        }
+    // Two screens: the main screen in portrait.
+    for (const char* skin : AUDIT_SKINS) {
+        const std::string base = std::string(skin) + " main portrait ";
+        for (const FlightScene scene : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) {
+            const std::string who = base + flight_scene_name(scene);
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            m.screen.display->set_flight_scene(scene);
+            audit_draw(run, who, m.screen, demo(600));
+        }
+        for (const auto& view : views()) {
+            const std::string who = base + "facility " + view.key;
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            audit_draw(run, who, m.screen, demo_facility(view.key));
+        }
+        for (const char* mode : {"construction", "actions", "crew"}) {
+            const std::string who = base + "editor vab " + mode;
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            audit_draw(run, who, m.screen, demo_facility("vab", mode));
+        }
+        for (const char* wait : waits) {
+            const std::string who = base + "waiting " + wait;
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            audit_draw(run, who, m.screen, audit_waiting(wait));
+        }
+        {
+            const std::string who = base + "descent";
+            if (run.wanted(who)) {
+                PortraitMain m(skin);
+                m.screen.display->set_flight_scene(FlightScene::Instruments);
+                audit_draw(run, who, m.screen, demo_descent(30));
+            }
+        }
+    }
+    // Two screens: the touch screen's portrait COCKPIT / MECHJEB and its facility panel.
+    for (const char* skin : AUDIT_SKINS) {
+        const std::string base = std::string(skin) + " touch ";
+        for (const auto& [name, snap] : std::vector<std::pair<std::string, Snapshot>>{{"", demo(600)}, {"eva ", demo_eva(30)}, {"descent ", demo_descent(30)}}) {
+            const std::string who = base + name + "cockpit";
+            if (!run.wanted(who)) continue;
+            PortraitTouch t(skin);
+            CockpitInput ci;
+            t.screen.display->set_cockpit_input(&ci);
+            t.screen.display->set_flight_scene(FlightScene::Cockpit);
+            audit_draw(run, who, t.screen, snap);
+        }
+        for (int p = 0; p < MJ_PAGE_COUNT; ++p) {
+            const std::string who = base + "mechjeb " + mj_page_name(static_cast<MjPage>(p));
+            if (!run.wanted(who)) continue;
+            PortraitTouch t(skin);
+            MechJebInput mj;
+            mj.set_page(static_cast<MjPage>(p));
+            t.screen.display->set_mechjeb_input(&mj);
+            t.screen.display->set_flight_scene(FlightScene::MechJeb);
+            audit_draw(run, who, t.screen, demo(600));
+        }
+        for (const char* scene : {"space_center", "mission_control", "tracking_station", "vab", "sph", "", "mainmenu"})
+            for (const char* state : {"idle", "pending", "reply"}) {
+                const std::string who = base + "panel " + (*scene ? scene : "waiting") + " " + state;
+                if (!run.wanted(who)) continue;
+                TouchPanelScreen t(skin);
+                FacilityInput input;
+                t.screen.display->set_facility_input(&input);
+                Snapshot snap = std::string(scene).empty() ? Snapshot{} : demo_facility(scene);
+                if (std::string(scene) == "mainmenu") snap = Snapshot{}, snap.state = State::NoVessel, snap.scene = "mainmenu";
+                snap.server = "kRPC 192.168.1.20:50000";
+                const TouchPanelLayout l = touch_panel_layout(*t.screen.canvas, touch_panel_kind(snap));
+                input.update(snap, 0);
+                if (std::string(state) != "idle" && !l.buttons.empty()) input.press(l.buttons.front().key, snap, 99.5);
+                if (std::string(state) == "reply" && !l.buttons.empty()) {
+                    snap.facility_reply = FacilityReply{7, touch_key_target(l.buttons.front().key), "disabled", ""};
+                    input.update(snap, 99.6);
+                }
+                audit_draw(run, who, t.screen, snap);
+            }
+    }
+    // Contract popups over a flight scene.
+    {
+        ContractEvent done;
+        done.seq = 1, done.kind = ContractEvent::Kind::Completed;
+        done.contract = "Position satellite in a specific highly elliptical, polar orbit of the Mun with a long title.";
+        done.funds = 73002, done.reputation = 18, done.science = 4.5;
+        const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done});
+        for (const char* skin : AUDIT_SKINS)
+            for (const auto& size : sizes) {
+                const std::string who = std::string(skin) + " " + std::to_string(size.first) + "x" + std::to_string(size.second) + " contract popup";
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                Snapshot snap = demo(0);
+                snap.contract_events = events;
+                s.display->draw(snap, 99);
+                audit_draw(run, who, s, snap, 100);
+            }
+    }
+    // The touch screen's control strip, its scene picker and the MAIN SCREEN sheet (overlay canvas, theme colours).
+    {
+        const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true, true);
+        SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, l.w, l.h, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer* r = SDL_CreateSoftwareRenderer(surface);
+        {
+            Canvas c(r, l.w, l.h, false);
+            ControlStrip strip;
+            const auto main_scenes = scenes_except({FlightScene::Cockpit, FlightScene::MechJeb});
+            strip.layout(l.strip, l.picker, main_scenes);
+            for (const FlightScene scene : main_scenes)
+                for (const char* what : {"strip", "picker", "controls", "scenes"}) {
+                    const std::string who = std::string("overlay ") + what + " " + flight_scene_name(scene);
+                    if (!run.wanted(who)) continue;
+                    LayoutAudit a;
+                    a.attach(c);
+                    strip.set_picker_open(std::string(what) == "picker");
+                    paint_control_strip(c, strip, StripView{scene, FlightScene::Cockpit});
+                    if (std::string(what) == "controls" || std::string(what) == "scenes") {
+                        SheetView v;
+                        v.main_scene = scene, v.scenes = main_scenes, v.cameras = {"Dock cam", "Hull cam"}, v.camera = 0;
+                        TouchSheet sheet;
+                        sheet.open(scene, 0);
+                        if (std::string(what) == "scenes") sheet.set_tab(TouchSheet::Tab::Scenes);
+                        sheet.layout(sheet_area_of(l), v);
+                        paint_touch_sheet(c, sheet);
+                    }
+                    c.flush();
+                    LayoutAudit::detach(c);
+                    run.take(who, a);
+                }
+            strip.set_picker_open(false);
+        }
+        SDL_DestroyRenderer(r);
+        SDL_FreeSurface(surface);
+    }
+    run.finish(__FILE__, __LINE__);
+}

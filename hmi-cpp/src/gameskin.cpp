@@ -113,8 +113,11 @@ struct Paint {
         box(r);
         const Rect bar = Rect::f(r.x + .7 * u, r.y + .7 * u, r.w - 1.4 * u, 3.4 * u);
         gradient(bar, redux ? Color{68, 76, 164} : Color{91, 96, 104}, redux ? Color{44, 49, 116} : Color{67, 72, 79});
+        const double tab = std::min(r.w * .82, std::max(12 * u, double(c.text_width(c.font(2.25f), title)) + 3 * u));
+        // KSP1: the title must stay on its slanted accent tab (its lower edge, 1.5u shorter, minus a margin).
+        Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, bar, redux ? bar : Rect::f(bar.x, bar.y, tab - 1.0 * u, bar.h), title});
         if (!redux) {
-            const double w = std::min(r.w * .82, std::max(12 * u, double(c.text_width(c.font(2.25f), title)) + 3 * u));
+            const double w = tab;
             c.polygon({{float(bar.x), float(bar.y)},
                        {float(bar.x + w), float(bar.y)},
                        {float(bar.x + w - 1.5 * u), float(bar.bottom())},
@@ -133,6 +136,7 @@ struct Paint {
     }
     void button(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false,
                 float cap = 0) {
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, label});
         c.rounded_rect(r, float(.5 * u), active ? on : rail);
         const Rect inside = r.inflate(-.22 * u, -.22 * u);
         if (redux)
@@ -153,6 +157,7 @@ struct Paint {
         if (art) {
             box(r, true);
             Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
+            Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, title, title, label});
             gradient(title, redux ? Color{68, 76, 164} : Color{84, 89, 96},
                      redux ? Color{45, 51, 119} : Color{60, 65, 70});
             text(label, 2.7f, WHITE, r.centerx(), r.y + 1.85 * u, Anchor::Center, r.w - 1.0 * u);
@@ -160,6 +165,7 @@ struct Paint {
             if (ink == AMBER || ink == RED) {  // S-004: the title tab fills with the state colour, plus its mark
                 const Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
                 c.fill_rect(float(title.x), float(title.y), float(title.w), float(title.h), ink);
+                c.layout_box({Canvas::LayoutBox::Cover, title, {}, {}, ""});  // over the art's own title
                 theme::caution_mark(c, title.x + .5 * u, title.centery(), 1.4 * u, ink == RED, theme::BAND_INK);
                 text(label, 2.7f, theme::BAND_INK, r.centerx() + .9 * u, r.y + 1.85 * u, Anchor::Center, r.w - 3.8 * u);
             }

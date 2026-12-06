@@ -253,6 +253,8 @@ void steam_title(Canvas& c, const Rect& r, const std::string& title, float size 
     const float units = fit(c, {title}, size, r.w - 2.5 * u);
     const double width = spaced_width(c, title, units) + 2.2 * u, x = r.centerx() - width / 2, y = r.y - .25 * u,
                  h = (2.1 + (size - 1.7) * 1.2) * u;
+    const Rect plate_box = Rect::f(x, y, width, h);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, Rect(), plate_box, plate_box.inflate(.4 * u, .4 * u), title});
     auto plate = [&](double inset, Color color) {
         const double xx = x + inset, yy = y + inset, ww = width - 2 * inset, hh = h - 2 * inset, cut = .65 * u;
         c.polygon({{float(xx + cut), float(yy)},
@@ -307,17 +309,26 @@ void frame(Canvas& c, const Rect& r, const std::string& title) {
     const double u = c.u;
     if (steam_art) {
         steam_art->panel(r, 2.0 * u);
-        if (brass)
+        if (brass) {
+            c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, title});
             steam_title(c, r, title);
-        else if (!title.empty())  // S-017: one Apollo title size, 2.6u INK with +0.06 em, as INSTRUMENTS' panels
-            label(c, title, fit(c, {title}, 2.6f, r.w - 5 * u), r.x + 2.5 * u, r.y + 1.7 * u, Anchor::MidLeft,
-                  palette.INK, true, .06f);
+        } else {  // S-017: one Apollo title size, 2.6u INK with +0.06 em, as INSTRUMENTS' panels
+            const float units = title.empty() ? 2.6f : fit(c, {title}, 2.6f, r.w - 5 * u);
+            const Rect band = title.empty() ? Rect()
+                                            : Rect::f(r.x + 1.5 * u, r.y + .2 * u, spaced_width(c, title, units, .06f) + 2 * u, 3 * u);
+            Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, band, band.inflate(0, 1.0 * u), title});
+            if (!title.empty())
+                label(c, title, units, r.x + 2.5 * u, r.y + 1.7 * u, Anchor::MidLeft, palette.INK, true, .06f);
+        }
         return;
     }
     const float t = std::max(2.0f, rnd(.17 * u));
     const float units = 1.7f;
     int tw = title.empty() ? 0 : spaced_width(c, title, units);
     float gap_l = float(r.x + 1.4 * u), gap_r = title.empty() ? gap_l : float(gap_l + tw + 1.2 * u);
+    const double title_h = c.font(units).height();
+    const Rect band = title.empty() ? Rect() : Rect::f(gap_l, r.y - title_h / 2, gap_r - gap_l, title_h);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, band, band.inflate(.6 * u, .4 * u), title});
     auto line = [&](float x, float y, float w, float h) {
         c.fill_rect(x + 1, y + 1, w, h, palette.SHADOW);
         c.fill_rect(x, y, w, h, palette.INK);
@@ -337,6 +348,8 @@ Rect bezel(Canvas& c, const Rect& r, const std::string& title, bool art) {
     const double top = title.empty() ? 1.1 * u : 2.6 * u, side = 1.1 * u;
     Rect well = Rect::f(r.x + side, r.y + top, r.w - 2 * side, r.h - top - side);
     if (!art) return well;
+    const Rect band = title.empty() ? Rect() : Rect::f(r.x, r.y, r.w, top);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, brass ? Rect() : band, brass ? Rect() : band, title});
     if (steam_art) {
         steam_art->panel(r, 2 * u);
         if (brass)
@@ -371,6 +384,7 @@ double lamp_check_room(Canvas& c, float units) {
 void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, const Color* lit,
           bool check = false) {
     const double u = c.u;
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legend});
     const float rad = rnd(.35 * u);
     Rect face = r.inflate(-.5 * u, -.5 * u);
     if (brass && r.w <= r.h * 1.2 && legend.size() == 1) {
@@ -697,6 +711,7 @@ float brass_lamp_units(Canvas& c, const Rect& r, const std::string& legend, floa
 // whole tab; the shown tab is a cream plate with a dark legend #1A1208. Art draws the unlit tab, live the shown one.
 double steam_tab_room(Canvas& c, const Rect& r) { return r.w - 1.2 * c.u; }
 void steam_tab(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, bool shown) {
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legend});
     if (!art && !shown) return;
     if (shown) c.rounded_rect(r, float(.5 * c.u), Color{240, 226, 190});
     label(c, legend, units, r.centerx(), r.centery(), Anchor::Center, shown ? Color{26, 18, 8} : Color{244, 227, 188},
@@ -741,6 +756,7 @@ public:
             return;
         }
         steam_art->panel(r.inflate(2 * out, 2 * out), 2.0 * c.u);
+        c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, title});
         steam_title(c, Rect(r.x, r.y - out / 2, r.w, r.h), title);  // the cartouche stays on the rail, inside the group
     }
     int measure(Canvas& c, const std::string& s, float units) override {
@@ -804,6 +820,7 @@ public:
         c.circle(float(cx), float(tip), float(std::max(3.0, .75 * u)), metal);
     }
     void keycap(Canvas& c, const Rect& r, const std::string& key) override {
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
         c.rounded_rect(r, rnd(.35 * c.u), key_fill());
         text(c, key, float(r.h / c.u * .55), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
     }

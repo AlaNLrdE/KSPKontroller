@@ -597,6 +597,7 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
         previous = cp;
     }
     if (on_text) on_text(s, r);
+    if (on_layout_text) on_layout_text(s, r, text_owner);
     if (text_log) text_log->push_back(r);
     return r;
 }

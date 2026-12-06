@@ -210,10 +210,16 @@ void paint_touch_sheet(Canvas& c, const TouchSheet& sheet) {
     if (p.y > a.y) c.fill_rect(float(a.x), float(a.y), float(a.w), float(p.y - a.y), {0, 0, 0, 150});
     c.fill_rect(float(p.x), float(p.y), float(p.w), float(p.h), theme::BG);
     c.fill_rect(float(p.x), float(p.y), float(p.w), 3, theme::ACCENT);
+    c.layout_box({Canvas::LayoutBox::Cover, Rect(a.x, a.y, a.w, a.h), {}, {}, ""});
     const Box& t = sheet.title();
-    c.text(sheet.title_text(), float(t.h * .55 / c.u), theme::LABEL, t.x, t.y + t.h / 2.0, Anchor::MidLeft);
+    {
+        const Rect band(t.x, t.y, t.w, t.h);
+        Canvas::Owned own(c, {Canvas::LayoutBox::Frame, Rect(p.x, p.y, p.w, p.h), band, band, sheet.title_text()});
+        c.text(sheet.title_text(), float(t.h * .55 / c.u), theme::LABEL, t.x, t.y + t.h / 2.0, Anchor::MidLeft);
+    }
     for (const SheetButton& b : sheet.buttons()) {
         const Rect r(b.r.x, b.r.y, b.r.w, b.r.h);
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, b.label});
         const float radius = float(r.h) * .14f;
         c.rounded_rect(r, radius, b.lit ? theme::ACCENT : theme::GRID);
         if (!b.lit) c.rounded_rect(r.inflate(-4, -4), radius - 2, theme::PANEL);

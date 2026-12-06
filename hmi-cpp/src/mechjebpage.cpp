@@ -970,6 +970,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
         // the whole page below the bar: nothing under it can act without MechJeb
         const Rect box = l.message;
         c.rounded_rect(box, float(.8 * u), p.well());
+        c.layout_box({Canvas::LayoutBox::Cover, box, {}, {}, ""});
         p.frame(c, box, "MECHJEB");
         const double cy = box.y + std::min(box.h * .4, 40 * u);
         p.text(c, head, 3.4f, p.lamp_color(Lamp::Amber), box.centerx(), cy, Anchor::Center, box.w - 4 * u);
@@ -989,6 +990,7 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
     const MjField* f = mj_field(pad.key());
     c.rounded_rect(Rect(0, l.ribbon.ribbon.bottom(), c.w, c.h - l.ribbon.ribbon.bottom()), 0, Color{0, 0, 0, 120});
     c.rounded_rect(k.rect.inflate(2 * u, 2 * u), float(.8 * u), p.well());  // one unit around the frame
+    c.layout_box({Canvas::LayoutBox::Cover, Rect(0, l.ribbon.ribbon.bottom(), c.w, c.h - l.ribbon.ribbon.bottom()), {}, {}, ""});
     p.frame(c, k.rect, f ? std::string(f->label) + (*f->unit ? std::string("  (") + f->unit + ")" : "") : pad.key());
     p.readout(c, k.entry, std::string(Keypad::MAX_CHARS, '8'), "", true);
     p.readout(c, k.entry, std::string(Keypad::MAX_CHARS, '8'), pad.text(), false);
