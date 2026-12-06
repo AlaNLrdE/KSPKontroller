@@ -1661,7 +1661,7 @@ F1GLANCE F2INSTR  F3ORBIT  F4MAP    F5COCKPT F6MECHJB F7DOCK   F8CONTR  F9CAMS  
                       ┃  Source       GAME                                                       ┃                      
                       ┃  Network      This display: (address hidden) ((address hidden))          ┃                      
                       ┃                                                                          ┃                      
-                      ┃                                                                          ┃                      
+                      ┃  Refused? kRPC must listen on Any (server window), not on localhost.     ┃                      
                       ┃  Waiting for kRPC: start KSP with the kRPC server, or ./ci tui --demo.   ┃                      
                       ┃  Terminal HMI   F10 quits   Ctrl+T theme                                 ┃                      
                       ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                      
@@ -1743,7 +1743,7 @@ F1GLANCE F2INSTR  F3ORBIT  F4MAP    F5COCKPT F6MECHJB F7DOCK   F8CONTR  F9CAMS  
                       ┃  Source       SIMULATOR                                                  ┃                      
                       ┃  Network      This display: (address hidden) ((address hidden))          ┃                      
                       ┃                                                                          ┃                      
-                      ┃                                                                          ┃                      
+                      ┃  Game on another PC? ./ci tui --address HOST, or KSPSerialIO finds it.   ┃                      
                       ┃  Waiting for kRPC: start KSP with the kRPC server, or ./ci tui --demo.   ┃                      
                       ┃  Terminal HMI   F10 quits   Ctrl+T theme                                 ┃                      
                       ┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛                      

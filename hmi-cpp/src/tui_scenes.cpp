@@ -728,8 +728,18 @@ void waiting(Area& a, int W, int H, const Snapshot& s, const View& v) {
     row = y + bh - 3;
     if (s.state == State::NoVessel)
         a.text(x + 3, row, clip("ksptui shows flight scenes, the VAB / SPH report and the Tracking Station.", bw - 6), t.dim);
-    else
+    else {
+        // The game is usually on another computer (the Mac / Pi against the gaming PC): say how to reach it. A local
+        // address means discovery found nothing yet; a refused remote address is mostly kRPC listening on localhost.
+        const bool local = s.server.find("localhost") != std::string::npos || s.server.find("127.0.0.1") != std::string::npos;
+        if (!s.link_lost)
+            a.text(x + 3, row - 1,
+                   clip(local ? "Game on another PC? ./ci tui --address HOST, or KSPSerialIO finds it."
+                              : "Refused? kRPC must listen on Any (server window), not on localhost.",
+                        bw - 6),
+                   t.dim);
         a.text(x + 3, row, clip("Waiting for kRPC: start KSP with the kRPC server, or ./ci tui --demo.", bw - 6), t.dim);
+    }
     a.text(x + 3, row + 1, clip("Terminal HMI   F10 quits   Ctrl+T theme", bw - 6), t.dim);
 }
 

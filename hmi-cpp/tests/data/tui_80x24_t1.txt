@@ -1013,7 +1013,7 @@
   │  Source       GAME                                                       │  
   │  Network      This display: (address hidden) ((address hidden))          │  
   │                                                                          │  
-  │                                                                          │  
+  │  Refused? kRPC must listen on Any (server window), not on localhost.     │  
   │  Waiting for kRPC: start KSP with the kRPC server, or ./ci tui --demo.   │  
   │  Terminal HMI   F10 quits   Ctrl+T theme                                 │  
   └──────────────────────────────────────────────────────────────────────────┘  
@@ -1063,7 +1063,7 @@
   │  Source       SIMULATOR                                                  │  
   │  Network      This display: (address hidden) ((address hidden))          │  
   │                                                                          │  
-  │                                                                          │  
+  │  Game on another PC? ./ci tui --address HOST, or KSPSerialIO finds it.   │  
   │  Waiting for kRPC: start KSP with the kRPC server, or ./ci tui --demo.   │  
   │  Terminal HMI   F10 quits   Ctrl+T theme                                 │  
   └──────────────────────────────────────────────────────────────────────────┘  

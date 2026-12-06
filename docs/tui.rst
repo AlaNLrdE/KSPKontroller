@@ -30,6 +30,22 @@ waiting screens; a build with ``-DKSPHMI_HIDE_ADDRESSES=ON`` always hides them),
 ``:``; with ``--dump`` they run on the first flight sample and the frame is taken 1.5 s later, after the source sent
 them). The log goes to a file because the screen is the terminal: ``build/hmi-logs/ksptui.log`` with ``./ci tui``.
 
+**The game on another computer** (the usual case on the Mac: KSP runs on the gaming PC). ``[krpc] address`` is
+``localhost`` by default and ``ksptui`` finds the game by discovery: a broadcast to UDP 50002 that only
+**KSPSerialIO** answers, so the PC needs the plugin in its ``GameData`` and the game running. Without it (or on a
+network that drops broadcasts) LINK SEARCH stays on ``kRPC at localhost:50000: Connection refused`` and the waiting
+screen says ``Game on another PC? ./ci tui --address HOST``. Give the PC's LAN address or name in any of these ways:
+
+.. code-block:: bash
+
+   ./ci tui --address 192.168.1.20                    # this run only (disables discovery)
+   KSPHMI_KRPC_ADDRESS=gaming-pc.local ./ci tui       # environment, as the Pi's ~/dev/run/ksphmi/env
+   printf '[krpc]\naddress = "192.168.1.20"\n' > hmi-cpp/config.local.toml   # every run (not committed)
+
+On the PC, kRPC must listen on **Any** address (``address = 0.0.0.0``, as ``tools/krpc/settings.cfg`` sets it), and the firewall must
+let TCP 50000/50001 (and UDP 50002 for discovery) in from the LAN. When the address is right but refused, the
+waiting screen says ``Refused? kRPC must listen on Any``.
+
 Keys: **F1** to **F9** and **F11** pick a scene, **F10** quits; where F-keys do not arrive (some SSH clients, a VT100)
 press **Esc** then a digit (**Esc 0** quits) or type ``:scene vessel``. **Ctrl+C** quits, **Ctrl+T** cycles the theme,
 **Ctrl+L** redraws, **:** opens the command line, **F12** held for a second arms STAGE / ABORT. The mouse (SGR
