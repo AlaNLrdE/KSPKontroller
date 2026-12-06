@@ -234,7 +234,11 @@ screen's ``KSPHMI/1 GO <nonce> <target>[ confirm]`` as KSPSerialIO does (``tools
 fixture as the plugin's tests) and moves the simulated scene: a building opens its scene, LAUNCH PAD / RUNWAY only set
 ``launch_dialog``, SPACE CENTER leaves a dialog, the editor or the Tracking Station. ``Simulator.facility_commands``
 (off = the plugin's ``HmiSceneCommands`` 0) and ``editor_unsaved`` (the first SPACE CENTER from the editor answers
-``unsaved``) model the plugin's guards.
+``unsaved``) model the plugin's guards. ``launch`` (plugin 0.19.36.0, :doc:`hmi` "Launch from the editor") from
+``vab`` / ``sph`` with ``confirm`` loads the ``pad`` physics scenario and switches to ``flight`` (no runway in the
+physics: the SPH launches to the pad too); ``editor_dialog`` (``busy dialog``), the ``empty`` sample ship
+(``refused empty_craft``) and a missing ``confirm`` (``refused confirm_required``) give the plugin's refusals, from the
+shared fixture ``tools/plugin-shipreport-tests/launch_command_v1.txt``.
 
 **Body looks from the HMI's own art** (2026-12-04; the procedural 64 x 32 noise maps before it looked like a blocky
 noise planet on the Pi). ``tools/kspsim/bodies.py`` unwraps each body's bundled illustration

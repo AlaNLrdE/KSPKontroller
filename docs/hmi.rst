@@ -2531,10 +2531,12 @@ KEYS ARE OFF, CLOSE THE FACILITY FIRST, NO ANSWER FROM KSPSerialIO (red). The ma
 
 **Protocol** (KSPSerialIO 0.19.34.0, scene context port UDP 50002): request ``KSPHMI/1 GO <nonce> <target>[
 confirm]``, one reply ``KSPHMI/1 GO <nonce> <status>[ <reason>]`` echoing the nonce. Targets: ``space_center vab
-sph launchpad runway tracking_station mission_control astronaut_complex research administration``. Statuses: ``ok``
-(reason ``here`` when already there), ``disabled``, ``invalid``, ``refused`` (``scene``, ``facility_open``,
-``launch_dialog``, ``leave_the_editor_first``, ``leave_the_tracking_station_first``, ``scenario``), ``busy``
-(``locked``, ``dialog``, ``search_text``), ``unsaved``, ``failed``. The HMI sends each press once from the telemetry
+sph launchpad runway tracking_station mission_control astronaut_complex research administration``, and ``launch``
+(0.19.36.0, see `Launch from the editor`_). Statuses: ``ok`` (reason ``here`` when already there), ``disabled``,
+``invalid``, ``refused`` (``scene``, ``facility_open``, ``launch_dialog``, ``leave_the_editor_first``,
+``leave_the_tracking_station_first``, ``scenario``, ``not_in_editor``, ``empty_craft``, ``confirm_required``),
+``busy`` (``locked``, ``dialog``, ``search_text``), ``unsaved``, ``failed`` (``no_hmi_dll``, ``no_building``,
+``no_facility``, ``exception``). The HMI sends each press once from the telemetry
 thread (``KrpcSource::go_one`` / ``send_go``: 0.6 s for the reply to its own nonce, a random first nonce per run) and
 publishes the answer in ``Snapshot::facility_reply`` (``no_reply`` when none came). The plugin answers a repeated nonce
 with its last reply without acting again. Text, parsing and the decision table: ``HmiSceneCommand`` (KSPSerialIO.dll,
@@ -2563,7 +2565,43 @@ VAB / SPH            SPACE CENTER: the editor's own exit button (``EditorLogic.e
                      for 8 s; the confirming press clicks the button, and KSP's own exit dialog (save / exit / cancel)
                      then asks on the PC, so a craft is never dropped silently
 Tracking Station     SPACE CENTER: its own leave button (save, then the Space Center)
+VAB / SPH            ``launch`` (confirmed): the editor's own Launch button, see `Launch from the editor`_
 ==================== ==========================================================================================
+
+Launch from the editor
+^^^^^^^^^^^^^^^^^^^^^^
+
+User decision 2026-12-05: on the VAB / SPH touch panel a big LAUNCH! key does exactly what the editor's own Launch
+button does (the VAB launches to the launch pad, the SPH to the runway, as the game picks the editor's launch site).
+The HMI arms the key on the first press (ARMED) and sends ``KSPHMI/1 GO <nonce> launch confirm`` only on the second;
+the plugin acts only on a request that carries ``confirm`` and only with ``HmiSceneCommands`` = 1.
+
+The plugin (``HmiFacilityCommands``, KSPSerialIO 0.19.36.0) invokes ``EditorLogic.launchBtn``'s click, whose
+scene-wired listener is ``EditorLogic.launchVessel()`` (read from Assembly-CSharp): it takes the ship name from the
+editor's name field, auto-saves the craft, builds the crew manifest and runs the stock ``PreFlightCheck`` (part count,
+size and mass limits of the launch facility, experimental parts, funds, facility operational, no control source,
+launch site clear). Every warning and the "launch site occupied" recover dialog therefore appear on the PC, exactly as
+for a mouse click; nothing is bypassed. The decision before the click (``HmiSceneCommand.Plan`` / ``LaunchCheck``,
+shared fixture ``tools/plugin-shipreport-tests/launch_command_v1.txt``, also read by kspsim):
+
+============================ ===================================================================================
+Reply                        When
+============================ ===================================================================================
+``refused not_in_editor``    the game is not in the VAB / SPH (Space Center, a dialog, flight, ...)
+``refused empty_craft``      the editor's ship has no parts (KSP's root-part mode keeps its Launch button locked)
+``busy dialog``              a popup is open (a pre-flight warning, the recover dialog, the exit dialog, ...)
+``busy locked``              the Launch button is not interactable or ``EDITOR_LAUNCH`` is locked (``EditorLogic``'s
+                             own gate, e.g. while the launch sequence runs or a part is held)
+``refused confirm_required`` the request had no ``confirm``
+``refused scenario``         a non-resumable scenario (as every facility command)
+``ok``                       the button was pressed; the game's own checks may still stop the launch with a dialog
+============================ ===================================================================================
+
+``ok`` means the click happened, not that the craft is on the pad: the HMI learns the outcome from the scene (the
+context reply turns ``flight``), or a later ``busy dialog`` while KSP's warning is up. ``./ci sim`` answers ``launch``
+from ``vab`` / ``sph`` the same way and moves the simulated ship to the pad in flight (``Simulator.editor_dialog``
+models a popup; the ``empty`` sample ship answers ``empty_craft``). To check in the game: VAB to the pad, SPH to the
+runway, an occupied site's dialog, an over-limit craft's pre-flight warning, and the new vessel's name and crew.
 
 KSP.log: ``KSPSerialIO[HMI] facility command <target> from <peer> in <scene>: <status>[ <reason>]``; the Pi's journal:
 ``facility: go vab -> ok (queued N ms, UDP N ms)`` and ``click: touch VAB``. Without the game: ``ksphmi --demo --dual
