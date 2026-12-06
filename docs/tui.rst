@@ -120,9 +120,43 @@ Platforms
 ---------
 
 * **macOS**: built with the HMI (``./ci build_hmi``); Terminal.app on macOS 26 takes 24-bit colour and DECDHL.
-* **Linux / Raspberry Pi**: the cross build of ``./ci deploy_hmi`` builds it too; use it over SSH or on a spare tty.
+* **Linux / Raspberry Pi**: built with the HMI; ``./ci deploy_hmi`` installs it on the Pi (see `Raspberry Pi`_).
 * **Windows**: the MSYS2 build makes ``ksptui.exe``; it needs a real console (Windows Terminal or the classic
   console, Windows 10 1809 or later for VT processing), not mintty. It switches the console to UTF-8 and VT
   input/output and restores both on exit.
 
 Not yet checked on a device: the Pi's console, Windows, and terminals other than Terminal.app.
+
+Raspberry Pi
+------------
+
+``./ci deploy_hmi`` (and ``./ci install_hmi`` on the Pi itself) ships ``ksptui`` with ``ksphmi``: the cross build
+(``./ci build_hmi_pi``), or the slower build on the Pi without a cross compiler, makes ``ksptui`` and
+``ksptui_tests``; both go to ``~/.local/share/ksphmi.next`` with the HMI's programs. Before anything is installed the
+Pi runs ``ksptui_tests`` (the golden frames, from the staged ``tests/data``) and a smoke frame without a terminal,
+``ksptui --demo --dump 80x24 --log /dev/null``, which must exit 0 and draw the F-key bar. Only when every test of
+both programs passes does ``ksptui`` replace ``~/.local/bin/ksptui`` by rename, the previous one kept as
+``ksptui.prev`` (as ``ksphmi`` and ``ksphmi.prev``); a ksptui failure stops the deploy before the install and leaves
+both installed programs untouched. The tests run at nice 15 and the idle I/O class like the HMI's.
+
+``ksptui`` is **not a service**: no unit, no autostart, nothing starts it. ``ksphmi.service`` keeps the first
+priority on the Pi (repo rule 11). ``./ci smoke_hmi`` (also the end of a deploy) draws one ``--dump`` frame of the
+installed ``ksptui`` at nice 15 and reports ``PASS ksptui --dump frame``, or a WARN when it is missing or fails; a
+ksptui problem never fails the HMI's smoke test.
+
+Run it by hand, never on the HMI screens (``ksphmi`` owns both HDMI outputs; do not switch them to a text console):
+
+.. code-block:: bash
+
+   ssh -t ksphmi .local/bin/ksptui --demo         # the demo, no game
+   ssh -t ksphmi ksptui                           # when ~/.local/bin is on the PATH of SSH commands
+   # the same game and GAME / SIMULATOR switch as the HMI (its kRPC address and private settings):
+   ssh -t ksphmi 'set -a; . ~/dev/run/ksphmi/env; KSPHMI_LOCAL_CONFIG=~/dev/run/ksphmi/config.local.toml nice .local/bin/ksptui'
+
+``-t`` is required: without a terminal ``ksptui`` only prints how to run it. Started bare, it reads
+``~/.local/share/ksphmi/config.toml`` (found from ``<bin>/../share/ksphmi``) and finds the game by discovery; the
+last line adds the HMI's ``~/dev/run/ksphmi/env`` and ``config.local.toml``. ``nice`` keeps it below ``ksphmi``.
+Its log goes to the temporary folder unless ``--log FILE`` is given. Over SSH the tier follows the computer's
+terminal (``TERM``, the probe). On the Linux console of a spare tty (a serial console, or a screen the HMI does not
+use) ``TERM=linux`` selects **t1**: 16 colours with its own VGA palette (OSC P, restored on exit), half-cell bars,
+no braille, F-keys from the console's own sequences (or **Esc** then a digit).

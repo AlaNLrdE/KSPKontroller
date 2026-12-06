@@ -14,6 +14,7 @@ Facts file:
   @@tail                        then the last journal lines (printed on FAIL)
   @@signal sent|failed          USR1 to ksphmi
   @@shot main|touch new|stale|missing|invalid W H PATH
+  @@ksptui ok|absent|fail REASON  the installed terminal HMI drew a --demo --dump 80x24 frame (no service; WARN only)
 """
 import argparse
 import os
@@ -220,6 +221,14 @@ def analyze(facts):
                 add(WARN, '%s: expected %s, got %s' % (file, fmt(want), fmt(shot['size'])))
             else:
                 add(PASS, '%s %s' % (file, fmt(shot['size'])))
+
+    tui = facts.get('ksptui')  # absent from facts written before ksptui was deployed: no line at all
+    if tui == 'ok':
+        add(PASS, 'ksptui --dump frame')
+    elif tui == 'absent':
+        add(WARN, 'ksptui not installed in ~/.local/bin (./ci deploy_hmi ships it)')
+    elif tui is not None:
+        add(WARN, 'ksptui: %s' % (tui[len('fail '):] if tui.startswith('fail ') else tui))
     return results
 
 

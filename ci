@@ -34,10 +34,12 @@
 #   ./ci hmi_desktop        Open both HMI and simulator windows in a browser desktop at localhost:6080
 #   ./ci test_hmi_desktop   Exercise the real simulator GUI controls and their connection to the C++ HMI
 #   ./ci hmi_sysroot [--force] Copy the Pi's headers and libraries into build/pi-sysroot (only when its packages changed)
-#   ./ci build_hmi_pi        Cross-compile the HMI and its tests for the Pi (aarch64) into build/hmi-cpp-pi (Linux/WSL)
-#   ./ci deploy_hmi          Cross-build the HMI (build_hmi_pi), copy it to the Pi over SSH, run its tests there, then
-#                            replace the running one, install ksphmi.service and restart; builds on the Pi only when no
-#                            cross compiler is available here. Then the smoke test (smoke_hmi: fails the deploy, no
+#   ./ci build_hmi_pi        Cross-compile the HMI, ksptui and their tests for the Pi (aarch64) into build/hmi-cpp-pi
+#                            (Linux/WSL)
+#   ./ci deploy_hmi          Cross-build the HMI and ksptui (build_hmi_pi), copy them to the Pi over SSH, run their
+#                            tests there (ksptui: also a --dump frame), then replace the installed ksphmi and ksptui
+#                            (.prev kept; ksptui is no service), install ksphmi.service and restart; builds on the Pi
+#                            only when no cross compiler is available here. Then the smoke test (smoke_hmi: fails the deploy, no
 #                            rollback) and the kiosk boot (setup-kiosk.sh, asks for the sudo password) when it changed
 #   ./ci install_hmi         On the Pi itself: build the HMI natively from this checkout into build/hmi-cpp-pi, then
 #                            the same tests, install, restart and kiosk steps as deploy_hmi, with local commands
@@ -48,7 +50,8 @@
 #                            (HTTPS 8443) when enabled; --install installs and enables the unit. Interactive only
 #   ./ci smoke_hmi           Smoke test of the running Pi HMI (also the end of deploy_hmi/install_hmi): unit active,
 #                            no crash or systemd restart, display sizes vs the HDMI modes, first frame, a USR1
-#                            screenshot per screen copied to build/hmi-logs/smoke-DATE/; exit 1 on FAIL
+#                            screenshot per screen copied to build/hmi-logs/smoke-DATE/, a ksptui --dump frame
+#                            (WARN when missing or failing); exit 1 on FAIL
 #   ./ci hmi_logs [N]        Last N lines (default 60) of the HMI service log on the Pi
 #                            (build_hmi_cpp and test_hmi_cpp are old names of build_hmi and test_hmi)
 #   ./ci hmi_audio_dump      The Pi HMI's last 60 s of sound (SIGUSR2 to ksphmi) as WAV into build/audio-dumps/
@@ -852,12 +855,26 @@ HMI_CROSS_APT="g++-aarch64-linux-gnu"
 HMI_CROSS_DEBS="g++-13-aarch64-linux-gnu gcc-13-aarch64-linux-gnu cpp-13-aarch64-linux-gnu
   gcc-13-aarch64-linux-gnu-base gcc-13-cross-base binutils-aarch64-linux-gnu libstdc++-13-dev-arm64-cross
   libgcc-13-dev-arm64-cross libstdc++6-arm64-cross libgcc-s1-arm64-cross"
-# The test programs the Pi runs before a cross-built ksphmi replaces the running one (ctest's C++ tests).
+# The programs deploy_hmi installs in ~/.local/bin on the Pi: ksphmi (the service) and ksptui (the terminal HMI,
+# docs/tui.rst; no service, nothing starts it: run by hand over SSH or on a spare tty).
+HMI_PI_PROGRAMS="ksphmi ksptui"
+# The test programs the Pi runs before a cross-built ksphmi or ksptui replaces the installed one (ctest's C++ tests;
+# one line: the remote scripts expand it into a for list).
 HMI_PI_TESTS="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_audio_tests ksphmi_render_tests ksphmi_label_tests"
+HMI_PI_TESTS="$HMI_PI_TESTS ksptui_tests"
 # ksphmi has top priority on the Pi (user, 2026-12-05): the tests and builds a deploy runs there take nice 15 and the
 # idle I/O class (no root needed), so they never starve a running HMI. Put first in a remote script: it lowers that
 # shell, and with it every program the script starts.
 HMI_PI_YIELD='renice -n 15 -p $$ >/dev/null 2>&1 || true; ionice -c 3 -p $$ >/dev/null 2>&1 || true'
+# ksptui's smoke test on the Pi (remote script, after T=path of the program): one demo frame without a terminal
+# (--dump, stdin from /dev/null) at nice 15; it must exit 0 and draw the F-key bar ("INST" is F2's label).
+# Prints "@@ksptui ok|absent|fail REASON" (tools/hmi_smoke.py).
+HMI_TUI_SMOKE='if [ ! -x "$T" ]; then echo "@@ksptui absent"; else
+  r=0; o=$(nice -n 15 "$T" --demo --dump 80x24 --log /dev/null </dev/null 2>&1) || r=$?
+  if [ $r -ne 0 ]; then echo "@@ksptui fail exit $r: $(printf "%s" "$o" | tail -n 1)"
+  elif printf "%s" "$o" | grep -q INST; then echo "@@ksptui ok"
+  else echo "@@ksptui fail no F-key bar in the --dump frame"; fi
+fi'
 # Smoke test, part 1 (remote script, after SINCE= and BEFORE=): watch ksphmi's journal since SINCE (empty: the main
 # process start) for up to 60 s, until the first frame plus 8 s past the start (RestartSec=3: a crash right after the
 # first frame still shows), a crash, a systemd restart or an inactive unit; then print the facts tools/hmi_smoke.py
@@ -1376,7 +1393,7 @@ build_hmi_pi_here() {
     -DKSPHMI_PI_SYSROOT="$sysroot" -DKSPHMI_TEST_SOURCE_DIR=. ${launcher[@]+"${launcher[@]}"} >/dev/null
   cmake --build "$tree" -j"$(nproc 2>/dev/null || echo 4)"
   mkdir -p "$HMI_PI_BUILD"
-  for b in ksphmi $HMI_PI_TESTS; do
+  for b in $HMI_PI_PROGRAMS $HMI_PI_TESTS; do
     if [ "$tree" != "$HMI_PI_BUILD" ] && ! cmp -s "$tree/$b" "$HMI_PI_BUILD/$b"; then cp "$tree/$b" "$HMI_PI_BUILD/$b"; fi
   done
   hmi_pi_abi_check
@@ -1388,7 +1405,7 @@ build_hmi_pi_here() {
 # and then fail at start on the Pi ("GLIBCXX_3.4.xx not found").
 hmi_pi_abi_check() {
   local lib="$HMI_PI_SYSROOT/usr/lib/aarch64-linux-gnu" b file version missing="" newest=""
-  for b in ksphmi $HMI_PI_TESTS; do
+  for b in $HMI_PI_PROGRAMS $HMI_PI_TESTS; do
     while read -r file version; do
       [ -f "$lib/$file" ] || { missing="$missing $b:$file"; continue; }
       "$HMI_PI_READELF" -V "$lib/$file" |
@@ -1549,7 +1566,7 @@ build_hmi_pi_native() {
   nice -n 15 ionice -c 3 cmake -S "$HMI_DIR" -B "$HMI_PI_BUILD" ${gen[@]+"${gen[@]}"} -DCMAKE_BUILD_TYPE=Release -DKSPHMI_TEST_SOURCE_DIR=. \
     >/dev/null
   # shellcheck disable=SC2086
-  nice -n 15 ionice -c 3 cmake --build "$HMI_PI_BUILD" -j"$(nproc 2>/dev/null || echo 4)" --target ksphmi $HMI_PI_TESTS
+  nice -n 15 ionice -c 3 cmake --build "$HMI_PI_BUILD" -j"$(nproc 2>/dev/null || echo 4)" --target $HMI_PI_PROGRAMS $HMI_PI_TESTS
   log "Native build done in $((SECONDS - start)) s: build/hmi-cpp-pi"
 }
 
@@ -1557,11 +1574,11 @@ build_hmi_pi_native() {
 # ~/.local/share/ksphmi.next; hmi_test_and_install runs the tests there and installs only when they pass.
 hmi_ship_cross() {
   local b bins=()
-  for b in ksphmi $HMI_PI_TESTS; do
+  for b in $HMI_PI_PROGRAMS $HMI_PI_TESTS; do
     [ -f "$HMI_PI_BUILD/$b" ] || die "missing build/hmi-cpp-pi/$b: run ./ci build_hmi_pi"
     bins+=("$b")
   done
-  log "Copying the HMI, its tests and hmi-cpp to $HMI_HOST:~/.local/share/ksphmi.next"
+  log "Copying the HMI, ksptui, their tests and hmi-cpp to $HMI_HOST:~/.local/share/ksphmi.next"
   hmi_pack_sources |
     hmi_ssh 'set -e; mkdir -p ~/.local/share; cd ~/.local/share; rm -rf ksphmi.next; mkdir -p ksphmi.next/build
       tar -C ksphmi.next -xf -'
@@ -1570,9 +1587,10 @@ hmi_ship_cross() {
   hmi_test_and_install
 }
 
-# Tests in ~/.local/share/ksphmi.next; when they pass, ksphmi replaces ~/.local/bin/ksphmi by rename (the previous one
-# kept as ksphmi.prev) and the staged files replace ~/.local/share/ksphmi (without the test programs). The running
-# service keeps its binary until hmi_install_service restarts it; a failed test leaves the installed HMI untouched.
+# Tests in ~/.local/share/ksphmi.next (ksptui's too, and its --dump smoke); when all pass, ksphmi and ksptui replace
+# ~/.local/bin/ksphmi and ~/.local/bin/ksptui by rename (the previous ones kept as ksphmi.prev and ksptui.prev) and the
+# staged files replace ~/.local/share/ksphmi (without the test programs). The running service keeps its binary until
+# hmi_install_service restarts it; a failed test (ksptui's included) leaves both installed programs untouched.
 hmi_test_and_install() {
   log "Running the tests on $HMI_HOST"
   hmi_ssh "set -e; $HMI_PI_YIELD; cd ~/.local/share/ksphmi.next
@@ -1580,16 +1598,20 @@ hmi_test_and_install() {
     if command -v python3 >/dev/null; then
       echo '==> test_setup_kiosk.py'; python3 -B tests/test_setup_kiosk.py
       echo '==> test_screenshots.py'; python3 -B tests/test_screenshots.py \"\$PWD/build/ksphmi\"
-    fi" </dev/null ||
-    die "tests failed on $HMI_HOST: the HMI was not replaced (the new one is in ~/.local/share/ksphmi.next)"
-  log "Tests passed: installing ~/.local/bin/ksphmi (previous one kept as ksphmi.prev) and ~/.local/share/ksphmi"
-  hmi_ssh 'set -e; mkdir -p ~/.local/bin; cd ~/.local/share
-    if [ -f ~/.local/bin/ksphmi ]; then ln -f ~/.local/bin/ksphmi ~/.local/bin/ksphmi.prev; fi
-    mv -f ksphmi.next/build/ksphmi ~/.local/bin/ksphmi
+    fi
+    echo '==> ksptui --demo --dump 80x24'; T=./build/ksptui; s=\$($HMI_TUI_SMOKE); echo \"\$s\"
+    [ \"\$s\" = '@@ksptui ok' ]" </dev/null ||
+    die "tests failed on $HMI_HOST: the HMI and ksptui were not replaced (the new ones are in ~/.local/share/ksphmi.next)"
+  log "Tests passed: installing ~/.local/bin/ksphmi and ksptui (previous ones kept as .prev) and ~/.local/share/ksphmi"
+  hmi_ssh "set -e; mkdir -p ~/.local/bin; cd ~/.local/share
+    for p in $HMI_PI_PROGRAMS; do
+      if [ -f ~/.local/bin/\$p ]; then ln -f ~/.local/bin/\$p ~/.local/bin/\$p.prev; fi
+      mv -f ksphmi.next/build/\$p ~/.local/bin/\$p
+    done
     rm -rf ksphmi.next/build ksphmi.old
     if [ -d ksphmi ]; then mv ksphmi ksphmi.old; fi
     mv ksphmi.next ksphmi
-    rm -rf ksphmi.old' </dev/null
+    rm -rf ksphmi.old" </dev/null
 }
 
 # Fallback without a cross compiler: hmi-cpp's files go to ~/.local/share/ksphmi.next and the Pi builds them (slow)
@@ -1613,9 +1635,9 @@ hmi_build_on_pi() {
   hmi_ssh "set -e; $HMI_PI_YIELD
     cmake -S ~/.local/share/ksphmi.next -B ~/.cache/ksphmi-build -DCMAKE_BUILD_TYPE=Release \
       -DKSPHMI_TEST_SOURCE_DIR=. >/dev/null
-    cmake --build ~/.cache/ksphmi-build -j4 --target ksphmi $HMI_PI_TESTS
+    cmake --build ~/.cache/ksphmi-build -j4 --target $HMI_PI_PROGRAMS $HMI_PI_TESTS
     mkdir -p ~/.local/share/ksphmi.next/build
-    cd ~/.cache/ksphmi-build && cp ksphmi $HMI_PI_TESTS ~/.local/share/ksphmi.next/build/" </dev/null ||
+    cd ~/.cache/ksphmi-build && cp $HMI_PI_PROGRAMS $HMI_PI_TESTS ~/.local/share/ksphmi.next/build/" </dev/null ||
     die "build failed on $HMI_HOST: the service was not restarted"
   hmi_test_and_install
 }
@@ -1678,7 +1700,7 @@ hmi_logs() {
 }
 
 # Smoke test of the running HMI (./ci smoke_hmi; the end of deploy_hmi and install_hmi with the restart's time and
-# NRestarts): read-only on the Pi except SIGUSR1 (a screenshot). Facts, journal and screenshots go to
+# NRestarts), plus one --dump frame of the installed ksptui: read-only on the Pi except SIGUSR1 (a screenshot). Facts, journal and screenshots go to
 # build/hmi-logs/smoke-DATE/; tools/hmi_smoke.py judges them and prints "==> Smoke: PASS|WARN|FAIL". Returns 1 on
 # FAIL; never rolls back (it prints how).
 hmi_smoke() {
@@ -1702,6 +1724,9 @@ hmi_smoke() {
       hmi_ssh_timed 60 "cat '$remote'" </dev/null > "$file" || { rm -f "$file"; log "WARNING: could not copy $remote"; }
     done
   fi
+  # ksptui (no service): the installed program draws one demo frame without a terminal; WARN only, never FAIL.
+  hmi_ssh_timed 30 "T=~/.local/bin/ksptui; $HMI_TUI_SMOKE" </dev/null >> "$facts" ||
+    log "WARNING: the ksptui check on $HMI_HOST ended with an error (or timed out)"
   "$py" "$ROOT/tools/hmi_smoke.py" report --host "$HMI_HOST" --shots-dir "$dir" "$facts"
 }
 

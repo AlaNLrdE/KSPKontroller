@@ -890,6 +890,34 @@ def check_hmi_cpp_layout(ctx):
            ", ".join(bad) if bad else "src/ only .cpp, include/ only headers, deploy_hmi ships every folder")
 
 
+def check_tui_deploy(ctx):
+    """./ci deploy_hmi ships ksptui to the Pi (docs/tui.rst "Raspberry Pi"): it is built, tested (ksptui_tests and a
+    --dump frame) and installed with ksphmi, and nothing starts it (ksphmi stays first on the Pi, rule 11)."""
+    ci = read(os.path.join(ROOT, "ci"))
+    problems = []
+    programs = re.search(r'^HMI_PI_PROGRAMS="([^"]*)"', ci, re.M)
+    if not programs or "ksptui" not in programs.group(1).split():
+        problems.append("HMI_PI_PROGRAMS lacks ksptui")
+    if not re.search(r'^HMI_PI_TESTS="[^"]*\bksptui_tests\b', ci, re.M):
+        problems.append("HMI_PI_TESTS lacks ksptui_tests")
+    bodies = {}
+    for name in ("build_hmi_pi_here", "build_hmi_pi_native", "hmi_ship_cross", "hmi_build_on_pi", "hmi_test_and_install"):
+        body = re.search(r"^%s\(\) \{\n.*?^\}" % name, ci, re.M | re.S)
+        bodies[name] = body.group() if body else ""
+        if "$HMI_PI_PROGRAMS" not in bodies[name]:
+            problems.append("%s does not use HMI_PI_PROGRAMS" % name)
+    if "$HMI_TUI_SMOKE" not in bodies["hmi_test_and_install"]:
+        problems.append("hmi_test_and_install runs no ksptui --dump smoke")
+    systemd = os.path.join(HMI_DIR, "systemd")
+    for name in sorted(os.listdir(systemd)) if os.path.isdir(systemd) else []:
+        if "ksptui" in read(os.path.join(systemd, name)):
+            problems.append("systemd/%s mentions ksptui (it is no service)" % name)
+    if "add_executable(ksptui " not in read(os.path.join(HMI_DIR, "CMakeLists.txt")):
+        problems.append("hmi-cpp has no ksptui target")
+    report("FAIL" if problems else "PASS", "tui: shipped to the Pi",
+           "; ".join(problems) if problems else "deploy_hmi builds, tests and installs ksptui; no service starts it")
+
+
 def check_hmi_source_forwarding(ctx):
     """ReduxSource (the Pi's default source) wraps a kRPC fallback for KSP 1: it must override every Source setter
     and pass it on, or a KSP 1 scene silently gets nothing (MechJeb said "no data" in the game, 2026-12-02)."""
@@ -1633,7 +1661,7 @@ def check_board(ctx):
 
 
 CHECKS = [check_protocol_sizes, check_pins, check_baud, check_versions, check_config_defaults, check_ci_deploy, check_firmware_receiver, check_firmware_matrix, check_button_events, check_plugin_receiver, check_plugin_connection, check_plugin_safety, check_no_direct_debug_log,
-          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_facility_command, check_hmi_cpp_layout, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
+          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_facility_command, check_hmi_cpp_layout, check_tui_deploy, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
 
 
 def main():

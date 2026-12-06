@@ -15,7 +15,8 @@ description: How to reach, deploy, diagnose and change the Raspberry Pi 4 flight
 
 - One workspace (user, 2026-11-19): sources and the Pi's own builds in `~/dev` (`repo` workspace from the private
   manifest AlaNLrdE/ksp-manifest; this repo is `~/dev/ksp1/KSPKontroller`, replacing `~/wk/KSPKontroller`).
-- Installed HMI: program `~/.local/bin/ksphmi` (previous one `ksphmi.prev`), hmi-cpp's files (`config.toml`, assets,
+- Installed HMI: program `~/.local/bin/ksphmi` (previous one `ksphmi.prev`), the terminal HMI `~/.local/bin/ksptui`
+  (`ksptui.prev`; no service, nothing starts it: docs/tui.rst "Raspberry Pi"), hmi-cpp's files (`config.toml`, assets,
   systemd scripts, sources, test data) in `~/.local/share/ksphmi`, replaced by every install; staging
   `~/.local/share/ksphmi.next` while the tests run; fallback on-Pi build (deploy_hmi without a cross compiler) in
   `~/.cache/ksphmi-build`. The binary finds its files via `KSPHMI_APP_DIR` or `<bin>/../share/ksphmi`.
@@ -54,8 +55,10 @@ description: How to reach, deploy, diagnose and change the Raspberry Pi 4 flight
 
 1. `./ci test_hmi` (native MSYS2 here), then `./ci deploy_hmi`: package/linger check (prints the one-time `sudo apt ...`
    command), Pi lock, cross build, copy to `~/.local/share/ksphmi.next`, test programs + kiosk/screenshot tests
-   **on the Pi** (a failure stops before the install and the restart, and the old binary keeps running), install
-   `~/.local/bin/ksphmi` (`ksphmi.prev` kept) and `~/.local/share/ksphmi`, install the unit, restart. The on-Pi CMake build happens only without a cross
+   **on the Pi**, including `ksptui_tests` and a `ksptui --demo --dump 80x24 --log /dev/null` frame that must show
+   the F-key bar (`HMI_TUI_SMOKE`; any failure, ksptui's too, stops before the install and the restart, and both old
+   programs stay), install `~/.local/bin/ksphmi` and `ksptui` (`HMI_PI_PROGRAMS`; `.prev` of each kept) and
+   `~/.local/share/ksphmi`, install the unit, restart. The on-Pi CMake build happens only without a cross
    compiler (WARN). Then the **smoke test** (`tools/hmi_smoke.py`, also alone: `./ci smoke_hmi`, read-only
    except one USR1): up to 60 s of journal since the new process start (system journal, `_SYSTEMD_USER_UNIT` +
    `USER_UNIT` so systemd's `Main process exited, code=killed, status=11/SEGV` lines are in it), NRestarts
@@ -65,6 +68,7 @@ description: How to reach, deploy, diagnose and change the Raspberry Pi 4 flight
    `ksphmi-shot-touch.png` in dual) of the canvas size, copied to `build/hmi-logs/smoke-DATE/`. Prints
    `==> Smoke: PASS|WARN|FAIL`; FAIL fails the deploy (before the kiosk step) with the last 30 journal lines and
    the rollback commands (`ksphmi.prev`, `dual = "off"`); it never rolls back itself. Every smoke ssh has a timeout.
+   It also draws one `--dump` frame of the installed `ksptui` (`@@ksptui ok|absent|fail`): WARN at worst, never FAIL.
 2. `./ci verify` -> `hmi:` lines: views and resources, local ctest build current, service, C++ unit (ExecStart,
    no leftover `ksphmi-cpp.service`), kRPC address (= this PC as the Pi sees it), screen (framebuffer not
    blanked), console cursor rule, kiosk boot, Pi render budget (`ksphmi --bench 5 --offscreen` over SSH);

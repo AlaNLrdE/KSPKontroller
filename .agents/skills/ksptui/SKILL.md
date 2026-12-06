@@ -28,6 +28,23 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   Any change of `DemoSource::sample` changes them too. Colours are not in the goldens (libm rounding differs across
   platforms); colour rules are separate tests.
 
+## On the Pi (deploy_hmi ships it, 2026-12-06)
+
+- `ci`: `HMI_PI_PROGRAMS="ksphmi ksptui"` drives every Pi build path (cross copy + ABI check, native `install_hmi`,
+  the on-Pi fallback), the staging copy and the install loop; `ksptui_tests` is in `HMI_PI_TESTS`. Before the
+  install the Pi runs `HMI_TUI_SMOKE` on `./build/ksptui` (`--demo --dump 80x24 --log /dev/null`, stdin
+  /dev/null, nice 15; must exit 0 and contain `INST`, F2's label). A failure leaves ksphmi and ksptui untouched.
+- Installed as `~/.local/bin/ksptui` (`ksptui.prev` kept). No unit, nothing starts it (rule 11); verify's
+  `tui: shipped to the Pi` and `tools/test_ci_deploy.py` guard that. `./ci smoke_hmi` adds a WARN-only
+  `@@ksptui` line.
+- Run: `ssh -t ksphmi .local/bin/ksptui` (`-t` is required; plain `ksptui` only if `~/.local/bin` is on the PATH of
+  SSH commands). Bare it reads `~/.local/share/ksphmi/config.toml` via `<bin>/../share/ksphmi` and discovery; for
+  the HMI's endpoint and GAME/SIMULATOR switch: `set -a; . ~/dev/run/ksphmi/env;
+  KSPHMI_LOCAL_CONFIG=~/dev/run/ksphmi/config.local.toml nice .local/bin/ksptui`. Never on the HMI screens. Never
+  write the Pi's address or user anywhere (rule 12): only `ssh ksphmi`.
+- Not yet run on the real Pi (2026-12-06): the first deploy_hmi with ksptui is the first aarch64 run of its goldens
+  (`-ffp-contract=off` is global, so FMA should not change them).
+
 ## Tiers and terminal facts
 
 - t0 VT100 (DEC graphics via the `DECGFX` attribute, DECDHL lines, reverse video), t1 Linux console (VGA palette set

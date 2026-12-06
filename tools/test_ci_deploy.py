@@ -288,6 +288,15 @@ def ci_functions(*names):
     return '\n\n'.join(found) + '\n'
 
 
+def ci_value(name, last=False):
+    """A NAME='...' or NAME="..." assignment at the start of a line in ci (the first, or the last one)."""
+    ci = (ROOT / 'ci').read_text(encoding='utf-8')
+    found = re.findall(r'^' + name + r"""=(?:'([^']*)'|"([^"]*)")$""", ci, re.M)
+    assert found, name
+    single, double = found[-1 if last else 0]
+    return single or double
+
+
 def run_bash(script, env, timeout=30):
     return subprocess.run([find_bash(), '--noprofile', '--norc', '-c', script], env=env,
                           capture_output=True, text=True, timeout=timeout)
@@ -363,8 +372,9 @@ hmi_kiosk() { record kiosk; }
             home, here = result.stdout.split()[:2]
             self.assertEqual(here, home)
 
-    def ship(self, failing_test=''):
-        """Run the real hmi_ship_cross against a fake Pi home (hmi_ssh = a local shell there)."""
+    def ship(self, failing_test='', tui_frame='F1 GLNC F2 INST F10 QUIT', tui_exit=0):
+        """Run the real hmi_ship_cross against a fake Pi home (hmi_ssh = a local shell there); ksptui prints
+        tui_frame for --dump and exits with tui_exit."""
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         root = Path(directory.name)
@@ -376,11 +386,13 @@ hmi_kiosk() { record kiosk; }
             (hmi / folder).mkdir(parents=True, exist_ok=True)
             (hmi / folder / 'file.txt').write_text('new', newline='\n')
         build.mkdir()
-        tests = ['ksphmi_tests', 'ksphmi_render_tests']
+        tests = ['ksphmi_tests', 'ksphmi_render_tests', 'ksptui_tests']
         for name in ['ksphmi'] + tests:
             code = 1 if name == failing_test else 0
             (build / name).write_text('#!/bin/sh\necho ran %s >> "$HOME/ran"\n(nice || true) >> "$HOME/niceness" 2>/dev/null\n'
                                       'exit %d\n' % (name, code), newline='\n')
+        (build / 'ksptui').write_text('#!/bin/sh\necho "ran ksptui $*" >> "$HOME/ran"\necho "%s"\nexit %d\n'
+                                      % (tui_frame, tui_exit), newline='\n')
         bin_dir.mkdir()
         (bin_dir / 'python3').write_text('#!/bin/sh\necho "python3 $*" >> "$HOME/ran"\n', newline='\n')
         (bin_dir / 'python3').chmod(0o755)  # macOS/Linux skip a non-executable file on PATH (Git Bash does not)
@@ -388,25 +400,30 @@ hmi_kiosk() { record kiosk; }
         (home / '.local/bin').mkdir(parents=True)
         (home / '.local/share/ksphmi/config.toml').write_text('old config', newline='\n')
         (home / '.local/bin/ksphmi').write_text('old binary', newline='\n')
+        (home / '.local/bin/ksptui').write_text('old tui', newline='\n')
         stubs = self.STUBS + '''hmi_ssh() { HOME="$FAKE_HOME" PATH="$(cd "$FAKE_BIN" && pwd):$PATH" bash -c "$1"; }
 '''
         script = stubs + ci_functions('hmi_pack_sources', 'hmi_ship_cross', 'hmi_test_and_install') + 'hmi_ship_cross\n'
         env = dict(os.environ, FAKE_HOME=home.as_posix(), FAKE_BIN=bin_dir.as_posix(), HMI_DIR=hmi.as_posix(),
                    HMI_PI_BUILD=build.as_posix(), HMI_PI_TESTS=' '.join(tests), HMI_HOST='fake-pi',
-                   HMI_PI_YIELD=re.search(r"^HMI_PI_YIELD='(.*)'$", (ROOT / 'ci').read_text(encoding='utf-8'),
-                                          re.M).group(1),
-                   TRACE=(root / 'trace').as_posix())
+                   HMI_PI_PROGRAMS=ci_value('HMI_PI_PROGRAMS'), HMI_PI_YIELD=ci_value('HMI_PI_YIELD'),
+                   HMI_TUI_SMOKE=ci_value('HMI_TUI_SMOKE'), TRACE=(root / 'trace').as_posix())
         return run_bash(script, env), home / '.local'
 
     def test_binaries_staged_then_swapped_only_after_tests_pass(self):
         result, pi = self.ship()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         ran = (pi.parent / 'ran').read_text().splitlines()
-        self.assertEqual(ran[:2], ['ran ksphmi_tests', 'ran ksphmi_render_tests'])
+        self.assertEqual(ran[:3], ['ran ksphmi_tests', 'ran ksphmi_render_tests', 'ran ksptui_tests'])
+        self.assertIn('ran ksptui --demo --dump 80x24 --log /dev/null', ran)  # no terminal: --dump
+        self.assertIn('@@ksptui ok', result.stdout)
         self.assertIn('python3 -B tests/test_setup_kiosk.py', ran)  # the fake, never this machine's python3
         self.assertIn('python3 tests/test_screenshots.py', ' '.join(ran).replace('-B ', ''))
         self.assertIn('ran ksphmi', (pi / 'bin/ksphmi').read_text())
         self.assertEqual((pi / 'bin/ksphmi.prev').read_text(), 'old binary')
+        self.assertIn('ran ksptui', (pi / 'bin/ksptui').read_text())
+        self.assertEqual((pi / 'bin/ksptui.prev').read_text(), 'old tui')
+        self.assertFalse((pi / 'bin/ksptui_tests').exists())
         self.assertFalse((pi / 'share/ksphmi/build').exists())  # test programs are not installed
         self.assertEqual((pi / 'share/ksphmi/config.toml').read_text(), 'new config.toml')
         self.assertTrue((pi / 'share/ksphmi/systemd/file.txt').is_file())
@@ -419,7 +436,7 @@ hmi_kiosk() { record kiosk; }
         result, pi = self.ship()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         levels = (pi.parent / 'niceness').read_text().split()
-        self.assertEqual(len(levels), 2)
+        self.assertEqual(len(levels), 3)
         self.assertTrue(all(int(level) >= 15 for level in levels), levels)
 
     def test_failed_pi_test_leaves_the_running_hmi_untouched(self):
@@ -430,6 +447,33 @@ hmi_kiosk() { record kiosk; }
         self.assertEqual((pi / 'share/ksphmi/config.toml').read_text(), 'old config')
         self.assertFalse((pi / 'bin/ksphmi.prev').exists())
         self.assertTrue((pi / 'share/ksphmi.next/build/ksphmi').is_file())  # kept for inspection
+
+    def test_failed_ksptui_check_leaves_both_installed_programs_untouched(self):
+        for kwargs, words in (({'failing_test': 'ksptui_tests'}, 'DIE tests failed'),
+                              ({'tui_exit': 2}, '@@ksptui fail exit 2'),
+                              ({'tui_frame': 'garbage'}, '@@ksptui fail no F-key bar')):
+            with self.subTest(kwargs=kwargs):
+                result, pi = self.ship(**kwargs)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(words, result.stdout)
+                self.assertIn('DIE tests failed', result.stdout)
+                self.assertEqual((pi / 'bin/ksphmi').read_text(), 'old binary')
+                self.assertEqual((pi / 'bin/ksptui').read_text(), 'old tui')
+                self.assertFalse((pi / 'bin/ksphmi.prev').exists())
+                self.assertFalse((pi / 'bin/ksptui.prev').exists())
+                self.assertEqual((pi / 'share/ksphmi/config.toml').read_text(), 'old config')
+
+    def test_ksptui_is_no_service_and_every_pi_build_path_ships_it(self):
+        ci = (ROOT / 'ci').read_text(encoding='utf-8')
+        self.assertEqual(ci_value('HMI_PI_PROGRAMS').split(), ['ksphmi', 'ksptui'])
+        self.assertIn('ksptui_tests', ci_value('HMI_PI_TESTS', last=True).split())
+        for name in ('build_hmi_pi_here', 'hmi_pi_abi_check', 'build_hmi_pi_native', 'hmi_ship_cross',
+                     'hmi_build_on_pi', 'hmi_test_and_install'):
+            self.assertIn('$HMI_PI_PROGRAMS', ci_functions(name), name)
+        self.assertNotIn('ksptui', ci_functions('hmi_install_service'))  # nothing starts it (rule 11)
+        for unit in (ROOT / 'hmi-cpp' / 'systemd').glob('*'):
+            self.assertNotIn('ksptui', unit.read_text(encoding='utf-8', errors='replace'), unit.name)
+        self.assertNotIn('ksptui', ci.split('HMI_SMOKE_WATCH=', 1)[1].split('HMI_SMOKE_SHOT=', 1)[0])
 
     def test_sysroot_copied_again_only_when_the_pi_packages_change(self):
         stubs = self.STUBS + '''hmi_ssh() {
@@ -505,10 +549,18 @@ DUAL_START = journal('display touch: connector HDMI-A-1 -> SDL display 0 (connec
                      'first frame presented: /run/user/1000/ksphmi.ready', t=1001.0)
 
 
-def facts(journal_text=DUAL_START, active='active', before=0, after=0, signal='sent',
-          connectors=('HDMI-A-1 connected 1920x1080', 'HDMI-A-2 connected 2520x1680'),
-          shots=('main new 1680 2520 /run/user/1000/ksphmi-shot.png',
-                 'touch new 1080 1920 /run/user/1000/ksphmi-shot-touch.png')):
+def facts(*args, **kwargs):
+    return hmi_smoke.parse_facts(hmi_smoke_text(facts_lines(*args, **kwargs)))
+
+
+def hmi_smoke_text(lines):
+    return '\r\n'.join(lines)
+
+
+def facts_lines(journal_text=DUAL_START, active='active', before=0, after=0, signal='sent',
+                connectors=('HDMI-A-1 connected 1920x1080', 'HDMI-A-2 connected 2520x1680'),
+                shots=('main new 1680 2520 /run/user/1000/ksphmi-shot.png',
+                       'touch new 1080 1920 /run/user/1000/ksphmi-shot-touch.png')):
     lines = ['@@since 1000.5', '@@waited 9', '@@active ' + active, '@@nrestarts_before %d' % before,
              '@@nrestarts %d' % after]
     lines += ['@@connector card0-' + c for c in connectors]
@@ -516,7 +568,7 @@ def facts(journal_text=DUAL_START, active='active', before=0, after=0, signal='s
     if signal:
         lines.append('@@signal ' + signal)
     lines += ['@@shot ' + shot for shot in shots]
-    return hmi_smoke.parse_facts('\r\n'.join(lines))
+    return lines
 
 
 class SmokeTest(unittest.TestCase):
@@ -634,6 +686,37 @@ class SmokeTest(unittest.TestCase):
             f = hmi_smoke.parse_facts('\n'.join(lines))
             self.assertEqual(f['shots']['main']['size'], (3, 2))
             self.assertTrue(f['shots']['main']['path'].endswith('ksphmi-shot.png'))
+
+    def test_ksptui_check_only_warns(self):
+        self.assertEqual(self.levels(facts()), [])  # facts without @@ksptui (older deploys): no line
+        ok = hmi_smoke.parse_facts(hmi_smoke_text(facts_lines() + ['@@ksptui ok']))
+        self.assertEqual(self.levels(ok), [])
+        self.assertIn('ksptui --dump frame', hmi_smoke.report(ok)[1])
+        for line, words in (('@@ksptui absent', 'ksptui not installed'),
+                            ('@@ksptui fail exit 2: boom', 'ksptui: exit 2: boom')):
+            with self.subTest(line=line):
+                f = hmi_smoke.parse_facts(hmi_smoke_text(facts_lines() + [line]))
+                self.assertEqual(self.levels(f), [(hmi_smoke.WARN, self.levels(f)[0][1])])
+                self.assertIn(words, self.levels(f)[0][1])
+                self.assertEqual(hmi_smoke.verdict(hmi_smoke.analyze(f)), hmi_smoke.WARN)
+
+    def test_ksptui_smoke_script_on_the_pi(self):
+        script = 'set -e\n' + 'T="$PROG"; ' + ci_value('HMI_TUI_SMOKE') + '\n'
+        with tempfile.TemporaryDirectory() as directory:
+            prog = Path(directory) / 'ksptui'
+            for body, expected in (('echo "F1 GLNC F2 INST"', '@@ksptui ok'),
+                                   ('echo nothing', '@@ksptui fail no F-key bar in the --dump frame'),
+                                   ('echo "bad tty" >&2; exit 3', '@@ksptui fail exit 3: bad tty'),
+                                   (None, '@@ksptui absent')):
+                with self.subTest(body=body):
+                    if body is None:
+                        prog.unlink()
+                    else:
+                        prog.write_text('#!/bin/sh\n' + body + '\n', newline='\n')
+                        prog.chmod(0o755)
+                    result = run_bash(script, dict(os.environ, PROG=prog.as_posix()))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout.strip(), expected)
 
     def test_deploy_runs_the_smoke_test_from_the_restart_and_fails_on_fail(self):
         stubs = CrossDeployTest.STUBS + """hmi_ssh() { echo "$RESTART_OUT"; }
