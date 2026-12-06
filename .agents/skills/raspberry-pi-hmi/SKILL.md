@@ -55,7 +55,8 @@ description: How to reach, deploy, diagnose and change the Raspberry Pi 4 flight
 
 1. `./ci test_hmi` (native MSYS2 here), then `./ci deploy_hmi`: package/linger check (prints the one-time `sudo apt ...`
    command), Pi lock, cross build, copy to `~/.local/share/ksphmi.next`, test programs + kiosk/screenshot tests
-   **on the Pi**, including `ksptui_tests` and a `ksptui --demo --dump 80x24 --log /dev/null` frame that must show
+   **on the Pi** (rule 13: the quick set by default, `HMI_PI_TESTS_QUICK`; `--full` / `HMI_PI_FULL=1` adds
+   `ksphmi_render_tests` and `ksptui_tests`, only for major releases), and a `ksptui --demo --dump 80x24 --log /dev/null` frame that must show
    the F-key bar (`HMI_TUI_SMOKE`; any failure, ksptui's too, stops before the install and the restart, and both old
    programs stay), install `~/.local/bin/ksphmi` and `ksptui` (`HMI_PI_PROGRAMS`; `.prev` of each kept) and
    `~/.local/share/ksphmi`, install the unit, restart. The on-Pi CMake build happens only without a cross

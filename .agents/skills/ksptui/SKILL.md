@@ -27,8 +27,8 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
 
 - `./ci build_hmi` builds it; `./ci tui --demo`, `./ci tui --sim` (kspsim headless on 127.0.0.1:50320/50321),
   `./ci tui` (the game). Log: `build/hmi-logs/ksptui.log` (stderr is redirected: the screen is the terminal).
-- `./ci test_tui` = `ksptui_tests` + a `--dump` smoke; ctest runs it as `tui` in `./ci test_hmi` (and on the Pi
-  during deploy_hmi's on-Pi tests).
+- `./ci test_tui` = `ksptui_tests` + a `--dump` smoke; ctest runs it as `tui` in `./ci test_hmi` (on the Pi only
+  in deploy_hmi's full set, `--full`; the quick set keeps the `--dump` smoke, rule 13).
 - `ksptui --demo --dump 120x40 [--tier t0] [--scene 1]` prints a frame's text without a terminal: the quickest
   way to look at a layout. DECDHL rows show as `#3` / `#4` prefixes; big digits and full bar cells are
   background-coloured spaces, so they are invisible in a dump.
@@ -50,7 +50,7 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
 ## On the Pi (deploy_hmi ships it, 2026-12-06)
 
 - `ci`: `HMI_PI_PROGRAMS="ksphmi ksptui"` drives every Pi build path (cross copy + ABI check, native `install_hmi`,
-  the on-Pi fallback), the staging copy and the install loop; `ksptui_tests` is in `HMI_PI_TESTS`. Before the
+  the on-Pi fallback), the staging copy and the install loop; `ksptui_tests` is in `HMI_PI_TESTS_FULL` (rule 13). Before the
   install the Pi runs `HMI_TUI_SMOKE` on `./build/ksptui` (`--demo --dump 80x24 --log /dev/null`, stdin
   /dev/null, nice 15; must exit 0 and contain `INST`, F2's label). A failure leaves ksphmi and ksptui untouched.
 - Installed as `~/.local/bin/ksptui` (`ksptui.prev` kept). No unit, nothing starts it (rule 11); verify's
