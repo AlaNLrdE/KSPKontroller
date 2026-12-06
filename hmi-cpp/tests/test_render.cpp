@@ -7075,8 +7075,14 @@ struct LayoutAudit {
                 check_item(t->r, "text " + q(t->s));
             }
             for (const Item* k : keys) check_item(k->r, "key " + q(k->s));
-            for (const Item* g : frames)
-                if (g != f && g->r.w > 0 && !(g->r == f->r) && g->s != f->s) check_item(g->r, "frame " + q(g->s));
+            for (const Item* g : frames) {
+                if (g == f || g->r.w <= 0 || g->r == f->r || g->s == f->s) continue;
+                // Steampunk's name plate sits on its own group's top rail (a plate drawn apart from the frame).
+                const Rect& b = f->box.band;
+                if (f->r.w == 0 && g->r.x <= b.x && g->r.right() >= b.right() && b.y <= g->r.y && b.bottom() >= g->r.y)
+                    continue;
+                check_item(g->r, "frame " + q(g->s));
+            }
         }
         // Keys do not overlap; free text does not straddle a key's edge.
         for (size_t i = 0; i < keys.size(); ++i) {

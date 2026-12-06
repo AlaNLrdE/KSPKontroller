@@ -166,7 +166,9 @@ void annunciator(Canvas& c, const Rect& r, const char* label, bool art, bool on,
     if (art) glass(c, r);
     if (art || on) {
         const Rect face = r.inflate(-.5 * c.u, -.5 * c.u);
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, label});
         if (on) {
+            c.layout_box({Canvas::LayoutBox::Cover, face, {}, {}, ""});  // the lit face over the art's legend
             c.rounded_rect(face, float(.25 * c.u), lit);
             c.fill_rect(float(face.x + .2 * c.u), float(face.y + .2 * c.u), float(face.w - .4 * c.u), float(.25 * c.u),
                         WHITE);

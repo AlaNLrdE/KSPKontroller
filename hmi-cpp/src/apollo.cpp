@@ -447,6 +447,7 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
         return;
     }
     if (!lit) return;
+    c.layout_box({Canvas::LayoutBox::Cover, face, {}, {}, ""});  // the lit face over the art's unlit legend
     c.rounded_rect(face, rad * .6f, mix(*lit, Color{0, 0, 0}, .18));
     c.rounded_rect(face.inflate(-.35 * u, -.35 * u), rad * .5f, *lit);
     c.rounded_rect(face.inflate(-.35 * u, -1.1 * u), rad * .5f, mix(*lit, Color{255, 255, 255}, .25));
