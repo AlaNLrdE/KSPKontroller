@@ -17,6 +17,7 @@
 #include "config.hpp"
 #include "display.hpp"
 #include "events.hpp"
+#include "fleet.hpp"
 #include "fmt.hpp"
 #include "log.hpp"
 #include "gauges.hpp"
@@ -31,6 +32,22 @@
 namespace ksphmi {
 std::string game_skin_font(bool redux) {
     return find_app_dir() + "/assets/fonts/" + (redux ? "ChakraPetch-SemiBold.ttf" : "RobotoCondensed-SemiBold.ttf");
+}
+double game_header_bottom(const Canvas& c) { return 11.6 * c.u; }
+WaitingPortrait waiting_portrait(const Canvas& c) {
+    const double u = c.u, m = 1.4 * u, gap = 1.0 * u, top = 12.4 * u;  // instruments_portrait()'s margins
+    WaitingPortrait p;
+    p.search = Rect::f(m, top, c.w - 2 * m, 68 * u);
+    const double half = (c.w - 2 * m - gap) / 2, y = p.search.bottom() + gap;
+    p.status = Rect::f(m, y, half, 60 * u);
+    p.connection = Rect::f(m + half + gap, y, c.w - 2 * m - half - gap, 60 * u);
+    // under the title bar (4.1u) the bezel's 1.5u and the 1.2-scaled 24u dial; its caption 5u below the bezel
+    p.dial_y = p.search.y + 5.6 * u + 25.5 * u;
+    p.caption_y = p.dial_y + 25.5 * u + 4.5 * u;
+    p.detail_y = p.status.bottom() + 4 * u;
+    p.net_y = c.h - 7.5 * u;
+    p.build_y = c.h - 3.3 * u;
+    return p;
 }
 namespace {
 constexpr Color WHITE{231, 235, 239}, GREEN{143, 232, 29}, CYAN{54, 221, 237}, AMBER{248, 199, 47}, RED{248, 85, 67};
@@ -175,8 +192,9 @@ struct Paint {
         else button(r, label, active, on, filled);
     }
     /// `unit_split`: KSP2 draws a short last word ("120 km") as a small cyan unit; off for words ("LINK LOST").
+    /// `tile`: a flight telemetry tile, whose unitless values ("2.50°", "0.111") match the split values' size and line.
     void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art,
-                bool unit_split = true) {
+                bool unit_split = true, bool tile = false) {
         if (art) {
             box(r, true);
             Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
@@ -190,13 +208,19 @@ struct Paint {
                 c.fill_rect(float(title.x), float(title.y), float(title.w), float(title.h), ink);
                 c.layout_box({Canvas::LayoutBox::Cover, title, {}, {}, ""});  // over the art's own title
                 theme::caution_mark(c, title.x + .5 * u, title.centery(), 1.4 * u, ink == RED, theme::BAND_INK);
-                text(label, 2.7f, theme::BAND_INK, r.centerx() + .9 * u, r.y + 1.85 * u, Anchor::Center, r.w - 3.8 * u);
+                // K1-33: centred like the other chips' titles while the mark keeps clear of it, else beside it
+                const double half = c.text_width(c.font(2.7f), label) / 2.0, mark_right = title.x + 2.4 * u;
+                const bool centred = r.centerx() - half >= mark_right + .5 * u;
+                text(label, 2.7f, theme::BAND_INK, centred ? r.centerx() : r.centerx() + .9 * u, r.y + 1.85 * u,
+                     Anchor::Center, r.w - 3.8 * u);
             }
             const auto split = value.find_last_of(' ');
             if (unit_split && redux && r.h >= 9.5 * u && split != std::string::npos && value.size() - split <= 5) {
                 number(value.substr(0, split), 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
                 text(value.substr(split + 1), 2.3f, CYAN, r.centerx(), r.bottom() - 1.2 * u, Anchor::Center, r.w - u);
-            } else
+            } else if (tile && redux && r.h >= 9.5 * u)  // K2-05: "2.50°", "0.111" on the same line and size
+                number(value, 5.4f, ink, r.centerx(), r.y + 5.9 * u, r.w - 1.2 * u);
+            else
                 number(value, 4.5f, ink, r.centerx(), r.y + (r.h + 3.1 * u) / 2, r.w - 1.2 * u);
         }
     }
@@ -553,13 +577,19 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     // The main screen's portrait canvas (two displays) is too narrow for one row: slots A and B in the first row, C and
     // D in a second one (r2) below it.
     const bool tall = main_portrait(c);
-    const Rect r2 = Rect::f(.8 * u, 6.2 * u, c.w - 1.6 * u, 5.4 * u);
+    const Rect r2 = Rect::f(.8 * u, 6.2 * u, c.w - 1.6 * u, game_header_bottom(c) - 6.2 * u);
+    // K1-02, K2-27 (visual QA 2026-12-06): the second row's left cell holds slot C (KSP 1's odometer in flight, the
+    // game clock); without a value its frame read as a missing one, so the row's frame then only holds the status
+    // button. Drawn live, as the clock comes and goes within one art.
     if (art) {
         p.box(r);
-        if (tall) p.box(r2);
         return;
     }
-    const double name_room = tall ? 33 * u : c.w * .31, where_x = tall ? 36 * u : c.w * .34,
+    const bool in_flight = s.state == State::Flight, no_game = !in_flight && !s.ship && !find_view(s.scene);
+    const bool slot_c = (!redux_ && in_flight) || (std::isfinite(s.ut) && s.ut > 0 && !no_game);
+    if (tall) p.box(slot_c ? r2 : Rect::f(c.w - 32 * u, r2.y, 31.2 * u, r2.h));
+    // K2-38: a long name ("RESEARCH & DEVELOPMENT") stays 4.5u clear of slot B in portrait.
+    const double name_room = tall ? 31.5 * u : c.w * .31, where_x = tall ? 36 * u : c.w * .34,
                  where_room = tall ? c.w - 37 * u : c.w * .29;
     // S-010: the same four header slots as every skin. A: the scene indicator on INSTRUMENTS, else the vessel (ship,
     // building) name 3.4u; B: body / situation 2.6u (on INSTRUMENTS the vessel name leads it); C: KSP 1's altitude
@@ -582,7 +612,8 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     else
         p.text(upper(title), 3.4f, name_ink, r.x + u, r.centery(), Anchor::MidLeft, name_room);
     const std::string where = flight     ? upper(s.body) + " \xC2\xB7 " + upper(fmt::situation(s.situation))
-                              : s.ship   ? "VAB \xC2\xB7 " + editor_mode_label(s.ship->editor_mode)
+                              : s.ship   ? std::string(s.scene == "sph" ? "SPH" : "VAB") + " \xC2\xB7 " +
+                                             editor_mode_label(s.ship->editor_mode)  // K1-23, K2-34
                               : !waiting ? std::string("FACILITY")
                               : s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
     if (instruments) {
@@ -668,7 +699,7 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
             Rect::f(metrics.x + .8 * u + (i % 5) * (width + .7 * u), start + (i / 5) * step, width, step - .7 * u);
         if (!art && d_.on_tile_begin) d_.on_tile_begin(r);
         const bool caution = data[i].ink == RED || data[i].ink == AMBER;  // KSP2 keeps white for plain values
-        p.metric(r, data[i].label, data[i].value, redux_ && !caution ? WHITE : data[i].ink, art);
+        p.metric(r, data[i].label, data[i].value, redux_ && !caution ? WHITE : data[i].ink, art, true, true);
         if (!art && d_.on_tile_end) d_.on_tile_end(r);
     }
     const Rect res = portrait ? tall.resources : Rect::f(1.1 * u, 30 * u, left - 1.1 * u, 20 * u);
@@ -676,13 +707,15 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
     else d_.left_panel(res);
     const auto available = visible_resources(s);
     const int count = std::max(1, int(available.size()));
-    const double rh = (res.h - 4.7 * u) / count;
+    // K1-14, K2-24: a row is at most 6u tall (one EVA PROPELLANT bar filled the whole panel), its bar centred on
+    // the row like its name and value.
+    const double rh = std::min(6.0 * u, (res.h - 4.7 * u) / count);
     if (!art && available.empty())
         p.text("NO RESOURCE DATA", 2.0f, p.muted, res.centerx(), res.centery(), Anchor::Center, res.w - 3 * u);
     for (size_t i = 0; i < available.size(); ++i) {
         auto r = resource(s, available[i].first.c_str());
         const double y = res.y + 4.2 * u + i * rh;
-        const Rect bar = Rect::f(res.x + res.w * .32, y + .4 * u, res.w * .39, rh * .48);
+        const Rect bar = Rect::f(res.x + res.w * .32, y + rh * .26, res.w * .39, rh * .48);
         if (art) {
             resource_icon(c, available[i].first, res.x + 2 * u, y + rh * .5, std::min(u, rh * .28));
             p.text(available[i].second, 2.7f, WHITE, res.x + 4 * u, y + rh * .5, Anchor::MidLeft, res.w * .32 - 5 * u);
@@ -975,13 +1008,18 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     // The main screen's portrait canvas (two displays): LINK SEARCH across the width under the header, LINK STATUS
     // and CONNECTION side by side below it (the same 60u panels), the detail, network and build lines at the foot.
     const bool tall = main_portrait(c);
-    const double half = (c.w - 7 * u) / 2;
+    // Visual QA 2026-12-06 (W-04, K1-01, K2-01): in portrait the panels start below the header's second row (12.4u,
+    // as instruments_portrait()) with the flight panels' 1.4u margins, never on the status strip's frame.
+    const WaitingPortrait P = waiting_portrait(c);
     const Rect outer = Rect::f(2 * u, 10 * u, c.w - 4 * u, 70 * u);  // where the address line is centred
-    const Rect left = tall ? Rect::f(3 * u, 74 * u, half, 60 * u) : Rect::f(3 * u, 11 * u, c.w * .21 - 3 * u, 60 * u);
-    const Rect middle = tall ? Rect::f(3 * u, 11 * u, c.w - 6 * u, 60 * u) : Rect::f(c.w * .23, 11 * u, c.w * .42, 60 * u);
-    const Rect right = tall ? Rect::f(4 * u + half, 74 * u, half, 60 * u) : Rect::f(c.w * .67, 11 * u, c.w * .30 - 2 * u, 60 * u);
-    const double cx = middle.centerx(), cy = middle.y + middle.h * .51;
+    const Rect left = tall ? P.status : Rect::f(3 * u, 11 * u, c.w * .21 - 3 * u, 60 * u);
+    const Rect middle = tall ? P.search : Rect::f(c.w * .23, 11 * u, c.w * .42, 60 * u);
+    const Rect right = tall ? P.connection : Rect::f(c.w * .67, 11 * u, c.w * .30 - 2 * u, 60 * u);
     const double radius = tall ? 24 * u : std::min(middle.w * .39, 20 * u), k = tall ? 1.2 : 1.0;  // k: the drawing's scale
+    // Portrait: the dial under the title bar, its caption below the bezel (W-01: the crosshair ran through it).
+    const double cx = middle.centerx(), cy = tall ? P.dial_y : middle.y + middle.h * .51;
+    // t: portrait letters the hint and the details larger on the 1680x2520 panel (K1-03, K2-44: ~11-13 px caps)
+    const double t = tall ? 1.25 : 1.0;
     // The dial holds a planet only from the game's own look of Kerbin in the look cache (user, 2026-12-05), never the
     // stock illustration: without it LINK SEARCH holds a small scan ring, the hint and the link details instead.
     const bool globe = WaitingGlobe::shown(s);
@@ -990,11 +1028,12 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
     const auto measure = [&](float units) {
         return [&c, units](const std::string& t) { return double(c.text_width(c.font(units), t)); };
     };
-    const auto hint_lines = wrap_words(hint, middle.w - 6 * u, measure(2.6f));
+    const auto hint_lines = wrap_words(hint, middle.w - 6 * u, measure(float(2.6 * t)));
     // The scan ring, the hint and the details centred in LINK SEARCH (room for two detail lines: the ring's track is
     // in the cached art).
-    const double scan_y = middle.y + 4 * u +
-                          std::max(4 * u, (middle.h - 4 * u - (13 * u + hint_lines.size() * 4 * u + 2 * u + 2 * 3.4 * u)) / 2) + 3.5 * u;
+    const double scan_y =
+        middle.y + 4 * u +
+        std::max(4 * u, (middle.h - 4 * u - (13 * u + hint_lines.size() * 4 * t * u + 2 * u + 2 * 3.4 * t * u)) / 2) + 3.5 * u;
     if (art) {
         p.group(left, "LINK STATUS");
         p.group(middle, "LINK SEARCH");
@@ -1009,8 +1048,19 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
         bezel(c, redux_, cx, cy, radius + 1.5 * u, radius);
         c.ring(float(cx), float(cy), float(12 * k * u), 1, p.rail);
         c.line({float(cx - radius + u), float(cy)}, {float(cx + radius - u), float(cy)}, 1, p.rail);
-        c.line({float(cx), float(cy - radius + u)}, {float(cx), float(cy + radius - u)}, 1, p.rail);
-        p.text("LINK SEARCH / ILLUSTRATION", 1.6f, p.muted, cx, cy + 15 * k * u, Anchor::Center, middle.w - 3 * u);
+        // W-01: the caption never sits on the vertical crosshair. Portrait: below the bezel at 2.6u; landscape: in
+        // the dial at 1.6u with a gap in the crosshair round it.
+        const std::string caption = "LINK SEARCH / ILLUSTRATION";
+        const float cap_units = tall ? 2.6f : 1.6f;
+        const double cap_y = tall ? P.caption_y : cy + 15 * k * u, cap_h = c.font(cap_units).height();
+        if (tall)
+            c.line({float(cx), float(cy - radius + u)}, {float(cx), float(cy + radius - u)}, 1, p.rail);
+        else {
+            c.line({float(cx), float(cy - radius + u)}, {float(cx), float(cap_y - cap_h / 2 - .4 * u)}, 1, p.rail);
+            if (cap_y + cap_h / 2 + .4 * u < cy + radius - u)
+                c.line({float(cx), float(cap_y + cap_h / 2 + .4 * u)}, {float(cx), float(cy + radius - u)}, 1, p.rail);
+        }
+        p.text(caption, cap_units, p.muted, cx, cap_y, Anchor::Center, middle.w - 3 * u);
     } else if (art) {
         // the scan ring's track (its dot is live)
         c.ring(float(cx), float(scan_y), float(3.5 * u), float(std::max(1.0, .2 * u)), p.rail);
@@ -1026,38 +1076,37 @@ void GameSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now) {
             const double room = middle.w - 6 * u;
             double y = scan_y + 9.5 * u;
             for (const auto& line : hint_lines) {
-                p.text(line, 2.6f, WHITE, cx, y, Anchor::Center, middle.w - 3 * u);
-                y += 4 * u;
+                p.text(line, float(2.6 * t), WHITE, cx, y, Anchor::Center, middle.w - 3 * u);
+                y += 4 * t * u;
             }
             y += 2 * u;
-            auto lines = wrap_words(detail, room, measure(2.2f));
+            auto lines = wrap_words(detail, room, measure(float(2.2 * t)));
             if (lines.size() > 4) lines.resize(4);
             for (const auto& line : lines) {
-                p.text(line, 2.2f, p.muted, cx, y, Anchor::Center, middle.w - 3 * u);
-                y += 3.4 * u;
+                p.text(line, float(2.2 * t), p.muted, cx, y, Anchor::Center, middle.w - 3 * u);
+                y += 3.4 * t * u;
             }
         }
         // S-028: green is kept for CONNECTED (R-007); NOT IN FLIGHT is a plain fact in white.
         p.text(s.state == State::Connecting ? "WAITING FOR GAME" : "NOT IN FLIGHT", 3.8f,
                s.state == State::Connecting ? AMBER : WHITE, left.centerx(), left.y + 29 * u, Anchor::Center,
                left.w - 3 * u);
-        p.text("NO FLIGHT DATA", 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
+        p.text("NO FLIGHT DATA", tall ? 2.8f : 2.5f, p.muted, left.centerx(), left.y + 42 * u, Anchor::Center, left.w - 3 * u);
         if (!globe) {
             // the details are in LINK SEARCH
         } else if (!tall) {
             p.text(detail, 2.2f, p.muted, outer.centerx(), 75 * u, Anchor::Center, outer.w - 6 * u);
         } else {
-            double y = left.bottom() + 4 * u;
-            const auto measure = [&](const std::string& t) { return double(c.text_width(c.font(2.2f), t)); };
-            for (const auto& line : wrap_words(detail, c.w - 10 * u, measure)) {
-                p.text(line, 2.2f, p.muted, c.w / 2.0, y, Anchor::Center, c.w - 6 * u);
-                y += 3.2 * u;
+            double y = P.detail_y;
+            for (const auto& line : wrap_words(detail, c.w - 10 * u, measure(float(2.2 * t)))) {
+                p.text(line, float(2.2 * t), p.muted, c.w / 2.0, y, Anchor::Center, c.w - 6 * u);
+                y += 3.4 * t * u;
             }
         }
-        const double foot = tall ? c.h - 100 * u : 0;  // the network and build lines keep their place above the foot
-        p.text(net_.line(), 2.0f, p.muted, c.w / 2.0, foot + 94 * u, Anchor::Center, c.w - 5 * u);
-        p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), 1.8f, p.muted, c.w / 2.0, foot + 98 * u,
-               Anchor::Center, c.w - 5 * u);
+        // The network and build lines keep their place above the foot; portrait letters them larger (K1-03, K2-44).
+        p.text(net_.line(), tall ? 2.6f : 2.0f, p.muted, c.w / 2.0, tall ? P.net_y : 94 * u, Anchor::Center, c.w - 5 * u);
+        p.text(std::string("KSP KONTROLLER HMI BUILD ") + build_id(), tall ? 2.6f : 1.8f, p.muted, c.w / 2.0,
+               tall ? P.build_y : 98 * u, Anchor::Center, c.w - 5 * u);
     }
     const std::string endpoint =
         shown_address(s.server.empty() ? d_.config().krpc.address : s.server, {d_.config().krpc.address});
@@ -1203,13 +1252,15 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             const size_t count = report.stages.size();
             const auto slice = page_slice(count, std::min(count ? count : 1, fit), s.received);
             const size_t shown = std::max<size_t>(1, std::min(count, fit));  // same row height on every page
-            const double pitch = std::min(13.5 * u, room / static_cast<double>(shown));
-            const float big = static_cast<float>(std::min(2.7, .48 * pitch / u));
-            const float small = static_cast<float>(std::min(1.8, .32 * pitch / u));
+            // Portrait (K1-24, K2-32): rows at most 8u apart under the captions, their values at 3.2u (two stages sat ~210 px apart),
+            // captions and part lines at 2.3u (~10-12 px caps on the 1680x2520 panel).
+            const double pitch = std::min((tall ? 8.0 : 13.5) * u, room / static_cast<double>(shown));
+            const float big = static_cast<float>(std::min(tall ? 3.2 : 2.7, .48 * pitch / u));
+            const float small = static_cast<float>(std::min(tall ? 2.3 : 1.8, .32 * pitch / u));
             const char* cols[] = {"STAGE", "DELTA-V", "TWR", "BURN"};
             for (int i = 0; i < 4; ++i)
-                p.text(cols[i], 1.6f, p.muted, stages.x + stages.w * (.11 + i * .25), stages.y + 5 * u, Anchor::Center,
-                       stages.w * .22);
+                p.text(cols[i], tall ? 2.3f : 1.6f, p.muted, stages.x + stages.w * (.11 + i * .25), stages.y + 5.4 * u,
+                       Anchor::Center, stages.w * .22);
             for (size_t i = slice.begin; i < slice.end; ++i) {
                 const auto& st = report.stages[i];
                 const double y = stages.y + top + (i - slice.begin) * pitch + big * u * .5;
@@ -1226,7 +1277,7 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
                     p.text(lines.front(), small, p.muted, stages.x + u, y + big * u * .62, Anchor::TopLeft, stages.w - 2 * u);
             }
             if (slice.pages > 1)
-                p.text(fmt::str("STAGES PAGE %zu / %zu", slice.page + 1, slice.pages), 1.5f, p.muted, stages.x + u,
+                p.text(fmt::str("STAGES PAGE %zu / %zu", slice.page + 1, slice.pages), tall ? 2.2f : 1.5f, p.muted, stages.x + u,
                        stages.bottom() - 2.5 * u, Anchor::TopLeft, stages.w - 2 * u);
         }
         const auto& ds = d_.config().vab.destinations;
@@ -1268,14 +1319,19 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             {"PARTS", report.parts ? std::to_string(*report.parts) : "--"},
             {"CREW / SEATS", (report.crew ? std::to_string(*report.crew) : "--") + " / " +
                                  (report.seats ? std::to_string(*report.seats) : "--")},
-            {"COST", v(report.cost)},
-            {"FUNDS", v(report.funds)}};
+            // K1-24: money with thousands separators, as the SPACE PROGRAM strip writes FUNDS ("2,087,801")
+            {"COST", report.cost ? program_value(*report.cost) : "--"},
+            {"FUNDS", report.funds ? program_value(*report.funds) : "--"}};
+        // Portrait (K1-24, K2-33): captions at 2.3u, 1.8u in from the frame (they sat flush with it at 1.7u).
+        const double inset = tall ? 1.8 * u : u;
         for (int i = 0; i < 6; ++i) {
-            const double x = vehicle.x + u + (i % 2) * (vehicle.w - 2 * u) / 2, y = vehicle.y + (6 + (i / 2) * 9) * u;
-            p.text(fields[i].first, 1.7f, p.muted, x, y, Anchor::TopLeft, vehicle.w * .45);
-            p.text(fields[i].second, 3.1f, p.green, x, y + 2.8 * u, Anchor::TopLeft, vehicle.w * .45);
+            const double x = vehicle.x + inset + (i % 2) * (vehicle.w - 2 * u) / 2, y = vehicle.y + (6 + (i / 2) * 9) * u;
+            p.text(fields[i].first, tall ? 2.3f : 1.7f, p.muted, x, y, Anchor::TopLeft, vehicle.w * .45);
+            p.text(fields[i].second, 3.1f, p.green, x, y + (tall ? 3.2 : 2.8) * u, Anchor::TopLeft, vehicle.w * .45);
         }
-        p.text(mission_basis(report, mission), 1.35f, p.muted, 2 * u, foot + u, Anchor::TopLeft, c.w - 4 * u);
+        // the basis line: portrait letters it at 2.2u, in line with the panels' contents (K1-24, K2-33)
+        p.text(mission_basis(report, mission), tall ? 2.2f : 1.35f, p.muted, tall ? 3 * u : 2 * u, foot + u,
+               Anchor::TopLeft, c.w - (tall ? 6 : 4) * u);
         if (!tall) mode_strip(p, Rect::f(2 * u, foot + 4 * u, c.w - 4 * u, 4.5 * u), "construction");
     }
 }

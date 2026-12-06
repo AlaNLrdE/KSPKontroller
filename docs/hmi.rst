@@ -250,6 +250,8 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   F.png``. The editor (VAB / SPH with a ship report) too:
   construction stacks the delta-v group (or KSP1 / KSP2's STAGES) across the width above DESTINATIONS and VEHICLE,
   the actions / crew / cargo pages stack their two tables (``--demo-scene vab [--demo-editor actions|crew]``).
+  KSP1 / KSP2 (visual QA 2026-12-06): STAGES rows at most 8u apart, captions, VEHICLE labels and the basis line at
+  2.2-2.3u, COST and FUNDS with thousands separators, and the header says SPH in the Spaceplane Hangar.
   The waiting screens too (2026-12-05: closing the game left LINK SEARCH letterboxed on the main screen): LINK
   SEARCH, LINK LOST, NOT IN FLIGHT and the SIMULATOR's LINK SEARCH, in every skin, keep their type sizes and wrap
   their sentences to the width (``wrap_words``). Classic: a 1.8 times larger illustration under the header, the
@@ -2262,6 +2264,14 @@ Renders without the game: ``ksphmi --demo-waiting search|lost|noflight|sim --scr
 portrait pair) with an empty ``XDG_CACHE_HOME``. With the planet, the animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` (Classic too since R-035: 2.2u in
 LABEL #7A8CA4, its top 2u below the orbit ring) and does
 not imply live orbital telemetry.
+
+KSP1 / KSP2 on the main screen's portrait canvas (visual QA 2026-12-06, W-01 / W-04): ``waiting_portrait()`` puts
+LINK SEARCH below the header's second row (12.4u, the flight panels' top) with their 1.4u margins, LINK STATUS and
+CONNECTION below it; the planet's caption sits below the dial's bezel at 2.6u, clear of the crosshair (landscape
+keeps it in the dial and breaks the vertical crosshair round it). The hint, detail, network and build lines are
+lettered 1.25 times larger in portrait (2.6u for the foot lines). The header's second row frames only what it holds:
+without slot C (KSP 1's odometer in flight, else the game clock) its frame shrinks to the status button. Tests:
+``game_skin_waiting_*``, ``game_skin_header_second_row_frames_only_what_it_holds``.
 
 
 VAB ship report

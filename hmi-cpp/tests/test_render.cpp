@@ -7786,3 +7786,173 @@ TEST(waiting_globe_is_map_views_sphere_with_clouds_and_a_terminator) {
         }
     CHECK(white > 200);
 }
+
+// ------------------------------------------------------------------------------------------------------------------
+// Visual QA of the dual portrait screens, 2026-12-06 (docs/design-reviews/visual-qa-dual-20261206.md): KSP1 / KSP2.
+
+TEST(game_skin_waiting_panels_start_below_the_header_and_keep_its_margins) {
+    // W-04, K1-01, K2-01: LINK SEARCH's frame started on the header's second row (y~172 vs ~179) and 48 px in while
+    // the header starts at 12 px. Now every waiting frame starts below the second row, with the flight panels' 1.4u
+    // margins, and LINK STATUS / CONNECTION end above the detail and foot lines. With and without a cached planet.
+    for (const char* skin : {"ksp1", "ksp2"})
+        for (const char* kind : {"search", "lost", "noflight", "sim"})
+            for (const bool cached : {false, true}) {
+                if (cached && !png_supported()) continue;
+                std::unique_ptr<FakeLookCache> looks;
+                if (cached) looks = std::make_unique<FakeLookCache>();
+                PortraitMain m(skin);
+                Screen& s = m.screen;
+                const double u = s.canvas->u;
+                const std::string who = std::string(skin) + " " + kind + (cached ? " cached" : " empty");
+                std::vector<Canvas::LayoutBox> frames;
+                s.canvas->on_box = [&](const Canvas::LayoutBox& b) {
+                    if (b.kind == Canvas::LayoutBox::Frame && !b.title.empty()) frames.push_back(b);
+                };
+                const Snapshot snap = demo_waiting(kind);
+                s.display->draw(snap, 2);
+                s.canvas->flush();
+                s.canvas->on_box = nullptr;
+                const WaitingPortrait P = waiting_portrait(*s.canvas);
+                int seen = 0;
+                for (const auto& f : frames) {
+                    if (f.title != "LINK SEARCH" && f.title != "LINK STATUS" && f.title != "CONNECTION") continue;
+                    ++seen;
+                    if (f.r.y < game_header_bottom(*s.canvas) + .5 * u)
+                        check::fail(__FILE__, __LINE__, who + ": " + f.title + " starts on the header at y " + std::to_string(f.r.y));
+                    if (std::abs(f.r.x - 1.4 * u) > 2 && std::abs(f.r.right() - (s.canvas->w - 1.4 * u)) > 2)
+                        check::fail(__FILE__, __LINE__, who + ": " + f.title + " off the 1.4u margins");
+                    if (f.r.bottom() > P.detail_y - 1.5 * u)
+                        check::fail(__FILE__, __LINE__, who + ": " + f.title + " runs into the detail line");
+                }
+                CHECK_EQ(seen, 3);
+            }
+}
+
+TEST(game_skin_waiting_caption_is_clear_of_the_dial_and_large_enough) {
+    // W-01: with a cached planet the dial's vertical crosshair ran through "LINK SEARCH / ILLUSTRATION" (cap ~10 px
+    // on the 1680x2520 panel). Portrait: the caption sits below the bezel, inside LINK SEARCH, at 2.6u or more.
+    if (!png_supported()) return;
+    for (const char* skin : {"ksp1", "ksp2"}) {
+        FakeLookCache looks;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        const double u = s.canvas->u;
+        Rect caption;
+        s.canvas->on_layout_text = [&](const std::string& t, const Rect& r, const Canvas::LayoutBox*) {
+            if (t.find("ILLUSTRATION") != std::string::npos) caption = r;
+        };
+        s.display->draw(demo_waiting("search"), 2);
+        s.canvas->flush();
+        s.canvas->on_layout_text = nullptr;
+        const WaitingPortrait P = waiting_portrait(*s.canvas);
+        CHECK(caption.h > 0);
+        CHECK(caption.y > P.dial_y + 25.5 * u);           // below the bezel (1.2 x 24u + 1.5u), so below the crosshair
+        CHECK(caption.bottom() < P.search.bottom() - .75 * u);  // inside LINK SEARCH's frame
+        CHECK(caption.h >= 2.0 * u);  // a 2.6u font's line box
+    }
+}
+
+TEST(game_skin_portrait_texts_on_the_waiting_screen_are_readable) {
+    // K1-03, K2-44: the kRPC detail (~13 px cap), the network and build lines (~11 px) were too small on the main
+    // panel. Every live text of the waiting screens now has a line box of 2.0u or more (a 2.5u font or larger).
+    for (const char* skin : {"ksp1", "ksp2"})
+        for (const char* kind : {"search", "lost", "noflight"}) {
+            PortraitMain m(skin);
+            Screen& s = m.screen;
+            std::map<std::string, double> heights;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                const double h = r.h / s.canvas->u;
+                if (!heights.count(t) || h < heights[t]) heights[t] = h;
+            };
+            s.display->draw(demo_waiting(kind), 2);
+            s.canvas->on_text = nullptr;
+            for (const auto& [t, h] : heights)
+                if (h < 2.0) check::fail(__FILE__, __LINE__, std::string(skin) + " " + kind + ": \"" + t + "\" " + std::to_string(h) + "u");
+        }
+}
+
+TEST(game_skin_header_second_row_frames_only_what_it_holds) {
+    // K1-02, K2-27: outside flight the second header row's left ~70 % (slot C: KSP 1's odometer, the game clock) was
+    // an empty frame. Without a clock the row's frame now holds only the status button; with one it spans the row.
+    for (const char* skin : {"ksp1", "ksp2"}) {
+        const Color bg = std::string(skin) == "ksp2" ? Color{10, 14, 23} : Color{41, 44, 48};
+        const uint32_t bg_pixel = (uint32_t(bg.r) << 16) | (uint32_t(bg.g) << 8) | bg.b;
+        for (const int which : {0, 1, 2}) {
+            PortraitMain m(skin);
+            Screen& s = m.screen;
+            const double u = s.canvas->u;
+            Snapshot snap = which == 0 ? demo_waiting("search") : demo_facility("vab");
+            if (which == 2) snap.ut = 1234567;
+            s.display->draw(snap, 2);
+            s.canvas->flush();
+            // the row's frame edge just inside its top, from the left margin to well short of the status button
+            const int y = int(6.2 * u + 2), x0 = int(2 * u), x1 = int(s.canvas->w - 34 * u);
+            int background = 0;
+            for (int x = x0; x < x1; ++x) background += s.pixel(x, y) == bg_pixel;
+            const bool framed = background < (x1 - x0) / 2;
+            const std::string who = std::string(skin) + (which == 0 ? " waiting" : which == 1 ? " vab, no clock" : " vab, clock");
+            if (framed != (which == 2)) check::fail(__FILE__, __LINE__, who + ": " + std::to_string(background) + " background pixels");
+        }
+    }
+}
+
+TEST(game_skin_editor_header_cost_and_stage_captions_on_the_main_portrait) {
+    // K1-23, K2-34: the Spaceplane Hangar's header read "VAB · CONSTRUCTION". K1-24: COST without separators
+    // ("23400.0" next to FUNDS 2,087,801 elsewhere). K1-24, K2-32, K2-33: stage captions, VEHICLE captions and the
+    // basis line under 2.2u on the 1680x2520 panel.
+    for (const char* skin : {"ksp1", "ksp2"})
+        for (const char* scene : {"vab", "sph"}) {
+            PortraitMain m(skin);
+            Screen& s = m.screen;
+            std::map<std::string, double> heights;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                const double h = r.h / s.canvas->u;
+                if (!heights.count(t) || h < heights[t]) heights[t] = h;
+            };
+            s.display->draw(demo_facility(scene), 2);
+            s.canvas->on_text = nullptr;
+            const std::string who = std::string(skin) + " " + scene;
+            const std::string where = std::string(scene) == "sph" ? "SPH \xC2\xB7 CONSTRUCTION" : "VAB \xC2\xB7 CONSTRUCTION";
+            if (!heights.count(where)) check::fail(__FILE__, __LINE__, who + ": no \"" + where + "\" in the header");
+            if (std::string(scene) != "vab") continue;  // the SPH shows the facility page
+            CHECK(heights.count("23,400") == 1);
+            CHECK(heights.count("23400.0") == 0);
+            for (const char* t : {"STAGE", "DELTA-V", "TWR", "BURN", "MASS", "COST", "FUNDS"})
+                if (!heights.count(t) || heights[t] < 1.8)
+                    check::fail(__FILE__, __LINE__, who + ": " + t + " " + std::to_string(heights[t]) + "u");
+        }
+}
+
+TEST(game_skin_one_resource_keeps_a_row_sized_bar) {
+    // K1-14, K2-24: on EVA the single EVA PROPELLANT bar was stretched to the whole panel (~60-120 px) above its
+    // label's line. A row is at most 6u, its bar centred on the label.
+    for (const char* skin : {"ksp1", "ksp2"}) {
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        std::vector<Rect> bars;
+        s.display->on_gauge = [&](const std::string&, const Rect& r) { bars.push_back(r); };
+        s.display->draw(demo_eva(), 2);
+        s.display->on_gauge = nullptr;
+        CHECK(!bars.empty());
+        for (const Rect& b : bars) CHECK(b.h <= 3.0 * s.canvas->u);
+    }
+}
+
+TEST(ksp2_tiles_letter_unitless_values_like_the_others) {
+    // K2-05: INCLINATION and ECCENTRICITY (no unit word) were drawn smaller and lower than the tiles with a unit.
+    PortraitMain m("ksp2");
+    Screen& s = m.screen;
+    std::map<std::string, Rect> boxes;
+    s.canvas->on_text = [&](const std::string& t, const Rect& r) { boxes[t] = r; };
+    const Snapshot snap = demo(2);
+    s.display->draw(snap, 2);
+    s.canvas->on_text = nullptr;
+    const auto find = [&](const std::string& prefix) {
+        for (const auto& [t, r] : boxes)
+            if (t.rfind(prefix, 0) == 0) return r;
+        return Rect();
+    };
+    const Rect inc = find(fmt::str("%.2f", snap.inclination)), alt = find(fmt::str("%.1f", snap.altitude / 1000));
+    CHECK(inc.h > 0 && alt.h > 0);
+    CHECK(std::abs(inc.h - alt.h) <= 2);
+}
