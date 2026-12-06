@@ -4388,7 +4388,10 @@ TEST(descent_chips_never_cover_the_panel_title) {
                 }
                 if (!Rect(0, 0, size.first, size.second).contains(chip)) fail("chip off screen");
                 // the title the skin reported (Steampunk's whole plate) stays clear...
-                if (scene == FlightScene::Instruments && title.w <= 0) fail("no panel title to keep clear of");
+                // (Steampunk letters them inside the ORBIT well, under its plate, since visual QA 2026-12-06 T-02)
+                const bool in_well = std::string(skin) == "steampunk" && scene == FlightScene::Instruments;
+                if (scene == FlightScene::Instruments && title.w <= 0 && !in_well) fail("no panel title to keep clear of");
+                if (in_well && !s.display->last_orbit_rect.contains(chip)) fail("chip outside the ORBIT well");
                 if (title.w > 0 && chip.collides(title)) fail("chip on the panel title");
                 // ... and so does every letter drawn this frame outside the chip (titles, body names, readouts)
                 for (const auto& [t, r] : placed)
