@@ -17,7 +17,14 @@ namespace KSPSerialIO.Hmi
     /// <item>back from a facility dialog or the launch dialog: the Space Center's Escape key (the despawn event);</item>
     /// <item>back from the editor: its own exit button (save, then the Space Center), never with unsaved changes
     /// unless the HMI confirmed, and then the stock exit dialog asks on the PC;</item>
-    /// <item>back from the Tracking Station: its own leave button (save, then the Space Center).</item>
+    /// <item>back from the Tracking Station: its own leave button (save, then the Space Center);</item>
+    /// <item>launch (0.19.36.0): the editor's own Launch button, <c>EditorLogic.launchBtn</c>, whose scene-wired click
+    /// is <c>EditorLogic.launchVessel()</c>: ship name, the craft's auto-save, crew manifest, then the stock
+    /// <c>PreFlightCheck</c> (part count / size / mass limits, experimental parts, funds, facility operational, no
+    /// control source, launch site clear with its recover dialog) with its own dialogs on the PC; the site is the
+    /// editor's (VAB: launch pad, SPH: runway). Only while the button is usable (interactable =
+    /// EDITOR_LAUNCH unlocked, as <c>EditorLogic.UpdateUI</c>), no popup is open, the ship has parts (with none KSP's
+    /// root-part mode locks the button) and the request carried confirm.</item>
     /// </list>
     /// Runs on Unity's main thread (HmiContext.Update).
     /// </summary>
@@ -87,6 +94,24 @@ namespace KSPSerialIO.Hmi
                     // the second presses the stock button, whose own dialog (save / exit / cancel) asks on the PC.
                     if (!go.Confirm && Unsaved(editor)) return "unsaved";
                     editor.exitBtn.onClick.Invoke();
+                    return "ok";
+                }
+                case HmiSceneCommand.Action.Launch:
+                {
+                    EditorLogic editor = EditorLogic.fetch;
+                    if (!HighLogic.LoadedSceneIsEditor || editor == null)
+                    {
+                        reason = "not_in_editor";
+                        return "refused";
+                    }
+                    bool hasParts = editor.ship != null && editor.ship.parts != null && editor.ship.parts.Count > 0;
+                    bool usable = editor.launchBtn != null && editor.launchBtn.interactable &&
+                                  !InputLockManager.IsLocked(ControlTypes.EDITOR_LAUNCH);
+                    string status = HmiSceneCommand.LaunchCheck(hasParts, PopupDialog.CheckForOpenDialogs(), usable,
+                                                                go.Confirm, out reason);
+                    if (status != "ok") return status;
+                    // The same click as the mouse: launchVessel() and every stock check and dialog behind it.
+                    editor.launchBtn.onClick.Invoke();
                     return "ok";
                 }
                 case HmiSceneCommand.Action.LeaveTrackingStation:
