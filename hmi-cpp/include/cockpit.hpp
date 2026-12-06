@@ -165,6 +165,20 @@ public:
     float legend_units = 0;
     /// When > 0, the size Apollo / Steampunk lamps start fitting their legend from (S-020: MechJeb lists at 2.6u).
     float legend_base = 0;
+    /// When not empty, lamps size their symbol (Steampunk's bulb) as for this legend, so a group lettered at one size
+    /// (legend_units) also has one bulb size and one legend column (visual QA 2026-12-06, SP-01 / SP-02).
+    std::string sizing_legend;
+    /// Whether this skin's lamps are a bulb beside a painted legend (Steampunk). Then paint_cockpit letters each
+    /// group of lamps (chute states, chute safety, switches) at one size, the largest at which its longest legend
+    /// fits, stacks the four chute state lamps in one column so their legends get the block's width, and draws the
+    /// switches through switch_lamp() (visual QA 2026-12-06, SP-01 / SP-02). Off keeps a size per lamp.
+    virtual bool bulb_lamps() const { return false; }
+    /// A switch's name lamp: `lamp` at the top of the switch cell `face`, the lever in `lever` below it.
+    virtual void switch_lamp(Canvas& c, const Rect& face, const Rect& lamp_rect, const Rect& lever_rect,
+                             const std::string& legend, Lamp lit, bool art) {
+        (void)face, (void)lever_rect;
+        lamp(c, lamp_rect, legend, lit, art);
+    }
     /// True while paint_ribbon draws the scene tabs (skins with a tab look of their own: Steampunk).
     bool ribbon = false;
     /// The ribbon's fill (art).

@@ -173,7 +173,10 @@ void annunciator(Canvas& c, const Rect& r, const char* label, bool art, bool on,
             c.fill_rect(float(face.x + .2 * c.u), float(face.y + .2 * c.u), float(face.w - .4 * c.u), float(.25 * c.u),
                         WHITE);
         }
-        text(c, label, 1.8f, on ? INK : DIM, r.centerx(), r.centery(), Anchor::Center, r.w - 1.2 * c.u);
+        // AP-03 / AP-20 (visual QA 2026-12-06): 1.8u read about 10 px on the main portrait canvas; the legend takes
+        // 60 % of the lamp's height (up to the LABEL tier), still shrunk to the face's width.
+        const float units = float(std::clamp(r.h / c.u * .6, 1.8, double(type_ramp::LABEL.size)));
+        text(c, label, units, on ? INK : DIM, r.centerx(), r.centery(), Anchor::Center, r.w - 1.2 * c.u);
     }
 }
 }  // namespace
@@ -402,12 +405,22 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     const Rect shape = Rect::f(v.x + 2 * u, v.y + 5 * u, s.eva() ? v.w - 4 * u : v.w * .48 - 2 * u, v.h - 7 * u);
     if (!art) {
         d_.vessel_contents(shape, s, VesselStyle{BLACK, WHITE, Color{35, 46, 37}, GREEN, BLACK, WHITE});
+        // AP-01 / AP-03 (visual QA 2026-12-06): the four rows share the module's height (it starts 4u down and ends
+        // 1.1u above the frame) with a 0.8u margin, so the last bar stays on the black screen; the labels take what a
+        // row leaves above its bar (1.45u read ~10 px on the main portrait canvas), up to the CAPTION floor.
+        const double top = v.y + 5.2 * u, bottom = v.bottom() - 1.9 * u;
+        const double row = std::min(5.5 * u, (bottom - top) / 4), bar_h = std::min(1.5 * u, row * .22);
+        const float label_units = main_portrait(c) ? float(std::clamp((row - bar_h - .9 * u) / (1.15 * u), 1.45, double(VALUE_FLOOR)))
+                                                   : 1.45f;  // landscape: as before
+        const double pct_w = c.text_width(c.font(VALUE_FLOOR), "100%");
         for (int i = 0; i < 4 && !s.eva(); ++i) {
             auto r = resource(s, names[i]);
             const auto f = r ? r->fraction() : std::nullopt;
-            const double y = v.y + 7 * u + i * std::min(5.5 * u, (v.h - 9.6 * u) / 3);  // closer in a short well
-            text(c, labels[i], 1.45f, WHITE, v.x + v.w * .52, y, Anchor::MidLeft, v.w * .43);
-            const Rect bar = Rect::f(v.x + v.w * .52, y + 1.1 * u, v.w * .41, 1.5 * u);
+            const double y = top + i * row + (row - bar_h - .3 * u) / 2;
+            // the label keeps clear of the percentage at the row's right end
+            text(c, labels[i], label_units, WHITE, v.x + v.w * .52, y, Anchor::MidLeft,
+                 std::min(v.w * .43, v.right() - 2 * u - pct_w - .8 * u - (v.x + v.w * .52)));
+            const Rect bar = Rect::f(v.x + v.w * .52, top + (i + 1) * row - bar_h - .3 * u, v.w * .41, bar_h);
             c.rounded_rect(bar, 2, Color{42, 48, 43});
             if (f) c.fill_rect(float(bar.x), float(bar.y), float(bar.w * *f), float(bar.h), GREEN);
             text(c, f ? fmt::str("%.0f%%", 100 * *f) : "--", VALUE_FLOOR, GREEN, v.right() - 2 * u, y, Anchor::MidRight,
@@ -488,7 +501,7 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
     // Clickable as COCKPIT's SAS mode buttons (R-010): instrument_buttons() places them.
     const auto buttons = instrument_buttons(c, "apollo", false);
     const double y = instrument_face(buttons, Ctl::Mode0).y;
-    if (art) text(c, "SAS MODE", 1.7f, INK, nav.x + 2 * u, y - 1.5 * u, Anchor::MidLeft, nav.w * .2);
+    if (art) text(c, "SAS MODE", VALUE_FLOOR, INK, nav.x + 2 * u, y - 1.7 * u, Anchor::MidLeft, nav.w * .2);  // AP-03
     for (int i = 0; i < 10; ++i) {
         const Rect r = instrument_face(buttons, ctl_at(Ctl::Mode0, i));
         annunciator(c, r, modes[i].second, art, !art && s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first);

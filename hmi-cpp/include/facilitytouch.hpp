@@ -16,6 +16,7 @@
 #include "cockpit.hpp"
 #include "keyboard.hpp"
 #include "model.hpp"
+#include "netinfo.hpp"
 
 namespace ksphmi {
 
@@ -129,6 +130,9 @@ struct TouchPanelView {
 /// Draw the touch panel (the whole canvas, no header): art pass (`art` true: frames, key housings, titles) or the live
 /// pass (lit / pending keys, veils, the craft, status and reply text).
 void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelView& v, CockpitPainter& p);
+/// The status panel's lines under the state: the link details (addresses hidden when `hide`, as on the main screen),
+/// then what appears here and where KSP is awaited (the simulator when the snapshot comes from it).
+std::vector<std::string> touch_status_lines(const Snapshot& s, bool hide = addresses_hidden());
 /// The art cache key of the touch panel for `s` (the art depends on the kind and the place only).
 std::string touch_panel_key(const Snapshot& s);
 

@@ -16,6 +16,20 @@
 
 namespace ksphmi {
 
+/// The touch screen's own chrome (status bar, control strip, MAIN SCREEN sheet) in the skin's typeface and colours
+/// (visual QA 2026-12-06 K1-06, K2-42, AP-22, SP-28: they were Classic's navy and the plain sans in every skin).
+struct ChromeStyle {
+    std::string face;           ///< the skin's typeface ("" : the canvas's default, Classic)
+    Color bg{}, rule{}, panel{}, frame{};  ///< bar fill, its rule, an unlit key's face and its rim
+    Color value{}, label{}, muted{};       ///< key legends, the vessel line, NO CAUTION / unusable keys
+    Color accent{}, accent_ink{};          ///< a lit key and its legend
+    Color band_ink{};           ///< legends on the caution / SIMULATOR bands
+};
+/// Each skin's chrome; unknown names get Classic's.
+ChromeStyle chrome_style(const std::string& skin);
+/// The skin's typeface file ("" for Classic's default face).
+std::string skin_typeface(const std::string& skin);
+
 /// What the bar shows, worked out from the snapshot alone (unit tested; the painter only lays it out).
 struct TouchStatus {
     std::string link;            ///< "LIVE", "STALE 12s", "SEARCHING", "LINK LOST"
@@ -42,7 +56,7 @@ TouchStatus touch_status(const Snapshot& s, double now, const std::string& skin,
 enum class StatusTap { Nothing, DismissNotice };
 StatusTap touch_status_tap(const Box& bar, const TouchStatus& st, int x, int y);
 
-/// Paint the bar into `bar` of the touch overlay (plain theme colours, like the control strip, in every skin).
-void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st);
+/// Paint the bar into `bar` of the touch overlay in the skin's chrome (default: Classic's).
+void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st, const ChromeStyle& style = chrome_style(""));
 
 }  // namespace ksphmi

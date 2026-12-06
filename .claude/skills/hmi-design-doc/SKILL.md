@@ -144,3 +144,7 @@ background, never with copied rows, which ghost the neighbouring line). Check th
   `swift script.swift` fails to link AppKit in JIT) and Read the page PNGs. Headless Chrome `--screenshot` of
   an HTML anchor deep in a long page comes out blank. Do not use `loading="lazy"` images: Chrome may print
   them empty.
+* Waiting screens with a planet need a look cache, but not kspsim: point `KSPHMI_LOOK_CACHE` at a temp dir holding a
+  synthetic `Kerbin-<fnv1a32 of the PNG bytes, 8 hex>.png` (any 256x128 RGBA PNG) and `Kerbin%23normal-<hash>.png`
+  (flat 128,128,255), as the render tests' FakeLookCache does, then `ksphmi --dual --demo-waiting search`. In bash
+  use `env KSPHMI_LOOK_CACHE=... ./ksphmi`: an assignment produced by `${VAR:+X=Y}` is not an assignment.

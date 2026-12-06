@@ -849,7 +849,7 @@ HMI_CROSS_DEBS="g++-13-aarch64-linux-gnu gcc-13-aarch64-linux-gnu cpp-13-aarch64
   gcc-13-aarch64-linux-gnu-base gcc-13-cross-base binutils-aarch64-linux-gnu libstdc++-13-dev-arm64-cross
   libgcc-13-dev-arm64-cross libstdc++6-arm64-cross libgcc-s1-arm64-cross"
 # The test programs the Pi runs before a cross-built ksphmi replaces the running one (ctest's C++ tests).
-HMI_PI_TESTS="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_audio_tests ksphmi_render_tests"
+HMI_PI_TESTS="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_audio_tests ksphmi_render_tests ksphmi_label_tests"
 # ksphmi has top priority on the Pi (user, 2026-12-05): the tests and builds a deploy runs there take nice 15 and the
 # idle I/O class (no root needed), so they never starve a running HMI. Put first in a remote script: it lowers that
 # shell, and with it every program the script starts.

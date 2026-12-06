@@ -294,6 +294,15 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   run's PNG needs `LD_LIBRARY_PATH` / `KSPHMI_FONT` from `hmi_env` (build/hmi-cpp-deps) when SDL2 is not installed.
   A new skin screen kind must be keyed in ApolloSkin::key_for / GameSkin::draw or the cached art of the last
   screen stays under it. Render tests compare on_text output with spaces removed (letter-spaced skins draw glyph runs).
+- Lessons from the 2026-12-06 visual QA (scene files): `CockpitPainter::legend_base` is ignored by Classic's lamp
+  (clamped to 1.7u), and a font's "-" is a few pixels whatever the size, so MechJeb's steppers draw bars
+  (`stepper_glyph`) instead of "-" / "+" legends. Apollo / Steampunk right-align segment windows inside their face:
+  put a caption at the face's right (TopRight), not its left, or it ends up far from the digits. Layout-only
+  regressions live in `tests/test_qa_scenes.cpp` (its own small `Surface` canvas; no Display needed), registered
+  as ctest `qa_scenes`. The three render failures on the Mac (Steampunk STOWED, 1260x840 IMPACT, Classic portrait
+  resource labels) predate it (Arial vs FreeSans).
+  The CAMERAS main-portrait 1.2u margin is deliberate (test_render requires the picture within 3u of the canvas
+  width and as large as the landscape one): the 2.5u margin of SIM-02 needs a design decision first.
 - Unverified until pc-hub deploys: two KMSDRM windows on the V3D, the touch orientation on the mounted panel, GPU time
   (`perf (touch)` / `perf (main)` lines). Rollback without a deploy: `dual = "off"` in config.local.toml.
 
@@ -415,6 +424,15 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - A build tree OUTSIDE `hmi-cpp/` (e.g. `cmake -B ~/wk/devKSP/p2-builds/x`) cannot find `assets/`: ctest then fails
   with "planet material ./assets/bodies/kerbin.bmp: Parameter 'src' is invalid" and vessel fixture counts. Run
   `KSPHMI_APP_DIR=<checkout>/hmi-cpp ctest --test-dir <build>` (and the same for `ksphmi_render_tests`).
+- Arial Bold (Mac fallback) is wider than the Pi's FreeSans Bold: a label fitted to a room shrinks more on the Mac,
+  so "smaller than landscape" checks fail only there (visual QA T-03, Classic gauge labels). Fit to the room the
+  cell really has instead of loosening the check; a label that fits at full size is unchanged on the Pi.
+- SDL's software rasteriser (every `--screenshot`, the tests) can leave the pixel row just above a triangle fan's
+  horizontal edge open: `Canvas::rounded_rect` showed its backing through the top-left corner (CL-20). Opaque fills
+  overlap the corner fans by a row; check corner work with a pixel test, not by eye.
+- Every address a screen draws goes through `shown_address()`, also on the touch panel (CL-13): `Display`
+  registers the kRPC host with `add_hidden_name()`. Test hidden output with the `hide` overloads
+  (`shown_address(text, names, true)`, `touch_status_lines(s, true)`): the test build does not set the option.
 - The `screenshots` / `web_service` ctests can fail when several agents build and test in parallel on one Mac;
   `ctest --rerun-failed` passing alone shows it was contention, not the change.
 - Link status (R-007): `Snapshot::link_lost` is set in `Source::publish` (Connecting after a published link);
@@ -1188,6 +1206,40 @@ the cockpit layout render test): update them.
   `source = "sim"`, then `"game"` from a background `sleep 20`, `--screenshot X --seconds 32` lands on the waiting
   screen. Start kspsim with `exec` in its subshell or `kill $!` leaves python running on the ports.
 
+## Steampunk legends and the Mac's glyph widths (visual QA 2026-12-06)
+
+- Steampunk letters each glyph as its own `c.text()`, so `on_text` reports single letters ("S 13 px" in a census
+  failure is the first letter of STOWED). Fits are width-based: the Mac's FreeType gives slightly wider Cinzel than
+  the Pi's, so a legend fitted at the edge on the Pi drops below the census floor on the Mac. Fix such cases with
+  room (bulb shrinks, column layouts, legend across the cell), never with a Mac-only branch.
+- `CockpitPainter::bulb_lamps()` (Steampunk): one legend size and one bulb per lamp group, chute lamps in one column,
+  narrow SYSTEMS cells put the legend across the cell (`switch_lamp`). Indicator rects can move per painter; control
+  rects (`face`) are hit areas and stay in the shared layout.
+- Steampunk DESCENT chips live in the ORBIT well's top band (`DescentTitleScope` with an empty keepout); the
+  plot starts 5u below the well's top, so the band is free.
+- Waiting screens with a planet need a look cache: copying `~/.cache/ksphmi/looks` into a temp
+  `XDG_CACHE_HOME/ksphmi/looks` is enough for local renders (never commit the renders: game art).
+- The session scratchpad can be shared with other agents of the same hub: keep scripts in your own subfolder.
+- Regression tests for these: `hmi-cpp/tests/test_skins_qa.cpp` (ctest `skins_qa`).
+
+## Shared-file QA fixes: chrome, badge, orbit pins (visual QA 2026-12-06, leftovers)
+
+- The touch overlays (status bar, control strip, MAIN SCREEN sheet) take `chrome_style(skin)` (`touchstatus.hpp`):
+  face + colours per skin; `main.cpp` passes the touch Display's skin and puts it in the overlay's repaint key.
+  `skin_typeface(skin)` is the one place that maps a skin to its font file (Display's SIMULATOR badge uses it too).
+- `apollo.cpp`'s `brass` is thread_local and set only while ApolloSkin draws: code called from outside (e.g.
+  `ApolloSkin::badge_slot` from Display) must test the member `steampunk_`, or it takes Apollo's branch.
+- `Canvas::on_text` is NOT copied into art canvases (`same_screen_as` copies `on_box` / `on_layout_text` only): a
+  legend engraved in cached art (Apollo waiting annunciator) is seen in tests through `on_box` (Key title).
+- Text rect heights are not the size in units: Barlow Condensed reports about 0.76 x units (1.51u -> 1.15u high).
+  Check sizes against measured heights, and compare a portrait change with the landscape layout test
+  (`main_portrait_instruments_and_glance...`: portrait never smaller than landscape) before growing landscape text.
+- ORBIT pins (`Display::orbit_pin`) lengthen their stem (up to +2.4u) when every side is covered (vessel icon at
+  Pe); time-tick labels are placed after `place_orbit_tags()`, across the trajectory, skipped when they would cover
+  a HARD reservation (`overlap(box) >= 2 x area`; the planet is SOFT).
+- A light veil (alpha 36) keeps a dimmed key's legend at 4.5:1 on KSP1's grey keys; the cockpit's 150 gave 3:1.
+  Tests: `hmi-cpp/tests/test_skins_qa.cpp` (contrast measured as brightest / median luminance in the key).
+
 ## Contract popups, scene text sizes and out-of-tree ctest (2026-12-05, P2 R-013/R-017/R-031/R-032)
 
 - `ctest` with a build dir outside `hmi-cpp/` (e.g. `~/wk/devKSP/p2-builds/X`) cannot find `assets/` ("font not
@@ -1225,6 +1277,17 @@ the cockpit layout render test): update them.
 - Draw every icon (vessel, Sun mark) before `place_orbit_tags()`: an icon drawn later lands on a label. The placer
   tries two farther rings before its fallback, which minimises weighted overlap (planet disc `SOFT`, the rest `HARD`).
   Integrated with larger text (R-006) the old first-inside fallback put plates on the disc and under the vessel.
+- Visual QA 2026-12-06: `place()` now tries the four corners after the four sides on every ring and its fallback
+  weighs all 24 positions. `segment_hits` / `polyline_hits` keep a label off a drawn line (descent impact time,
+  ground-map labels: test the polyline, not per-segment bounding boxes, which block every spot near a diagonal);
+  `segment_outside` breaks a leader drawn after pins. Map pins under the active vessel rise on a stalk
+  (`Frame::above`; lifted pins join it so a later pin such as DN rises over them, else the texts-overlap test fails).
+- Where things are drawn: the ORBIT inset/scene pins, apsis tags, time ticks, EVA IMPACT/ATM pins, vessel icon and
+  the descent title chips (`descent_title_chips`) live in `display.cpp` (`orbit_pin`, `inertial_orbit`), not in
+  `orbitview.cpp` (orbit maths only) or `orbitscene.cpp` (scene layout and data column).
+- A render test for "line through a label": collect the label rect with `Canvas::on_text`, keep the ones inside
+  the plot (`last_orbit_rect` / `orbit_scene_layout(...).view`), count line-coloured pixels in it with
+  `Screen::pixel`. Lettered skins (Steampunk) report spaced capitals to `on_text`: skip them for text matching.
 
 ## Rules for hmi-cpp and the Pi (moved from CLAUDE.md, 2026-12-05)
 

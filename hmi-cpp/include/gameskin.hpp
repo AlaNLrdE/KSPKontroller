@@ -13,6 +13,18 @@
 namespace ksphmi {
 class Display;
 std::string game_skin_font(bool redux);
+/// KSP1 / KSP2 waiting screens (LINK SEARCH, LINK LOST, NOT IN FLIGHT) on the main screen's portrait canvas: LINK
+/// SEARCH across the width below the header's second row, LINK STATUS and CONNECTION side by side below it, the
+/// detail, network and build lines at the foot (visual QA 2026-12-06, W-01 / W-04).
+struct WaitingPortrait {
+    Rect search, status, connection;
+    double dial_y = 0;     ///< the dial's centre (the cached planet's crosshair)
+    double caption_y = 0;  ///< "LINK SEARCH / ILLUSTRATION", below the dial's bezel
+    double detail_y = 0, net_y = 0, build_y = 0;
+};
+WaitingPortrait waiting_portrait(const Canvas& c);
+/// The bottom of the KSP1 / KSP2 header's second row on the main screen's portrait canvas.
+double game_header_bottom(const Canvas& c);
 class GameSkin {
    public:
     GameSkin(Display& display, bool redux);

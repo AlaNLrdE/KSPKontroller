@@ -32,6 +32,8 @@
 #include "events.hpp"
 #include "camerascene.hpp"
 #include "theme.hpp"
+#include "steampunk.hpp"
+#include "touchstatus.hpp"
 
 namespace ksphmi {
 
@@ -143,6 +145,7 @@ Display::Display(const Config& cfg, Canvas& canvas)
       cfg_(cfg),
       config_skin_(known_skin(cfg.display.skin) || cfg.display.skin == "auto" ? cfg.display.skin : "auto"),
       skin_(config_skin_ == "auto" ? auto_skin("") : config_skin_) {
+    add_hidden_name(cfg.krpc.address);  // the touch panel of every skin hides it too (visual QA CL-13 / SIM-05)
     orbit_art_ = std::make_unique<OrbitArt>();
     target_art_ = std::make_unique<OrbitArt>();
     if (const char* file = std::getenv("KSPHMI_GAME_ART"); file && *file) {  // --demo / screenshots: a synthetic atlas
@@ -426,7 +429,10 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
         const Rect& r = cells[size_t(i)];
         // D-007: on the main screen of two displays (no touch) the unlit modes are dark lamps, not raised buttons
         c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : c_.main_of_two ? BG : Color{36, 44, 58});
-        c_.text(vessel_mode_name(static_cast<VesselMode>(i)), 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
+        // CL-10: 1.2u read ~9 px on the main portrait canvas; there the legends take what their cell allows.
+        const std::string name = vessel_mode_name(static_cast<VesselMode>(i));
+        const float units = main_portrait(c_) ? fit_units(c_, name, 1.7f, r.w - .6 * u, 1.2f) : 1.2f;
+        c_.text(name, units, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
     }
     vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 7.5 * u, rect.w - 2.4 * u, rect.h - 8.7 * u), s,
                     VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
@@ -622,8 +628,12 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
     const bool will_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
     const bool caption = (offer_3d && !vessel_mode_plain(vessel_mode_)) ||
                          (vessel_mode_ == VesselMode::Real && !(offer_3d && will_3d && model_ready(model)));
+    // The main portrait canvas letters the caption at the VALUE_FLOOR size (visual QA CL-10, K1-29, K2-04, SP-07:
+    // ~9 px there), and its row is always kept clear: the mini panel's craft covered "WIREFRAME" (AP-02).
+    const float caption_units = main_portrait(c_) ? VALUE_FLOOR : 1.4f;
+    const double caption_row = caption_units * u + .6 * u;
     const double caption_y = plot.y + .1 * u;
-    if (caption && plot.h > 12 * u) plot.y += int(2.0 * u), plot.h -= int(2.0 * u);
+    if (caption && plot.h > 3 * caption_row) plot.y += int(caption_row), plot.h -= int(caption_row);
     model_drawn_ = false;
     if (plot.w > 4 && plot.h > 4) {
         vessel_spinning_ = !spin_hold_;
@@ -658,10 +668,10 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         }
         if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
-            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, caption_y);
+            c_.text(tag, caption_units, Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         } else if (vessel_mode_ == VesselMode::Real && !model_drawn_) {  // REAL without a model: the wireframe, and why
             const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
-            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, caption_y);
+            c_.text(note, fit_units(c_, note, caption_units, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         }
     }
     // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
@@ -726,8 +736,26 @@ void Display::kerbal_card(const Rect& area, const Snapshot& s, const VesselStyle
     c_.ring(float(cx), float(by), float(badge), line, style.outline);
     const Rect visor = Rect::f(cx - badge * .62, by - badge * .38, badge * 1.24, badge * .78);
     c_.rounded_rect(visor, float(badge * .3), style.fuel);
-    c_.rounded_rect(visor.inflate(-std::max(2.0, badge * .1), -std::max(2.0, badge * .1)), float(badge * .22),
-                    style.background);
+    const Rect glass = visor.inflate(-std::max(2.0, badge * .1), -std::max(2.0, badge * .1));
+    c_.rounded_rect(glass, float(badge * .22), style.background);
+    // K1-13 / K2-26 / SP-17 (visual QA 2026-12-06): the empty visor read as a missing picture. A kerbal's face behind
+    // the glass: green skin, two round eyes and a grin, drawn from shapes (no game art).
+    {
+        const Rect face = glass.inflate(-std::max(1.0, badge * .05), -std::max(1.0, badge * .05));
+        c_.rounded_rect(face, float(badge * .2), Color{118, 186, 74});
+        const double ex = face.w * .2, ey = face.y + face.h * .4, er = std::max(1.5, face.h * .17);
+        for (double sx : {-1.0, 1.0}) {
+            c_.circle(float(face.centerx() + sx * ex), float(ey), float(er), Color{244, 244, 236});
+            c_.circle(float(face.centerx() + sx * ex + er * .25), float(ey + er * .1), float(er * .45), Color{16, 18, 16});
+        }
+        std::vector<Pt> grin;
+        const double gw = face.w * .26, gy = face.y + face.h * .7, gh = face.h * .12;
+        for (int i = 0; i <= 12; ++i) {
+            const double t = i / 12.0 * 2 - 1;  // -1..1 across the mouth
+            grin.push_back(Pt{float(face.centerx() + t * gw), float(gy + (1 - t * t) * gh)});
+        }
+        c_.polyline(grin, false, std::max(1.0f, float(badge * .05)), Color{30, 52, 22});
+    }
     // The lines: centred under the badge, or left-aligned beside it and centred on it vertically (measured first).
     const double tx = beside ? cx + badge + 3 * u : cx, room = beside ? area.right() - u - tx : area.w - 2 * u;
     const Anchor anchor = beside ? Anchor::TopLeft : Anchor::MidTop;
@@ -1009,16 +1037,26 @@ bool Display::animate() {
 void Display::draw_screen(const Snapshot& snap, double now) {
     draw_scene(snap, now);
     if (!snap.source_label.empty() && !bare_flight(c_, snap)) {  // touch screen in flight: in its status bar
-        source_badge(snap.source_label);
+        source_badge(snap.source_label, snap.state == State::Flight);
         c_.flush();
     }
 }
 
-void Display::source_badge(const std::string& label) {
+void Display::source_badge(const std::string& label, bool flight) {
     const double u = c_.u;
-    Font& f = c_.font(2.6f, true);
+    // Visual QA AP-17 / SP-26 (2026-12-06): the badge is lettered in the skin's own face (it was the plain sans in
+    // every skin) and sits in a free part of the skin's header instead of across its plates.
+    const std::string face = skin_typeface(skin_);
+    std::optional<TypefaceScope> typeface;
+    if (!face.empty()) typeface.emplace(c_, face);
+    float units = 2.6f;
+    Rect slot;
+    if (skin_ == "apollo" && apollo_) slot = apollo_->badge_slot(c_, flight);
+    if (skin_ == "steampunk" && steampunk_) slot = steampunk_->badge_slot(c_, flight);
     const double pad = 1.4 * u;
-    const double w = c_.text_width(f, label) + 2 * pad, h = f.height() + 0.6 * u;
+    if (slot.w > 0) units = std::min(units, float(slot.h * .62 / u));
+    Font& f = c_.font(units, true);
+    const double w = c_.text_width(f, label) + 2 * pad, h = slot.w > 0 ? slot.h : f.height() + 0.6 * u;
     // KSP1 / KSP2 on the main screen's portrait canvas: slot B fills the middle of the first header row, so the badge
     // sits in the second row's free middle (between KSP 1's odometer / the clock and the status button).
     const bool game = skin_ == "ksp1" || skin_ == "ksp2", second_row = main_portrait(c_) && game;
@@ -1028,11 +1066,12 @@ void Display::source_badge(const std::string& label) {
     // button, Steampunk at the free right end of its name plate.
     if (!main_portrait(c_) && game) x = c_.w * .62, y = 3.5 * u - h / 2;
     if (!main_portrait(c_) && skin_ == "steampunk") x = c_.w * .35 - 1.2 * u - w / 2 - u, y = 3.55 * u - h / 2;
+    if (slot.w > 0) x = slot.centerx(), y = slot.y;
     const Rect box = Rect::f(x - w / 2, y, w, h);
     c_.rounded_rect(box.inflate(0.5 * u, 0.5 * u), static_cast<float>(0.9 * u), Color{30, 18, 0, 255});
     c_.layout_box({Canvas::LayoutBox::Cover, box.inflate(u, u), {}, {}, ""});
     c_.rounded_rect(box, static_cast<float>(0.8 * u), Color{255, 176, 40, 255});
-    c_.text(label, 2.6f, Color{20, 14, 0, 255}, x, box.centery(), Anchor::Center);
+    c_.text(label, units, Color{20, 14, 0, 255}, x, box.centery(), Anchor::Center);
 }
 
 namespace {
@@ -1442,6 +1481,15 @@ void Display::header(const Snapshot& snap, double now) {
     } else if (snap.state == State::NoVessel && find_view(snap.scene)) {
         c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
         c_.text(find_view(snap.scene)->subtitle, 3.0, LABEL, 2.5 * u, top + 5.4 * u);
+    } else if (!tracking_shown(snap)) {
+        // The waiting screens carry the facility screens' title too (visual QA CL-20: the header was empty).
+        const bool sim = !snap.source_label.empty();
+        const char* sub = snap.state == State::NoVessel ? "NOT IN FLIGHT"
+                          : snap.link_lost              ? "LINK LOST"
+                          : sim                         ? "LINK SEARCH  \xC2\xB7  SIMULATOR"
+                                                        : "LINK SEARCH";
+        c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
+        c_.text(sub, 3.0, LABEL, 2.5 * u, top + 5.4 * u);
     }
     // One link vocabulary in every skin (R-007): SEARCHING amber, LINK LOST red, NO DATA 10s amber, LIVE / CONNECTED.
     const LinkStatus link = link_status(snap, now);
@@ -1683,8 +1731,12 @@ void Display::vab_report(const Snapshot& snap) {
     c_.text("BURN", 1.8, MUTED, c_burn, ty, Anchor::TopRight);
     c_.text("FIRES", 1.8, MUTED, c_events, ty);
     c_.line({float(px), float(ty + 3 * u)}, {float(pr), float(ty + 3 * u)}, line, GRID);
-    const double row0 = ty + 4 * u, pitch = 9.5 * u;
-    const int rows = std::max(1, static_cast<int>((dvp.bottom() - 1.5 * u - row0) / pitch));
+    const double row0 = ty + 4 * u, avail = dvp.bottom() - 1.5 * u - row0;
+    // SIM-03 (visual QA 2026-12-06): four stages were paged 3 + 1 although they fit at a closer pitch (7.8u still
+    // holds a row's figures and its two detail lines).
+    double pitch = 9.5 * u;
+    if (const double n = double(r.stages.size()); n * pitch > avail && n * 7.8 * u <= avail) pitch = avail / n;
+    const int rows = std::max(1, static_cast<int>(avail / pitch + 1e-6));
     if (pending && r.empty_craft()) {  // KSP never computes delta-v without parts: not "calculating"
         c_.text("EMPTY CRAFT", 3.4, VALUE, dvp.centerx(), row0 + 3 * u, Anchor::MidTop);
         c_.text("Add parts to see the delta-v report", 2.2, MUTED, dvp.centerx(), row0 + 9 * u, Anchor::MidTop);
@@ -1707,8 +1759,9 @@ void Display::vab_report(const Snapshot& snap) {
         c_.text(std::isfinite(st.delta_v) ? fmt::str("%.0f", st.delta_v) : "--", 3.0, VALUE, c_dv, y, Anchor::TopRight);
         c_.text(std::isfinite(st.delta_v_vac) ? fmt::str("%.0f", st.delta_v_vac) : "--", 2.4, LABEL, c_vac, y + .5 * u,
                 Anchor::TopRight);
-        c_.text(std::isfinite(st.twr) ? fmt::str("%.2f", st.twr) : "--", 3.0, twr_color, c_twr, y, Anchor::TopRight);
-        c_.text(std::isfinite(st.burn) ? fmt::duration(st.burn, day_hours_) : "--", 2.4, LABEL, c_burn, y + .5 * u,
+        // SIM-03: a stage without engines has no TWR or burn ("0.00" and "0s" read as values)
+        c_.text(std::isfinite(st.twr) && st.twr > 0 ? fmt::str("%.2f", st.twr) : "--", 3.0, twr_color, c_twr, y, Anchor::TopRight);
+        c_.text(std::isfinite(st.burn) && st.burn > 0 ? fmt::duration(st.burn, day_hours_) : "--", 2.4, LABEL, c_burn, y + .5 * u,
                 Anchor::TopRight);
         const std::string ev = events_text(st);
         if (!ev.empty()) c_.text(ev, fit_units(c_, ev, 2.0f, pr - c_events), LABEL, c_events, y + .7 * u);
@@ -1955,7 +2008,7 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
     c_.text(snap.eva()  ? "CARRIED BY THE KERBAL \xC2\xB7 KSP UNITS"
             : native ? "VESSEL TOTALS \xC2\xB7 NATIVE UNITS"
                      : "VESSEL TOTALS \xC2\xB7 KSP UNITS",
-            1.7, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);
+            main_portrait(c_) ? VALUE_FLOOR : 1.7f, MUTED, rect.right() - 1.3 * u, rect.y + u, Anchor::TopRight);  // CL-10
     if (!snap.systems) {
         c_.text("Resource data unavailable", 2.4, MUTED, rect.centerx(), rect.centery(), Anchor::Center);
         return;
@@ -1983,10 +2036,14 @@ void Display::resources(const Rect& rect, const Snapshot& snap) {
         auto l = gauges::layout(rect.x + .6 * u, rect.y + 4.2 * u, rect.w - 1.2 * u, rect.h - 4.6 * u,
                                 static_cast<int>(names.size()), text_h, .4 * u);
         g.radius = l.radius;
+        // The labels may use the cell's width less a small margin on the main portrait canvas, whose four cells are
+        // narrower in units than landscape's: with a wider fallback font (Arial on a Mac) the labels shrank below
+        // the landscape size there (visual QA T-03). A label that fits at full size is unchanged.
+        const double margin = main_portrait(c_) ? .8 * u : 2 * u;
         double room = 1e300;
         for (const auto& cell : l.cells) {
             g.cells.push_back({cell.cx, cell.cy, cell.cell_x, cell.cell_w});
-            room = std::min(room, cell.cell_w - 2 * u);
+            room = std::min(room, cell.cell_w - margin);
         }
         int widest = 1;
         for (int n : names) widest = std::max(widest, c_.text_width(c_.font(GAUGE_LABEL), resource_labels[n]));
@@ -2226,20 +2283,33 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bo
     }
     // S-016: the ORBIT scene's 68u plot letters its pins at 3.0u (the 30u inset keeps 1.7u).
     const float units = orbit_detail ? 3.0f : 1.7f;
-    const double w = c_.text_width(c_.font(units), legend) + 1.0 * u, h = (orbit_detail ? 3.4 : 2.3) * u,
-                 tip = (orbit_detail ? 1.0 : .75) * u;
+    const double w = c_.text_width(c_.font(units), legend) + 1.0 * u, h = (orbit_detail ? 3.4 : 2.3) * u;
+    double tip = (orbit_detail ? 1.0 : .75) * u;
     Rect box;
     std::vector<Pt> shape;
     auto P = [](double x, double y) { return Pt{static_cast<float>(x), static_cast<float>(y)}; };
     // An upward pin on top of an earlier one (IMPACT and Ap a few pixels apart on a descent, visual QA 2026-12-05)
     // turns to the side that is free: its tip stays on the point.
     // The side covering the least (a planet's disc weighs little next to a pin or the vessel icon).
+    // Visual QA 2026-12-06 (SIM-01, CL-01, AP-08, K1-12, K2-25, SP-17): a pin on the vessel icon (Pe with the vessel at
+    // periapsis, IMPACT and Ap beside a kerbal) was covered by it on every side: the pin's stem then grows, up to
+    // twice, so its legend stands clear of the icon; the first free candidate wins, else the least covered.
     if (dir == 0 && !orbit_labels_.free(Rect::f(p.x - w / 2, p.y - tip - h, w, h))) {
-        const Rect sides[] = {Rect::f(p.x - w / 2, p.y - tip - h, w, h), Rect::f(p.x + tip, p.y - h / 2, w, h),
-                              Rect::f(p.x - tip - w, p.y - h / 2, w, h)};
-        long best = orbit_labels_.overlap(sides[0]);
-        for (int i = 1; i < 3; ++i)
-            if (const long o = orbit_labels_.overlap(sides[i]); o < best) best = o, dir = i;
+        const double base = tip;
+        long best = -1;
+        int best_dir = 0;
+        double best_tip = tip;
+        for (double lift : {0.0, 1.2 * u, 2.4 * u}) {
+            const double t = base + lift;
+            const Rect sides[] = {Rect::f(p.x - w / 2, p.y - t - h, w, h), Rect::f(p.x + t, p.y - h / 2, w, h),
+                                  Rect::f(p.x - t - w, p.y - h / 2, w, h)};
+            for (int i = 0; i < 3; ++i) {
+                const long o = orbit_labels_.free(sides[i]) ? 0 : orbit_labels_.overlap(sides[i]) + 1;
+                if (best < 0 || o < best) best = o, best_dir = i, best_tip = t;
+            }
+            if (best == 0) break;
+        }
+        dir = best_dir, tip = best_tip;
     }
     if (dir == 0) {
         box = Rect::f(p.x - w / 2, p.y - tip - h, w, h);
@@ -2735,7 +2805,15 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
             if (to - from < 2 * PI) solid(*conic, from, to, orbit_style.planned, orbit_width * 2.4f, Vec3{}, std::nullopt);
         }
     }
-    // Time marks ahead on the current orbit: one period (open: until it leaves the view), about eight of them.
+    // Time marks ahead on the current orbit: one period (open: until it leaves the view), about eight of them. Their
+    // labels wait for the pins and tags (visual QA 2026-12-06 CL-03, K1-07, K2-12, SP-10, AP-11: "+20m" under the Ap
+    // pin, struck through by the orbit): each stands clear of its tick outwards and is drawn only where it is free.
+    struct TickLabel {
+        std::string text;
+        Pt at;
+        double ox, oy;
+    };
+    std::vector<TickLabel> tick_labels;
     if (conic && !orbit_tiny_ && mean_motion(*conic, state.mu)) {
         const double n = *mean_motion(*conic, state.mu);
         std::optional<double> horizon;
@@ -2746,6 +2824,7 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
             if (auto end = seconds_between(*conic, state.mu, now_anomaly, current_span->to); end && (!horizon || *end < *horizon))
                 horizon = end;
         if (horizon && *horizon > 0) {
+            tick_labels.clear();
             const double step = tick_step(*horizon / 8);
             const Color tick = mix(BG, VALUE, .55);
             for (int k = 1; k <= 24 && k * step < *horizon - .3 * step; ++k) {
@@ -2762,9 +2841,11 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
                             {static_cast<float>(p.x + dy * half), static_cast<float>(p.y - dx * half)}},
                            false, static_cast<float>(std::max(1.0, .14 * u)), tick);
                 if (orbit_detail) {
-                    double ox = p.x - cx, oy = p.y - cy, ol = std::hypot(ox, oy);
-                    if (ol > 0) ox /= ol, oy /= ol;
-                    orbit_text(tick_text(k * step), 1.45f, MUTED, p.x + ox * 2.2 * u, p.y + oy * 1.6 * u, Anchor::Center);
+                    // Across the trajectory, on the side away from the body (radially, the side view's flat
+                    // orbit put the label along its own line).
+                    double ox = -dy, oy = dx;
+                    if (ox * (p.x - cx) + oy * (p.y - cy) < 0) ox = -ox, oy = -oy;
+                    tick_labels.push_back({tick_text(k * step), p, ox, oy});
                 }
             }
         }
@@ -2813,7 +2894,8 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
         if (s.periapsis < 0) mark(radius, "IMPACT", BAD);
     }
     // KSP's apsis pins with height and time. At zero eccentricity the apsides have no unique direction: none.
-    if (conic && !orbit_tiny_ && conic->eccentricity > 1e-5) {
+    // SIM-01: a circular orbit (ECCENTRICITY 0.0000 in the data) has no apsis pins: 5e-5 is that column's precision.
+    if (conic && !orbit_tiny_ && conic->eccentricity >= 5e-5) {
         if (auto position = conic->position(PI); position && !hidden(*position) && (!current_span || span_contains(*current_span, PI))) {
             const Rect box = orbit_pin(point(*position), "Ap", orbit_style.apsis, 0);
             pin_value(box, cx, fmt::distance(s.apoapsis),
@@ -2876,6 +2958,22 @@ void Display::inertial_orbit(const Rect& rect, const Snapshot& s) {
         }
     }
     place_orbit_tags();
+    for (const TickLabel& t : tick_labels) {
+        Rect size;
+        {
+            const Canvas::Measure measure(c_);
+            size = orbit_text(t.text, 1.45f, MUTED, 0, 0, Anchor::TopLeft);
+        }
+        const double reach = std::fabs(t.ox) * size.w / 2.0 + std::fabs(t.oy) * size.h / 2.0 + .7 * u;
+        const double x = t.at.x + t.ox * reach, y = t.at.y + t.oy * reach;
+        const Rect box = Rect::f(x - size.w / 2.0, y - size.h / 2.0, size.w, size.h);
+        // Over the planet's disc (a SOFT reservation) is allowed, as before; over a pin, tag, icon or label not.
+        const Rect& bounds = orbit_labels_.bounds();
+        if (bounds.w > 0 && !bounds.contains(box)) continue;
+        if (orbit_labels_.overlap(box) >= long(box.w) * box.h * 2) continue;
+        orbit_labels_.reserve(box);
+        orbit_text(t.text, 1.45f, MUTED, x, y, Anchor::Center);
+    }
 
     // Overlays in the plot's corners: rendezvous block (top left), scale bar (bottom left), view mode (bottom right),
     // the Sun's direction on the plot's edge.

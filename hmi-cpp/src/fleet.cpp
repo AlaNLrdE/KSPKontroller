@@ -68,4 +68,22 @@ std::vector<FleetRow> fleet_rows(const Fleet& f) {
     return rows;
 }
 
+std::vector<std::vector<FleetRow>> fleet_pages(const std::vector<FleetRow>& rows, size_t per_page) {
+    per_page = std::max<size_t>(2, per_page);
+    std::vector<std::vector<FleetRow>> pages;
+    std::vector<FleetRow> page;
+    const FleetRow* heading = nullptr;
+    for (const FleetRow& r : rows) {
+        const bool head = r.kind == FleetRow::Heading;
+        // a heading never ends a page (visual QA AP-07, K2-36): it starts the next one with its first row
+        if (page.size() == per_page || (head && page.size() + 1 == per_page)) pages.push_back(std::move(page)), page.clear();
+        // a page that starts inside a group repeats the group's heading (K1-27)
+        if (page.empty() && !head && heading) page.push_back(*heading);
+        page.push_back(r);
+        if (head) heading = &r;
+    }
+    if (!page.empty() || pages.empty()) pages.push_back(std::move(page));
+    return pages;
+}
+
 }  // namespace ksphmi

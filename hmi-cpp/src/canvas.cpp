@@ -337,9 +337,13 @@ void Canvas::rounded_rect(const Rect& r, float radius, Color c) {
             return;
         }
     } else {
+        // The side strips overlap the corner fans by a pixel row: SDL's software rasteriser leaves the row just
+        // above a fan's horizontal edge open at the left (visual QA CL-20: the SIMULATOR badge's top-left corner
+        // showed the backing through it as a square corner with a stray tick). Opaque, so the overlap is invisible.
+        const float o = rr > 1 ? 1.0f : 0.0f;
         fill_rect(r.x + rr, r.y, r.w - 2 * rr, r.h, c);
-        fill_rect(r.x, r.y + rr, rr, r.h - 2 * rr, c);
-        fill_rect(r.right() - rr, r.y + rr, rr, r.h - 2 * rr, c);
+        fill_rect(r.x, r.y + rr - o, rr, r.h - 2 * rr + 2 * o, c);
+        fill_rect(r.right() - rr, r.y + rr - o, rr, r.h - 2 * rr + 2 * o, c);
         int k = std::max(3, std::min(16, static_cast<int>(rr / 2)));
         const float corners[4][3] = {{r.right() - rr, r.y + rr, -TAU / 4},
                                      {r.right() - rr, r.bottom() - rr, 0},

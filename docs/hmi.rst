@@ -230,8 +230,12 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   answering only while an autopilot runs (``mj_any_engaged``), else MechJeb's state. Leaving the scene and coming
   back reopens the last module (``MechJebInput::reset``). Without MechJeb data one sentence covers the page
   ("MECHJEB NOT ON THIS VESSEL", "MECHJEB IS NOT INSTALLED", "NO MECHJEB DATA"). The module page is one column with
-  1.7 times taller rows (7.8u; readouts keep 1u) and, when it needs several sheets, a full-width PAGE n/m key naming
-  the next sheet's first group. RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
+  1.7 times taller rows (7.8u; readouts keep 1u, captions 1.25 times larger) and, when it needs several sheets, a
+  full-width PAGE n/m key naming the next sheet's first group. A group goes to the first sheet with room for it, so a
+  long group moved on does not leave half a sheet empty (SPACEPLANE: HOLDS under AUTOPILOT, AUTOLAND on sheet 2).
+  FLIGHT's captions sit right-aligned just above their own windows, the four windows share one pattern; the
+  steppers' - / + are drawn bars (``stepper_glyph``), not font glyphs; text readouts (BURN TIME as MechJeb writes it,
+  "24s"; target names) are right-aligned in the value column (visual QA 2026-12-06). RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
   DISENGAGE, final distance, max phasing orbits, max closing speed, auto-warp, status) and PLANNER (target and
   current orbit Pe x Ap, relative inclination, time to and separation at closest approach, MechJeb's message, ALIGN
   PLANES, ESTABLISH NEW ORBIT AT [km], INTERCEPT WITH HOHMANN TRANSFER, MATCH VELOCITIES AT CLOSEST APPROACH, GET
@@ -250,13 +254,20 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   F.png``. The editor (VAB / SPH with a ship report) too:
   construction stacks the delta-v group (or KSP1 / KSP2's STAGES) across the width above DESTINATIONS and VEHICLE,
   the actions / crew / cargo pages stack their two tables (``--demo-scene vab [--demo-editor actions|crew]``).
+  KSP1 / KSP2 (visual QA 2026-12-06): STAGES rows at most 8u apart, captions, VEHICLE labels and the basis line at
+  2.2-2.3u, COST and FUNDS with thousands separators, and the header says SPH in the Spaceplane Hangar.
   The waiting screens too (2026-12-05: closing the game left LINK SEARCH letterboxed on the main screen): LINK
   SEARCH, LINK LOST, NOT IN FLIGHT and the SIMULATOR's LINK SEARCH, in every skin, keep their type sizes and wrap
   their sentences to the width (``wrap_words``). Classic: a 1.8 times larger illustration under the header, the
   headline and sentences below it; Apollo / Steampunk: the TELEMETRY LINK frame down to the build line, the dial 1.75
   times larger, the annunciator under it; KSP1 / KSP2: LINK SEARCH across the width, LINK STATUS and CONNECTION side
   by side below it, detail, network and build lines at the foot (their SIMULATOR badge moves into the header's
-  second row, clear of slot B). Render: ``ksphmi --dual --demo-waiting search|lost|noflight|sim --screenshot F.png``.
+  second row, clear of slot B). The badge is lettered in the skin's typeface; Apollo puts it at the first lamp row's
+  height between the name plate (or the flight clock) and the lamp grid, Steampunk's main screen in the lamp band
+  between its two pairs of lamps (``ApolloSkin::badge_slot``, visual QA AP-17 / SP-26). Apollo and Steampunk say
+  LINK LOST in red after a lost link and name the port really asked (the simulator's 50010; AP-16 / AP-18). The
+  touch panel's STATUS block is centred in its frame and the GAME REPLY line reads ``NOTHING ASKED OF KSP YET``
+  (K1-04 / K2-45); Steampunk's LINK bulb and legend are centred as one group (SP-27). Render: ``ksphmi --dual --demo-waiting search|lost|noflight|sim --screenshot F.png``.
   No main-screen state is letterboxed now (``has_main_portrait_screen`` is every state outside flight;
   test_screenshots.py checks each waiting state, a facility and the editor). The boot splash and intro are not
   ksphmi's dual screens (``ksphmi-splash.service`` on the framebuffer, mpv on DRM, before ksphmi starts) and are
@@ -296,7 +307,7 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   (``glance_scene_layout``): the caution band, NEXT EVENT and ALTITUDE / VERTICAL across the width, then the apsis
   row and the THROTTLE / LOWEST RESOURCE / SAS row; its big values are 1.3x their landscape size. ORBIT
   (``orbit_scene_layout``): the view across the width (taller than the landscape scene's), ORBIT DATA below it in
-  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one), then PORTS across the width, APPROACH (as wide as the landscape column) beside ALIGNMENT ERRORS, and the five lamps along the foot. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
+  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right; on the main screen of two displays the rows are 6.6u tall with letters that grow with them. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one, its scale and legend letters 1.35 times larger), then PORTS across the width, APPROACH (as wide as the landscape column) beside an equally tall ALIGNMENT ERRORS, and the five lamps along the foot. GLANCE: the ALTITUDE · VERTICAL block has a title and each caption on its value's line. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
   ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
   never smaller than in landscape, SAS lamps and scene lamps reached through rotation 90 and 270 without acting, no
   scene indicator, ribbon or tab click on the main screen).
@@ -334,8 +345,13 @@ screen is unchanged.
   badge), the top caution of the shared order in long words (``PE SURFACE`` on a red band with a square, the others
   amber with a triangle, ``+N`` for the hidden ones, ``NO CAUTION`` dark) computed from the same inputs as the main
   header in the current skin (``caution_fuel``: KSP1 / KSP2 judge the lowest native propellant), then the vessel
-  and its situation. The overlay is repainted only when the bar's text changes. Out of flight (landscape
+  and its situation. The overlay is repainted only when the bar's text or the skin changes. Out of flight (landscape
   letterbox) there is no bar.
+* **Skin chrome** (visual QA 2026-12-06, K1-06 / K2-42 / AP-22 / SP-28). The status bar, the control strip and the
+  MAIN SCREEN sheet take the skin's typeface and colours (``chrome_style(skin)`` in ``touchstatus.hpp``: Apollo's
+  Barlow Condensed on charcoal with the CRT green, Steampunk's Cinzel on iron with brass rims and the cream plate,
+  KSP1's Roboto Condensed greys with lime, KSP2's Chakra Petch navy with green, Classic's theme colours);
+  ``main.cpp`` passes the touch Display's skin. The caution band and the SIMULATOR badge keep their amber / red.
 * **Popups** (D-003). In dual mode the touch screen's Display neither queues nor draws contract popups
   (``Display::contract_popup`` returns on a ``touch_panel`` canvas), so no press on a control is taken as a
   dismiss; the main screen shows them as before (held during burns, R-013). While the main screen shows one, the
@@ -440,7 +456,8 @@ skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin thro
 * **Space Center**, its four facility dialogs (Mission Control, Astronaut Complex, R&D, Administration) and the
   **Tracking Station**: KERBAL SPACE CENTER with VAB, SPH (BUILD), LAUNCH PAD, RUNWAY (LAUNCH), TRACKING STATION,
   MISSION CONTROL (OPERATIONS), ASTRONAUT COMPLEX, R&D, ADMINISTRATION (PROGRAM) and a full-width SPACE CENTER key.
-  The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled.
+  The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled,
+  lightly (36/255, visual QA CL-16: the cockpit's veil left the legends at about 3:1), so they stay readable.
 * **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report, two columns), ACTIVE CONTRACTS (user,
   2026-12-05: what to build for; each contract's title, its first open required parameter as NEXT:, the time to its
   deadline and its rewards, from the facility screens' 5 s ``FleetPoller`` read, which now runs in the VAB too:
@@ -1921,7 +1938,12 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   inclination; closest approach on each patch (an orange chevron on the vessel's path, a magenta one on the
   target's, separation and countdown); maneuver nodes on their patch with delta-v and countdown; SOI
   ``ENCOUNTER <BODY>``, ``ESCAPE`` and ``IMPACT`` rings where patches end; the vessels by type (``vessel_glyph``)
-  as KSP's map filter shows them, the target and the active vessel on top and named.
+  as KSP's map filter shows them, the target and the active vessel on top and named. A pin the active vessel's
+  icon would cover (the vessel at periapsis) rises above it on a stalk, clear of the pins already drawn, and a
+  later pin rises above a lifted one; marker labels keep off a focused disc smaller than 30 % of the view where
+  they can, and a cluster pin's leader line stops at every pin it passes (visual QA 2026-12-06). Label positions
+  (``labelplace.hpp``): right, left, above, below, then the four corners, then the same twice farther out; with
+  nothing free, the position inside the view that covers the least.
 * **Camera** (``MapControl``): FOLLOW GAME mirrors KSP's map camera (``KSPHMIFlight.MapCamera`` every sample: its
   focus, eye, forward, up and field of view), moved with its focus and smoothed between samples (0.12 s), so the Pi
   shows the view the player sees. When the game is in its flight view it shows what KSP's map view would show if
@@ -2086,7 +2108,8 @@ the ground again (``descent()`` in ``descent.cpp``). Numpad 9 / Ctrl+9 (SYSTEM) 
 
 * **Profile**: altitude over ground distance from the point under the vessel to the impact, with the terrain
   under the path, the sea (bodies with an ocean), the atmosphere and its entry, the impact cross with its
-  countdown, the suicide-burn diamond and MechJeb's landing (``MJ``) when its predictions run. The badge reads
+  countdown (above the cross, raised, moved to the other side or under the path until the trajectory and the
+  other labels keep clear of it), the suicide-burn diamond and MechJeb's landing (``MJ``) when its predictions run. The badge reads
   ``LANDING`` or ``SPLASHDOWN`` (``IMPACT`` when land or water is unknown) with the biome, and the radar altitude.
 * **Ground map** (ORBIT scene only; user, 2026-12-04: "a real landing map", the profile above stays as it was): a
   shaded relief of the real terrain around the path from the plugin's terrain tiles (below): hillshade (light from
@@ -2099,7 +2122,9 @@ the ground again (``descent()`` in ``descent.cpp``). Numpad 9 / Ctrl+9 (SYSTEM) 
   ``STEEP`` above), MechJeb's site with drag joined to the vacuum impact by a dashed line, launch sites (the Space
   Center as ``KSC``) and contract waypoints in view, a north arrow, a scale bar in km and, bottom left, the
   heights in view and the contour step (``LOADING TERRAIN n%`` while tiles arrive). Labels take the first free
-  place around their point (right, above, below, left) with a dark backing, in the skin's own face. The window
+  place around their point (right, above, below, left, then the four corners, then all eight twice as far) clear
+  of the track itself, the marks and each other, with a dark backing, in the skin's own face; biome names have
+  the same backing (visual QA 2026-12-06: cream on light ground was unreadable). The window
   (``descent_window`` in ``terrain.cpp``) holds the path and MechJeb's site with a 35 % margin, at least 24 km
   across, equal distances across and up; it moves in 25 % steps of size and 1/40 of it in position, so the map
   texture (built at half the map's size, once per window, terrain revision, look and colour mode: no per-pixel
@@ -2263,6 +2288,14 @@ portrait pair) with an empty ``XDG_CACHE_HOME``. With the planet, the animated r
 LABEL #7A8CA4, its top 2u below the orbit ring) and does
 not imply live orbital telemetry.
 
+KSP1 / KSP2 on the main screen's portrait canvas (visual QA 2026-12-06, W-01 / W-04): ``waiting_portrait()`` puts
+LINK SEARCH below the header's second row (12.4u, the flight panels' top) with their 1.4u margins, LINK STATUS and
+CONNECTION below it; the planet's caption sits below the dial's bezel at 2.6u, clear of the crosshair (landscape
+keeps it in the dial and breaks the vertical crosshair round it). The hint, detail, network and build lines are
+lettered 1.25 times larger in portrait (2.6u for the foot lines). The header's second row frames only what it holds:
+without slot C (KSP 1's odometer in flight, else the game clock) its frame shrinks to the status button. Tests:
+``game_skin_waiting_*``, ``game_skin_header_second_row_frames_only_what_it_holds``.
+
 
 VAB ship report
 ---------------
@@ -2303,7 +2336,8 @@ Report text, format version 1 (``hmi-cpp/include/shipreport.hpp``; the shared fi
   funds (absent outside career games), parts, crew and seats, height and width (m), engines.
 * ``st=`` lines in firing order: stage number, delta-v in the situation of KSP's editor delta-v app, delta-v in
   vacuum (m/s), TWR in that situation, burn time (s), then ``kind:count`` for what the stage fires (engines,
-  decouplers, chutes, clamps, fairings). Until KSP finishes its first delta-v calculation the report has a single
+  decouplers, chutes, clamps, fairings). A stage without thrust (TWR 0, and burn 0 without delta-v) gets no TWR or
+  burn time: the tables show ``--``, not ``0.00`` / ``0s``. Until KSP finishes its first delta-v calculation the report has a single
   ``dv=pending`` line instead, and the screen says it is calculating.
 * ``kasl=stage:dv,...`` (plugin 0.19.4.1 and later, optional): each stage's delta-v at Kerbin sea level, computed
   independently of the situation selected in KSP's delta-v app, so the mission delta-v below never depends on the
@@ -2478,11 +2512,13 @@ skin through its ``CockpitPainter``:
   flight. A figure the save does not have (sandbox: no funds, reputation or contracts) is left out.
 * **KERBOL SYSTEM** scope: Kerbol in the middle, each planet on its orbit at its real longitude (square-root
   distance scale, so Moho and Eeloo both fit) with the number of vessels at it or its moons. A radar sweep turns
-  every 6 s and planets with vessels flash as it passes. The scope is a dark well in every skin.
+  every 6 s and planets with vessels flash as it passes. The scope is a dark well in every skin; body names sit on a
+  dark plate so rings and the sweep do not cross them.
 * **FLEET** list: COMING DOWN first (periapsis inside the atmosphere or under the surface while still in flight,
   debris last), then one group per body in planet order, each planet followed by its moons, Kerbol's own vessels
   last; crewed vessels first in a group, debris and derelicts dimmed. Rows show KSP's map symbol for the vessel
-  type, the crew, the situation and Ap x Pe. A list longer than the panel pages every 8 s.
+  type, the crew, the situation and Ap x Pe. A list longer than the panel pages every 8 s (``fleet_pages``): a page
+  never ends on a group heading, and a page that starts inside a group repeats its heading.
 
 ``FleetPoller`` (telemetry thread) reads it only from stock kRPC (``SpaceCenter``: ``Vessels``, each vessel's name,
 type, situation, crew and orbit, the star's satellites and their positions, ``Funds`` / ``Science`` /
@@ -2658,6 +2694,18 @@ panel material. Steampunk's changing caution legend is drawn only in the live pa
 with an unavailable-clock placeholder outside flight. Critical warnings remain red,
 and VAB destination jewels retain green/red reachability and a circular selection ring.
 
+Visual QA of the dual screens (2026-12-06, ``docs/design-reviews/visual-qa-dual-20261206.md``): a Steampunk bulb
+lamp's legend starts 0.45u clear of the bulb's rim; when a legend would fall below 1.95u beside a full-size bulb, the
+bulb shrinks first (down to 0.6 of its size). In the cockpit (``CockpitPainter::bulb_lamps``) each group of lamps
+(SAS / RCS / WHEELS, the SYSTEMS switches, the chute states, the chute safety) is lettered at one size with one
+bulb size, the four chute state lamps stand in one column across their block, and a SYSTEMS switch whose legend
+would be lettered below 1.6u beside its bulb (the touch panel's narrow cells) carries the legend across the cell
+and its bulb at the top-left corner of the lever. The DESCENT countdown chips and ``INERTIAL`` sit inside the ORBIT
+well's top band (the pipe rail holds only the name plate); STAGING's column headers sit below its plate; the header
+has no aluminium groove; the waiting screen centres its lamp and legend as one group. Apollo's waiting scope has no
+square CRT glass, and on both the vertical hair stops above the 1.5u ``LINK SEARCH / ILLUSTRATION`` caption.
+Tests: ``ksphmi_skins_qa_tests`` (``tests/test_skins_qa.cpp``).
+
 ``KSPHMI_SHOTS=DIR ./ci test_hmi`` now captures the three skins' waiting/no-vessel
 screens, every facility, VAB report variants, editor modes and flight cautions. These
 are fixture-driven renderer captures, not game sessions; review them together when
@@ -2734,6 +2782,11 @@ is not drawn at all and NEXT EVENTS takes its height; the art cache key includes
   atmosphere's top as a dotted ring with ATM / IMPACT pins on a descending conic, the moons (planets around the Sun)
   with their orbits and spheres of influence (``CelestialBody.Satellites``, read about once a second), a scale bar,
   the Sun's direction on the plot edge and, with a target, SEP / REL INC / PHASE in the top left corner.
+* De-collision (visual QA 2026-12-06, SIM-01 / CL-01 / CL-03): a pin whose legend would sit on the vessel icon (Pe
+  with the vessel at periapsis, IMPACT and Ap beside a kerbal) grows its stem, up to 2.4u, toward the first free side;
+  apsis pins are drawn only from an eccentricity of 5e-5 (ORBIT DATA's 0.0000 is a circle); the time ticks' labels
+  are lettered after the pins and tags, across the trajectory away from the body, and only where they cover no pin,
+  tag, icon or label (over the planet is allowed).
 * Ctrl+8: side view (equatorial plane edge-on, north up, equator dashed; markers behind the body hidden). Ctrl+9:
   system zoom (frames the moons and their spheres; the vessel's markers hide when its orbit is a few pixels wide).
 
@@ -3176,7 +3229,12 @@ signals the worker without waiting for a system DNS lookup; its shared state sur
 A build configured with ``-DKSPHMI_HIDE_ADDRESSES=ON`` (default ``OFF``) draws no IP address or host name on
 any screen: the waiting / LINK SEARCH screens of every skin, their kRPC server line and connection detail, and
 the boot splash read "(address hidden)" instead, so screenshots, streams and photos of the display can be
-shared. Logs keep the addresses. ``shown_address()`` in ``netinfo.hpp`` is the one place that decides.
+shared. That includes the touch screen's STATUS panel outside flight (``touch_status_lines()``), which before
+the visual QA of 2026-12-06 still printed the server and the connection error in full. Logs keep the addresses.
+``shown_address()`` in ``netinfo.hpp`` is the one place that decides; ``Display`` registers the configured kRPC
+host name with ``add_hidden_name()``, so screens drawn without the config hide it too. With the simulator as the
+source the STATUS panel says "WAITING FOR KSPSIM, THE SIMULATOR" (the main screen says it follows kspsim), and
+the Classic waiting screens carry the "KSP KONTROLLER" title with LINK SEARCH / LINK LOST / NOT IN FLIGHT.
 
 ``kill -USR1 <pid>`` makes a running HMI save its next frame, read back from the screen's own renderer
 (GPU included), to ``$XDG_RUNTIME_DIR/ksphmi-shot.png`` (``/tmp`` without it) and log ``live screenshot:``.

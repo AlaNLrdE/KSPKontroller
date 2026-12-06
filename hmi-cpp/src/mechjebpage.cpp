@@ -13,6 +13,7 @@ namespace {
 
 constexpr double RH = 4.6, PITCH = 5.5, IN = 4.6, PAD = 1.2;  // row height, row pitch, below a title, inner pad
 constexpr double STEP = 4.8, STEP_HIT = 6.0;  // S-021: stepper keys and their hit areas, square
+constexpr float CAPTION_PORTRAIT = 1.25f;     // caption scale on the touch screen's portrait page
 
 std::string upper(std::string s) {
     for (char& c : s) c = char(std::toupper(static_cast<unsigned char>(c)));
@@ -26,8 +27,10 @@ struct Rows {
     double tu = 0;  ///< the unit of text-only blocks (STATUS, FLIGHT, ARM's countdown): the screen's u (0 = u)
     double t() const { return tu > 0 ? tu : u; }
 
+    /// Captions on the touch screen's portrait page (tu set) are 1.25 times larger: at 1.5u they were ~10 px caps on
+    /// the 1080x1920 panel (visual QA AP-20, CL-12, K1-19).
     void caption(const std::string& text, float units, double cx, double cy, Anchor a, double room, bool dim = false) {
-        l.captions.push_back({text, units, cx, cy, a, room, dim});
+        l.captions.push_back({text, tu > 0 ? units * CAPTION_PORTRAIT : units, cx, cy, a, room, dim});
     }
     /// The stepper of `key` at the right of the row; returns where the left part ends. Style review S-021: the
     /// - / + keys are 4.8 x 4.8u (hit area 6 x 6u, mechjeb_hit) and the value keeps its 11u; the unit column is
@@ -100,7 +103,7 @@ struct Rows {
                                k >= 0 ? mj_actions()[size_t(k)].legend : names[i]});
         }
         l.arm_text = Rect::f(x, y + bh + .3 * t(), aw + 4 * t(), 2.4 * t());
-        y += bh + 3.2 * t();
+        y += bh + 4.4 * t();  // a gap under ARM's SAFE line: STATUS below it read as one block (visual QA AP-06, CL-14)
     }
     // Readouts are not controls: on the touch screen they keep the screen's unit (t), not the finger-sized rows.
     /// A reported number: its label, a window where the stepper would be and the unit.
@@ -155,12 +158,14 @@ struct Rows {
         y += 2.2 * u;
         static const char* const names[4] = {"APOAPSIS  km", "PERIAPSIS  km", "ALTITUDE  km", "VERTICAL  m/s"};
         const double fw = (w - 1.2 * u) / 2;
+        // Each caption sits right above its own window (it was under it, halfway to the next one: visual QA AP-04).
         for (int i = 0; i < 4; ++i) {
-            const double fx = x + (i % 2) * (fw + 1.2 * u), fy = y + (i / 2) * 6.6 * u;
-            l.flight[size_t(i)] = Rect::f(fx, fy, fw, 4.2 * u);
-            caption(names[i], 1.3f, fx, fy + 4.4 * u, Anchor::TopLeft, fw, true);
+            const double fx = x + (i % 2) * (fw + 1.2 * u), fy = y + (i / 2) * 7.2 * u;
+            // right-aligned, over the digits: segment windows are right-aligned in their face (Apollo, Steampunk)
+            caption(names[i], 1.3f, fx + fw, fy, Anchor::TopRight, fw, true);
+            l.flight[size_t(i)] = Rect::f(fx, fy + 2.4 * u, fw, 4.2 * u);
         }
-        y += 14.2 * u;  // the last captions end ~12.9u down: keep them off the frame's bottom rail (S-015)
+        y += 14.6 * u;  // the last windows end 13.8u down: keep them off the frame's bottom rail (S-015)
     }
 };
 
@@ -177,6 +182,10 @@ struct Flow {
     std::vector<int> last;  ///< per column, the wanted sheet's last group (index in l.groups), -1 none
     double in = 0;          ///< from a group's top to its first row (below the frame's title)
     double tu = 0;          ///< Rows::tu
+    /// One column (the touch screen's portrait page): a group goes to the first sheet with room for it, not only to
+    /// the last one, so a long group moved to the next sheet does not leave half a sheet empty (visual QA K2-23).
+    bool fill = false;
+    std::vector<double> ys;  ///< fill: the next free y of each sheet
 
     /// `columns` 0: three when the width allows, else two. `title` > 0: the title band in pixels (else IN units).
     Flow(MechJebLayout& layout, double unit, double x0, double width, double top_, double bottom_, int wanted,
@@ -198,7 +207,13 @@ struct Flow {
         build(r);
         const double h = r.y - y + .4 * u;
         const double x_built = xs[size_t(col)], y_built = y;
-        if (y > top + 1 && y + h > bottom + 1) {  // does not fit below the groups already in this column
+        if (fill) {
+            if (ys.empty()) ys.push_back(top);
+            size_t s = 0;
+            while (s < ys.size() && ys[s] > top + 1 && ys[s] + h > bottom + 1) ++s;
+            if (s == ys.size()) ys.push_back(top);
+            sheet = int(s), y = ys[s];
+        } else if (y > top + 1 && y + h > bottom + 1) {  // does not fit below the groups already in this column
             if (++col == int(xs.size())) col = 0, ++sheet;
             y = top;
         }
@@ -219,12 +234,13 @@ struct Flow {
             last[size_t(col)] = int(l.groups.size()) - 1;
         }
         y += h + g;
+        if (fill) ys[size_t(sheet)] = y, y = ys.back();  // build the next group where a new sheet's would start
     }
     /// Stretch each column's last group to the bottom; the number of sheets.
     int finish() {
         for (int gi : last)
             if (gi >= 0) l.groups[size_t(gi)].rect.h = int(bottom - l.groups[size_t(gi)].rect.y);
-        return sheet + 1;
+        return fill ? std::max(1, int(ys.size())) : sheet + 1;
     }
 };
 
@@ -338,7 +354,7 @@ void page_groups(Flow& f, MjPage page, int path) {
                 r.readout("node.count");
                 r.readout("node.next_in");
                 r.readout("node.next_dv");
-                r.text("node.burn_time", "BURN TIME");
+                r.text("node.burn_time", "BURN TIME", MjReadout::Plain);  // "24s", not "24S" (visual QA K1-17)
             });
             f.add("EXECUTOR SETTINGS", [&](Rows& r) {
                 r.flags({"node.autowarp"});
@@ -540,6 +556,7 @@ MechJebLayout mechjeb_layout_portrait(const Canvas& c, MjPage page, int path, in
         head(l);
         Flow f(l, ROW * u, m, W - 2 * m, top, bottom, want, 1, IN * u);
         f.tu = u;  // STATUS, FLIGHT and readouts are text and windows: the screen's own unit
+        f.fill = true;
         page_groups(f, page, page == MjPage::Ascent ? path : -1);
         l.sheets = f.finish();
         l.sheet = want;
@@ -567,6 +584,11 @@ MechJebLayout mechjeb_layout_portrait(const Canvas& c, MjPage page, int path, in
 }
 
 }  // namespace
+
+Rect stepper_glyph(const Rect& key) {
+    const double side = std::min(key.w, key.h), len = std::round(side * .4), bar = std::max(2.0, std::round(side * .09));
+    return Rect::f(std::round(key.centerx() - len / 2), std::round(key.centery() - bar / 2), len, bar);
+}
 
 const int MJ_HOME_ORDER[MJ_MODULE_COUNT] = {0, 1, 2, 4, 5, 3, 6, 7, 8};
 
@@ -854,7 +876,14 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                     ~Base() { p.legend_base = 0; }
                 } base{p};
                 p.legend_base = 3.0f;
-                p.lamp(c, item.face, item.legend, Lamp::Off, art);
+                p.lamp(c, item.face, "", Lamp::Off, art);
+                // Visual QA CL-11: a font's "-" was ~5x3 px in a 95 px key. Drawn bars instead, 40 % of the key.
+                const Rect g = stepper_glyph(item.face);
+                c.fill_rect(float(g.x), float(g.y), float(g.w), float(g.h), p.key_ink());
+                if (k.kind == MjControl::Plus) {
+                    const Rect v = Rect::f(g.centerx() - g.h / 2.0, g.centery() - g.w / 2.0, g.h, g.w);
+                    c.fill_rect(float(v.x), float(v.y), float(v.w), float(v.h), p.key_ink());
+                }
                 break;
             }
             default: p.lamp(c, item.face, item.legend, Lamp::Off, art); break;
@@ -872,8 +901,9 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             if (art || !mj) continue;
             std::string text;
             Color ink = p.ink();
-            if (r.kind == MjReadout::Text) {
-                text = upper(mj->text(r.key).value_or(""));
+            if (r.kind == MjReadout::Text || r.kind == MjReadout::Plain) {
+                text = mj->text(r.key).value_or("");
+                if (r.kind == MjReadout::Text) text = upper(text);
                 if (text.empty() && !r.none.empty() && !mj->has(r.key)) text = r.none, ink = p.dim_ink();
             } else if (r.kind == MjReadout::Orbit) {  // "PE x AP", as MechJeb's planner
                 const auto pe = mj->number(r.key), ap = mj->number(r.key2);
@@ -887,9 +917,11 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             } else {
                 text = mj_rendezvous_message(*mj), ink = p.lamp_color(Lamp::Amber);
             }
+            // values in the right value column, like the numbers' windows (visual QA CL-15); the message across
+            const bool across = r.kind == MjReadout::Message;
             if (!text.empty())
-                p.text(c, shorten_to(p, c, text, 1.6f, r.face.w), 1.6f, ink, r.face.x, r.face.centery(), Anchor::MidLeft,
-                       r.face.w);
+                p.text(c, shorten_to(p, c, text, 1.6f, r.face.w), 1.6f, ink, across ? r.face.x : r.face.right(),
+                       r.face.centery(), across ? Anchor::MidLeft : Anchor::MidRight, r.face.w);
             continue;
         }
         const MjField* f = mj_field(r.key);
@@ -908,10 +940,10 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
             std::string text;
             if (!art && s.state == State::Flight) {
                 const double values[4] = {s.apoapsis / 1000, s.periapsis / 1000, s.altitude / 1000, s.vertical_speed};
-                if (std::isfinite(values[i]))
-                    text = fmt::str(i == 3 ? "%.0f" : "%.1f", std::clamp(values[i], -99999.0, 999999.0));
+                if (std::isfinite(values[i])) text = fmt::str("%.1f", std::clamp(values[i], -99999.0, 999999.0));
             }
-            p.readout(c, l.flight[size_t(i)], i == 3 ? "-88888" : "888888.8", text, art);
+            // one pattern for the four windows: equal widths and left edges (visual QA AP-04: 80.0 vs 26)
+            p.readout(c, l.flight[size_t(i)], "888888.8", text, art);
         }
         if (!art) {
             if (l.arm_text.w > 0)

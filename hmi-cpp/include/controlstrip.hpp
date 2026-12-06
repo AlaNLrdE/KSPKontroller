@@ -3,6 +3,7 @@
 
 #include "canvas.hpp"
 #include "dualscreen.hpp"
+#include "touchstatus.hpp"
 
 namespace ksphmi {
 
@@ -15,9 +16,10 @@ struct StripView {
 /// The title a scene shows on the strip and in the picker ("MAP VIEW", "INSTRUMENTS").
 std::string strip_scene_title(FlightScene s);
 
-/// Paint the strip and, when open, the picker over a transparent overlay the size of the touch canvas. Plain theme
-/// colours: the strip looks the same in every skin.
-void paint_control_strip(Canvas& c, const ControlStrip& strip, const StripView& view);
+/// Paint the strip and, when open, the picker over a transparent overlay the size of the touch canvas, in the skin's
+/// chrome (default: Classic's).
+void paint_control_strip(Canvas& c, const ControlStrip& strip, const StripView& view,
+                         const ChromeStyle& style = chrome_style(""));
 
 inline Rect to_rect(const Box& b) { return {b.x, b.y, b.w, b.h}; }
 

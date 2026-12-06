@@ -232,6 +232,35 @@ NetInfo::~NetInfo() {
     state_->wake.notify_all();
 }
 
+namespace {
+std::mutex hidden_mutex;
+std::vector<std::string>& hidden_list() {
+    static std::vector<std::string> list;
+    return list;
+}
+}  // namespace
+
+void add_hidden_name(const std::string& name) {
+    if (name.empty()) return;
+    std::lock_guard<std::mutex> lock(hidden_mutex);
+    auto& list = hidden_list();
+    for (const auto& n : list)
+        if (n == name) return;
+    list.push_back(name);
+}
+
+std::vector<std::string> hidden_names() {
+    std::lock_guard<std::mutex> lock(hidden_mutex);
+    return hidden_list();
+}
+
+std::string shown_address(const std::string& text, const std::vector<std::string>& names, bool hide) {
+    if (!hide) return text;
+    std::vector<std::string> all = names;
+    for (const auto& n : hidden_names()) all.push_back(n);
+    return redact_addresses(text, all);
+}
+
 std::string NetInfo::line() const {
     if (addresses_hidden()) return std::string("This display: network address hidden (build option)");
     std::lock_guard<std::mutex> lock(state_->mutex);

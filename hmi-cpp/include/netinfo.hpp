@@ -25,10 +25,18 @@ inline const char* hidden_address() { return "(address hidden)"; }
 /// hidden_address(); ports and the rest of the text stay.
 std::string redact_addresses(const std::string& text, const std::vector<std::string>& names = {});
 
+/// Host names that every shown_address() call hides besides its own `names`: the configured kRPC address, which
+/// Display registers, so screens drawn without the config (the touch panel of every skin) hide it too.
+void add_hidden_name(const std::string& name);
+std::vector<std::string> hidden_names();
+
+/// redact_addresses() (with `names` and hidden_names()) when `hide`, else `text` unchanged.
+std::string shown_address(const std::string& text, const std::vector<std::string>& names, bool hide);
+
 /// redact_addresses() in builds with hidden addresses, else `text` unchanged. Use it for every address or
-/// host name a screen draws.
+/// host name a screen draws, on every display (main and touch).
 inline std::string shown_address(const std::string& text, const std::vector<std::string>& names = {}) {
-    return addresses_hidden() ? redact_addresses(text, names) : text;
+    return shown_address(text, names, addresses_hidden());
 }
 
 /// Local IPv4 address used to reach `target` (a UDP connect sends nothing). Empty when unknown.

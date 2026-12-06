@@ -1,12 +1,51 @@
 #include "touchstatus.hpp"
 
 #include <algorithm>
+#include <optional>
 
 #include "contractpopup.hpp"
 #include "fmt.hpp"
+#include "flightdeck.hpp"
+#include "gameskin.hpp"
+#include "steampunk.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
+
+std::string skin_typeface(const std::string& skin) {
+    if (skin == "apollo") return flight_deck_font();
+    if (skin == "steampunk") return steam_font(true);
+    if (skin == "ksp1" || skin == "ksp2") return game_skin_font(skin == "ksp2");
+    return "";
+}
+
+ChromeStyle chrome_style(const std::string& skin) {
+    ChromeStyle st;
+    st.face = skin_typeface(skin);
+    st.band_ink = theme::BAND_INK;
+    if (skin == "apollo") {  // the Flight Deck's charcoal glass, aluminium rims, white engraving, the CRT green
+        st.bg = {22, 24, 23}, st.rule = {120, 126, 122}, st.panel = {42, 46, 44}, st.frame = {96, 100, 96};
+        st.value = {235, 236, 224}, st.label = {196, 200, 190}, st.muted = {150, 158, 150};
+        st.accent = {155, 242, 139}, st.accent_ink = {22, 24, 23};
+    } else if (skin == "steampunk") {  // iron and brass, cream lettering; the shown key is the cream plate
+        st.bg = {12, 10, 7}, st.rule = {176, 130, 62}, st.panel = {35, 25, 11}, st.frame = {150, 108, 48};
+        st.value = {244, 227, 188}, st.label = {222, 200, 150}, st.muted = {194, 172, 126};
+        st.accent = {240, 226, 190}, st.accent_ink = {26, 18, 8};
+    } else if (skin == "ksp1") {  // KSP 1's grey panels and lime lamps
+        st.bg = {26, 29, 30}, st.rule = {116, 121, 127}, st.panel = {59, 64, 70}, st.frame = {116, 121, 127};
+        st.value = {231, 235, 239}, st.label = {182, 190, 193}, st.muted = {150, 158, 162};
+        st.accent = {143, 232, 29}, st.accent_ink = {20, 26, 10};
+    } else if (skin == "ksp2") {  // KSP2 Redux's navy, violet rails and green lamps
+        st.bg = {10, 14, 23}, st.rule = {66, 73, 155}, st.panel = {17, 20, 34}, st.frame = {117, 128, 157};
+        st.value = {231, 235, 239}, st.label = {162, 172, 199}, st.muted = {140, 150, 180};
+        st.accent = {76, 248, 53}, st.accent_ink = {10, 14, 23};
+    } else {
+        st.bg = theme::BG, st.rule = theme::GRID, st.panel = theme::PANEL, st.frame = theme::GRID;
+        st.value = theme::VALUE, st.label = theme::LABEL, st.muted = theme::MUTED;
+        st.accent = theme::ACCENT, st.accent_ink = theme::BG;
+    }
+    return st;
+}
 
 std::string TouchStatus::key() const {
     return link + '|' + std::to_string(int(link_level)) + '|' + source + '|' + caution + (caution_red ? "!" : "") + '|' +
@@ -104,10 +143,12 @@ StatusTap touch_status_tap(const Box& bar, const TouchStatus& st, int x, int y) 
     return slots(bar).right.contains(x, y) ? StatusTap::DismissNotice : StatusTap::Nothing;
 }
 
-void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st) {
+void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st, const ChromeStyle& style) {
     if (bar.w <= 0 || bar.h <= 0) return;
-    c.fill_rect(float(bar.x), float(bar.y), float(bar.w), float(bar.h), theme::BG);
-    c.fill_rect(float(bar.x), float(bar.y + bar.h - 3), float(bar.w), 3, theme::GRID);
+    std::optional<TypefaceScope> face;
+    if (!style.face.empty()) face.emplace(c, style.face);
+    c.fill_rect(float(bar.x), float(bar.y), float(bar.w), float(bar.h), style.bg);
+    c.fill_rect(float(bar.x), float(bar.y + bar.h - 3), float(bar.w), 3, style.rule);
     const StatusSlots s = slots(bar);
     const double px = s.link.h * .62;
     // Link lamp: a round lamp in the level colour, its word, then the SIMULATOR badge.
@@ -119,7 +160,7 @@ void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st) {
         const int bw = std::min(word.w / 2, int(c.text_width(c.font(float(px * .8 / c.u), true), st.source) + s.link.h * .5));
         const Box badge{word.x + word.w - bw, s.link.y + 2, bw, s.link.h - 4};
         c.rounded_rect(Rect(badge.x, badge.y, badge.w, badge.h), float(badge.h) * .25f, theme::WARN);
-        fit_text(c, st.source, badge, px * .8, theme::BAND_INK, true);
+        fit_text(c, st.source, badge, px * .8, style.band_ink, true);
         word.w -= bw + 6;
     }
     fit_text(c, st.link, word, px, link_ink, false);
@@ -128,24 +169,24 @@ void paint_touch_status(Canvas& c, const Box& bar, const TouchStatus& st) {
         const Color band = st.caution_red ? theme::BAD : theme::WARN;
         c.rounded_rect(Rect(s.caution.x, s.caution.y, s.caution.w, s.caution.h), float(s.caution.h) * .2f, band);
         const double mark = s.caution.h * .5;
-        theme::caution_mark(c, s.caution.x + mark * .5, s.caution.y + s.caution.h / 2.0, mark, st.caution_red, theme::BAND_INK);
+        theme::caution_mark(c, s.caution.x + mark * .5, s.caution.y + s.caution.h / 2.0, mark, st.caution_red, style.band_ink);
         const Box legend{int(s.caution.x + mark * 1.6), s.caution.y, int(s.caution.w - mark * 1.8), s.caution.h};
-        fit_text(c, st.caution, legend, px, theme::BAND_INK, true);
+        fit_text(c, st.caution, legend, px, style.band_ink, true);
     } else {
-        c.rounded_rect(Rect(s.caution.x, s.caution.y, s.caution.w, s.caution.h), float(s.caution.h) * .2f, theme::GRID);
+        c.rounded_rect(Rect(s.caution.x, s.caution.y, s.caution.w, s.caution.h), float(s.caution.h) * .2f, style.frame);
         c.rounded_rect(Rect(s.caution.x + 2, s.caution.y + 2, s.caution.w - 4, s.caution.h - 4), float(s.caution.h) * .2f - 2,
-                       theme::PANEL);
-        fit_text(c, "NO CAUTION", s.caution, px * .8, theme::MUTED, true);
+                       style.panel);
+        fit_text(c, "NO CAUTION", s.caution, px * .9, style.muted, true);  // CL-12: .8 read ~10 px
     }
     // Right: the main screen's contract popup as one line (D-003), else the vessel and its situation.
     if (!st.notice.empty()) {
         const Color ink = st.notice_bad ? theme::BAD : theme::GOOD;
         c.rounded_rect(Rect(s.right.x, s.right.y, s.right.w, s.right.h), float(s.right.h) * .2f, ink);
-        c.rounded_rect(Rect(s.right.x + 2, s.right.y + 2, s.right.w - 4, s.right.h - 4), float(s.right.h) * .2f - 2, theme::PANEL);
+        c.rounded_rect(Rect(s.right.x + 2, s.right.y + 2, s.right.w - 4, s.right.h - 4), float(s.right.h) * .2f - 2, style.panel);
         const Box line{s.right.x + s.right.h / 3, s.right.y, s.right.w - s.right.h * 2 / 3, s.right.h};
         fit_text(c, st.notice, line, px * .8, ink, false);
     } else if (!st.vessel.empty()) {
-        fit_text(c, st.vessel, s.right, px * .85, theme::LABEL, false);
+        fit_text(c, st.vessel, s.right, px * .85, style.label, false);
     }
 }
 

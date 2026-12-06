@@ -163,9 +163,26 @@ add_executable(ksphmi_audio_preview tests/audio_preview.cpp)
 target_link_libraries(ksphmi_audio_preview PRIVATE ksphmi_core)
 add_test(NAME audio_preview COMMAND ksphmi_audio_preview ${CMAKE_CURRENT_BINARY_DIR})
 
+# Label placement geometry (labelplace.hpp): corner candidates, segments through labels, broken leader lines.
+add_executable(ksphmi_label_tests tests/test_labels.cpp)
+target_link_libraries(ksphmi_label_tests PRIVATE ksphmi_ui)
+add_test(NAME labels COMMAND ksphmi_label_tests)
+
 add_executable(ksphmi_render_tests tests/test_render.cpp)
 target_link_libraries(ksphmi_render_tests PRIVATE ksphmi_ui)
 add_test(NAME render COMMAND ksphmi_render_tests)
+# The dual-screen visual QA of 2026-12-06: shared waiting / touch status / canvas regressions.
+add_executable(ksphmi_visual_qa_tests tests/test_visual_qa.cpp)
+target_link_libraries(ksphmi_visual_qa_tests PRIVATE ksphmi_ui)
+add_test(NAME visual_qa COMMAND ksphmi_visual_qa_tests)
+# Apollo / Steampunk visual QA regressions (docs/design-reviews/visual-qa-dual-20261206.md)
+add_executable(ksphmi_skins_qa_tests tests/test_skins_qa.cpp)
+target_link_libraries(ksphmi_skins_qa_tests PRIVATE ksphmi_ui)
+add_test(NAME skins_qa COMMAND ksphmi_skins_qa_tests)
+# Visual-QA regressions of the scene files (docs/design-reviews/visual-qa-dual-20261206.md).
+add_executable(ksphmi_qa_scene_tests tests/test_qa_scenes.cpp)
+target_link_libraries(ksphmi_qa_scene_tests PRIVATE ksphmi_ui)
+add_test(NAME qa_scenes COMMAND ksphmi_qa_scene_tests)
 target_compile_definitions(ksphmi_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
 target_compile_definitions(ksphmi_render_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
 target_compile_options(ksphmi_tests PRIVATE -Wno-missing-field-initializers)

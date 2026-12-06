@@ -1861,7 +1861,7 @@ int run(int argc, char** argv) {
                         sheet.close();
                         log::info(LOG, "touch sheet closed (idle or out of flight)");
                     }
-                    std::string key;
+                    std::string key = s.display->skin() + "#";  // the chrome follows the skin
                     if (s.layout.status.h > 0) {
                         status_shown = touch_status(*snap, tick, s.display->skin(), primary.display->popups().shown());
                         key = status_shown.key();
@@ -1886,11 +1886,13 @@ int run(int argc, char** argv) {
                 if (!(anim && d.animate())) d.draw(*snap, t0), anim = false;
                 if (s.overlay && s.overlay_dirty) {
                     s.overlay->set_target(nullptr);
-                    paint_control_strip(*s.overlay, s.strip, StripView{primary.scene, s.scene});
-                    paint_touch_status(*s.overlay, s.layout.status, status_shown);  // D-002
-                    if (sheet.is_open()) {                                          // D-001
+                    // K1-06 / K2-42 / AP-22 / SP-28: the chrome in the skin's face and colours
+                    const ChromeStyle chrome = chrome_style(s.display->skin());
+                    paint_control_strip(*s.overlay, s.strip, StripView{primary.scene, s.scene}, chrome);
+                    paint_touch_status(*s.overlay, s.layout.status, status_shown, chrome);  // D-002
+                    if (sheet.is_open()) {                                                  // D-001
                         sheet.layout(sheet_area(s), sheet_view());
-                        paint_touch_sheet(*s.overlay, sheet);
+                        paint_touch_sheet(*s.overlay, sheet, chrome);
                     }
                     s.overlay_dirty = false;
                 }
