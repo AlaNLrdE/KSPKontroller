@@ -39,6 +39,7 @@ implementation and extension; the project reference pages document settings and 
    firmware
    plugin
    hmi
+   tui
    simulator
    testing
    building

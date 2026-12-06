@@ -89,6 +89,13 @@ struct Config {
         /// the touch screen runs the scenes (user, 2026-12-05) and always off with two displays; KSP keys stay.
         bool hmi_shortcuts = false;
     } input;
+    /// [tui]: ksptui, the terminal HMI (docs/tui.rst). Read-only in phase 1; bell and notify are opt-in.
+    struct {
+        int fps = 10;                  ///< frames a second, 1..30 (lowered by itself when the output backs up)
+        std::string theme = "stock";   ///< stock | phosphor | amber (Ctrl+T cycles)
+        bool bell = false;             ///< ring the terminal bell when a master caution starts
+        bool notify = false;           ///< desktop notification (OSC 9 / OSC 777) when a master caution starts
+    } tui;
     AudioConfig audio;
     std::vector<std::string> loaded;  ///< files read, in order
 };
