@@ -3102,7 +3102,16 @@ The skin can change while the HMI runs: the context reply on UDP 50002 may carry
 KSPSerialIO never does, so with the game ``[display] skin`` decides (``auto``: the game's own look). The HMI asks for the context about once a
 second in every state, flight included (telemetry thread, 0.15 s timeout). Known skin in the reply > the
 setting; each skin keeps its caches, built the first time it is shown. Changes are logged
-(``ksphmi.display: skin: apollo (context, was classic)``). The default skin is the one line ``skin = ...`` in
+(``ksphmi.display: skin: apollo (context, was classic)``).
+
+Between a skin key (Ctrl+1 to Ctrl+5, the numpad remote) and the context field **the latest request wins**
+(``SkinChoice`` in ``display.hpp``). A key holds while the field repeats the same value in every reply; a *change*
+of the field, also to no field at all (the simulator's ``config``), releases the key, so the new context skin, or
+the setting, is shown; a key pressed after that wins again until the field changes once more. The field counts as
+absent before the first reply: an absent first value changes nothing, a first value that names a skin applies
+unless a key is pressed after it. With the game the field is always absent, so a key holds until the HMI restarts,
+as before. One or two unanswered context requests keep the last value (three in a row clear it), so a lost
+datagram neither flips the skin nor releases a key. The default skin is the one line ``skin = ...`` in
 ``hmi-cpp/config.toml``.
 
 The Pi initiates all connections, so a DHCP change of its own address does not affect the display.

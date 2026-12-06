@@ -2422,6 +2422,16 @@ std::string KrpcSource::choose_target() {
     return chosen.empty() ? host : chosen;
 }
 
+void KrpcSource::note_context_skin(const Context& ctx) {
+    // One lost datagram must not read as "skin field gone": the display takes every change of the field as a new
+    // request (SkinChoice), which would drop a keyboard choice. Three unanswered requests in a row do clear it.
+    if (ctx.answered) context_misses_ = 0;
+    else if (++context_misses_ < 3) return;
+    if (ctx.skin != context_skin_)
+        log::info(LOG, "context skin: " + (ctx.skin.empty() ? std::string("none (the [display] setting)") : ctx.skin));
+    context_skin_ = ctx.skin;
+}
+
 void KrpcSource::publish(Snapshot snap) {
     snap.server = fmt::str("kRPC %s:%d", address().c_str(), options_.rpc_port);
     if (!options_.label.empty()) snap.server = options_.label + "  \xC2\xB7  " + snap.server;
@@ -2432,9 +2442,7 @@ void KrpcSource::publish(Snapshot snap) {
     if (now - context_at_ >= 1.0) {
         context_at_ = now;
         Context ctx = read_context_reply(target(), options_.context_port);
-        if (ctx.skin != context_skin_)
-            log::info(LOG, "context skin: " + (ctx.skin.empty() ? std::string("none (the [display] setting)") : ctx.skin));
-        context_skin_ = ctx.skin;
+        note_context_skin(ctx);
         if (snap.state == State::NoVessel && snap.scene.empty()) snap.scene = ctx.scene;
     }
     snap.skin = context_skin_;
@@ -2719,9 +2727,7 @@ void KrpcSource::session(Client& conn) {
             s.state = State::NoVessel;
             Context ctx = read_context_reply(target(), options_.context_port);
             s.scene = ctx.scene;
-            if (ctx.skin != context_skin_)
-                log::info(LOG, "context skin: " + (ctx.skin.empty() ? std::string("none (the [display] setting)") : ctx.skin));
-            context_skin_ = ctx.skin;
+            note_context_skin(ctx);
             context_at_ = monotonic();
             // The VAB shows the editor ship report when KSPSerialIO.Hmi.dll serves it; polled about twice a second.
             send_inputs(conn, 0, s.scene);

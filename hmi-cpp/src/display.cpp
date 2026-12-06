@@ -933,7 +933,7 @@ void Display::vessel_contents(const Rect& area, const Snapshot& s, const VesselS
 }
 
 void Display::choose_skin(const std::string& name) {
-    if (name.empty() || known_skin(name)) chosen_skin_ = name;
+    if (name.empty() || known_skin(name)) choice_.press(name);
 }
 
 Rect Display::orbit_text(const std::string& s, float units, Color color, double x, double y, Anchor a) {
@@ -1139,7 +1139,8 @@ Color stale_ink_of(const std::string& skin) {
 }  // namespace
 
 void Display::resolve_skin(const Snapshot& snap) {
-    if (!chosen_skin_.empty()) set_skin(chosen_skin_, "keyboard");
+    choice_.see_context(snap.skin);  // a changed context skin field releases the key's choice (SkinChoice)
+    if (!choice_.key.empty()) set_skin(choice_.key, "keyboard");
     else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
     else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
     else set_skin(config_skin_, "config");

@@ -189,7 +189,12 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   `KSPHMI_SHOTS=DIR ./ci test_hmi` saves facility / no-vessel / caution screenshots that `--demo` cannot reach.
 - Skins switch at runtime (2026-11-14): `Snapshot.skin` comes from an optional ` skin=<name>` field of the UDP
   50002 context reply (kspsim only; KSPSerialIO never sends it), read about once a second in every state from
-  `KrpcSource::publish` (telemetry thread). Known context skin > `[display] skin`. `ApolloSkin` is created the
+  `KrpcSource::publish` (telemetry thread). Known context skin > `[display] skin`. Key vs context (2026-12-06,
+  `SkinChoice` in display.hpp): the latest request wins. A key (Ctrl+N, numpad remote) holds only while the context
+  field repeats its value; a CHANGE of the field (also to none) clears the key. Before that the key always won: on
+  the Pi one numpad skin key left "context skin: terminal" in the log and apollo "(keyboard" on screen. A Display is
+  rebuilt on a size change: main.cpp `build_view` carries `skin_choice()` over, or the key would come back. 1-2
+  unanswered context requests keep the last skin (`KrpcSource::note_context_skin`, 3 clear it). `ApolloSkin` is created the
   first time it is shown and kept, so switching back reuses its panel texture (`builds` stays 1). Navball has
   `chrome` (classic panel, readouts, buttons): apollo turns it off and draws its own around
   `Navball::globe_geometry` (`globe` is already a free function in navball.cpp). `./ci test_hmi --sim` runs

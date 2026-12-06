@@ -982,7 +982,7 @@ int run(int argc, char** argv) {
         Output& out = *primary.out;  // events, cursor, bench and the boot hand-over go through the primary output
         if (!args.size.empty() && out.video() && !args.windowed)
             log::warning(LOG, "--size ignored: a real screen uses its native resolution");
-        std::string key_skin;  // Ctrl+1 through Ctrl+5 on the keyboard; survives a rebuild for a new screen size
+        std::string key_skin;  // Ctrl+1 through Ctrl+5 on the keyboard, for a display built later (build_view keeps each display's own)
         // Cockpit audio (docs/hmi.rst "Audio"): never for screenshots, benchmarks or off-screen frames. The director
         // turns each frame into cues; the frame loop only queues them, the SDL audio callback mixes.
         AudioConfig audio_cfg = cfg.audio;
@@ -1072,6 +1072,9 @@ int run(int argc, char** argv) {
         auto build_view = [&](Screen& s) {
             std::optional<ContractPopups> popups;  // the popup queue carries over to the new Display
             if (s.display) popups = s.display->popups();
+            // So does the skin choice (the key and the context value it was weighed against, SkinChoice): a context
+            // change that released the key stays released. The first build has only the key.
+            const SkinChoice kept_skin = s.display ? s.display->skin_choice() : SkinChoice{key_skin, ""};
             s.drop_view();
             Output& o = *s.out;
             if (!s.dual()) {
@@ -1108,7 +1111,7 @@ int run(int argc, char** argv) {
             s.display = std::make_unique<Display>(cfg, *s.canvas);
             Display& d = *s.display;
             if (popups) d.set_popups(*popups);
-            d.choose_skin(key_skin);
+            d.restore_skin_choice(kept_skin);
             if (!args.screenshot.empty()) d.set_glyph_flicker(false);  // a saved frame never holds a swapped glyph
             d.set_vessel_mode(vessel_mode);
             d.hold_vessel_spin(args.vessel_spin);

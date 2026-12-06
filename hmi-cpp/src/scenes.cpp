@@ -88,7 +88,9 @@ Context read_context_reply(const std::string& address, int port) {
     char buf[256];
     long n = net::recv_some(sock.get(), buf, sizeof buf);
     if (n <= 0) return {};
-    return parse_context_reply(std::string(buf, static_cast<size_t>(n)));
+    Context out = parse_context_reply(std::string(buf, static_cast<size_t>(n)));
+    out.answered = true;
+    return out;
 }
 
 std::string read_context(const std::string& address, int port) { return read_context_reply(address, port).scene; }

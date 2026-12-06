@@ -1829,6 +1829,50 @@ class WebControlTest(unittest.TestCase):
     WITHOUT site-packages (-S: no krpc / protobuf, as on the Pi), driven over HTTP; the stock krpc client checks
     what the scenario switch changed in the kRPC answers and the UDP context."""
 
+    def test_page_sends_every_skin_by_name_on_the_context_channel(self):
+        """The eight skin buttons and 'config' all use the 'skin' action (the context reply's skin field), never the
+        numpad remote's skin key: the HMI lets the latest request win, and a remote key holds until the context
+        value changes, so the mixed page left terminal / bit8 / bit16 / config dead after one numbered button."""
+        import json
+        import urllib.error
+        import urllib.request
+        from kspsim.sim import SKINS
+        from kspsim.webcontrol import PAGE, WebControl
+        sim = Simulator("orbit")
+        web = WebControl(sim, None, "127.0.0.1", 0)
+        web.start()
+        self.addCleanup(web.stop)
+        base = "http://127.0.0.1:%d" % web.port
+
+        def state():
+            with urllib.request.urlopen(base + "/api/state", timeout=5) as r:
+                return json.load(r)
+
+        def post(action):
+            req = urllib.request.Request(base + "/api/action", json.dumps(action).encode(),
+                                         {"Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(req, timeout=5) as r:
+                    return r.status
+            except urllib.error.HTTPError as e:
+                with e:
+                    return e.code
+
+        self.assertNotIn("'data-remote': 'skin'", PAGE)
+        self.assertNotIn('data-remote="skin"', PAGE)
+        self.assertIn("s.choices.skins.slice(1).concat([''])", PAGE)  # every named skin, then config
+        self.assertIn("if (s.skin === n) b.className = 'on'", PAGE)  # the active one is lit, config too
+        self.assertIn("act({ action: 'skin', value: d.skin })", PAGE)
+        self.assertEqual(state()["choices"]["skins"], list(SKINS))
+        for skin in SKINS[1:] + ("",):
+            self.assertEqual(post({"action": "skin", "value": skin}), 200)
+            self.assertEqual((sim.skin, state()["skin"]), (skin, skin))
+        self.assertEqual(post({"action": "skin", "value": "chrome"}), 400)
+        self.assertEqual(sim.remote["skins"], 0)  # no remote key was pressed for any of them
+        # The numpad path stays in the API for tests of the HMI's remote keys.
+        self.assertEqual(post({"action": "remote", "key": "skin", "value": 3}), 200)
+        self.assertEqual((sim.remote["skin"], sim.remote["skins"], sim.skin), (3, 1, ""))
+
     def test_headless_kspsim_switches_scenarios_from_the_web(self):
         import json
         import socket
