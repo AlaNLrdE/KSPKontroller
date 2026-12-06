@@ -1,5 +1,7 @@
-// ksptui layout, themes and scenes (tui_scenes.hpp). Values come from the same Snapshot as ksphmi and are formatted
-// with fmt.hpp, cautions.hpp and events.hpp: no flight logic of its own. Read-only (phase 1).
+// ksptui layout, themes and scenes (tui_scenes.hpp): chrome, GLANCE, INSTRUMENTS, the waiting screens, the command
+// line and the scene dispatch; the phase 2 scenes are in tui_orbit.cpp, tui_map.cpp and tui_panels.cpp. Values come
+// from the same Snapshot as ksphmi and are formatted with fmt.hpp, cautions.hpp and events.hpp: no flight logic of
+// its own, and nothing is sent from here.
 #include "tui_scenes.hpp"
 
 #include <algorithm>
@@ -13,6 +15,8 @@
 #include "fmt.hpp"
 #include "navmath.hpp"
 #include "netinfo.hpp"
+#include "tui_control.hpp"
+#include "tui_draw.hpp"
 #include "tui_gfx.hpp"
 #include "vec.hpp"
 
@@ -39,53 +43,11 @@ const Theme* find_theme(const std::string& name) {
 }
 
 namespace {
-const char* const SCENE_NAMES[] = {"GLANCE", "INSTRUMENTS", "ORBIT", "MAP", "COCKPIT",
-                                   "MECHJEB", "DOCKING", "CONTRACTS", "CAMERAS"};
-const char* const FKEY_LONG[] = {"GLANCE", "INSTR", "ORBIT", "MAP", "COCKPT", "MECHJB", "DOCK", "CONTR", "CAMS", "QUIT"};
-const char* const FKEY_SHORT[] = {"GLNC", "INST", "ORBT", "MAP", "CKPT", "MJ", "DOCK", "CTR", "CAM", "QUIT"};
-// What each later scene will be (docs/tui.rst, the approved proposal's scene table).
-const char* const SCENE_PLANS[] = {
-    "", "",
-    "Braille inertial view, side view and system zoom; orbital elements; node editor.",
-    "The body as a half-block picture with the game's colours, ground track, body tree, vessels.",
-    "Text switches, radio lists, throttle, warp and guarded commands, behind the HMI's command gates.",
-    "MechJeb's module list and pages as forms.",
-    "Braille crosshair, alignment and closing-speed readouts.",
-    "Contract lists with requirement checkboxes.",
-    "Pictures need pixel graphics (kitty / sixel, phase 3); a camera list elsewhere."};
-
-std::string upper(std::string s) {
-    for (char& c : s) c = char(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
-    return s;
-}
-
-std::string clip(const std::string& s, int n) {
-    if (n <= 0) return "";
-    std::u32string u = utf8_decode(s);
-    if (int(u.size()) <= n) return s;
-    u.resize(size_t(n));
-    if (n > 1) u.back() = U'~';
-    std::string out;
-    for (char32_t c : u) utf8_append(out, c);
-    return out;
-}
-
-std::string pad(const std::string& s, int n) {
-    const int w = text_width(s);
-    return w >= n ? clip(s, n) : s + std::string(size_t(n - w), ' ');
-}
-
-/// "2265.4 m/s" -> {"2265.4", "m/s"}.
-std::pair<std::string, std::string> split_unit(const std::string& s) {
-    const size_t sp = s.rfind(' ');
-    if (sp == std::string::npos) return {s, ""};
-    return {s.substr(0, sp), s.substr(sp + 1)};
-}
-
-Rgb level_colour(const Theme& t, Level l, Rgb normal) {
-    return l == Level::Bad ? t.bad : l == Level::Warn ? t.warn : normal;
-}
-
+const char* const SCENE_NAMES[] = {"GLANCE",  "INSTRUMENTS", "ORBIT",     "MAP",     "COCKPIT", "MECHJEB",
+                                   "DOCKING", "CONTRACTS",   "CAMERAS",   "QUIT",    "VESSEL"};
+const char* const FKEY_LONG[] = {"GLANCE", "INSTR", "ORBIT", "MAP",  "COCKPT", "MECHJB",
+                                 "DOCK",   "CONTR", "CAMS",  "QUIT", "VESSEL"};
+const char* const FKEY_SHORT[] = {"GLNC", "INST", "ORBT", "MAP", "CKPT", "MJ", "DOCK", "CTR", "CAM", "QUIT", "VSL"};
 /// The biggest readable form of a distance that fits `cells` in the big font.
 std::pair<std::string, std::string> hero_distance(double m, int cells, int scale) {
     if (!std::isfinite(m)) return {"--", "m"};
@@ -108,39 +70,6 @@ std::pair<std::string, std::string> hero_speed(double v, int cells, int scale) {
     if (std::fabs(v) >= 1e5 || big_width(f.first, scale) > cells) f = {grouped(v / 1e3, 1), "km/s"};
     return f;
 }
-
-constexpr int PLUS[5][2] = {{0, 0}, {1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-constexpr int CROSS[5][2] = {{0, 0}, {1, 1}, {-1, -1}, {1, -1}, {-1, 1}};
-
-/// Cells relative to a layout origin: scenes are designed for 80x24 or 120x40 and centred in larger terminals.
-struct Area {
-    Buffer& b;
-    int ox, oy;
-    Tier tier;
-    const Theme& t;
-    void put(int x, int y, char32_t ch, std::optional<Rgb> fg = {}, std::optional<Rgb> bg = {}, uint8_t a = 0) {
-        b.put(ox + x, oy + y, ch, fg, bg, a);
-    }
-    int text(int x, int y, const std::string& s, std::optional<Rgb> fg = {}, std::optional<Rgb> bg = {}, uint8_t a = 0) {
-        return b.text(ox + x, oy + y, s, fg, bg, a) - ox;
-    }
-    int text_right(int right, int y, const std::string& s, std::optional<Rgb> fg = {}, std::optional<Rgb> bg = {},
-                   uint8_t a = 0) {
-        return b.text_right(ox + right, oy + y, s, fg, bg, a) - ox;
-    }
-    void fill(int x, int y, int w, int h, Rgb bg) { b.fill(ox + x, oy + y, w, h, bg); }
-    void box(int x, int y, int w, int h, const std::string& title, BoxStyle style = BoxStyle::Round) {
-        b.box(ox + x, oy + y, w, h, tier == Tier::T0 ? BoxStyle::Light : style, t.frame, title, t.title);
-    }
-    void hbar(int x, int y, int w, double frac, Rgb fg) { tui::hbar(b, tier, ox + x, oy + y, w, frac, fg, t.bar); }
-    int big(int x, int y, const std::string& s, Rgb fg, int scale) {
-        return big_text(b, tier, ox + x, oy + y, s, fg, scale) - ox;
-    }
-    /// A selected row: a coloured background, or bold only on the VT100.
-    void select(int x, int y, int w) {
-        if (tier != Tier::T0) fill(x, y, w, 1, t.sel);
-    }
-};
 
 // ------------------------------------------------------------------------------------------------- pictures
 
@@ -314,7 +243,13 @@ void status_bar(Buffer& b, const Snapshot& s, const View& v, const Theme& t) {
     int r = w - 1;
     r = b.text_right(r, 0, upper(tier_name(v.tier)), t.dim, t.sel, rev) - 2;
     if (s.state == State::Flight && w >= 100) r = b.text_right(r, 0, fmt::clock(s.ut, v.day_hours), t.fg, t.sel, rev) - 2;
-    r = b.text_right(r, 0, "READ-ONLY", t.dim, t.sel, rev) - 2;
+    {  // the command gate (docs/tui.rst "Commands"): CMD OFF / CMD ON, ARMED while STAGE / ABORT are armed
+        const Ui& ui = v.ui ? *v.ui : default_ui();
+        const bool off = !gate_refusal(&s, ui.shortcuts, v.now).empty();
+        if (ui.guard.armed(v.now))
+            r = b.text_right(r, 0, fmt::str("ARMED %.0fs", std::ceil(ui.guard.left(v.now))), t.bad, t.sel, BOLD | rev) - 2;
+        r = b.text_right(r, 0, off ? "CMD OFF" : "CMD ON", off ? t.dim : t.good, t.sel, (off ? 0 : BOLD) | rev) - 2;
+    }
     r = b.text_right(r, 0, link_status_text(st, s, v.now), sc, t.sel, BOLD | rev) - 1;
     r = b.text_right(r, 0, "●", sc, t.sel, rev) - 1;
     if (!s.source_label.empty()) b.text_right(r - 1, 0, s.source_label, t.warn, t.sel, BOLD | rev);
@@ -325,7 +260,7 @@ void fkey_bar(Buffer& b, const View& v, const Theme& t) {
     const bool compact = b.width() < STD_W;
     const auto spans = fkey_spans(b.width());
     b.fill(0, y, b.width(), 1, t.bg);
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < int(spans.size()); ++i) {
         const bool active = i + 1 == v.scene;
         const std::string key = compact ? std::to_string((i + 1) % 10) : "F" + std::to_string(i + 1);
         int x = b.text(spans[size_t(i)].first, y, key, t.fg, t.bg, BOLD);
@@ -355,7 +290,7 @@ void caution_row(Area& a, int x, int y, int w, const Snapshot& s, const View& v,
     a.text(x + 2, y + (tall ? 1 : 0), clip(text, w - 3), fg, bg, attr);
 }
 
-/// SAS, RCS, switches and throttle as they are: read-only in phase 1.
+/// SAS, RCS, switches and throttle as the game reports them (COCKPIT, F5, changes them).
 void systems_row(Area& a, int x, int y, int w, const Snapshot& s, bool compact) {
     const Theme& t = a.t;
     if (!s.nav) return;
@@ -402,6 +337,8 @@ void systems_row(Area& a, int x, int y, int w, const Snapshot& s, bool compact) 
         a.text_right(x + w, y, fmt::str("%3.0f%%", n.throttle * 100), t.fg);
     }
 }
+
+}  // namespace
 
 std::string resource_label(const std::string& name, bool brief) {
     static const char* const brief_names[] = {"EC", "LF", "OX", "MP", "SF", "XE"};
@@ -467,6 +404,8 @@ void staging(Area& a, int x, int y, int w, int rows, const Snapshot& s) {
     if (c && c->twr) total += fmt::str("   TWR %.2f", *c->twr);
     a.text(x, y + rows, clip(total, w), t.dim);
 }
+
+namespace {
 
 void events(Area& a, int x, int y, int w, int rows, int step, const Snapshot& s) {
     const Theme& t = a.t;
@@ -554,8 +493,7 @@ void instruments_standard(Area& a, const Snapshot& s, const View& v) {
     }
     caution_row(a, 1, 33, 118, s, v);
     systems_row(a, 1, 35, 118, s, false);
-    a.text(1, 37, "READ-ONLY", t.dim, std::nullopt, BOLD);
-    a.text(11, 37, "phase 1 shows the game; commands (SAS, STAGE, throttle...) come in phase 2", t.dim);
+    a.text(1, 37, "F5 COCKPIT changes SAS, systems, throttle and warp   : command line   :help lists commands", t.dim);
 }
 
 void instruments_compact(Area& a, const Snapshot& s, const View& v) {
@@ -595,7 +533,7 @@ void instruments_compact(Area& a, const Snapshot& s, const View& v) {
     staging(a, 42, 14, 36, 4, s);
     caution_row(a, 0, 20, 80, s, v);
     systems_row(a, 1, 21, 78, s, true);
-    a.text(1, 22, "READ-ONLY   F1-F9 scenes   F10 quits   Ctrl+T theme", t.dim);
+    a.text(1, 22, "F1-F9 scenes  F10 quits  : commands  Ctrl+T theme", t.dim);
 }
 
 /// INSTRUMENTS for the VT100 at 80x24, built for it: a double-height altitude line, the ASCII attitude, reverse-video
@@ -639,7 +577,7 @@ void instruments_vt100(Area& a, const Snapshot& s, const View& v) {
     a.box(0, 15, 80, 5, "SYSTEMS");
     systems_row(a, 2, 16, 76, s, true);
     if (s.nav) a.text(2, 17, fmt::str("HDG %03.0f  PIT %+.0f  RLL %+.0f", s.nav->heading, s.nav->pitch, s.nav->roll), t.fg);
-    a.text(2, 18, "READ-ONLY: commands come in phase 2", t.fg);
+    a.text(2, 18, "ESC 5 COCKPIT, : command line", t.fg);
     caution_row(a, 0, 20, 80, s, v);
     a.text(0, 21, " PF1-PF4 / ESC 1..9 scenes   ESC 0 or ^C quit", t.fg);
 }
@@ -757,15 +695,6 @@ void glance_compact(Area& a, const Snapshot& s, const View& v) {
 
 // ------------------------------------------------------------------------------------------------- other screens
 
-void placeholder(Area& a, int W, int H, int scene) {
-    const Theme& t = a.t;
-    const int bw = std::min(W - 4, 72), bh = 9, x = (W - bw) / 2, y = (H - bh) / 2;
-    a.box(x, y, bw, bh, scene_name(scene), BoxStyle::Double);
-    a.text(x + 3, y + 2, "Coming in phase 2.", t.fg, std::nullopt, BOLD);
-    a.text(x + 3, y + 4, clip(SCENE_PLANS[scene - 1], bw - 6), t.dim);
-    a.text(x + 3, y + 6, "F1 GLANCE and F2 INSTRUMENTS are ready.", t.acc);
-}
-
 void waiting(Area& a, int W, int H, const Snapshot& s, const View& v) {
     const Theme& t = a.t;
     std::string title;
@@ -798,10 +727,10 @@ void waiting(Area& a, int W, int H, const Snapshot& s, const View& v) {
     line("Network", shown(v.display_line), t.dim);
     row = y + bh - 3;
     if (s.state == State::NoVessel)
-        a.text(x + 3, row, clip("ksptui shows flight scenes; facility screens come in phase 2.", bw - 6), t.dim);
+        a.text(x + 3, row, clip("ksptui shows flight scenes, the VAB / SPH report and the Tracking Station.", bw - 6), t.dim);
     else
         a.text(x + 3, row, clip("Waiting for kRPC: start KSP with the kRPC server, or ./ci tui --demo.", bw - 6), t.dim);
-    a.text(x + 3, row + 1, clip("Read-only terminal HMI   F10 quits   Ctrl+T theme", bw - 6), t.dim);
+    a.text(x + 3, row + 1, clip("Terminal HMI   F10 quits   Ctrl+T theme", bw - 6), t.dim);
 }
 
 void too_small(Buffer& b, const Theme& t) {
@@ -813,18 +742,43 @@ void too_small(Buffer& b, const Theme& t) {
                i ? 0 : BOLD);
     }
 }
+/// The ':' command line (open), else the newest result for a few seconds, on the row above the F-key bar.
+void command_line(Buffer& b, const Ui& ui, const View& v, const Theme& t) {
+    const int y = b.height() - 2;
+    if (ui.cmd.is_open()) {
+        b.fill(0, y, b.width(), 1, t.bg);
+        int x = b.text(1, y, ": ", t.acc, std::nullopt, BOLD);
+        const std::u32string u = utf8_decode(ui.cmd.text());
+        for (size_t i = 0; i <= u.size() && x < b.width() - 1; ++i, ++x) {
+            const bool cur = int(i) == ui.cmd.cursor();
+            const char32_t ch = i < u.size() ? u[i] : U' ';
+            if (cur) b.put(x, y, ch, t.bg, t.acc, v.tier == Tier::T0 ? REVERSE : 0);
+            else b.put(x, y, ch, t.fg);
+        }
+        if (x + 4 < b.width())
+            b.text(x + 2, y, clip("Tab completes · ↑ history · Enter runs · Esc closes · :help", b.width() - x - 3), t.dim);
+        return;
+    }
+    if (ui.status.text.empty() || v.now >= ui.status_until) return;
+    const Rgb c = ui.status.level == Message::Ok ? t.good : ui.status.level == Message::Warn ? t.warn
+                  : ui.status.level == Message::Error ? t.bad : t.fg;
+    b.fill(0, y, b.width(), 1, t.bg);
+    b.text(1, y, clip(ui.status.text, b.width() - 2), c, std::nullopt, BOLD);
+}
 }  // namespace
 
 // ------------------------------------------------------------------------------------------------- public
 
-const char* scene_name(int scene) { return scene >= 1 && scene <= SCENE_COUNT ? SCENE_NAMES[scene - 1] : "?"; }
+const char* scene_name(int scene) { return valid_scene(scene) ? SCENE_NAMES[scene - 1] : "?"; }
 
 std::optional<int> parse_scene(const std::string& text) {
     if (text.size() == 1 && text[0] >= '1' && text[0] <= '9') return text[0] - '0';
+    if (text == "11") return int(VESSEL);
     const std::string u = upper(text);
     if (u == "INSTR") return int(INSTRUMENTS);
-    for (int i = 1; i <= SCENE_COUNT; ++i)
-        if (u == SCENE_NAMES[i - 1]) return i;
+    if (u == "DOCK") return int(DOCKING);
+    for (int i = 1; i <= VESSEL; ++i)
+        if (valid_scene(i) && u == SCENE_NAMES[i - 1]) return i;
     return std::nullopt;
 }
 
@@ -846,7 +800,7 @@ std::vector<std::pair<int, int>> fkey_spans(int w) {
     std::vector<std::pair<int, int>> spans;
     const bool compact = w < STD_W;
     int x = 0;
-    for (int i = 0; i < 10; ++i) {
+    for (int i = 0; i < (compact ? 10 : 11); ++i) {
         const int key = compact ? 1 : (i < 9 ? 2 : 3);
         spans.push_back({x, x + key + 6});
         x += key + 6 + 1;
@@ -891,6 +845,28 @@ std::string window_title(const Snapshot* s, const View& v) {
     return clean;
 }
 
+const Ui& default_ui() {
+    static const Ui ui;
+    return ui;
+}
+
+void ascii_picture(Area& a, int x, int y, const Image& img) {
+    static const char ramp[] = " .:-=+*#%@";
+    for (int r = 0; r + 1 < img.h + 1; r += 2)
+        for (int c = 0; c < img.w; ++c) {
+            double lum = -1;
+            for (int k = 0; k < 2; ++k)
+                if (img.has(c, r + k)) lum = std::max(lum, luminance(img.get(c, r + k)));
+            if (lum < 0) continue;
+            a.put(x + c, y + r / 2, char32_t(ramp[std::min(9, 1 + int(lum / 256 * 9))]), a.t.fg);
+        }
+}
+
+void picture(Area& a, int x, int y, const Image& img) {
+    if (a.tier == Tier::T0) ascii_picture(a, x, y, img);
+    else halfblocks(a.b, a.ox + x, a.oy + y, img);
+}
+
 Buffer render(const Snapshot* sp, int w, int h, const View& v) {
     const Theme& t = v.theme ? *v.theme : themes().front();
     Buffer b(w, h, t.fg, t.bg);
@@ -903,18 +879,43 @@ Buffer render(const Snapshot* sp, int w, int h, const View& v) {
         const int W = compact ? MIN_W : STD_W, H = compact ? MIN_H : STD_H;
         Area a{b, (w - W) / 2, (h - H) / 2, v.tier, t};
         status_bar(b, s, v, t);
+        a.hits = v.hits;
+        const Ui& ui = v.ui ? *v.ui : default_ui();
+        SceneContext c{a, s, v, ui, W, H};
         if (s.state != State::Flight) {
-            waiting(a, W, H, s, v);
+            if (!facility_scene(c)) waiting(a, W, H, s, v);
         } else if (v.scene == GLANCE) {
             compact ? glance_compact(a, s, v) : glance_standard(a, s, v);
         } else if (v.scene == INSTRUMENTS) {
             if (compact && v.tier == Tier::T0) instruments_vt100(a, s, v);
             else if (compact) instruments_compact(a, s, v);
             else instruments_standard(a, s, v);
+        } else if (v.scene == ORBIT) {
+            orbit_scene(c);
+        } else if (v.scene == MAP) {
+            map_scene(c);
+        } else if (v.scene == COCKPIT) {
+            cockpit_scene(c);
+        } else if (v.scene == MECHJEB) {
+            mechjeb_scene(c);
+        } else if (v.scene == DOCKING) {
+            docking_scene(c);
+        } else if (v.scene == CONTRACTS) {
+            contracts_scene(c);
+        } else if (v.scene == VESSEL) {
+            vessel_scene(c);
         } else {
-            placeholder(a, W, H, v.scene);
+            cameras_scene(c);
         }
+        command_line(b, ui, v, t);
         fkey_bar(b, v, t);
+        if (v.hits) {  // the F-key bar: a click picks that scene (F10 quits, handled by the program)
+            const auto spans = fkey_spans(w);
+            for (size_t i = 0; i < spans.size(); ++i)
+                if (i != 9)
+                    v.hits->push_back({spans[i].first, h - 1, spans[i].second - spans[i].first,
+                                       "scene " + std::to_string(i + 1)});
+        }
     }
     if (t.mono) tint(b, t.bg, t.hero);
     convert(b, v.tier);

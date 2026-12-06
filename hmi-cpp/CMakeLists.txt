@@ -135,7 +135,8 @@ if(EMSCRIPTEN)
 endif()
 
 # ksptui, the terminal HMI (docs/tui.rst): only ksphmi_core, no SDL; its own VT layer, no curses.
-add_library(ksptui_lib STATIC src/tui_cells.cpp src/tui_gfx.cpp src/tui_input.cpp src/tui_scenes.cpp src/tui_term.cpp)
+add_library(ksptui_lib STATIC src/tui_cells.cpp src/tui_control.cpp src/tui_gfx.cpp src/tui_input.cpp src/tui_map.cpp
+            src/tui_orbit.cpp src/tui_panels.cpp src/tui_scenes.cpp src/tui_term.cpp)
 target_link_libraries(ksptui_lib PUBLIC ksphmi_core)
 add_executable(ksptui src/tui_main.cpp)
 target_link_libraries(ksptui PRIVATE ksptui_lib)

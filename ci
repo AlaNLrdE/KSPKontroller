@@ -26,9 +26,10 @@
 #                            window); targets the game on this PC; --demo: no KSP needed; output also saved to
 #                            build/hmi-logs/latest.log (and ksphmi-DATE.log)
 #   ./ci test_hmi [--sim]    Build it and run its tests (ctest); --sim also runs it against ./ci sim --no-board (WSL/Linux)
-#   ./ci tui [--sim] [ARGS]  Build and run ksptui, the terminal HMI (docs/tui.rst), in this terminal: ARGS as
-#                            ksptui --help (--demo: no KSP needed); --sim starts tools/kspsim headless on 127.0.0.1 and
-#                            reads it. Read-only; log in build/hmi-logs/ksptui.log. Never on the Pi's HMI screens
+#   ./ci tui [--sim [--commands]] [ARGS]  Build and run ksptui, the terminal HMI (docs/tui.rst), in this terminal:
+#                            ARGS as ksptui --help (--demo: no KSP needed); --sim starts tools/kspsim headless on
+#                            127.0.0.1 and reads it (--commands: [input] hmi_shortcuts = true, commands reach kspsim;
+#                            else commands are off). Log in build/hmi-logs/ksptui.log. Never on the Pi's HMI screens
 #   ./ci test_tui            Build ksptui and run its tests (golden frames of every scene, tier and size; no terminal)
 #   ./ci test_hmi_container Run HMI tests and kspsim in Debian Bookworm, without the Pi (needs Docker)
 #   ./ci hmi_desktop        Open both HMI and simulator windows in a browser desktop at localhost:6080
@@ -1205,8 +1206,14 @@ test_hmi() {
 # ksptui, the terminal HMI (docs/tui.rst): only ksphmi_core, so it builds with the HMI. Natively on Windows (MSYS2) it
 # needs a real console (Windows Terminal / PowerShell), not mintty.
 tui() {
-  local exe sim=0 py port=50320 sim_pid="" rc=0 args=()
-  for a in "$@"; do [ "$a" = --sim ] && sim=1 || args+=("$a"); done
+  local exe sim=0 commands=0 py port=50320 sim_pid="" rc=0 args=()
+  for a in "$@"; do
+    case "$a" in
+      --sim) sim=1 ;;
+      --commands) commands=1 ;;  # with --sim: [input] hmi_shortcuts = true, commands reach kspsim
+      *) args+=("$a") ;;
+    esac
+  done
   if hmi_native_windows; then
     build_hmi_windows
     exe="$BUILD/hmi-cpp-win/ksptui.exe"
@@ -1225,6 +1232,7 @@ tui() {
     sim_pid=$!
     sleep 2
     printf '[krpc]\ndiscovery = false\nrpc_port = %d\nstream_port = %d\n' "$port" "$((port + 1))" > "$BUILD/hmi-logs/ksptui-sim.toml"
+    [ "$commands" = 1 ] && printf '[input]\nhmi_shortcuts = true\n' >> "$BUILD/hmi-logs/ksptui-sim.toml"
     args=(--address 127.0.0.1 --config "$BUILD/hmi-logs/ksptui-sim.toml" ${args[@]+"${args[@]}"})
   fi
   "$exe" --log "$BUILD/hmi-logs/ksptui.log" ${args[@]+"${args[@]}"} || rc=$?

@@ -30,6 +30,7 @@ std::string command_name(const Command& c) {
         case Command::SasMode: return std::string("SAS mode ") + sas_mode_name(c.value);
         case Command::ThrottleFull: return "throttle full";
         case Command::ThrottleCut: return "throttle cut";
+        case Command::SetThrottle: return "throttle " + std::to_string(c.value) + " %";
         case Command::WarpUp: return "time warp up";
         case Command::WarpDown: return "time warp down";
         case Command::WarpStop: return "time warp stop";

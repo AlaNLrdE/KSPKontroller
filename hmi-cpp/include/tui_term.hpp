@@ -21,6 +21,7 @@ struct Caps {
     bool sync = false;
     bool answered = false;       ///< it answered Device Attributes (DA1)
     bool linux_console = false;  ///< TERM=linux: our 16-colour palette is set (OSC P) and restored (OSC R)
+    bool kitty_keys = false;     ///< it answered the kitty keyboard protocol query (CSI ? u): key releases exist
     std::string why;             ///< how the tier was chosen, for the log
 };
 
@@ -31,10 +32,11 @@ Caps guess_caps(const std::function<std::string(const char*)>& env, int darwin_m
 std::string getenv_string(const char* name);
 /// The running Darwin major version, 0 when not macOS.
 int darwin_major();
-/// Apply one terminal answer (an InputEvent::Reply text): DA1 ("ESC [ ? ... c") and DECRPM for mode 2026
-/// ("ESC [ ? 2026 ; Ps $ y", Ps 1 or 2 = supported).
+/// Apply one terminal answer (an InputEvent::Reply text): DA1 ("ESC [ ? ... c"), DECRPM for mode 2026
+/// ("ESC [ ? 2026 ; Ps $ y", Ps 1 or 2 = supported) and the kitty keyboard flags ("ESC [ ? flags u").
 void apply_reply(Caps& caps, const std::string& reply);
-/// The query the probe sends: DECRQM 2026, then DA1 (every VT terminal answers DA1, so its answer ends the wait).
+/// The query the probe sends: the kitty keyboard flags, DECRQM 2026, then DA1 (every VT terminal answers DA1, so its
+/// answer ends the wait).
 const char* probe_query();
 /// True when `bytes` hold a DA1 answer.
 bool has_da1(const std::string& bytes);
@@ -61,6 +63,8 @@ public:
     static bool quit_requested();
     /// Send the probe and collect what arrives until the DA1 answer or `timeout_ms`.
     std::string probe(int timeout_ms);
+    /// Ask for key release events (kitty keyboard protocol, flag 2: report event types), popped again on exit.
+    void enable_key_releases();
 
 private:
     bool open_ = false;

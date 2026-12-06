@@ -44,10 +44,12 @@ struct Command {
         ToggleControl, SpeedMode, DeployChutes, CutChutes,  // cockpit panel controls (cockpitinput.hpp)
         MechJebSet, MechJebAction,  // MechJeb scene (mechjebinput.hpp): KSPHMIFlight.MechJebSet(key, text) / Action(key)
         GoFacility,  // touch screen out of flight (facilitytouch.hpp): KSPHMI/1 GO <nonce> <key>, value 1 = confirm
+        SetThrottle,  // ksptui's "throttle N" and its throttle bar: KSPHMIFlight.SetThrottle(value / 100)
     };
     Kind kind;
     /// SetBrakes: 1 on / 0 off; ActionGroup: kRPC group 0-9 (0 = group 10); SasMode: kRPC SASMode; ToggleControl:
-    /// an index of CONTROL_PROPERTIES; SpeedMode: kRPC SpeedMode (0 orbit, 1 surface, 2 target)
+    /// an index of CONTROL_PROPERTIES; SpeedMode: kRPC SpeedMode (0 orbit, 1 surface, 2 target); SetThrottle: percent
+    /// 0-100
     int value = 0;
     /// Toggles (SAS, RCS, gear, lights, ToggleControl, ActionGroup): -1 flips what the game reports now (one read
     /// and one write, as the keys do); 0 / 1 sets that state in one call (a panel click, which knows the state its

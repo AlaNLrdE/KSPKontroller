@@ -1,9 +1,10 @@
 // ksptui layout, themes and scenes (docs/tui.rst "Scenes"): the status bar, the F-key bar, the 80x24 compact and
-// 120x40 standard layouts, GLANCE, INSTRUMENTS, the waiting screens (LINK SEARCH / LINK LOST / NOT IN FLIGHT), the
-// phase 2 placeholders and the "terminal too small" screen. Phase 1 is read-only: nothing here sends a command.
+// 120x40 standard layouts, every flight scene, the facility screens (VAB / SPH report, Tracking Station), the waiting
+// screens (LINK SEARCH / LINK LOST / NOT IN FLIGHT), the command line and the "terminal too small" screen.
 //
-// render() is pure: a Snapshot and a View in, a finished Buffer out (drawn, tinted for the mono themes, converted to
-// the tier), so tests compare scenes without a terminal.
+// render() is pure: a Snapshot, a View and the interactive state (Ui, tui_control.hpp) in, a finished Buffer out
+// (drawn, tinted for the mono themes, converted to the tier) plus the clickable regions, so tests compare scenes
+// without a terminal. Scenes never send anything: a click runs the region's command line through the Controller.
 #pragma once
 
 #include <optional>
@@ -27,16 +28,28 @@ const std::vector<Theme>& themes();
 /// The theme of that name, or nullptr.
 const Theme* find_theme(const std::string& name);
 
-/// Scenes on F1..F9 (F10 quits). Phase 1 draws GLANCE and INSTRUMENTS; the rest show a placeholder.
-enum Scene { GLANCE = 1, INSTRUMENTS, ORBIT, MAP, COCKPIT, MECHJEB, DOCKING, CONTRACTS, CAMERAS };
-constexpr int SCENE_COUNT = 9;
+/// Scenes on F1..F9 and F11 (F10 quits): the scene number is its F-key.
+enum Scene { GLANCE = 1, INSTRUMENTS, ORBIT, MAP, COCKPIT, MECHJEB, DOCKING, CONTRACTS, CAMERAS, VESSEL = 11 };
+constexpr int SCENE_COUNT = 9;  ///< F1..F9; VESSEL is F11
+/// True for a scene number (1-9, 11).
+inline bool valid_scene(int scene) { return (scene >= 1 && scene <= SCENE_COUNT) || scene == VESSEL; }
 /// "GLANCE", "INSTRUMENTS", ...
 const char* scene_name(int scene);
-/// A scene by number (1-9) or name (any case, "instr" / "instruments"); nullopt otherwise.
+/// A scene by number (1-9, 11) or name (any case, "instr" / "instruments"); nullopt otherwise.
 std::optional<int> parse_scene(const std::string& text);
 
 /// Minimum size every scene fits, and the size of the standard layout.
 constexpr int MIN_W = 80, MIN_H = 24, STD_W = 120, STD_H = 40;
+
+struct Ui;  // tui_control.hpp
+
+/// A clickable region of the last frame: a click runs `action` (a command line) through the Controller. `drag`:
+/// the throttle bar, whose action gets the percent of the click's column between x and x + w - 1 appended.
+struct Hit {
+    int x = 0, y = 0, w = 0;
+    std::string action;
+    bool drag = false;
+};
 
 struct View {
     int scene = INSTRUMENTS;
@@ -50,14 +63,17 @@ struct View {
     std::string display_line;             ///< NetInfo's "This display: ..." line ("" = not shown)
     std::vector<double> ec_history;       ///< ElectricCharge amount, one sample a second, oldest first
     int day_hours = 6;
+    const Ui* ui = nullptr;           ///< the interactive state (null: commands off, nothing open)
+    std::vector<Hit>* hits = nullptr; ///< filled with the frame's clickable regions when set
 };
 
 /// The whole screen for `s` (nullptr = no sample yet) at w x h.
 Buffer render(const Snapshot* s, int w, int h, const View& v);
 
-/// The F-key bar's segments at width w: {first column, column after} for F1..F10.
+/// The F-key bar's segments at width w: {first column, column after} for F1..F10, and F11 (VESSEL) when the
+/// standard bar has room.
 std::vector<std::pair<int, int>> fkey_spans(int w);
-/// The key 1..10 whose segment holds column x, 0 for none.
+/// The key 1..11 whose segment holds column x, 0 for none.
 int fkey_at(int w, int x);
 
 /// The active master caution: empty legend when none.

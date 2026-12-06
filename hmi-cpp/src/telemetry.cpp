@@ -1279,6 +1279,10 @@ std::string send_command(Client& c, const Command& cmd, uint64_t vessel, const s
         case Command::ThrottleCut:
             c.invoke(Call{"KSPHMIFlight", "SetThrottle", {pb::enc_float(cmd.kind == Command::ThrottleFull ? 1.f : 0.f)}});
             return name;
+        case Command::SetThrottle:  // a one-shot change like the full / cut keys, so the PC's Shift / Ctrl keep working
+            c.invoke(Call{"KSPHMIFlight", "SetThrottle",
+                          {pb::enc_float(float(std::max(0, std::min(100, cmd.value)) / 100.0))}});
+            return name;
         case Command::WarpUp:
         case Command::WarpDown:
         case Command::WarpStop: return warp(c, cmd.kind);
