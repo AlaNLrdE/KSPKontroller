@@ -169,7 +169,8 @@ The two application roles are:
 (1u = 1 % of the screen height): ``Canvas::font`` opens the face at ``int(0.6875 * int(size * u))`` points. It is
 neither the font's own line height (0.77-0.94 of the size) nor the cap height: capitals measure 0.47-0.50 of the
 size in FreeSans/Arial Bold, Barlow Condensed, Roboto Condensed, Chakra Petch and Cinzel, and 0.40 in Crimson Pro
-(measured 2026-12-05 at 2520x1680). On the 15-inch panel 1u = 2.11 mm, so at 1 m a cap of *c* units subtends
+(measured 2026-12-05 at 2520x1680); the terminal skin's IBM Plex Mono SemiBold is about 0.48 by its own metrics
+(not measured on the panel). On the 15-inch panel 1u = 2.11 mm, so at 1 m a cap of *c* units subtends
 7.25 *c* arcmin and a size *s* about 3.5 *s* arcmin. The type ramp (``type_ramp`` in ``include/canvas.hpp``) gives
 each tier by size and by the cap height it must reach:
 
@@ -2718,9 +2719,62 @@ normal telemetry frames draw the live values and plots only. Font atlases are ke
 family and size. See ``assets/steampunk/README.md`` for provenance and demo capture commands.
 
 ``[display] skin`` selects ``auto`` (shipped default), ``apollo``, ``steampunk``, ``classic``,
-``ksp1`` or ``ksp2``. ``auto`` follows the game that answers (user, 2026-11-16): ``ksp1`` (KSP1 Stock) when
+``ksp1``, ``ksp2`` or ``terminal`` (never picked by ``auto``). ``auto`` follows the game that answers (user, 2026-11-16): ``ksp1`` (KSP1 Stock) when
 kRPC answers for KSP 1, ``ksp2`` (KSP2 Redux) when the Redux UDP endpoint answers, and ``ksp1`` before any game.
 Each source marks its snapshots (``Snapshot::game``); a ``source = "auto"`` HMI switches with the game.
+
+Terminal (retro) skin
+^^^^^^^^^^^^^^^^^^^^^
+
+``terminal`` (owner, 2026-12-06) is the first of three planned retro skins (``bit8`` and ``bit16`` are reserved names):
+a green phosphor console of lettering and stroked lines on black. Select it with ``[display] skin = "terminal"``,
+``--skin terminal`` or Ctrl+Shift+1 (with ``[input] hmi_shortcuts``; Ctrl+Shift+2 / 3 are reserved for the other two).
+``RetroSkin`` (``include/retroskin.hpp``) holds the variant, its palette, typeface and materials; ``RetroPainter``
+gives the shared compositions (COCKPIT, MECHJEB, ORBIT, MAP, VESSEL, DOCKING, CONTRACTS, GLANCE, CAMERAS, the touch
+panel, popups) the same materials. Its screens use the KSP skins' geometry.
+
+* **One hue** (decision D1). Six brightness steps and nothing else: background ``#010602``, FAINT ``#0E3A1A`` (unlit
+  rims, grids; never text), DIM ``#259040`` (captions, frames, stale values), INK ``#40DC60`` (legends, lines), VALUE
+  ``#96FFA0`` (live values) and HOT ``#DCFFD7`` (lit lamps, cautions and warnings). A caution is HOT inside a double
+  border with the outlined triangle, a warning adds the outlined square and a 1 Hz blink of the inner border; planned
+  (maneuver) items are dashed in VALUE. No amber, red, blue or violet anywhere, the touch chrome, popups, STALE tags
+  and the SIMULATOR badge included.
+* **Nothing is filled** except in the background colour. Frames are a thin box with heavier corner ticks and the
+  title cutting the top rule as ``[ TITLE ]``; a lit lamp is a double border with its legend between ``> <``; bars
+  are ``[||||....]``; guards are a hatched rim. All lettering is in capitals.
+* **Enforced on the canvas.** While the skin is shown ``Display`` sets ``Canvas::retro``: every colour drawn through
+  the canvas is mapped onto the ramp, fills become outlines, text is drawn in capitals and textures are refused
+  unless the code says they are already in the ramp (``Canvas::RetroTextures``). So shared drawing code cannot break
+  the rule; the render test ``terminal_skin_is_one_hue_on_every_scene_with_rain_and_flicker`` checks every scene on
+  the landscape, main portrait and touch portrait canvases pixel by pixel.
+* **Wire bodies.** The NavBall is a wire globe (the horizon brightest, a denser net on the ground half); ORBIT, MAP
+  VIEW and the waiting screen draw wire globes even when the game's body art is cached. VESSEL shows the wireframe
+  only, its colours reduced to the ramp by brightness; the textured 3D view is not offered. CAMERAS shows the feed
+  as a one-bit ordered dither (4x4 Bayer) in INK on the background; the DESCENT ground map is green by brightness.
+* **CRT effects** (decision D2; ``[display] crt_effects``, default ``true``). Scanlines and a vignette are one static
+  texture per screen size, blended last over the frame (and over the NavBall square of a NavBall-only frame); glow
+  is computed once when the static art is built (a half-resolution box blur added back); live lines get a wider
+  FAINT stroke under them. Nothing is blurred per frame. ``false`` gives plain strokes.
+* **Glyph flicker** (``[display] glyph_flicker``, default ``true``). A few times a second one to three letters of
+  the cached art's captions, titles and static labels show a katakana glyph for 80 to 150 ms, in the letter's own
+  cell (cleared in the background colour, so no text moves). Never a live value, unit, time, caution, link status,
+  a key's or lamp's legend, or any text with a figure in it. The swaps are a function of the time alone;
+  ``Display::flicker_stamp`` lets the frame loop repaint only when a swap starts or ends. ``--screenshot`` turns it
+  off.
+* **Code rain** on the waiting screens (LINK SEARCH, LINK LOST, NOT IN FLIGHT and the simulator's, main and touch):
+  falling columns of glyphs with a HOT head and a tail fading through VALUE, INK, DIM and FAINT, behind the link
+  texts. Glyphs are blitted 1:1 from one pre-coloured atlas; at most 700 cells are lit (about 500 on the 1680x2520
+  main screen). The rain keeps out of the cached lettering and of where the previous frame lettered its live
+  texts, which also sit on background-coloured covers. The boot splash does not rain.
+* **Glyphs.** The katakana, digits and symbols of the flicker and the rain are our own 5x7 bitmaps, drawn for this
+  project in ``src/retroskin.cpp`` (original artwork: no font file and no third-party glyph set).
+* **Typeface.** IBM Plex Mono SemiBold (``assets/fonts/IBMPlexMono-SemiBold.ttf``, SIL OFL 1.1, licence text beside
+  it: Copyright 2017 IBM Corp., Reserved Font Name "Plex"); ``$KSPHMI_RETRO_FONT`` or a file
+  ``assets/fonts/terminal.ttf`` replaces it, and Chakra Petch is the fallback when it is missing. It is packaged
+  with the other faces: every build and bundle takes ``assets/fonts/*.ttf`` whole.
+
+The Pi's frame time with this skin (the full-screen overlay blend and the rain on the software renderer) has not
+been measured yet.
 
 KSP1 Stock and KSP2 Redux themes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -2988,6 +3042,8 @@ in the table (KSP's flight keys) keeps working in the HMI window, as does the Me
      - quicksave / quickload
    * - Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5
      - classic / apollo / steampunk / ksp1 / ksp2 skin until the HMI exits, over the context reply and ``[display] skin``
+   * - Ctrl+Shift+1
+     - terminal skin (Ctrl+Shift+2 / 3 are reserved for the bit8 / bit16 skins)
    * - Ctrl+M
      - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
        KSP's map view) and never ramps the throttle

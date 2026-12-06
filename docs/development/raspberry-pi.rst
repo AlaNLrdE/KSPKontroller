@@ -80,7 +80,7 @@ Source map
    * - ``canvas.*`` / ``fmt.*``
      - Primitives, fonts, texture/clip helpers and value formatting.
      - Restore rendering state; centralize units and negative-zero handling.
-   * - ``display.*`` / ``apollo.*`` / ``flightdeck.*`` / ``gameskin.*`` / ``steampunk.*`` / ``steamdials.*`` / ``orbitart.*`` / ``segments.*``
+   * - ``display.*`` / ``apollo.*`` / ``flightdeck.*`` / ``gameskin.*`` / ``retroskin.*`` / ``steampunk.*`` / ``steamdials.*`` / ``orbitart.*`` / ``segments.*``
      - Screen composition, skins, cached instrument art and digital readouts.
      - Consume snapshots without network calls.
    * - ``orbitscene.*``, ``dockingscene.*``, ``vesselscene.*`` / ``vessel*``, ``camerascene.*`` /

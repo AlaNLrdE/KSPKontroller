@@ -72,6 +72,7 @@ set(KSPHMI_UI_SOURCES
   src/flightdeck.cpp
   src/gameicons.cpp
   src/gameskin.cpp
+  src/retroskin.cpp
   src/mapscene.cpp
   src/mechjebpage.cpp
   src/navball.cpp

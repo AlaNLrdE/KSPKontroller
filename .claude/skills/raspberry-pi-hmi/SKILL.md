@@ -1403,3 +1403,24 @@ Design and code invariants every HMI change keeps (they were in CLAUDE.md; only 
   dashes, markers and annotations. Cache identity includes body and colour mode; bound memory to the latest
   body per mode. Unknown custom worlds may provide a safely named BMP, otherwise use neutral shading,
   never Kerbin geography. Restore hooks/palette/clip; convert luminance only when loading a material.
+- Terminal skin (retro, 2026-12-06; `RetroSkin`, Ctrl+Shift+1 / `--skin terminal`). Lessons from building it:
+  - The one-hue and no-fill rules live in the canvas (`Canvas::retro`, set by `Display::draw_scene` while a retro
+    skin is shown): colours are mapped to the ramp, fills become outlines, text is drawn in capitals (hooks still
+    get the text as written, so tests look texts up unchanged) and textures are refused outside a
+    `Canvas::RetroTextures` scope. New shared drawing code needs nothing for this skin; a new textured draw needs
+    its pixels converted (`retro_quantise`, `retro_dither`) and that scope, or it will not appear.
+  - `Canvas::clear` is not guarded (tests fill the canvas with a marker colour through it).
+  - Anything a skin sets on `Display`'s canvas or NavBall for itself must survive until `Display::animate()`
+    (NavBall-only frames): the guard, its halo flag, `Navball::wire` and the typeface. Resetting the halo at the end
+    of `RetroSkin::draw` made the composed frame differ from a full redraw.
+  - Time-driven decoration (glyph flicker, blink) makes "two draws give the same picture" tests fail when each draw
+    reads `monotonic()`: such tests pass one time to every draw. The ORBIT globe turns with the game clock, not
+    the frame time.
+  - Glyph flicker candidates are the cached art's text runs (`Canvas::text_runs`), less every run on a Key box's
+    face (collected through `on_box`, a legend lettered by `painter.text` has no Key owner), runs with figures and
+    the guarded actions' words. It is drawn right after the panel blit, under the live pass.
+  - The code rain keeps out of where the previous frame lettered live text (the frame's `text_log`), so its glyphs
+    are not cut by the texts' background covers. Unmeasured on the Pi: the full-screen overlay blend and the rain
+    (at most 700 glyph blits of about 0.9 k px) on the software renderer.
+  - A monospaced face is wider: fitted texts shrink more than in the condensed faces (the portrait-vs-landscape
+    size tests allow 0.85 instead of 0.9 for this skin).

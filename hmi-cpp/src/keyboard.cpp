@@ -66,7 +66,9 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
             } else if (e.ctrl) {  // Ctrl+1..5: skins, Ctrl+0: VESSEL mode, Ctrl+6: MAP VIEW follow / free, Ctrl+7: MAP VIEW focus on that
             // scene, else VESSEL 3D / wire (main picks by scene), Ctrl+8 / 9: ORBIT views; never a throttle ramp
                 ctrl_used_ = true;
-                if (e.digit == 1) r.skin = "classic";
+                if (e.shift) {  // Ctrl+Shift+digit: the retro skins. 1 terminal; 2 and 3 reserved for bit8 and bit16
+                    if (e.digit == 1) r.skin = "terminal";
+                } else if (e.digit == 1) r.skin = "classic";
                 else if (e.digit == 2) r.skin = "apollo";
                 else if (e.digit == 3) r.skin = "steampunk";
                 else if (e.digit == 4) r.skin = "ksp1";

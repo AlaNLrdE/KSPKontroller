@@ -33,7 +33,9 @@ width = 0                # 0 = the monitor's own resolution
 height = 0
 monitor = "auto"         # auto = the last display when several are connected (the game keeps display 0); or "0", "1"...
 skin = "auto"           # auto (default) = ksp1 (Stock) with KSP 1, ksp2 (Redux) with KSP2 Redux; or apollo | classic |
-                         # steampunk | ksp1 | ksp2 always
+                         # steampunk | ksp1 | ksp2 always; terminal = the green one-hue retro console (never picked by auto)
+crt_effects = true       # terminal skin: scanlines, vignette and glow (one static overlay, glow baked into cached art)
+glyph_flicker = true     # terminal skin: now and then a caption letter shows a katakana glyph for ~0.1 s (never values)
 flight_scene = "instruments"  # first flight scene: instruments | cameras | cockpit | mechjeb | orbit | docking | vessel | contracts | map; Ctrl+"+"/"-" switch
 
 dual = "auto"            # two monitors from one HMI (docs/hmi.rst "Two displays"): auto = on the Pi console when both

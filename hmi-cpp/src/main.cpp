@@ -32,6 +32,7 @@
 #include "cockpit.hpp"
 #include "controlstrip.hpp"
 #include "facilitytouch.hpp"
+#include "retroskin.hpp"
 #include "display.hpp"
 #include "dualscreen.hpp"
 #include "fbdev.hpp"
@@ -98,7 +99,7 @@ struct Args {
 void usage(FILE* out) {
     std::fprintf(out,
                  "usage: ksphmi [--config FILE] [--demo | --demo-eva | --demo-tracking | --demo-descent] [--address HOST] [--windowed | --desktop] [--size WxH]\n"
-                 "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2] [--monitor auto|N]\n"
+                 "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2|terminal] [--monitor auto|N]\n"
                  "              [--screenshot FILE] [--seconds S] [--fps N] [--bench N [--bench-anim]] [--offscreen]\n"
                  "              [--layer-cache auto|on|off] [--no-audio] [--dual | --dual-rotated]\n"
                  "       ksphmi --splash [--screenshot FILE --size WxH [--splash-state STAGE]]\n\n"
@@ -115,7 +116,7 @@ void usage(FILE* out) {
                  "                     noflight (NOT IN FLIGHT) or sim (the SIMULATOR's LINK SEARCH)\n"
                  "  --demo-cameras N   with a demo: N synthetic cameras on the CAMERAS scene (default 3, 0 = none)\n"
                  "  --address HOST     kRPC server address (overrides the settings, disables discovery)\n"
-                 "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1 or ksp2\n"
+                 "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1, ksp2 or terminal\n"
                  "  --windowed         window instead of full screen (development on a PC)\n"
                  "  --desktop          on the PC that runs the game (./ci hmi): fills the chosen secondary monitor\n"
                  "                     (full-screen desktop), else a window; KSPHMI_WSLG=1: always a window\n"
@@ -589,6 +590,7 @@ struct Screen {
     bool strip_on = true;             ///< touch: the control strip (in flight only; outside flight the touch panel)
     std::shared_ptr<const Snapshot> last;  ///< the snapshot of its last full frame
     double full_at = -1e9, input_at = -1e9;
+    uint64_t flicker_stamp = 0;      ///< the retro skin's glyph flicker shown by the last full frame
     double draw_ms = 0, present_ms = 0, present_cpu_ms = 0, full_ms = 0, anim_ms = 0;
     int frames = 0, full_frames = 0, anim_frames = 0;
 
@@ -815,6 +817,7 @@ KeyEvent key_event(const SDL_KeyboardEvent& k) {
     KeyEvent e;
     e.ctrl = (k.keysym.mod & KMOD_CTRL) != 0;
     e.alt = (k.keysym.mod & KMOD_ALT) != 0;
+    e.shift = (k.keysym.mod & KMOD_SHIFT) != 0;
     const SDL_Keycode s = k.keysym.sym;
     const SDL_Scancode sc = k.keysym.scancode;
     if (s >= SDLK_0 && s <= SDLK_9) return e.key = Key::Digit, e.digit = int(s - SDLK_0), e;
@@ -1128,6 +1131,7 @@ int run(int argc, char** argv) {
             Display& d = *s.display;
             if (popups) d.set_popups(*popups);
             d.choose_skin(key_skin);
+            if (!args.screenshot.empty()) d.set_glyph_flicker(false);  // a saved frame never holds a swapped glyph
             d.set_vessel_mode(vessel_mode);
             d.hold_vessel_spin(args.vessel_spin);
             {
@@ -1874,7 +1878,10 @@ int run(int argc, char** argv) {
                                   (d.cockpit_scene(*snap) && cockpit_input.busy(tick)) ||
                                   (d.mechjeb_scene(*snap) && mechjeb_input.busy(tick)) || d.popup_busy() ||
                                   d.map_scene(*snap) || (camera_due && d.cameras_scene(*snap)) || d.vessel_spinning();
-                bool full = shot || s.overlay_dirty || snap != s.last || snap->state != State::Flight || stale(*snap, tick) || busy;
+                // The retro skin's glyph flicker: a full frame when a swap starts or ends, never every tick for it.
+                const uint64_t flicker = d.flicker_stamp(tick);
+                bool full = shot || s.overlay_dirty || snap != s.last || snap->state != State::Flight || stale(*snap, tick) || busy ||
+                            flicker != s.flicker_stamp;
                 bool anim = !full && snap->state == State::Flight && d.navball().animating();
                 if (s.idle_fps > 0 && !shot && !s.overlay_dirty && !busy && tick - s.input_at > 1.0 &&
                     tick - s.full_at < 1.0 / s.idle_fps)
@@ -1883,11 +1890,12 @@ int run(int argc, char** argv) {
                 double t0 = monotonic();
                 drawn_at = t0;
                 if (s.dual()) s.canvas->set_target(nullptr);
-                if (!(anim && d.animate())) d.draw(*snap, t0), anim = false;
+                if (!(anim && d.animate())) d.draw(*snap, t0), anim = false, s.flicker_stamp = flicker;
                 if (s.overlay && s.overlay_dirty) {
                     s.overlay->set_target(nullptr);
                     // K1-06 / K2-42 / AP-22 / SP-28: the chrome in the skin's face and colours
                     const ChromeStyle chrome = chrome_style(s.display->skin());
+                    s.overlay->retro = retro_guard(s.display->skin());  // a one-hue skin's chrome: guarded as its screens
                     paint_control_strip(*s.overlay, s.strip, StripView{primary.scene, s.scene}, chrome);
                     paint_touch_status(*s.overlay, s.layout.status, status_shown, chrome);  // D-002
                     if (sheet.is_open()) {                                                  // D-001

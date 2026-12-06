@@ -346,7 +346,9 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
     c.set_clip(previous_clip.clip(Rect(bx, by, size, size)));
     std::vector<Vec3> projected_cell(4);
     std::vector<Pt> pts;
+    if (wire) c.circle(float(cx), float(cy), float(r), wire->bg);  // clears the disc: nothing is filled
     for (const Cell& cell : cells_) {
+        if (wire) break;
         for (int i = 0; i < 4; ++i) projected_cell[i] = projected(cell.v[i], axes);
         auto vertices = front_polygon(projected_cell);
         if (vertices.size() < 3) continue;
@@ -359,11 +361,68 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         float stroke = std::max(1.0f, rnd(width * .13 * u));
         c.polyline(segment, false, stroke, INK);
     };
+    if (wire) {
+        if (wire_lines_.empty()) {
+            for (int pitch = -80; pitch <= 60; pitch += 10) {
+                if (pitch == 0 || (pitch > 0 && pitch % 30 != 0)) continue;
+                Line l{{}, pitch % 30 == 0 ? 2 : 1};
+                for (int h = 0; h <= 360; h += 4) l.points.push_back(globe(pitch, h));
+                wire_lines_.push_back(l);
+            }
+            for (int heading = 15; heading < 360; heading += 15) {  // half meridians: the ground's denser net
+                if (heading % 45 == 0) continue;
+                Line l{{}, 1};
+                for (int p = -90; p <= 0; p += 3) l.points.push_back(globe(p, heading));
+                wire_lines_.push_back(l);
+            }
+        }
+        const float thin = std::max(1.0f, rnd(.1 * u)), bold = std::max(2.0f, rnd(.28 * u));
+        std::vector<Pt> segment;
+        auto net = [&](const Line& line, Color ink, float width) {
+            segment.clear();
+            for (const Vec3& vector : line.points) {
+                const Vec3 v = projected(vector, axes);
+                if (v.z >= .005) segment.push_back(point(v));
+                else {
+                    if (segment.size() > 1) c.polyline(segment, false, width, ink);
+                    segment.clear();
+                }
+            }
+            if (segment.size() > 1) c.polyline(segment, false, width, ink);
+        };
+        auto net_all = [&](const std::vector<Line>& lines, bool own) {
+            for (size_t i = 0; i < lines.size(); ++i) {
+                if (!own && i == 0) continue;  // the horizon goes last, over the net
+                segment.clear();
+                net(lines[i], lines[i].width > 1 ? wire->strong : wire->net, thin);
+            }
+        };
+        net_all(wire_lines_, true);
+        net_all(lines_, false);
+        net(lines_[0], wire->horizon, bold);
+        // Pitch numbers and bearings: plain upright text where the sprites would be, faded out towards the limb.
+        // Not reported to the layout hooks: they move with the globe and cross the net on purpose.
+        auto on_text = std::move(c.on_text);
+        auto on_layout = std::move(c.on_layout_text);
+        auto* log = c.text_log;
+        c.on_text = nullptr, c.on_layout_text = nullptr, c.text_log = nullptr;
+        for (const Label& l : labels_) {
+            const auto projection = label_projection(l.pitch, l.heading, axes);
+            if (!projection || projection->alpha < 150) continue;
+            // every 30 degrees of pitch only: plain text at every 10 crowded the net
+            if (!l.is_heading && int(std::lround(std::fabs(l.pitch))) % 30 != 0) continue;
+            const Pt centre = point(projection->v);
+            c.text(l.text, l.is_heading ? 2.0f : 1.6f, l.is_heading ? wire->bearing : wire->label, centre.x, centre.y,
+                   Anchor::Center);
+        }
+        c.on_text = std::move(on_text), c.on_layout_text = std::move(on_layout), c.text_log = log;
+    }
     std::vector<Pt> segment;
     // Every skin draws the same full markings (meridians, pitch ladders, bearings and labels). The Apollo
     // Flight Deck once drew a single local ladder with sparse meridians: incomplete beside Classic and
     // Steampunk, and a fan pointing anywhere with the nose straight up (user, 2026-11-16).
     for (const Line& line : lines_) {
+        if (wire) break;
         segment.clear();
         for (const Vec3& vector : line.points) {
             Vec3 v = projected(vector, axes);
@@ -376,8 +435,8 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         }
         stroke_line(segment, line.width);
     }
-    build_labels(c);
-    if (label_atlas_) {
+    if (!wire) build_labels(c);
+    if (label_atlas_ && !wire) {
         std::vector<SDL_Vertex> verts;
         std::vector<int> idx;
         for (const Label& l : labels_) {
@@ -411,8 +470,8 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         if (!idx.empty())
             c.triangles(label_atlas_, verts.data(), static_cast<int>(verts.size()), idx.data(), static_cast<int>(idx.size()));
     }
-    build_lighting(c, size, r);
-    if (lighting_) c.image(lighting_, static_cast<float>(bx), static_cast<float>(by), size, size);
+    if (!wire) build_lighting(c, size, r);
+    if (lighting_ && !wire) c.image(lighting_, static_cast<float>(bx), static_cast<float>(by), size, size);
     c.set_clip(previous_clip);
 
     const float fx = static_cast<float>(cx), fy = static_cast<float>(cy), fr = static_cast<float>(r);
@@ -464,7 +523,7 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
             if (stale || !icons ||
                 !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
                              static_cast<float>(2.2 * marker_size)))
-                symbol(c, kind, stale ? *stale : m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
+                symbol(c, kind, stale ? *stale : wire ? (m.vector == &n.prograde ? wire->hot : wire->marker) : m.color, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
                        static_cast<float>(marker_size));
         }
     }

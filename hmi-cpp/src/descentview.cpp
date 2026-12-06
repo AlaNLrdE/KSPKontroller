@@ -270,7 +270,7 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
     // The ground, built once per window, size, terrain revision, look and colour mode (no per-pixel work per frame).
     const int mw = std::max(16, area.w / 2), mh = std::max(8, area.h / 2);
     const std::string key = s.body + "#" + (look ? look->hash : "-") +
-        fmt::str("#%d#%d#%.9g#%.9g#%.9g#%.9g#%d", mw, mh, w.lon_span, w.lat_span, w.clon, w.clat, int(orbit_crt)) +
+        fmt::str("#%d#%d#%.9g#%.9g#%.9g#%.9g#%d", mw, mh, w.lon_span, w.lat_span, w.clon, w.clat, int(orbit_crt) + 2 * int(c_.retro.has_value())) +
         (terrain ? fmt::str("#%08x#%llu", unsigned(terrain->sig), (unsigned long long)terrain->revision) : "#none");
     if (key != descent_map_key_) {
         if (descent_map_) gpu::destroy(descent_map_), descent_map_ = nullptr;
@@ -383,7 +383,7 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
                     auto& sum = biome_sum[*biome[i]];
                     sum[0] += 1, sum[1] += x, sum[2] += y;
                 }
-                if (orbit_crt) {
+                if (orbit_crt || c_.retro) {  // also the one-hue skins: the ground in green by brightness
                     const double light = std::pow(std::max(0.0, std::min(1.0, (.2126 * r + .7152 * g + .0722 * b) / 255)), .72);
                     r = 7 + 43 * light, g = 19 + 218 * light, b = 8 + 68 * light;
                 }
@@ -416,7 +416,10 @@ void Display::descent_map(const Rect& area, const Snapshot& s, const Descent& d)
             SDL_FreeSurface(surface);
         }
     }
-    if (descent_map_) c_.image(descent_map_, float(area.x), float(area.y), float(area.w), float(area.h));
+    if (descent_map_) {
+        const Canvas::RetroTextures ramp(c_);  // green by brightness in a one-hue skin (above)
+        c_.image(descent_map_, float(area.x), float(area.y), float(area.w), float(area.h));
+    }
     else c_.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), orbit_ink(ATMOSPHERE));
     last_descent_map = true;
     last_descent_terrain_cover = terrain ? descent_map_cover_ : -1;
