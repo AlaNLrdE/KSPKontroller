@@ -1046,7 +1046,9 @@ void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {
     for (int i = 0; i < 4 && i < int(page.metrics.size()); ++i)
         p.metric(Rect::f(2 * u + i * (width + gap * .333), my, width, 9 * u), page.metrics[i].first,
                  page.metrics[i].second, p.green, art);
-    const double pw = tall ? c.w - 4 * u : (c.w - 5 * u) / 2, ph = tall ? (c.h - 32.5 * u - u) / 2 : 69 * u;
+    // No BUILD / ACTIONS / CREW & CARGO strip in portrait: the touch screen's editor panel has those keys (user,
+    // 2026-12-05); the tables take its room.
+    const double pw = tall ? c.w - 4 * u : (c.w - 5 * u) / 2, ph = tall ? (c.h - 25.5 * u - u) / 2 : 69 * u;
     auto table = [&](const std::vector<EditorRow>& rows, const std::string& title, int col) {
         const Rect r = tall ? Rect::f(2 * u, 23.5 * u + col * (ph + u), pw, ph) : Rect::f(2 * u + col * (pw + u), 20 * u, pw, 69 * u);
         if (art) {
@@ -1079,7 +1081,7 @@ void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {
     };
     table(page.left, page.left_title, 0);
     table(page.right, page.right_title, 1);
-    if (!art) mode_strip(p, Rect::f(2 * u, tall ? c.h - 7.5 * u : 92 * u, c.w - 4 * u, 5 * u), s.ship->editor_mode);
+    if (!art && !tall) mode_strip(p, Rect::f(2 * u, 92 * u, c.w - 4 * u, 5 * u), s.ship->editor_mode);
 }
 void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
     if (!s.ship) return;
@@ -1105,7 +1107,8 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
         p.metric(r, labels[i], values[i], pending ? AMBER : i == 3 && margin < 0 ? RED : p.green, art);
         if (!art && d_.on_vab_panel) d_.on_vab_panel(labels[i], r);
     }
-    const double split = c.w * .53, foot = tall ? c.h - 10.5 * u : 89 * u;  // where the panels end
+    // Portrait: no mode strip along the foot (the touch screen has the page keys), only the basis line.
+    const double split = c.w * .53, foot = tall ? c.h - 5 * u : 89 * u;  // where the panels end
     const Rect vehicle = tall ? Rect::f(2 * u, foot - 33 * u, c.w - 4 * u, 33 * u) : Rect::f(split, 53 * u, c.w - split - 2 * u, 36 * u);
     const Rect destinations = tall ? Rect::f(2 * u, vehicle.y - 2 * u - 27 * u, c.w - 4 * u, 27 * u)
                                    : Rect::f(split, 20 * u, c.w - split - 2 * u, 31 * u);
@@ -1206,7 +1209,7 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             p.text(fields[i].second, 3.1f, p.green, x, y + 2.8 * u, Anchor::TopLeft, vehicle.w * .45);
         }
         p.text(mission_basis(report, mission), 1.35f, p.muted, 2 * u, foot + u, Anchor::TopLeft, c.w - 4 * u);
-        mode_strip(p, Rect::f(2 * u, foot + 4 * u, c.w - 4 * u, 4.5 * u), "construction");
+        if (!tall) mode_strip(p, Rect::f(2 * u, foot + 4 * u, c.w - 4 * u, 4.5 * u), "construction");
     }
 }
 }  // namespace ksphmi

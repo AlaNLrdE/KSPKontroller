@@ -2525,9 +2525,11 @@ skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin thro
 * Anywhere else (LINK SEARCH, LINK LOST, NOT IN FLIGHT): a readable status with a LINK lamp, the server and the
   reason, never a letterboxed copy of the main screen.
 
-Every key is at least 90 px both ways. The bottom line answers each press with a lamp and a text: amber ASKING KSP
-until the reply, then OPENING VAB / BACK TO THE SPACE CENTER (green), KSP IS BUSY or UNSAVED CRAFT (amber), FACILITY
-KEYS ARE OFF, CLOSE THE FACILITY FIRST, NO ANSWER FROM KSPSerialIO (red). The main screen keeps its facility screens.
+Every key is at least 90 px both ways. The GAME REPLY group at the bottom answers each press with one line below its
+title band: ASKING KSP: VAB until the reply (the key itself lit amber), then OPENING VAB / BACK TO THE SPACE CENTER,
+KSP IS BUSY or UNSAVED CRAFT (led by the amber caution triangle), FACILITY KEYS ARE OFF, CLOSE THE FACILITY FIRST,
+NO ANSWER FROM KSPSerialIO (led by the red square). It has no key of its own (visual QA 2026-12-05: a lamp-shaped
+"KSP" key there sat on the title band and read as a button). The main screen keeps its facility screens.
 
 **Protocol** (KSPSerialIO 0.19.34.0, scene context port UDP 50002): request ``KSPHMI/1 GO <nonce> <target>[
 confirm]``, one reply ``KSPHMI/1 GO <nonce> <status>[ <reason>]`` echoing the nonce. Targets: ``space_center vab
@@ -2713,7 +2715,9 @@ the zenith and compass bearings between columns on broken meridians.
 The full scene families use their own chrome: flight metrics/resources/next events/staging,
 link search and no-vessel state, all eight facility checklists, VAB construction, actions,
 crew and cargo. Flight-only instruments are absent outside flight. Editor mode strips
-show the game-selected mode; the existing keyboard and report service remain unchanged.
+show the game-selected mode (the single screen only: with two displays the main screen's portrait editor has no
+BUILD / ACTIONS / CREW & CARGO strip, the touch screen's editor panel has those keys, and the tables and VEHICLE
+take its room; user, 2026-12-05); the existing keyboard and report service remain unchanged.
 The construction report preserves the actual app and mission delta-v, destination
 selection, TWR warning thresholds, named stage events and capacity/cost figures.
 

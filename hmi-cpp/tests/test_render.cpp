@@ -7349,3 +7349,23 @@ TEST(layout_audit_every_scene_keeps_texts_and_keys_inside_their_frames) {
     }
     run.finish(__FILE__, __LINE__);
 }
+
+TEST(main_portrait_editor_has_no_page_strip_the_touch_screen_has_the_keys) {
+    // User, 2026-12-05: the main screen's portrait editor drops the BUILD / ACTIONS / CREW & CARGO strip (the touch
+    // screen's editor panel has those keys); the single landscape screen keeps it.
+    for (const char* skin : {"ksp1", "ksp2"})
+        for (const char* mode : {"construction", "actions", "crew"}) {
+            auto strip_drawn = [&](Screen& s) {
+                std::set<std::string> texts;
+                s.canvas->on_text = [&](const std::string& t, const Rect&) { texts.insert(t); };
+                s.display->draw(demo_facility("vab", mode), 100);
+                s.display->draw(demo_facility("vab", mode), 100.1);
+                s.canvas->on_text = nullptr;
+                return texts.count("CREW & CARGO") > 0;
+            };
+            PortraitMain m(skin);
+            Screen flat(2520, 1680, skin);
+            if (strip_drawn(m.screen)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + mode + ": strip in portrait");
+            if (!strip_drawn(flat)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + mode + ": no strip in landscape");
+        }
+}
