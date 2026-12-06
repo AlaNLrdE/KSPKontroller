@@ -243,9 +243,7 @@ ninja-build``. Without sudo the unpacked copy is enough.
 ``./ci deploy_hmi`` uses this path whenever a cross compiler is available. It takes a lock on the Pi
 (``~/dev/run/ksphmi/.deploy.lock``, so only one deploy runs at a time; a lock older than 30 minutes is taken over
 with a warning). It then cross-builds, copies the programs and the hmi-cpp files (``config.toml``, assets, systemd,
-test data) to ``~/.local/share/ksphmi.next`` and runs ``ksphmi_tests``, ``ksphmi_redux_tests``,
-``ksphmi_intro_tests``, ``ksphmi_audio_tests``, ``ksphmi_render_tests``, ``ksphmi_label_tests``, ``ksptui_tests``,
-``test_setup_kiosk.py``, ``test_screenshots.py`` and a ``ksptui --dump`` frame there, at nice 15 and the idle I/O class (``HMI_PI_YIELD``: the running HMI has top
+test data) to ``~/.local/share/ksphmi.next`` and runs the Pi test tier (below) there, at nice 15 and the idle I/O class (``HMI_PI_YIELD``: the running HMI has top
 priority on the Pi, user rule 2026-12-05; ``ksphmi.service`` itself carries the highest CPU/IO weights). Only
 when all of them pass does it install: ``~/.local/bin/ksphmi`` and ``~/.local/bin/ksptui`` (the terminal HMI,
 :doc:`tui`; no service) are replaced by a rename, the previous binaries stay as ``ksphmi.prev`` and ``ksptui.prev``, and the staged files (without the test programs) replace
@@ -254,6 +252,21 @@ when all of them pass does it install: ``~/.local/bin/ksphmi`` and ``~/.local/bi
 without rolling back). A failed test leaves the running HMI untouched and the
 new one in ``ksphmi.next`` for inspection. Without a cross compiler it prints a warning and falls back to an
 on-Pi CMake build in ``~/.cache/ksphmi-build``.
+
+**Pi test tiers.** The full test set took too long on the Pi (user, 2026-12-06), so ``deploy_hmi``, ``install_hmi`` and
+``build_hmi_pi`` take a tier (``HMI_PI_TESTS`` in ``ci``):
+
+* **quick** (the default; fixes, tests and features in development): ``ksphmi_tests``, ``ksphmi_redux_tests``,
+  ``ksphmi_intro_tests``, ``ksphmi_audio_tests``, ``ksphmi_label_tests`` (``HMI_PI_TESTS_QUICK``),
+  ``test_setup_kiosk.py``, ``test_screenshots.py`` (the real ``ksphmi`` draws frames on the Pi) and the
+  ``ksptui --dump`` frame, then the smoke test after the restart. Its job is to never install an HMI that crashes
+  on the Pi.
+* **full** (``--full`` or ``HMI_PI_FULL=1``; required for major releases, and when a render/layout result may
+  differ on the Pi's aarch64 build): the quick set plus ``ksphmi_render_tests`` (render and layout audit) and
+  ``ksptui_tests`` (golden frames), ``HMI_PI_TESTS_FULL``.
+
+The PC and the Mac still run every suite (``./ci test_hmi``) before any deploy. The cross build always produces
+both tiers' programs; only the chosen tier is copied to and run on the Pi.
 
 ``./ci install_hmi`` (on the Pi itself, Linux/aarch64 only, never while the HMI is in use: builds belong on the
 PC) builds the same targets natively, at the same low priority, with the same

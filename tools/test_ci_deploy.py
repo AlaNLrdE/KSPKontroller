@@ -463,10 +463,37 @@ hmi_kiosk() { record kiosk; }
                 self.assertFalse((pi / 'bin/ksptui.prev').exists())
                 self.assertEqual((pi / 'share/ksphmi/config.toml').read_text(), 'old config')
 
+    def test_pi_test_tiers_quick_by_default_full_on_request(self):
+        # User 2026-12-06: the full set took too long on the Pi. Quick (default) is a crash guard without the render
+        # and golden-frame suites; --full or HMI_PI_FULL=1 (major releases) adds them.
+        quick = ci_value('HMI_PI_TESTS_QUICK').split()
+        full = ci_value('HMI_PI_TESTS_FULL').replace('$HMI_PI_TESTS_QUICK', ' '.join(quick)).split()
+        self.assertNotIn('ksphmi_render_tests', quick)
+        self.assertNotIn('ksptui_tests', quick)
+        self.assertIn('ksphmi_tests', quick)
+        self.assertEqual(full, quick + ['ksphmi_render_tests', 'ksptui_tests'])
+        self.assertEqual(ci_value('HMI_PI_TESTS'), '$HMI_PI_TESTS_QUICK')
+        script = self.STUBS + ci_functions('hmi_pi_tier') + '''
+HMI_PI_TESTS_QUICK=q; HMI_PI_TESTS_FULL=f
+unset HMI_PI_FULL; hmi_pi_tier; echo "default=$HMI_PI_TESTS"
+unset HMI_PI_FULL; hmi_pi_tier --full; echo "flag=$HMI_PI_TESTS"
+HMI_PI_FULL=1; hmi_pi_tier; echo "env=$HMI_PI_TESTS"
+unset HMI_PI_FULL; (hmi_pi_tier --bogus) || echo "bogus rejected"
+'''
+        result = run_bash(script, dict(os.environ))
+        for line in ('default=q', 'flag=f', 'env=f', 'bogus rejected'):
+            self.assertIn(line, result.stdout, result.stdout + result.stderr)
+        # every build path still produces both tiers' programs; the copy to the Pi takes only the chosen tier
+        for name in ('build_hmi_pi_here', 'hmi_pi_abi_check'):
+            self.assertIn('$HMI_PI_TESTS_FULL', ci_functions(name), name)
+        dispatch = (ROOT / 'ci').read_text(encoding='utf-8')
+        for target in ('deploy_hmi', 'install_hmi', 'build_hmi_pi'):
+            self.assertRegex(dispatch, r'\n  %s\) +shift; hmi_pi_tier "\$@"; %s ;;' % (target, target))
+
     def test_ksptui_is_no_service_and_every_pi_build_path_ships_it(self):
         ci = (ROOT / 'ci').read_text(encoding='utf-8')
         self.assertEqual(ci_value('HMI_PI_PROGRAMS').split(), ['ksphmi', 'ksptui'])
-        self.assertIn('ksptui_tests', ci_value('HMI_PI_TESTS', last=True).split())
+        self.assertIn('ksptui_tests', ci_value('HMI_PI_TESTS_FULL').split())
         for name in ('build_hmi_pi_here', 'hmi_pi_abi_check', 'build_hmi_pi_native', 'hmi_ship_cross',
                      'hmi_build_on_pi', 'hmi_test_and_install'):
             self.assertIn('$HMI_PI_PROGRAMS', ci_functions(name), name)

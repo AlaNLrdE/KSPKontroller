@@ -219,9 +219,11 @@ Raspberry Pi
 
 ``./ci deploy_hmi`` (and ``./ci install_hmi`` on the Pi itself) ships ``ksptui`` with ``ksphmi``: the cross build
 (``./ci build_hmi_pi``), or the slower build on the Pi without a cross compiler, makes ``ksptui`` and
-``ksptui_tests``; both go to ``~/.local/share/ksphmi.next`` with the HMI's programs. Before anything is installed the
-Pi runs ``ksptui_tests`` (the golden frames, from the staged ``tests/data``) and a smoke frame without a terminal,
-``ksptui --demo --dump 80x24 --log /dev/null``, which must exit 0 and draw the F-key bar. Only when every test of
+``ksptui_tests``; they go to ``~/.local/share/ksphmi.next`` with the HMI's programs (``ksptui_tests`` only in the full
+test tier of a major release, ``./ci deploy_hmi --full``; :doc:`building` "Pi test tiers"). Before anything is
+installed the Pi runs a smoke frame without a terminal, ``ksptui --demo --dump 80x24 --log /dev/null``, which must
+exit 0 and draw the F-key bar, and in the full tier ``ksptui_tests`` (the golden frames, from the staged
+``tests/data``). Only when every test of
 both programs passes does ``ksptui`` replace ``~/.local/bin/ksptui`` by rename, the previous one kept as
 ``ksptui.prev`` (as ``ksphmi`` and ``ksphmi.prev``); a ksptui failure stops the deploy before the install and leaves
 both installed programs untouched. The tests run at nice 15 and the idle I/O class like the HMI's.
