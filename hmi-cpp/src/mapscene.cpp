@@ -2002,13 +2002,36 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
                 y += 2.9 * u;
                 line.clear();
             };
-            for (size_t i = 0; i < cl.members.size(); ++i) {
+            // The last line that fits says how many are left ("+3 MORE") instead of ending on a comma (visual QA
+            // 2026-12-05: the list was cut at the panel's foot mid-sentence).
+            bool cut = false;
+            for (size_t i = 0; i < cl.members.size() && !cut; ++i) {
                 const std::string word = cl.members[i].first + (i + 1 < cl.members.size() ? "," : "");
                 const std::string next = line.empty() ? word : line + " " + word;
-                if (!line.empty() && c.text_width(f, next) > room) flush(), line = word;
-                else line = next;
+                if (!line.empty() && c.text_width(f, next) > room) {
+                    if (y + 2.9 * u + 2.2 * u > limit) {  // no line after this one: close it with the count
+                        size_t left = cl.members.size() - i;
+                        std::string closing = line;
+                        while (true) {
+                            const std::string more = fmt::str(" +%zu MORE", left);
+                            std::string trimmed = closing;
+                            if (!trimmed.empty() && trimmed.back() == ',') trimmed.pop_back();
+                            if (c.text_width(f, trimmed + more) <= room || closing.find(' ') == std::string::npos) {
+                                line = trimmed + more;
+                                break;
+                            }
+                            closing = closing.substr(0, closing.rfind(' ')), ++left;
+                        }
+                        cut = true;
+                    } else {
+                        flush(), line = word;
+                    }
+                } else {
+                    line = next;
+                }
             }
             flush();
+            if (cut) break;
         }
     if (y + 6.2 * u <= limit) {
         data.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, data.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, col_w - 3 * u);
