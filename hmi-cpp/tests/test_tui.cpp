@@ -174,9 +174,68 @@ TEST(sixteen_colour_tier_uses_the_vga_palette_and_no_braille) {
         for (int x = 0; x < 120; ++x) {
             const Cell& c = b.at(x, y);
             CHECK(!(c.ch >= 0x2800 && c.ch <= 0x28FF));
-            CHECK(c.fg == vga16()[size_t(nearest_vga(c.fg, 16))]);
-            CHECK(c.bg == vga16()[size_t(nearest_vga(c.bg, 8))]);
+            CHECK((c.attr & DEFFG) || c.fg == vga16()[size_t(nearest_vga(c.fg, 16))]);
+            CHECK((c.attr & DEFBG) || c.bg == vga16()[size_t(nearest_vga(c.bg, 8))]);
         }
+}
+
+/// Under a user palette only the indexes are known, so a cell whose foreground and background are the same index
+/// may be invisible: 16 colours never emit one, never dim, and draw the title bar as reverse video of the defaults.
+TEST(sixteen_colour_tier_never_pairs_a_colour_with_itself) {
+    Snapshot low = flight();
+    for (Resource& r : low.systems->resources)
+        if (r.name == "ElectricCharge") r.amount = 10;
+    std::vector<Snapshot> shots = {flight(), low};
+    for (const char* kind : {"search", "lost", "noflight", "sim"}) shots.push_back(demo_waiting(kind));
+    for (const Theme& theme : themes())
+        for (const auto& [w, h] : {std::pair{120, 40}, std::pair{80, 24}})
+            for (const Snapshot& s : shots)
+                for (int scene : {GLANCE, INSTRUMENTS, ORBIT}) {
+                    View v = view_for(Tier::T1, scene);
+                    v.theme = &theme;
+                    const Buffer b = render(&s, w, h, v);
+                    int bad = 0;
+                    for (int y = 0; y < h; ++y)
+                        for (int x = 0; x < w; ++x) {
+                            const Cell& c = b.at(x, y);
+                            const int fi = (c.attr & DEFFG) ? -1 : nearest_vga(c.fg, 16);
+                            const int bi = (c.attr & DEFBG) ? -2 : nearest_vga(c.bg, 8);
+                            if (fi == bi || (c.attr & DIM)) ++bad;
+                        }
+                    CHECK_EQ(bad, 0);
+                    for (int x = 0; x < w; ++x) CHECK_EQ(b.at(x, 0).attr & (REVERSE | DEFFG | DEFBG), REVERSE | DEFFG | DEFBG);
+                }
+}
+
+TEST(small_big_digits_fill_whole_cells_with_spaces) {
+    Buffer b(20, 4, tui::Rgb{200, 200, 200}, tui::Rgb{0, 0, 0});
+    const tui::Rgb ink{235, 240, 245};
+    big_text(b, Tier::T3, 0, 0, "80.0", ink, 1);
+    int solid = 0;
+    for (int y = 0; y < 4; ++y)
+        for (int x = 0; x < 20; ++x) {
+            const Cell& c = b.at(x, y);
+            if (c.ch == U' ' && c.bg == ink) ++solid;
+            if (c.ch == U'\u2580' || c.ch == U'\u2584') CHECK(c.bg != ink);  // half glyphs only for half-on cells
+        }
+    CHECK(solid > 0);
+}
+
+TEST(instrument_resource_bars_fill_the_panel_and_show_their_track) {
+    const Snapshot s = flight();
+    const Theme& t = themes().front();
+    const Buffer b = render(&s, 120, 40, view_for(Tier::T3, INSTRUMENTS));
+    int rows = 0;
+    for (const Resource& r : s.systems->resources) {
+        const int y = 3 + rows;
+        if (rows++ >= 5) break;
+        const auto f = r.fraction();
+        if (!f || *f >= 0.95) continue;
+        CHECK(b.at(96 + 15, y).bg == t.bar);  // the 16-cell bar at 96..111 ends in track
+        CHECK(b.at(95, y).bg != t.bar && b.at(112, y).bg != t.bar);
+        CHECK(b.text_dump().find('%') != std::string::npos);
+    }
+    CHECK(rows > 0);
 }
 
 TEST(tier_256_snaps_to_the_cube_not_the_profile_colours) {

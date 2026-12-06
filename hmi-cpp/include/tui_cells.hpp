@@ -26,7 +26,9 @@ struct Rgb {
 double luminance(Rgb c);
 
 /// Cell attributes. DECGFX: the character is a letter of the DEC Special Graphics set (ESC ( 0), the VT100's lines.
-enum Attr : uint8_t { BOLD = 1, DIM = 2, REVERSE = 4, UNDERLINE = 8, DECGFX = 16 };
+/// DEFFG / DEFBG (16 colours only): the terminal's own default foreground / background (SGR 39 / 49), so the user's
+/// palette can never make text the same colour as its background.
+enum Attr : uint8_t { BOLD = 1, DIM = 2, REVERSE = 4, UNDERLINE = 8, DECGFX = 16, DEFFG = 32, DEFBG = 64 };
 
 /// What the terminal can show (docs/tui.rst "Tiers"). T4 (kitty / sixel pixels) is phase 3.
 enum class Tier { T0, T1, T2, T3 };

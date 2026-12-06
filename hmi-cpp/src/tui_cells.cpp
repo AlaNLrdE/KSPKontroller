@@ -193,7 +193,8 @@ std::string Encoder::pen(const Cell& c) {
             break;
         case Tier::T1: {
             const int f = nearest_vga(c.fg, 16), b = nearest_vga(c.bg, 8);
-            std::snprintf(buf, sizeof buf, ";%d;%d", f < 8 ? 30 + f : 90 + f - 8, 40 + b);
+            std::snprintf(buf, sizeof buf, ";%d;%d", (c.attr & DEFFG) ? 39 : f < 8 ? 30 + f : 90 + f - 8,
+                          (c.attr & DEFBG) ? 49 : 40 + b);
             s += buf;
             break;
         }

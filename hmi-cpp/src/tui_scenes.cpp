@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <stdexcept>
 
 #include "cautions.hpp"
@@ -257,11 +258,12 @@ void orbit_plot(Area& a, int x, int y, int cw, int ch, const Snapshot& s) {
         }
     }
     const Point2 me = os.vessel_point();
-    double extent = std::max(s.body_radius * 1.15, std::hypot(me.first, me.second) * 1.1);
-    if (conic && conic->apoapsis()) extent = std::max(extent, *conic->apoapsis() * 1.05);
+    // Zoom so the apoapsis (or the vessel, on an escape) reaches 90 % of the box's half height.
+    double extent = std::max(s.body_radius * 1.05, std::hypot(me.first, me.second));
+    if (conic && conic->apoapsis()) extent = std::max(extent, *conic->apoapsis());
     else extent = std::max(extent, std::hypot(me.first, me.second) * 2.5);
     const double pw = br.width(), ph = br.height();
-    const double k = std::min(pw, ph) * 0.48 / std::max(1.0, extent);
+    const double k = std::min(pw, ph) / 2 * 0.9 / std::max(1.0, extent);
     const double cx = pw / 2, cy = ph / 2;
     auto px = [&](const Point2& p) { return Point2{cx + p.first * k, cy - p.second * k}; };
     // First dot of a cell sets its colour: the vessel first, then the orbits, then the body.
@@ -284,13 +286,11 @@ void orbit_plot(Area& a, int x, int y, int cw, int ch, const Snapshot& s) {
             }
         }
     }
-    const double rb = s.body_radius * k, ra = (s.body_radius + s.atmosphere_depth) * k;
+    // The body dithered (every other dot), so the orbit stays readable across it; no atmosphere ring at this size.
+    const double rb = s.body_radius * k;
     for (int yy = 0; yy < br.height(); ++yy)
-        for (int xx = 0; xx < br.width(); ++xx) {
-            const double d = std::hypot(xx - cx, yy - cy);
-            if (d <= rb) br.dot(xx, yy, Rgb{60, 120, 200});
-            else if (s.atmosphere_depth > 0 && std::fabs(d - ra) < 0.5 && (xx + yy) % 2 == 0) br.dot(xx, yy, a.t.dim);
-        }
+        for (int xx = 0; xx < br.width(); ++xx)
+            if ((xx + yy) % 2 == 0 && std::hypot(xx - cx, yy - cy) <= rb) br.dot(xx, yy, Rgb{60, 120, 200});
     br.blit(a.b, a.tier, a.ox + x, a.oy + y);
 }
 
@@ -417,7 +417,7 @@ void resources(Area& a, int x, int y, int w, int rows, const Snapshot& s, bool b
         return;
     }
     const int label = brief ? 3 : 15;
-    const int bw = w - label - 10;
+    const int bw = w - label - 5;  // label, bar, a space and the percent; LOW / CRIT sit in the bar's empty end
     int row = 0;
     for (const Resource& r : s.systems->resources) {
         if (row >= rows) break;
@@ -427,7 +427,8 @@ void resources(Area& a, int x, int y, int w, int rows, const Snapshot& s, bool b
         a.hbar(x + label, y + row, bw, f.value_or(0), c);
         a.text(x + label + bw + 1, y + row, f ? fmt::str("%3.0f%%", *f * 100) : " --", c);
         const char* tag = resource_tag(f);
-        if (*tag) a.text(x + label + bw + 6, y + row, tag, c, std::nullopt, BOLD);
+        const int tw = int(std::strlen(tag));
+        if (tw && f.value_or(0) * bw <= bw - tw - 1) a.text(x + label + bw - tw, y + row, tag, c, std::nullopt, BOLD);
         ++row;
     }
 }

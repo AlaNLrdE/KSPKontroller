@@ -73,7 +73,9 @@ Tier    Typical           What it draws
 ======  ===============  ==============================================================================
 t0      VT100, serial     ASCII and DEC Special Graphics lines, bold / reverse / underline, DECDHL hero line
 t1      Linux console     16 colours (our VGA palette set with OSC P, restored on exit), Bayer-dithered
-                          pictures, half-cell bars, no braille
+                          pictures, half-cell bars, no braille. Safe pairs only, since a user palette may
+                          remap any index: colour as foreground on the default background (SGR 39 / 49),
+                          title bar, selection and fills as reverse video, no dim, never fg index = bg index
 t2      xterm-256color    256 colours snapped to the colour cube (the first 16 follow the user's profile)
 t3      truecolor         24-bit colour; Terminal.app on macOS 26, iTerm2, Ghostty, kitty, WezTerm,
                           Windows Terminal

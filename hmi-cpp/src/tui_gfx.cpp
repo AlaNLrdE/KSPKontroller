@@ -72,6 +72,8 @@ void halfblocks(Buffer& b, int x, int y, const Image& img) {
                 b.put(x + c, y + r / 2, U'▄', img.get(c, r + 1));
             else if (!bottom)
                 b.put(x + c, y + r / 2, U'▀', img.get(c, r));
+            else if (img.get(c, r) == img.get(c, r + 1))  // both halves on: a background-coloured space, no seams
+                b.put(x + c, y + r / 2, U' ', img.get(c, r), img.get(c, r));
             else
                 b.put(x + c, y + r / 2, U'▀', img.get(c, r), img.get(c, r + 1));
         }
@@ -86,7 +88,17 @@ void hbar(Buffer& b, Tier tier, int x, int y, int w, double frac, Rgb fg, Rgb tr
         for (int i = 0; i < w; ++i) b.put(x + i, y, i < units ? U' ' : U'.', fg, std::nullopt, i < units ? REVERSE : 0);
         return;
     }
-    const int steps = tier == Tier::T1 ? 2 : 8;
+    if (tier == Tier::T1) {  // colour only as foreground: the fill is reverse video, the track a dot on the default
+        const int units = int(std::lround(frac * w * 2));
+        for (int i = 0; i < w; ++i) {
+            const int u = std::max(0, std::min(2, units - i * 2));
+            if (u == 2) b.put(x + i, y, U' ', fg, fg);
+            else if (u == 1) b.put(x + i, y, U'▌', fg, b.bg());
+            else b.put(x + i, y, U'·', track, b.bg());
+        }
+        return;
+    }
+    const int steps = 8;
     const int units = int(std::lround(frac * w * steps));
     for (int i = 0; i < w; ++i) {
         const int u = std::max(0, std::min(steps, units - i * steps));
@@ -266,6 +278,67 @@ void tint(Buffer& b, Rgb bg, Rgb hi) {
         }
 }
 
+namespace {
+
+/// 16 colours: the user's palette decides what the 16 indexes look like, so only pairs that stay readable under any
+/// palette are used (docs/tui.rst "Tiers"). Text and lines are a colour or the default foreground on the default
+/// background; filled areas (title bar, selection, bar fills, big digits) are reverse video; dim is dropped. Only
+/// half-block pictures (the NavBall) keep a coloured background, and never the same index as their foreground.
+bool neutral(Rgb c) { return std::max({c.r, c.g, c.b}) - std::min({c.r, c.g, c.b}) < 48; }
+
+/// The nearest chromatic entry (never black, white or grey, which a palette may make the background).
+int chromatic(Rgb c) {
+    int best = 1, bd = 1 << 30;
+    for (int i : {1, 2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 14}) {
+        const int d = distance2(c, vga16()[size_t(i)]);
+        if (d < bd) bd = d, best = i;
+    }
+    return best;
+}
+
+void safe16(const Buffer& b, Cell& c, int x, int y) {
+    // The scene's own background (tinted a little in the mono themes); a panel highlight is further away.
+    auto plain = [&](Rgb v) { return distance2(v, b.bg()) < 1200; };
+    uint8_t attr = c.attr & (BOLD | UNDERLINE | REVERSE);
+    auto ink = [&](Rgb v) {  // a foreground: the default for greys, else a chromatic index
+        if (neutral(v)) {
+            attr |= DEFFG;
+            return b.fg();
+        }
+        return vga16()[size_t(chromatic(v))];
+    };
+    const bool picture = (c.ch == U'▀' || c.ch == U'▄') && c.fg != c.bg && !plain(c.bg);
+    if (picture) {  // ordered dither per pixel
+        const int f = nearest_vga(dither(c.fg, x, 2 * y), 16), g = nearest_vga(dither(c.bg, x, 2 * y + 1), 8);
+        c.attr = attr;
+        if (f == g) {  // both halves the same index: a reverse-video block
+            c.ch = U' ';
+            c.fg = vga16()[size_t(f)];
+            c.bg = b.bg();
+            c.attr |= REVERSE | DEFBG;
+        } else {
+            c.fg = vga16()[size_t(f)], c.bg = vga16()[size_t(g)];
+        }
+        return;
+    }
+    if (plain(c.bg)) {  // ink on the default background
+        c.fg = ink(c.fg);
+    } else if (c.ch == U' ' && c.fg == c.bg) {  // a solid fill: reverse video of its colour
+        c.fg = ink(c.bg);
+        attr |= REVERSE;
+    } else if (luminance(c.bg) < 100) {  // a dark highlight (title bar, selection): reverse video of the defaults
+        c.fg = b.fg();
+        attr |= REVERSE | DEFFG;
+    } else {  // text on a bright fill (a caution): reverse video of the fill colour
+        c.fg = ink(c.bg);
+        attr |= REVERSE;
+    }
+    c.bg = b.bg();
+    c.attr = attr | DEFBG;
+}
+
+}  // namespace
+
 void convert(Buffer& b, Tier tier) {
     if (tier == Tier::T3) return;
     for (int y = 0; y < b.height(); ++y) {
@@ -295,12 +368,7 @@ void convert(Buffer& b, Tier tier) {
                     case U'╯': c.ch = U'┘'; break;
                     default: break;
                 }
-                if ((c.ch == U'▀' || c.ch == U'▄') && c.fg != c.bg) {  // pictures: ordered dither per pixel
-                    c.fg = dither(c.fg, x, 2 * y);
-                    c.bg = dither(c.bg, x, 2 * y + 1);
-                }
-                c.fg = vga16()[size_t(nearest_vga(c.fg, 16))];
-                c.bg = vga16()[size_t(nearest_vga(c.bg, 8))];
+                safe16(b, c, x, y);
                 continue;
             }
             // T0: VT100. Monochrome, ASCII and the DEC line set; bright text is bold, light backgrounds reverse.
