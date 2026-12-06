@@ -209,11 +209,13 @@ constexpr uint16_t BOX35 = 0x7fff;
 uint32_t folded(uint32_t cp) { return cp >= 'a' && cp <= 'z' ? cp - 32 : cp; }
 
 bool has(Face f, uint32_t cp) {
+    if (f == Face::Tall) return tall_has(cp);
     cp = folded(cp);
     return f == Face::Tiny ? find(TINY, cp) != nullptr : find(NORMAL, cp) != nullptr;
 }
 
 uint8_t row(Face f, uint32_t cp, int y) {
+    if (f == Face::Tall) return tall_row(cp, y);
     cp = folded(cp);
     if (f == Face::Tiny) {
         if (y < 0 || y >= 5) return 0;

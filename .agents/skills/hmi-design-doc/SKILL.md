@@ -173,3 +173,8 @@ background, never with copied rows, which ghost the neighbouring line). Check th
   size follows the screen (`pixel_scale_of(skin, w, h)`: 4 at 2520x1680, 3 at 1920x1080 and 1600x1200, 2 at
   1280x800), so check blocks of that size there. The waiting screens' prompt line blinks at 1 Hz: half of the
   captures show none. A key legend ending in ".." is a defect (`bit8_key_legends_are_never_cut_with_dots`).
+  `bit16` ("16-BIT", 2026-12-06, `RetroVariant::Bit16`; `include/retro_bit16.hpp`) is captured the same way with
+  `--skin bit16` into `real/bit16/`: blocks of 3 px on the Pi's screens (2 at 1280x800), 63 palette colours
+  (`bit16::palette()`), dither only between neighbouring steps of one ramp, lower case in names and prose
+  (tests `bit16_*`; `KSPHMI_SHOTS=DIR` saves `bit16_*.png`). The header clock ticks during a capture: two
+  captures of one scene can differ in a digit, so compare runs twice before calling a difference a regression.

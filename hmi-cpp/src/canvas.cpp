@@ -95,8 +95,8 @@ Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) :
 }
 
 Font::Font(SDL_Renderer* renderer, int face, int scale)
-    : renderer_(renderer), face_(face ? 1 : 0), scale_(std::max(1, scale)) {
-    const pixfont::Metrics m = pixfont::metrics(face_ ? pixfont::Face::Normal : pixfont::Face::Tiny);
+    : renderer_(renderer), face_(std::clamp(face, 0, 2)), scale_(std::max(1, scale)) {
+    const pixfont::Metrics m = pixfont::metrics(pixfont::Face(face_));
     height_ = m.h * scale_;
     px_ = height_;
     atlas_w_ = atlas_h_ = 16 * (m.w * scale_ + 1) + 2;  // room for ~200 glyphs
@@ -122,9 +122,9 @@ const Font::Glyph& Font::glyph(uint32_t cp) {
     auto it = glyphs_.find(cp);
     if (it != glyphs_.end()) return it->second;
     if (!font_) {  // a bitmap face: white dots, `scale_` px each; a box for a character the face lacks
-        const pixfont::Face face = face_ ? pixfont::Face::Normal : pixfont::Face::Tiny;
+        const pixfont::Face face = pixfont::Face(face_);
         const pixfont::Metrics m = pixfont::metrics(face);
-        const uint32_t shown = pixfont::folded(cp);
+        const uint32_t shown = pixfont::folded(face, cp);
         if (shown != cp) return glyphs_[cp] = glyph(shown);
         Glyph g;
         g.advance = m.advance * scale_;
@@ -798,6 +798,11 @@ void Canvas::line(Pt a, Pt b, float width, Color c) {
         if (outside(std::min(a.x, b.x) - pad, std::min(a.y, b.y) - pad, std::max(a.x, b.x) + pad, std::max(a.y, b.y) + pad))
             return;
         std::vector<SDL_Rect> runs;
+        if (retro->line_shadow && !(c == *retro->line_shadow)) {  // bit16: a stroke's one-pixel shadow, laid first
+            pixel_line(Pt{a.x + 1, a.y + 1}, Pt{b.x + 1, b.y + 1}, std::max(1, static_cast<int>(width + .5f)), runs);
+            pixel_rects(runs, *retro->line_shadow);
+            runs.clear();
+        }
         pixel_line(a, b, std::max(1, static_cast<int>(width + .5f)), runs);
         return pixel_rects(runs, c);
     }
@@ -839,6 +844,12 @@ void Canvas::polyline(const std::vector<Pt>& p, bool closed, float width, Color 
             if (!outside(std::min(a.x, b.x) - pad, std::min(a.y, b.y) - pad, std::max(a.x, b.x) + pad, std::max(a.y, b.y) + pad))
                 pixel_line(a, b, t, runs);
         };
+        if (retro->line_shadow && !(c == *retro->line_shadow)) {  // the whole line's shadow first, then the line
+            for (size_t i = 1; i < p.size(); ++i) seg(Pt{p[i - 1].x + 1, p[i - 1].y + 1}, Pt{p[i].x + 1, p[i].y + 1});
+            if (closed && p.size() > 2) seg(Pt{p.back().x + 1, p.back().y + 1}, Pt{p.front().x + 1, p.front().y + 1});
+            pixel_rects(runs, *retro->line_shadow);
+            runs.clear();
+        }
         for (size_t i = 1; i < p.size(); ++i) seg(p[i - 1], p[i]);
         if (closed && p.size() > 2) seg(p.back(), p.front());
         return pixel_rects(runs, c);
@@ -908,11 +919,22 @@ Font& Canvas::font_px(int px, bool bold) {
 // and 3x where the layout's size has room for the wider cell, and the 3x5 tiny face at the readable floor (2.0u and
 // below, or under 7 logical pixels): what the fitters shrink a legend to before they shorten it.
 Font& Canvas::bitmap_font(double px) {
-    const bool tiny = px < 7.0 || px <= 2.0 * u + .01;
-    const int scale = tiny ? 1 : px >= 27.0 ? 3 : px >= 17.0 ? 2 : 1;
-    const auto key = std::make_tuple(std::string("#pixfont"), (tiny ? 0 : 10) + scale, false);
+    int face = 1, scale = 1;
+    if (retro && retro->tall) {
+        // bit16 (retro_bit16.hpp "Lettering"), by nominal pixels alone: 3x5 under 7, 5x7 under 10, the tall 6x10 face
+        // under 20, at 2x under 30 and at 3x above. No 5x7 at 2x: between two lines of the tall face it reads as
+        // shouting capitals (prose keeps its lower case at every size from 10 up).
+        if (px < 7.0) face = 0;
+        else if (px < 10.0) face = 1;
+        else face = 2, scale = px < 20.0 ? 1 : px < 30.0 ? 2 : 3;
+    } else {
+        const bool tiny = px < 7.0 || px <= 2.0 * u + .01;
+        face = tiny ? 0 : 1;
+        scale = tiny ? 1 : px >= 27.0 ? 3 : px >= 17.0 ? 2 : 1;
+    }
+    const auto key = std::make_tuple(std::string("#pixfont"), face * 10 + scale, false);
     auto it = fonts_.find(key);
-    if (it == fonts_.end()) it = fonts_.emplace(key, std::make_unique<Font>(renderer_, tiny ? 0 : 1, scale)).first;
+    if (it == fonts_.end()) it = fonts_.emplace(key, std::make_unique<Font>(renderer_, face, scale)).first;
     return *it->second;
 }
 
@@ -946,7 +968,7 @@ int Canvas::text_width(Font& f, const std::string& s) {
     int width = 0;
     uint32_t previous = 0;
     std::vector<uint32_t> cps = utf8_decode(s);
-    if (retro) retro_caps(cps);
+    if (retro && !retro->tall) retro_caps(cps);
     for (uint32_t cp : cps) {
         if (previous) width += f.kerning(previous, cp);
         width += f.glyph(cp).advance;
@@ -957,9 +979,9 @@ int Canvas::text_width(Font& f, const std::string& s) {
 
 Rect Canvas::text(const std::string& s, float size_units, Color c, double x, double y, Anchor anchor) {
     c = ink(c);
-    bool unseen = false;
+    bool unseen = false, dark_text = false;
     if (flat()) {  // lettering is opaque and in the palette; a faded text keeps a readable step, never black on black
-        const bool dark = int(c.r) + c.g + c.b < 120;
+        const bool dark = dark_text = int(c.r) + c.g + c.b < 120;
         unseen = c.a < 60;
         Color m = retro->nearest(Color{uint8_t(c.r * c.a / 255), uint8_t(c.g * c.a / 255), uint8_t(c.b * c.a / 255), 255});
         if (!dark && retro->is_bg(m)) m = retro->dim;
@@ -989,30 +1011,36 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
         SDL_QueryTexture(atlas, nullptr, nullptr, &qw, &qh);
         aw = static_cast<float>(qw), ah = static_cast<float>(qh);
     }
-    int pen = r.x;
-    uint32_t previous = 0;
     std::vector<uint32_t> cps = utf8_decode(s);
-    if (retro) retro_caps(cps);  // capitals only; the hooks below still get the text as written
+    if (retro && !retro->tall) retro_caps(cps);  // capitals only; the hooks below still get the text as written
     const int track = tracking(f, cps);
-    for (uint32_t cp : cps) {
-        if (previous) pen += f.kerning(previous, cp) + track;
-        const Font::Glyph& g = f.glyph(cp);
-        if (g.src.w > 0 && !aa_) {
-            copy(atlas, g.src, SDL_FRect{static_cast<float>(pen + g.xoff), static_cast<float>(r.y),
-                                         static_cast<float>(g.src.w), static_cast<float>(g.src.h)}, c);
-        } else if (g.src.w > 0) {
-            begin(atlas, 4, 6);
-            float x0 = static_cast<float>(pen + g.xoff), y0 = static_cast<float>(r.y);
-            float x1 = x0 + g.src.w, y1 = y0 + g.src.h;
-            float u0 = g.src.x / aw, v0 = g.src.y / ah, u1 = (g.src.x + g.src.w) / aw, v1 = (g.src.y + g.src.h) / ah;
-            int a = vertex(x0, y0, c, u0, v0), b = vertex(x1, y0, c, u1, v0);
-            int d = vertex(x1, y1, c, u1, v1), e = vertex(x0, y1, c, u0, v1);
-            tri(a, b, d);
-            tri(a, d, e);
+    auto pass = [&](int dx, int dy, Color ink) {
+        int pen = r.x + dx;
+        uint32_t previous = 0;
+        for (uint32_t cp : cps) {
+            if (previous) pen += f.kerning(previous, cp) + track;
+            const Font::Glyph& g = f.glyph(cp);
+            if (g.src.w > 0 && !aa_) {
+                copy(atlas, g.src, SDL_FRect{static_cast<float>(pen + g.xoff), static_cast<float>(r.y + dy),
+                                             static_cast<float>(g.src.w), static_cast<float>(g.src.h)}, ink);
+            } else if (g.src.w > 0) {
+                begin(atlas, 4, 6);
+                float x0 = static_cast<float>(pen + g.xoff), y0 = static_cast<float>(r.y + dy);
+                float x1 = x0 + g.src.w, y1 = y0 + g.src.h;
+                float u0 = g.src.x / aw, v0 = g.src.y / ah, u1 = (g.src.x + g.src.w) / aw, v1 = (g.src.y + g.src.h) / ah;
+                int a = vertex(x0, y0, ink, u0, v0), b = vertex(x1, y0, ink, u1, v0);
+                int d = vertex(x1, y1, ink, u1, v1), e = vertex(x0, y1, ink, u0, v1);
+                tri(a, b, d);
+                tri(a, d, e);
+            }
+            pen += g.advance;
+            previous = cp;
         }
-        pen += g.advance;
-        previous = cp;
-    }
+    };
+    // bit16: every text has a one-pixel drop shadow; dark lettering (a lit face's) a light edge instead
+    if (flat() && dark_text && retro->emboss) pass(1, 1, *retro->emboss);
+    else if (flat() && !dark_text && retro->shadow && !(c == *retro->shadow)) pass(1, 1, *retro->shadow);
+    pass(0, 0, c);
     if (on_text) on_text(s, r);
     if (on_layout_text) on_layout_text(s, r, text_owner);
     if (text_log) text_log->push_back(r);

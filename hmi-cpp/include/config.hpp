@@ -38,7 +38,7 @@ struct Config {
     } demo;
     struct {
         std::string output = "sdl", fbdev = "/dev/fb0";
-        /// auto (default: ksp1 for KSP 1, ksp2 for KSP2 Redux) | apollo | classic | steampunk | ksp1 | ksp2 | terminal | bit8
+        /// auto (default: ksp1 for KSP 1, ksp2 for KSP2 Redux) | apollo | classic | steampunk | ksp1 | ksp2 | terminal | bit8 | bit16
         /// (the green one-hue retro console; never picked by auto)
         std::string skin = "auto";
         /// The retro skins' CRT look: scanlines and vignette (one static overlay), glow baked into the cached art and

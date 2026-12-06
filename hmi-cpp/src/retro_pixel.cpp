@@ -6,6 +6,7 @@
 #include <cmath>
 #include <map>
 
+#include "retro_bit16.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
@@ -67,7 +68,8 @@ BodyTones tones(const PixelStyle& st, const std::string& body) {
 const uint8_t BAYER4[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
 }  // namespace
 
-const PixelStyle& pixel_style(RetroVariant) {
+const PixelStyle& pixel_style(RetroVariant v) {
+    if (v == RetroVariant::Bit16) return bit16::style();
     static const PixelStyle bit8{4,        B8_BLACK,   B8_INK,      B8_EDGE, B8_DIM,  B8_KEY,    B8_GOOD,
                                  B8_CAUTION, B8_WARNING, B8_ACCENT, B8_SKY_LINE, B8_SEA, B8_LAND, B8_GROUND,
                                  B8_GROUND_LINE, B8_PLANNED, B8_PALETTE, 15};
@@ -89,6 +91,7 @@ int pixel_scale_of(const std::string& skin, int w, int h) {
 
 Canvas::Retro pixel_guard(RetroVariant v) {
     const PixelStyle& st = pixel_style(v);
+    if (v == RetroVariant::Bit16) return bit16::guard();
     Canvas::Retro g;
     g.bg = st.black, g.faint = st.key, g.dim = st.dim, g.ink = st.edge, g.value = st.ink, g.hot = st.caution;
     g.flat = true;
@@ -529,7 +532,8 @@ private:
 
 const ChromePainter* pixel_chrome(RetroVariant v) {
     static const PixelChrome bit8(RetroVariant::Bit8);
-    return is_pixel_variant(v) ? &bit8 : nullptr;  // bit16: its own instance here
+    if (v == RetroVariant::Bit16) return bit16::chrome();
+    return is_pixel_variant(v) ? &bit8 : nullptr;
 }
 
 }  // namespace ksphmi

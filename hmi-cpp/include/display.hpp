@@ -383,7 +383,7 @@ public:
     std::optional<Pt> last_node_marker;
     /// ORBIT draws its own title and INERTIAL caption (the apollo skin paints them on the bezel instead).
     bool panel_titles = true;
-    /// The skin drawn now: "classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal" or "bit8". The context reply's skin (simulator) wins over [display] skin.
+    /// The skin drawn now: "classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8" or "bit16". The context reply's skin (simulator) wins over [display] skin.
     const std::string& skin() const { return skin_; }
     static bool known_skin(const std::string& name);
     /// [display] skin = "auto": the game's own look, ksp2 for KSP2 Redux, ksp1 for KSP 1 and before any game answers.

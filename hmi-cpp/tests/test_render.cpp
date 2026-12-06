@@ -22,6 +22,7 @@
 #include "buildinfo.hpp"
 #include "gameskin.hpp"
 #include "pixfont.hpp"
+#include "retro_bit16.hpp"
 #include "retro_pixel.hpp"
 #include "retroskin.hpp"
 #include "bootstate.hpp"
@@ -248,7 +249,7 @@ TEST(cluster_points_groups_three_or_more_within_radius) {
 }
 
 TEST(out_of_range_clock_telemetry_renders_in_both_skins) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(1260, 840, skin);
         Snapshot snap = demo();
         snap.ut = 1e100;
@@ -514,7 +515,7 @@ TEST(navball_labels_fit_and_globe_never_leaks_into_other_panels) {
 }
 
 TEST(target_approach_and_encounter_draw_inside_the_orbit_panel) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             if (pixel_skin(skin)) continue;  // pixel skin: orbit() outside a frame draws on the logical canvas, never presented
             Screen s(size.first, size.second, skin);
@@ -674,7 +675,7 @@ TEST(redux_orbit_report_draws_congruently_in_a_reflected_frame) {
 }
 
 TEST(orbit_scene_views_and_relative_nodes) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen screen(1920, 1080, skin);
         std::vector<std::string> text;
         screen.canvas->on_text = [&](const std::string& v, const Rect&) { text.push_back(v); };
@@ -1142,7 +1143,7 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
                                          "NO MANEUVER NODE", "PE SURFACE", "PE SURF", "PE ATMO", "Stage data unavailable",
                                          "STAGE DATA UNAVAILABLE", "No pending activation stages", "CURRENT --",
                                          "APOAPSIS (PLAN)", "NOT INSTALLED", "N/A", "UNKNOWN", "ABSENT"};
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -1190,7 +1191,7 @@ TEST(glance_scene_shows_hero_values_in_every_skin) {
     CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Glance);
     CHECK(step_scene(FlightScene::Glance, 1) == FlightScene::Instruments);
     CHECK(parse_flight_scene("glance") == FlightScene::Glance);
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -1226,7 +1227,7 @@ TEST(glance_scene_shows_hero_values_in_every_skin) {
 TEST(facility_screens_show_the_space_program_strip_in_every_skin) {
     // S-029: the Tracking Station's SPACE PROGRAM strip on every facility screen, from the same fleet report; without
     // one, a dim line and no values (owner Q3: only what is received).
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const char* scene : {"mission_control", "astronaut_complex", "space_center"}) {
             Screen s(1920, 1080, skin);
             std::set<std::string> seen;
@@ -1260,7 +1261,7 @@ TEST(facility_screens_show_the_buildings_own_data_in_every_skin) {
     // a report one dim line and no values. KSPHMI_SHOTS=DIR saves <skin>_<scene>_<WxH>.png.
     const std::pair<int, int> sizes[] = {{2520, 1680}, {1920, 1080}, {1600, 1200}};
     const char* scenes[] = {"space_center", "mission_control", "astronaut_complex", "research", "administration", "sph", "vab"};
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& [w, h] : sizes)
             for (const char* scene : scenes) {
                 Screen s(w, h, skin);
@@ -1297,7 +1298,7 @@ TEST(facility_screens_show_the_buildings_own_data_in_every_skin) {
 
 TEST(tracking_station_shows_the_fleet_in_every_skin) {
     // The Tracking Station "felt empty" (user, 2026-12-02): the program strip, the system scope and the fleet list.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -1437,7 +1438,7 @@ TEST(the_games_body_look_replaces_the_illustration) {
 TEST(caution_order_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(2520, 1680, skin);
         for (const char* state : {"a", "b", "c"}) {
             Snapshot snap = demo(1200);
@@ -1525,7 +1526,7 @@ TEST(the_caution_legend_and_its_count_fit_the_window_in_every_skin) {
         {false, 250000, 1, .18, "LOW FUEL +1", "LOW FUEL +1", "LOW FUEL +1"},
     };
     const std::pair<int, int> sizes[] = {{2520, 1680}, {1920, 1080}, {1260, 840}, {1024, 600}};
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string name = skin;
         for (const auto& [width, height] : sizes) {
             Screen s(width, height, skin);
@@ -1780,7 +1781,7 @@ TEST(classic_and_game_skins_show_the_top_caution_in_their_words_and_colours) {
 TEST(instrument_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
     Screen s(2520, 1680, skin);
     const std::string prefix = std::string(dir) + "/" + skin;
     Snapshot connecting;
@@ -1973,7 +1974,7 @@ TEST(vab_report_software_render_time) {
 TEST(vab_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(2520, 1680, skin, repo_config());
         for (const char* variant : {"", "pending", "many", "heavy", "kerbalx", "duna", "empty"}) {
             s.display->draw(vab(sample_ship(variant)), monotonic());
@@ -1985,7 +1986,7 @@ TEST(vab_review_screenshots_on_request) {
 
 TEST(editor_modes_keep_real_skin_geometry_and_cache_stable) {
     const char* shots = std::getenv("KSPHMI_SHOTS");
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             Screen screen(size.first, size.second, skin, repo_config());
             std::ifstream file(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/editor_report_v1.txt");
@@ -2278,7 +2279,7 @@ TEST(vab_destinations_carry_the_shortfall_or_a_check_in_every_skin) {
     CHECK(reach_mark(5090, 5090, false).reach && reach_mark(5090, 5090, false).shortfall.empty());
     CHECK(!reach_mark(5070, 5090, true).known);
     const Config cfg = repo_config();
-    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo", "steampunk", "terminal", "bit8"})
+    for (const char* skin : {"classic", "ksp1", "ksp2", "apollo", "steampunk", "terminal", "bit8", "bit16"})
         for (const auto& [width, height] : {std::pair<int, int>{2520, 1680}, {1024, 600}}) {
             Screen s(width, height, skin, cfg);
             std::vector<std::pair<std::string, Rect>> texts;
@@ -2299,7 +2300,7 @@ TEST(vab_destinations_carry_the_shortfall_or_a_check_in_every_skin) {
                 const std::string mark = reach_mark(mission, d.delta_v, false).shortfall;
                 for (const auto& [t, r] : texts) {
                     // bit8: two rows a key, the shortfall its own text at the right of the second row
-                    const bool hit = name == "classic" || name == "bit8" ? t == mark
+                    const bool hit = name == "classic" || name == "bit8" || name == "bit16" ? t == mark
                                                        : t.size() > mark.size() + 2 &&
                                                              t.compare(t.size() - mark.size() - 2, std::string::npos,
                                                                        "  " + mark) == 0 &&
@@ -2583,7 +2584,7 @@ TEST(apollo_orbit_is_entirely_green_crt_including_maneuvers_and_live_markers) {
 
 TEST(navball_only_frames_over_the_layer_cache_match_a_full_redraw) {
     const Quat before = attitude(5, 30, 0), after = attitude(25, 75, 20);
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : {std::pair<int, int>{1260, 840}, {2520, 1680}}) {
             const int w = size.first, h = size.second;
             Snapshot snap = demo(600);
@@ -2717,7 +2718,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
 }
 
 TEST(cockpit_renders_inside_its_groups_in_every_skin) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
@@ -2758,7 +2759,7 @@ TEST(cockpit_renders_inside_its_groups_in_every_skin) {
 
 TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
     // R-027: ABORT, CUT and LOAD sit whole on a solid plate 0.8u inside the stripes, clear of the corner glint.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
@@ -2796,7 +2797,7 @@ TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
 TEST(instruments_button_rows_press_what_cockpit_presses) {
     // R-010: INSTRUMENTS' rows drawn as buttons send COCKPIT's Command for the same control, through the same
     // CockpitInput (main.cpp queues it to the telemetry thread), and only while INSTRUMENTS is shown.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
@@ -2909,7 +2910,7 @@ TEST(main_screen_ribbon_and_counter_list_only_its_own_scenes) {
     // scenes (every one but COCKPIT and MECHJEB by default); one screen keeps all ten.
     uint32_t mask = 0;
     for (FlightScene f : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) mask |= 1u << static_cast<int>(f);
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : {std::pair<int, int>{1680, 1120}, {2520, 1680}}) {
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
@@ -2947,7 +2948,7 @@ TEST(main_screen_ribbon_and_counter_list_only_its_own_scenes) {
 TEST(touch_screen_scenes_draw_no_header_and_no_ribbon) {
     // Two displays: on the touch screen COCKPIT and MECHJEB are scene content only; the control strip navigates,
     // so no tab can be pressed (a tab would switch a scene the touch screen does not own).
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(1080, 608, skin);
         s.canvas->touch_panel = true;
         s.canvas->scene_mask = (1u << static_cast<int>(FlightScene::Cockpit)) | (1u << static_cast<int>(FlightScene::MechJeb));
@@ -3085,7 +3086,7 @@ TEST(touch_portrait_cockpit_places_every_control_finger_sized) {
 }
 
 TEST(touch_portrait_cockpit_renders_inside_its_groups_and_taps_hit_in_every_skin) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         PortraitTouch t(skin);
         Screen& s = t.screen;
         Display& d = *s.display;
@@ -3247,7 +3248,7 @@ TEST(touch_panel_keys_follow_the_place_and_send_the_facility_command) {
 
 TEST(touch_panel_renders_in_every_skin_without_header_popup_or_strip) {
     // KSPHMI_SHOTS=DIR saves touch_<skin>_<scene>.png.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         for (const char* scene : {"space_center", "mission_control", "tracking_station", "vab", "sph", "", "mainmenu"}) {
             TouchPanelScreen t(skin);
             Screen& s = t.screen;
@@ -3296,7 +3297,7 @@ TEST(touch_panel_renders_in_every_skin_without_header_popup_or_strip) {
 }
 
 TEST(touch_portrait_mechjeb_pages_place_every_control_finger_sized) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         PortraitTouch t(skin);
         Screen& s = t.screen;
         Display& d = *s.display;
@@ -3426,7 +3427,7 @@ TEST(cockpit_small_controls_have_large_click_areas) {
 }
 
 TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
@@ -3480,7 +3481,7 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
 }
 
 TEST(stale_data_tags_each_panel_and_dims_values_in_every_skin) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(2520, 1680, skin);
         Display& d = *s.display;
         // the NavBall's maneuver marker (#418CFF) inside the NavBall panel, counted in pixels
@@ -3553,7 +3554,7 @@ TEST(stale_data_tags_each_panel_and_dims_values_in_every_skin) {
 TEST(cockpit_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(2520, 1680, skin);
         CockpitInput input;
         s.display->set_flight_scene(FlightScene::Cockpit);
@@ -3660,7 +3661,7 @@ TEST(mechjeb_layout_fits_every_screen_and_every_control_is_hit) {
 
 TEST(mechjeb_renders_inside_its_groups_in_every_skin) {
     const std::pair<int, int> sizes[] = {{1260, 840}, {1920, 1080}, {2520, 1680}, {2940, 1846}, {1024, 768}};
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : sizes) {
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
@@ -3764,7 +3765,7 @@ TEST(mechjeb_engaged_autopilot_chip_fits_the_page_bar) {
     r->values["smartass.target"] = "6";
     const std::string both = mj_autopilot_chip(*r);
     CHECK(both == "AUTOPILOT ENGAGED  \xC2\xB7  ASCENT + SMART A.S.S.");
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : {std::pair<int, int>{1280, 800}, {1920, 1080}, {2520, 1680}}) {
             Screen s(size.first, size.second, skin);
             MechJebInput input;
@@ -3799,7 +3800,7 @@ TEST(mechjeb_engaged_autopilot_chip_fits_the_page_bar) {
 TEST(mechjeb_review_screenshots_on_request) {
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(2520, 1680, skin);
         MechJebInput input;
         s.display->set_flight_scene(FlightScene::MechJeb);
@@ -3866,7 +3867,7 @@ TEST(touch_portrait_mechjeb_review_screenshots_on_request) {
     // RENDEZVOUS page's sheets, in every skin (demo data, no game art).
     const char* dir = std::getenv("KSPHMI_SHOTS");
     if (!dir) return;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         PortraitTouch t(skin);
         Screen& s = t.screen;
         Display& d = *s.display;
@@ -4351,7 +4352,7 @@ TEST(contract_popups_go_to_the_main_screen_only_in_dual_mode) {
     ContractEvent done;
     done.seq = 1, done.kind = ContractEvent::Kind::Completed, done.contract = "Orbit the Mun.";
     const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done});
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Snapshot snap = demo(0);
         snap.contract_events = events;
         snap.nav->throttle = 0;
@@ -4398,7 +4399,7 @@ TEST(descent_chips_never_cover_the_panel_title) {
     // end of Classic's "DESCENT" and KSP2's "ORBIT" at 1024x768 (review 2026-12-05): they start right of the title,
     // shrink to the room left and never leave the panel's title row. Every skin, the 3:2, 16:10, 16:9 and 4:3 sizes,
     // the INSTRUMENTS panel and the ORBIT scene.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : {std::pair<int, int>{2520, 1680}, {1260, 840}, {1280, 800}, {1920, 1080}, {1024, 768}})
             for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Orbit}) {
                 const std::string where = std::string(skin) + " " + std::to_string(size.first) + "x" +
@@ -4439,7 +4440,7 @@ TEST(descent_view_in_the_panel_and_the_orbit_scene_in_every_skin) {
         }
     auto looks = std::make_shared<BodyLooks>();
     (*looks)["Mun"] = std::make_shared<const BodyLook>(moon);
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -4530,7 +4531,7 @@ TEST(contracts_scene_fits_every_screen_and_pages_every_card_once) {
     ContractsReport many = *demo_contracts_report(0);
     for (int i = 0; i < 4; ++i)
         for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -4658,7 +4659,7 @@ TEST(docking_scene_fits_every_screen_in_every_state) {
         {"ksp2", [](Snapshot& s) { s.docking.reset(), s.game = "ksp2"; }, {"NO DOCKING DATA IN KSP 2"}},
     };
     const uint32_t accent = uint32_t(theme::ACCENT.r) << 16 | uint32_t(theme::ACCENT.g) << 8 | theme::ACCENT.b;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -4795,7 +4796,7 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
     const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done, met});
     std::vector<std::pair<int, int>> sizes(std::begin(SIZES), std::end(SIZES));
     sizes.push_back({1280, 800});
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : sizes) {
             const int w = size.first, h = size.second;
             for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Contracts}) {
@@ -4855,7 +4856,7 @@ TEST(contract_popups_show_over_every_flight_scene_and_go) {
 TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
     // The real vessel in 3D (plugin 0.19.13.0; the --demo model is the synthetic Kerbal X): drawn only when allowed (a
     // GPU renderer, or vessel_3d = "on" as here in software), chosen (3D, not WIRE) and of the wireframe's revision.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         Screen s(1920, 1080, skin);
         s.display->set_flight_scene(FlightScene::Vessel);
         Snapshot snap = demo(0);
@@ -4954,7 +4955,7 @@ TEST(vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe) {
 TEST(vessel_scene_fits_every_screen_in_every_skin) {
     // The VESSEL flight scene (user, 2026-12-03): the side view full size with FUEL / HEAT and the data column,
     // fuel and heat, a kerbal on EVA, every skin and size: text on screen, tabs and buttons hit.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -5016,7 +5017,7 @@ TEST(vessel_scene_fits_every_screen_in_every_skin) {
 TEST(map_scene_fits_every_screen_in_every_skin) {
     // The MAP VIEW flight scene (user, 2026-12-04): KSP's map from the shared fixture in 3D, every skin and size:
     // the markers KSP shows, text on screen, tabs and buttons hit, the clip restored, KSP colours kept.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -5125,7 +5126,7 @@ TEST(map_view_keeps_the_focused_body_visible_without_a_look_and_under_cluster_pi
     if (!parsed) return;
     const auto report = std::make_shared<const MapReport>(std::move(*parsed));
     const std::pair<int, int> sizes[] = {{1920, 1080}, {1260, 840}, {1080, 1920}, {1680, 2520}};
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& [w, h] : sizes) {
             const std::string where = std::string(skin) + " " + std::to_string(w) + "x" + std::to_string(h);
             Screen s(w, h, skin);
@@ -6216,7 +6217,7 @@ TEST(cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture) {
     // The CAMERAS flight scene (user, 2026-12-04): the picture letterboxed in the view, the list, PREV / NEXT and the
     // facts in every skin and size; the empty states; one streaming texture, uploaded once per new frame and freed
     // when the scene is left (the Pi's GPU texture rules).
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : SIZES) {
             const int w = size.first, h = size.second;
             Screen s(w, h, skin);
@@ -6246,7 +6247,20 @@ TEST(cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture) {
                 const uint32_t p = s.pixel(x, y);
                 return ((p >> 8) & 255) >= ((p >> 16) & 255) && ((p >> 8) & 255) >= (p & 255);
             };
-            if (mono) CHECK(green(shown.centerx(), shown.centery()) && green(l.viewport.x + 2, l.viewport.y + 2));
+            // bit16 (decision D5): the feed in its own hues, quantised to the skin's ramps: a palette colour that is
+            // not the background
+            const bool ramps = std::string(skin) == "bit16";
+            auto on_ramp = [&](int x, int y) {
+                const uint32_t p = s.pixel(x, y);
+                bool found = false;
+                for (int i = 0; i < bit16::palette_size(); ++i) {
+                    const Color k = bit16::palette()[i];
+                    found = found || p == (uint32_t(k.r) << 16 | uint32_t(k.g) << 8 | k.b);
+                }
+                return found && p != s.pixel(l.viewport.x + 2, l.viewport.y + 2);
+            };
+            if (ramps) CHECK(on_ramp(shown.centerx(), shown.centery()) && green(shown.centerx(), shown.centery()));
+            else if (mono) CHECK(green(shown.centerx(), shown.centery()) && green(l.viewport.x + 2, l.viewport.y + 2));
             else CHECK_EQ(s.pixel(shown.centerx(), shown.centery()), 0x20c040u);
             if (!mono) CHECK_EQ(s.pixel(l.viewport.x + 2, l.viewport.y + 2), 0u);  // letterbox bars are black
             CHECK(lettered || (has("Camera 1") && has("Part 1") && has("DOCKING PORT") && has("FRAME AGE") && has("8.0 FPS")));
@@ -6258,7 +6272,8 @@ TEST(cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture) {
             s.display->set_cameras(camera_state(3, 0xc02040u, 2));
             s.display->draw(snap, 1.15);
             CHECK_EQ(s.display->camera_uploads(), 2);
-            if (mono) CHECK(green(shown.centerx(), shown.centery()));
+            if (ramps) CHECK(on_ramp(shown.centerx(), shown.centery()) && !green(shown.centerx(), shown.centery()));
+            else if (mono) CHECK(green(shown.centerx(), shown.centery()));
             else CHECK_EQ(s.pixel(shown.centerx(), shown.centery()), 0xc02040u);
             CHECK_EQ(gpu::stats().textures, textures);  // still the one texture
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
@@ -6383,7 +6398,7 @@ TEST(countdowns_read_as_clocks_in_every_skin) {
     const std::regex worded(R"((^|[^A-Z])(T-|T- |T |START IN )\d+(h|m|s)\b)", std::regex::icase);
     const std::regex clock(R"(^T- ?\d+:\d\d(:\d\d)?\b)", std::regex::icase);
     const std::regex hour_zero(R"(^0:\d\d:\d\d$)");
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const double node : {579.0, 3725.0}) {
             const std::string who = std::string(skin) + " node " + std::to_string(int(node));
             const std::string want = node < 3600 ? "9:39" : "1:02:05";
@@ -6570,7 +6585,7 @@ TEST(main_portrait_instruments_panels_tile_the_canvas_and_grow_the_navball) {
 TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin) {
     Snapshot ksp2_game = demo(30);
     ksp2_game.game = "ksp2";
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6648,7 +6663,7 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
 TEST(main_portrait_buttons_are_lamps_and_no_indicator_or_ribbon_in_every_skin) {
     // User, 2026-12-05: the touch screen picks the main screen's scene, so the main screen draws no scene indicator
     // (arrows, "INSTRUMENTS 1/8") and no ribbon, and a click where they were (on one screen) changes nothing.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6733,7 +6748,7 @@ TEST(main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin) {
     // D-007 (dual-display review 2026-12-05): the main screen has no touch and the Pi no keyboard, so its scenes letter
     // no key caps (Ctrl+...) or touch / numpad hints, and draw their controls as lamps: unlit Classic faces are the
     // dark well (theme::BG), not the raised slate; KSP1 / KSP2's unlit faces have no rail rim. One screen keeps both.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6786,7 +6801,7 @@ TEST(main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin) {
 }
 
 TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_lamps_do_not_act) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6817,7 +6832,7 @@ TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_lamps_do_not_act) {
 }
 
 TEST(main_portrait_map_scene_fills_the_canvas_and_its_lamps_do_not_act) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6858,7 +6873,7 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_lamps_do_not_act) {
 }
 
 TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_lamps_do_not_act) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6897,7 +6912,7 @@ TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_lamps_do_not_act) {
 }
 
 TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamps_do_not_act) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6962,7 +6977,7 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamp
 }
 
 TEST(main_portrait_docking_scene_fills_the_canvas_without_a_ribbon) {
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -6986,7 +7001,9 @@ TEST(main_portrait_docking_scene_fills_the_canvas_without_a_ribbon) {
         const double fu = flat.canvas->u;
         CHECK(std::min(l.well.w, l.well.h) / u >= std::min(w.well.w, w.well.h) / fu - .2);
         CHECK(l.ports.w / u >= w.ports.w / fu && l.approach.w / u >= w.approach.w / fu - .8);
-        CHECK(l.lamps[0].w / u >= w.lamps[0].w / fu && l.lamps[0].h / u >= w.lamps[0].h / fu - .1);
+        // a pixel skin's logical canvas: a lamp's width is rounded to whole logical pixels on both screens
+        const double round = pixel_skin(sk) ? 1.0 / u : 0;
+        CHECK(l.lamps[0].w / u >= w.lamps[0].w / fu - round && l.lamps[0].h / u >= w.lamps[0].h / fu - .1 - round);
         d.set_flight_scene(FlightScene::Docking);
         d.draw(demo(30), 2);
         CHECK(d.docking_shown());
@@ -6999,7 +7016,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) 
     ContractsReport many = *demo_contracts_report(0);
     for (int i = 0; i < 4; ++i)
         for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -7058,7 +7075,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) 
 TEST(main_portrait_facility_screens_fill_the_canvas_in_every_skin) {
     // Outside flight the main screen's facility screens (the Space Center, each building, the Tracking Station) use
     // the portrait canvas too: the SPACE PROGRAM strip, the building's data and the checklist across the width.
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -7109,7 +7126,7 @@ TEST(main_portrait_waiting_screens_fill_the_canvas_in_every_skin) {
     // text spread down the canvas and never smaller than on the landscape screen.
     std::string build = build_id();
     build.erase(std::remove(build.begin(), build.end(), ' '), build.end());
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -7166,7 +7183,7 @@ TEST(main_portrait_editor_fills_the_canvas_in_every_skin) {
     const auto parsed = parse_ship_report(text.str());
     CHECK(parsed.has_value());
     if (!parsed) return;
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"}) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
@@ -7396,7 +7413,7 @@ struct AuditRun {
     }
 };
 
-const char* const AUDIT_SKINS[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"};
+const char* const AUDIT_SKINS[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"};
 
 /// Draws `snap` twice on `s` (the art pass, then live frames) with the audit attached.
 void audit_draw(AuditRun& run, const std::string& who, Screen& s, const Snapshot& snap, double now = 100.0) {
@@ -7713,7 +7730,7 @@ TEST(main_screen_of_two_draws_no_action_keys_and_no_key_hints) {
     // CTRL -, Alt+n) are gone on every main scene in every skin; mode lamps (FOLLOW GAME / FREE) stay. One landscape
     // screen keeps them all.
     const std::set<std::string> actions = {"PREV", "NEXT", "NEXTPAGE", "FOCUS", "RESETVIEW", "ZOOMIN", "ZOOMOUT"};
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const FlightScene scene : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) {
             const std::string who = std::string(skin) + " " + flight_scene_name(scene);
             auto drawn = [&](Screen& s) {
@@ -7770,7 +7787,7 @@ TEST(waiting_screens_draw_the_planet_only_from_the_games_cached_look) {
     // landscape and the main screen's portrait canvas. KSPHMI_SHOTS=DIR saves each frame.
     if (!png_supported()) return;
     const char* dir = std::getenv("KSPHMI_SHOTS");
-    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8"})
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const bool tall : {false, true})
             for (const char* kind : {"search", "noflight", "sim"})
                 for (const bool cached : {false, true}) {
@@ -8326,10 +8343,10 @@ TEST(terminal_glyph_flicker_touches_only_static_captions_and_keeps_every_extent)
 
 // ------------------------------------------------------------------------------------------------ bit8 (8-BIT)
 namespace {
-/// Every screen kind and scene of the bit8 skin, drawn once: `frame` after each frame, `text` for each text drawn.
-void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
-               const std::function<void(const std::string&)>& text,
-               const std::function<void(const std::string&, const std::string&, const Canvas::LayoutBox*)>& lettered = nullptr) {
+/// Every screen kind and scene of a pixel skin (bit8, bit16), drawn once: `frame` after each frame, `text` for each text drawn.
+void pixel_tour(const char* skin, const std::function<void(Screen&, const std::string&)>& frame,
+                const std::function<void(const std::string&)>& text,
+                const std::function<void(const std::string&, const std::string&, const Canvas::LayoutBox*)>& lettered = nullptr) {
     const FlightScene scenes[] = {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Orbit,    FlightScene::Map,
                                   FlightScene::Vessel,      FlightScene::Docking, FlightScene::Contracts, FlightScene::Cameras,
                                   FlightScene::Glance,      FlightScene::MechJeb};
@@ -8339,12 +8356,12 @@ void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
         std::unique_ptr<PortraitMain> main;
         std::unique_ptr<PortraitTouch> touch;
         std::unique_ptr<TouchPanelScreen> panel;
-        if (kind == 0) main = std::make_unique<PortraitMain>("bit8");
-        if (kind == 1) touch = std::make_unique<PortraitTouch>("bit8");
-        if (kind == 2) flat = std::make_unique<Screen>(1920, 1080, "bit8");
-        if (kind == 3) flat = std::make_unique<Screen>(1262, 843, "bit8");
-        if (kind == 4) flat = std::make_unique<Screen>(2520, 1680, "bit8");
-        if (kind == 5) flat = std::make_unique<Screen>(1280, 800, "bit8");
+        if (kind == 0) main = std::make_unique<PortraitMain>(skin);
+        if (kind == 1) touch = std::make_unique<PortraitTouch>(skin);
+        if (kind == 2) flat = std::make_unique<Screen>(1920, 1080, skin);
+        if (kind == 3) flat = std::make_unique<Screen>(1262, 843, skin);
+        if (kind == 4) flat = std::make_unique<Screen>(2520, 1680, skin);
+        if (kind == 5) flat = std::make_unique<Screen>(1280, 800, skin);
         Screen& s = kind == 0 ? main->screen : kind == 1 ? touch->screen : *flat;
         const std::string name = kind == 0 ? "main" : kind == 1 ? "touch" : kind == 2 ? "landscape" : kind == 3 ? "odd" : kind == 4 ? "wide" : "small";
         s.canvas->on_text = [&](const std::string& t, const Rect&) { text(t); };
@@ -8365,7 +8382,7 @@ void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
             frame(s, name + "_" + flight_scene_name(scene) + "_stale");
         }
         if (kind == 1) {  // outside flight the touch screen is its own panel, without the strip
-            panel = std::make_unique<TouchPanelScreen>("bit8");
+            panel = std::make_unique<TouchPanelScreen>(skin);
             panel->screen.canvas->on_text = [&](const std::string& t, const Rect&) { text(t); };
             if (lettered)
                 panel->screen.canvas->on_layout_text = [&](const std::string& t, const Rect&, const Canvas::LayoutBox* owner) {
@@ -8384,6 +8401,10 @@ void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame,
         s.canvas->on_text = nullptr, s.canvas->on_layout_text = nullptr;
         if (panel) panel->screen.canvas->on_text = nullptr, panel->screen.canvas->on_layout_text = nullptr;
     }
+}
+void bit8_tour(const std::function<void(Screen&, const std::string&)>& frame, const std::function<void(const std::string&)>& text,
+               const std::function<void(const std::string&, const std::string&, const Canvas::LayoutBox*)>& lettered = nullptr) {
+    pixel_tour("bit8", frame, text, lettered);
 }
 }  // namespace
 
@@ -8506,4 +8527,177 @@ TEST(bit8_navball_only_frames_and_the_fallback_keep_working) {
     s.display->choose_skin("bit8");
     s.display->draw(snap, snap.received + .3);
     CHECK_EQ(s.canvas->pixels(), 4);
+}
+
+// ------------------------------------------------------------------------------------------------ bit16 (16-BIT)
+TEST(bit16_frames_use_only_the_palette_on_whole_pixel_blocks) {
+    CHECK(Display::known_skin("bit16") && is_retro_skin("bit16") && retro_variant("bit16") == RetroVariant::Bit16);
+    CHECK(Display::auto_skin("") != "bit16" && Display::auto_skin("ksp2") != "bit16");  // auto never picks it
+    // the pixel size per screen: 3 on the Pi's screens, never coarser than bit8 anywhere
+    CHECK_EQ(pixel_scale_of("bit16"), 3);
+    CHECK_EQ(pixel_scale_of("bit16", 1680, 2520), 3);
+    CHECK_EQ(pixel_scale_of("bit16", 1080, 1920), 3);
+    CHECK_EQ(pixel_scale_of("bit16", 2520, 1680), 3);
+    CHECK_EQ(pixel_scale_of("bit16", 1920, 1080), 3);
+    CHECK_EQ(pixel_scale_of("bit16", 1280, 800), 2);
+    for (const auto& size : {std::pair<int, int>{1680, 2520}, {1080, 1920}, {2520, 1680}, {1920, 1080}, {1600, 1200}, {1280, 800},
+                             {1262, 843}, {640, 360}})
+        CHECK(pixel_scale_of("bit16", size.first, size.second) <= pixel_scale_of("bit8", size.first, size.second));
+    // one palette table: every colour of the role style and of every ramp is in it, without duplicates
+    std::set<uint32_t> palette;
+    auto rgb = [](Color c) { return uint32_t(c.r) << 16 | uint32_t(c.g) << 8 | c.b; };
+    for (int i = 0; i < bit16::palette_size(); ++i) palette.insert(rgb(bit16::palette()[i]));
+    CHECK_EQ(palette.size(), size_t(bit16::palette_size()));
+    CHECK(palette.size() >= 56 && palette.size() <= 64);
+    const PixelStyle& st = pixel_style(RetroVariant::Bit16);
+    CHECK_EQ(st.colors, bit16::palette_size());
+    for (Color c : {st.black, st.ink, st.dim, st.key, st.good, st.caution, st.warning, st.accent, st.planned}) CHECK(palette.count(rgb(c)));
+    int frames = 0;
+    pixel_tour(
+        "bit16",
+        [&](Screen& s, const std::string& who) {
+            s.canvas->flush();
+            ++frames;
+            const int k = s.canvas->pixels(), W = s.surface->w, H = s.surface->h;
+            CHECK_EQ(k, pixel_scale_of("bit16", W, H));
+            CHECK(s.canvas->w == W / k && s.canvas->h == H / k);
+            long stray = 0, split = 0;
+            uint32_t first = 0;
+            std::set<uint32_t> used;
+            for (int y = 0; y < H; ++y)
+                for (int x = 0; x < W; ++x) {
+                    const uint32_t p = s.real_pixel(x, y);
+                    used.insert(p);
+                    if (x >= s.canvas->w * k || y >= s.canvas->h * k) {  // the remainder past the last whole block is black
+                        split += p != 0;
+                        continue;
+                    }
+                    if (!palette.count(p) && !stray++) first = p;
+                    split += p != s.real_pixel(x / k * k, y / k * k);
+                }
+            if (stray)
+                check::fail(__FILE__, __LINE__, who + ": " + std::to_string(stray) + " pixels off the palette, first #" +
+                                                    fmt::str("%06X", first));
+            if (split) check::fail(__FILE__, __LINE__, who + ": " + std::to_string(split) + " pixels differ inside a pixel block");
+            if (used.size() < 3) check::fail(__FILE__, __LINE__, who + ": nearly empty frame");
+            if (const char* dir = std::getenv("KSPHMI_SHOTS")) save_png(s.surface, std::string(dir) + "/bit16_" + who + ".png");
+        },
+        [](const std::string&) {});
+    CHECK(frames > 40);
+}
+
+TEST(bit16_dither_mixes_only_neighbouring_steps_of_one_ramp) {
+    // bit16::shade: at any t the pixels of a 4x4 tile take at most two colours, and they are neighbouring steps of
+    // the ramp; the ends are the pure first and last step; the mean step never goes back as t grows.
+    using bit16::RampId;
+    for (RampId id : {RampId::Window, RampId::Key, RampId::Sky, RampId::Ground, RampId::Sea, RampId::Land, RampId::Good,
+                      RampId::Caution, RampId::Warning, RampId::Accent, RampId::Metal, RampId::Violet}) {
+        const bit16::Ramp& r = bit16::ramp(id);
+        CHECK(r.n >= 3 && r.n <= 6);
+        auto step_of = [&](Color c) {
+            for (int i = 0; i < r.n; ++i)
+                if (r.step[i] == c) return i;
+            return -1;
+        };
+        double before = -1;
+        for (int q = 0; q <= 200; ++q) {
+            const double t = q / 200.0;
+            int lo = 99, hi = -1, sum = 0;
+            for (int y = 0; y < 4; ++y)
+                for (int x = 0; x < 4; ++x) {
+                    const int i = step_of(bit16::shade(r, t, x, y));
+                    CHECK(i >= 0);
+                    lo = std::min(lo, i), hi = std::max(hi, i), sum += i;
+                }
+            CHECK(hi - lo <= 1);
+            CHECK(sum / 16.0 >= before - 1e-9);
+            before = sum / 16.0;
+            if (q == 0) CHECK(lo == 0 && hi == 0);
+            if (q == 200) CHECK(lo == r.n - 1 && hi == r.n - 1);
+        }
+    }
+}
+
+TEST(bit16_faces_cover_every_character_the_scenes_draw) {
+    // Three faces: the tall face with lower case, 5x7 and the tiny face a legend shrinks to. A character without a
+    // glyph would be a box on screen: listed here by code point.
+    std::set<uint32_t> missing;
+    long seen = 0, lower = 0;
+    pixel_tour("bit16", [](Screen&, const std::string&) {}, [&](const std::string& t) {
+        for (const uint32_t cp : utf8_decode(t)) {
+            ++seen;
+            lower += cp >= 'a' && cp <= 'z';
+            if (!pixfont::has(pixfont::Face::Tall, cp) || !pixfont::has(pixfont::Face::Normal, cp) || !pixfont::has(pixfont::Face::Tiny, cp))
+                missing.insert(cp);
+        }
+    });
+    CHECK(seen > 5000 && lower > 100);
+    std::string list;
+    for (const uint32_t cp : missing) list += fmt::str(" U+%04X", cp);
+    if (!missing.empty()) check::fail(__FILE__, __LINE__, "characters drawn without a glyph:" + list);
+    // the tall face has its own lower case (a and A differ), within 6 columns and 10 rows of a 7 px cell
+    const pixfont::Metrics m = pixfont::metrics(pixfont::Face::Tall);
+    CHECK(m.w == 6 && m.h == 10 && m.advance == 7);
+    bool differs = false, descends = false;
+    for (int y = 0; y < m.h; ++y) {
+        differs |= pixfont::row(pixfont::Face::Tall, 'a', y) != pixfont::row(pixfont::Face::Tall, 'A', y);
+        if (y >= 8) descends |= pixfont::row(pixfont::Face::Tall, 'g', y) != 0;
+        for (uint32_t cp = 0x20; cp < 0x7f; ++cp) CHECK(pixfont::row(pixfont::Face::Tall, cp, y) < 64);
+    }
+    CHECK(differs && descends);
+    for (uint32_t cp = 'A'; cp <= 'Z'; ++cp) CHECK(pixfont::row(pixfont::Face::Tall, cp, 8) == 0 && pixfont::row(pixfont::Face::Tall, cp, 9) == 0);
+    CHECK(!pixfont::has(pixfont::Face::Tall, 0x4E2D) && pixfont::row(pixfont::Face::Tall, 0x4E2D, 0) != 0);
+}
+
+TEST(bit16_key_legends_are_never_cut_with_dots) {
+    std::set<std::string> cut;
+    long keys = 0;
+    pixel_tour("bit16", [](Screen&, const std::string&) {}, [](const std::string&) {},
+               [&](const std::string& screen, const std::string& t, const Canvas::LayoutBox* owner) {
+                   if (!owner || owner->kind != Canvas::LayoutBox::Key) return;
+                   ++keys;
+                   if (t.size() >= 2 && t.compare(t.size() - 2, 2, "..") == 0) cut.insert(screen + ": " + t);
+               });
+    CHECK(keys > 500);
+    for (const std::string& c : cut) check::fail(__FILE__, __LINE__, "key legend cut with dots: " + c);
+}
+
+TEST(bit16_navball_only_frames_and_the_fallback_keep_working) {
+    Screen s(1680, 2520, "bit16");
+    set_main_portrait(*s.canvas);
+    CHECK(s.display->set_layer_cache(true));
+    s.display->set_flight_scene(FlightScene::Instruments);
+    const Snapshot snap = demo(30);
+    s.display->draw(snap, snap.received + .1);
+    CHECK_EQ(s.canvas->pixels(), 3);
+    CHECK(s.canvas->w == 560 && s.canvas->h == 840 && s.canvas->real_w() == 1680);
+    CHECK(s.display->animate());
+    s.canvas->flush();
+    long split = 0;
+    for (int y = 0; y < s.surface->h; ++y)
+        for (int x = 0; x < s.surface->w; ++x) split += s.real_pixel(x, y) != s.real_pixel(x / 3 * 3, y / 3 * 3);
+    CHECK_EQ(split, 0L);
+    s.display->choose_skin("bit8");
+    s.display->draw(snap, snap.received + .2);
+    CHECK_EQ(s.canvas->pixels(), 4);
+    s.display->choose_skin("ksp1");
+    s.display->draw(snap, snap.received + .2);
+    CHECK_EQ(s.canvas->pixels(), 1);
+    CHECK(s.canvas->w == 1680 && s.canvas->h == 2520);
+    s.display->choose_skin("bit16");
+    s.display->draw(snap, snap.received + .3);
+    CHECK_EQ(s.canvas->pixels(), 3);
+    // the NavBall is a lit sphere computed per logical pixel: every pixel inside the disc is set, none outside
+    const int R = 40;
+    std::vector<uint32_t> px(size_t(2 * R + 1) * size_t(2 * R + 1), 0);
+    bit16::navball_pixels(R, Basis{}, px.data());
+    long inside = 0, outside = 0;
+    for (int y = -R; y <= R; ++y)
+        for (int x = -R; x <= R; ++x) {
+            const bool set = px[size_t(y + R) * size_t(2 * R + 1) + size_t(x + R)] != 0;
+            if (x * x + y * y <= (R - 1) * (R - 1)) inside += !set;
+            if (x * x + y * y > (R + 1) * (R + 1)) outside += set;
+        }
+    CHECK_EQ(inside, 0L);
+    CHECK_EQ(outside, 0L);
 }

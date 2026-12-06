@@ -1436,6 +1436,26 @@ Design and code invariants every HMI change keeps (they were in CLAUDE.md; only 
     tests of two builds with the same `KSPHMI_HIDE_ADDRESSES` (only the build id line differs).
   - Merging main into a branch with no commits: `git stash -u`, `git merge main` (fast-forward), `git stash pop`,
     then resolve and `git stash drop` once the build and tests pass. Unmeasured on the Pi: bit8's frame time.
+- 16-BIT skin (`bit16`, third retro skin, 2026-12-06; Ctrl+Shift+3 / `--skin bit16`; `retro_bit16.hpp`,
+  `retro_bit16.cpp`, `retro_bit16_screens.cpp`, `retro_bit16_mat.hpp`, `pixfont_tall.cpp`). Lessons:
+  - It reuses bit8's pipeline through three narrow switches in `retro_pixel.cpp` (`pixel_style`, `pixel_guard`,
+    `pixel_chrome`) and `RetroSkin::draw`; everything else is its own files. Canvas hooks added for it, all off by
+    default: `Canvas::Retro::tall` (tall 6x10 face with lower case from 10 px), `shadow` (drop shadow of every
+    text), `emboss` (light edge of dark text; a lit key sets it for its own legend only: a white edge on every
+    dark text made lit legends unreadable) and `line_shadow` (set only around `Display::orbit`).
+  - No 5x7 at 2x in a skin with a lower-case face: between two lines of the tall face it reads as shouting
+    capitals (CONTRACTS showed it). Sizes from 10 to 20 px all take the tall face at 1x.
+  - Shared compositions size captions for about one unit a character. A 7 px cell at u = 4 is 1.75 units: captions
+    of two units or less step down a face (`bit16::caption_face`), else `layout_audit` reports overlaps on the
+    landscape sizes.
+  - An `orbit_label` hook is also called under `Canvas::Measure` at the origin with a left anchor: a clip test
+    there must look only at the right end, or every tag measures as empty and its two lines overlap.
+  - A value tile shares one face across its row, so compute that face with the same room the tile draws with and
+    let it drop the decimals before it drops a face (1920x1080 tiles are 55 logical pixels wide).
+  - Dithered materials are `Bmp` pictures blitted through a transient texture; pictures that cost per-pixel
+    maths (globe, dial face, title limb) are cached as pixels. Unmeasured on the Pi: bit16's frame time.
+  - `layout_audit` "waiting sim" can fail once when the network line changes from "looking up" to the address
+    between two frames of the test (a race in the test, seen once in three runs): run it again.
 - Terminal skin (retro, 2026-12-06; `RetroSkin`, Ctrl+Shift+1 / `--skin terminal`). Lessons from building it:
   - The one-hue and no-fill rules live in the canvas (`Canvas::retro`, set by `Display::draw_scene` while a retro
     skin is shown): colours are mapped to the ramp, fills become outlines, text is drawn in capitals (hooks still

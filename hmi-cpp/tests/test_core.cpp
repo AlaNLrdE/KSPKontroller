@@ -2007,11 +2007,12 @@ TEST(keyboard_maps_ksp_default_flight_keys) {
     Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     auto key = [](Key k) { return KeyEvent{k}; };
     auto digit = [](int d, bool ctrl = false, bool alt = false) { return KeyEvent{Key::Digit, d, ctrl, alt}; };
-    {  // Ctrl+Shift+1 / 2: the terminal and bit8 skins; Ctrl+Shift+3 is reserved (bit16) and does nothing yet
+    {  // Ctrl+Shift+1 / 2: the terminal, bit8 and bit16 skins; Ctrl+Shift+4 does nothing
         Keyboard chords{true};
         CHECK_EQ(chords.down(KeyEvent{Key::Digit, 1, true, false, true}, 0).skin, std::string("terminal"));
         CHECK_EQ(chords.down(KeyEvent{Key::Digit, 2, true, false, true}, 0).skin, std::string("bit8"));
-        CHECK(chords.down(KeyEvent{Key::Digit, 3, true, false, true}, 0).skin.empty());
+        CHECK_EQ(chords.down(KeyEvent{Key::Digit, 3, true, false, true}, 0).skin, std::string("bit16"));
+        CHECK(chords.down(KeyEvent{Key::Digit, 4, true, false, true}, 0).skin.empty());
         CHECK_EQ(chords.down(KeyEvent{Key::Digit, 1, true}, 0).skin, std::string("classic"));  // Ctrl+1..5 as before
         CHECK_EQ(chords.down(KeyEvent{Key::Digit, 5, true}, 0).skin, std::string("ksp2"));
     }
