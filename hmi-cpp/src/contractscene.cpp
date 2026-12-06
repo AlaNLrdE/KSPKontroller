@@ -260,7 +260,8 @@ void paint_contracts_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainte
     const auto pages = contract_pages(l.list, u, order);
     const int count = int(pages.size());
     const int page = count ? ((int(std::floor(now / PAGE_SECONDS)) + page_offset) % count + count) % count : 0;
-    p.lamp(c, l.next, "NEXT PAGE", count > 1 ? Lamp::White : Lamp::Off, false);
+    // D-007: NEXT PAGE holds no state: unlit on the main screen of two displays (status lamps only)
+    p.lamp(c, l.next, "NEXT PAGE", count > 1 && !c.main_of_two ? Lamp::White : Lamp::Off, false);
     if (count > 1)
         p.text(c, fmt::str("PAGE %d/%d", page + 1, count), 1.6f, k.text, l.page.right(), l.page.centery(), Anchor::MidRight, l.page.w);
     if (count) {

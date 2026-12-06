@@ -6454,7 +6454,7 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
     }
 }
 
-TEST(main_portrait_buttons_hit_through_the_rotation_and_no_indicator_or_ribbon_in_every_skin) {
+TEST(main_portrait_buttons_are_lamps_and_no_indicator_or_ribbon_in_every_skin) {
     // User, 2026-12-05: the touch screen picks the main screen's scene, so the main screen draws no scene indicator
     // (arrows, "INSTRUMENTS 1/8") and no ribbon, and a click where they were (on one screen) changes nothing.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
@@ -6498,9 +6498,13 @@ TEST(main_portrait_buttons_hit_through_the_rotation_and_no_indicator_or_ribbon_i
             for (const auto& b : buttons)
                 for (const auto& [px, py] : {std::pair<double, double>{b.face.centerx(), b.face.centery()},
                                              {b.face.x + 2.0, b.face.y + 2.0}, {b.face.right() - 3.0, b.face.bottom() - 3.0}}) {
+                    // D-007: the rows are status lamps on the main screen; a click there reaches its face through
+                    // the rotation but sends nothing (the touch screen works them)
                     const auto [x, y] = m.tap(px, py, rotation);
-                    const auto hit = d.instruments_hit(x, y);
-                    if (!hit || *hit != b.ctl) check::fail(__FILE__, __LINE__, sk + ": a click missed " + ctl_legend(b.ctl));
+                    if (!b.hit.contains(Rect(x, y, 1, 1)))
+                        check::fail(__FILE__, __LINE__, sk + ": a click missed the face of " + ctl_legend(b.ctl));
+                    if (d.instruments_hit(x, y))
+                        check::fail(__FILE__, __LINE__, sk + ": a click on the main screen acted: " + ctl_legend(b.ctl));
                 }
             for (const Rect& arrow : {si.prev, si.next}) {
                 const auto [x, y] = m.tap(arrow.centerx(), arrow.centery(), rotation);
@@ -6534,7 +6538,63 @@ TEST(main_portrait_buttons_hit_through_the_rotation_and_no_indicator_or_ribbon_i
     }
 }
 
-TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin) {
+    // D-007 (dual-display review 2026-12-05): the main screen has no touch and the Pi no keyboard, so its scenes letter
+    // no key caps (Ctrl+...) or touch / numpad hints, and draw their controls as lamps: unlit Classic faces are the
+    // dark well (theme::BG), not the raised slate; KSP1 / KSP2's unlit faces have no rail rim. One screen keeps both.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Screen flat(2520, 1680, skin);
+        auto hints = [](Screen& screen, FlightScene scene) {
+            std::vector<std::string> found;
+            screen.canvas->on_text = [&](const std::string& t, const Rect&) {
+                std::string compact;
+                for (char ch : t) if (ch != ' ') compact += char(std::toupper(static_cast<unsigned char>(ch)));
+                if (compact.find("CTRL+") != std::string::npos || compact.find("NUMPAD") != std::string::npos ||
+                    compact.find("DRAG:") != std::string::npos)
+                    found.push_back(t);
+            };
+            screen.display->set_flight_scene(scene);
+            screen.display->draw(demo(30), 2);
+            screen.canvas->on_text = nullptr;
+            return found;
+        };
+        for (const FlightScene scene : MAIN_PORTRAIT_SCENES)
+            for (const std::string& t : hints(s, scene))
+                check::fail(__FILE__, __LINE__, sk + " " + flight_scene_name(scene) + ": a key hint on the main screen: " + t);
+        // one screen keeps its key caps (Classic letters them on the live canvas; Apollo / Steampunk letter one glyph
+        // per call and KSP1 / KSP2 paint their scene art on a cached canvas of their own, unseen by on_text)
+        if (sk == "classic" && (hints(flat, FlightScene::Orbit).empty() || hints(flat, FlightScene::Map).empty()))
+            check::fail(__FILE__, __LINE__, sk + ": no key caps on one screen");
+        // INSTRUMENTS' SAS mode row: RET is unlit in demo(30) (PRO is the mode)
+        s.display->set_flight_scene(FlightScene::Instruments);
+        s.display->draw(demo(30), 2);
+        s.canvas->flush();
+        const Rect ret = instrument_face(instrument_buttons(*s.canvas, sk, false), ctl_at(Ctl::Mode0, 2));
+        CHECK(ret.w > 0);
+        auto sum_at = [](const Screen& screen, int x, int y) {
+            const uint32_t p = screen.pixel(x, y);
+            return int((p >> 16) & 255) + int((p >> 8) & 255) + int(p & 255);
+        };
+        const uint32_t rim = s.pixel(ret.x, ret.centery());  // a button's rail is its outermost pixel column
+        const int sum = sum_at(s, ret.x, ret.centery());
+        if (sk == "classic") CHECK_EQ(s.pixel(ret.x + 2, ret.centery()), 0x0a0e14u);
+        if ((sk == "ksp1" || sk == "ksp2") && sum >= 200)
+            check::fail(__FILE__, __LINE__, sk + ": an unlit SAS mode keeps a button's rail rim: " + std::to_string(rim));
+        // the same face on one screen is still a button (Classic's raised slate, KSP's rail rim)
+        flat.display->set_flight_scene(FlightScene::Instruments);
+        flat.display->draw(demo(30), 2);
+        flat.canvas->flush();
+        const Rect one = instrument_face(instrument_buttons(*flat.canvas, sk, false), ctl_at(Ctl::Mode0, 2));
+        if (sk == "classic") CHECK_EQ(flat.pixel(one.x + 2, one.centery()), 0x252e36u);
+        if ((sk == "ksp1" || sk == "ksp2") && sum_at(flat, one.x, one.centery()) < 200)
+            check::fail(__FILE__, __LINE__, sk + ": one screen's SAS mode lost its rail rim");
+    }
+}
+
+TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6556,15 +6616,16 @@ TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_buttons_hit_through_the_
         for (const int rotation : {90, 270}) {
             for (const auto& [r, kind] : {std::pair<Rect, OrbitHit::Kind>{l.side, OrbitHit::Side}, {l.system, OrbitHit::System}}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.orbit_hit(x, y);
-                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed an ORBIT button");
+                const auto hit = orbit_scene_hit(l, x, y);  // the layout's lamp, through the rotation
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed an ORBIT lamp");
+                if (d.orbit_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": an ORBIT lamp acted on the main screen");  // D-007
             }
             CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
 
-TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_map_scene_fills_the_canvas_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6593,15 +6654,19 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_ro
         for (const int rotation : {90, 270}) {
             for (const auto& [r, kind] : hits) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.map_hit(x, y);
-                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a MAP VIEW button");
+                const auto hit = map_scene_hit(l, x, y);  // the layout's lamp, through the rotation
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a MAP VIEW lamp");
+                // D-007: only the view itself answers on the main screen, its lamps do not act
+                const auto acted = d.map_hit(x, y);
+                if (kind == K::View ? !acted || acted->kind != K::View : bool(acted))
+                    check::fail(__FILE__, __LINE__, sk + ": a MAP VIEW lamp acted on the main screen");
             }
             CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
 
-TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6626,19 +6691,21 @@ TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_buttons_hit_through_the
             for (int i = 0; i < VESSEL_MODES; ++i) {
                 const Rect& r = l.modes[size_t(i)];
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.vessel_hit(x, y);
+                const auto hit = vessel_scene_hit(l, x, y);  // the layout's lamp, through the rotation
                 if (!hit || hit->kind != VesselHit::Mode || hit->index != i)
-                    check::fail(__FILE__, __LINE__, sk + ": a click missed a VESSEL mode button");
+                    check::fail(__FILE__, __LINE__, sk + ": a click missed a VESSEL mode lamp");
+                if (d.vessel_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": a VESSEL lamp acted on the main screen");
             }
             const auto [vx, vy] = m.tap(l.view3d.centerx(), l.view3d.centery(), rotation);
-            const auto view = d.vessel_hit(vx, vy);
+            const auto view = vessel_scene_hit(l, vx, vy);
             CHECK(view && view->kind == VesselHit::View);
+            CHECK(!d.vessel_hit(vx, vy));  // D-007
             CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
 
-TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6685,12 +6752,14 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
             using K = CamerasHit::Kind;
             for (const auto& [r, kind] : {std::pair<Rect, K>{l.prev, K::Prev}, {l.next, K::Next}, {l.viewport, K::Next}}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.cameras_hit(x, y);
-                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a CAMERAS button");
+                const auto hit = cameras_scene_hit(l, d.cameras(), x, y);  // the layout's lamp, through the rotation
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a CAMERAS lamp");
+                if (d.cameras_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": a CAMERAS lamp acted on the main screen");
             }
             const auto [px, py] = m.tap(l.rows[1].centerx(), l.rows[1].centery(), rotation);
-            const auto pick = d.cameras_hit(px, py);
+            const auto pick = cameras_scene_hit(l, d.cameras(), px, py);
             CHECK(pick && pick->kind == CamerasHit::Pick && pick->index == 1);
+            CHECK(!d.cameras_hit(px, py));  // D-007: the list picks nothing on the main screen
             CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
         if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
@@ -6734,7 +6803,7 @@ TEST(main_portrait_docking_scene_fills_the_canvas_without_a_ribbon) {
     }
 }
 
-TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotation) {
+TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) {
     ContractsReport many = *demo_contracts_report(0);
     for (int i = 0; i < 4; ++i)
         for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
@@ -6781,8 +6850,9 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotati
         for (const int rotation : {90, 270}) {
             for (const Rect& r : {l.next, l.page, l.list}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.contracts_hit(x, y);
+                const auto hit = contracts_scene_hit(l, x, y);  // the layout's lamp, through the rotation
                 if (!hit || hit->kind != ContractsHit::NextPage) check::fail(__FILE__, __LINE__, sk + ": a click missed NEXT PAGE");
+                if (d.contracts_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": NEXT PAGE acted on the main screen");  // D-007
             }
             CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }

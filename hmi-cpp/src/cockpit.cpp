@@ -571,6 +571,7 @@ void CockpitPainter::readout(Canvas& c, const Rect& r, const std::string&, const
 }
 
 void CockpitPainter::keycap(Canvas& c, const Rect& r, const std::string& key) {
+    if (c.main_of_two) return;  // D-007: nothing on the main screen of two displays is pressed (no key hints)
     c.rounded_rect(r, float(.35 * c.u), key_fill());
     text(c, key, float(r.h / c.u * .58), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
 }
@@ -846,8 +847,12 @@ void ClassicCockpitPainter::lamp(Canvas& c, const Rect& r, const std::string& le
     float units = std::min(1.7f, float(r.h / u * .5));
     if (legend_units > 0) units = std::min(units, legend_units);
     if (art) {
-        c.rounded_rect(r, rad, Color{38, 50, 68});
-        text(c, legend, units, Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center, r.w - .8 * u);
+        // D-007: on the main screen of two displays (no touch) a control is a status lamp, not a button: unlit, a
+        // recessed well with a dim legend (no raised slate face); lit, the same lamp colour as a button.
+        const bool indicator = c.main_of_two;
+        c.rounded_rect(r, rad, indicator ? theme::BG : Color{38, 50, 68});
+        text(c, legend, units, indicator ? theme::LABEL : Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center,
+             r.w - .8 * u);
         return;
     }
     if (lit == Lamp::Off) return;

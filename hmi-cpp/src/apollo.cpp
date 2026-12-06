@@ -804,6 +804,7 @@ public:
         c.circle(float(cx), float(tip), float(std::max(3.0, .75 * u)), metal);
     }
     void keycap(Canvas& c, const Rect& r, const std::string& key) override {
+        if (c.main_of_two) return;  // D-007: no key hints on the main screen of two displays
         c.rounded_rect(r, rnd(.35 * c.u), key_fill());
         text(c, key, float(r.h / c.u * .55), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
     }

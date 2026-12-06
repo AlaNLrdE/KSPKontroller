@@ -204,6 +204,12 @@ documentation.
 
 ### D-007 The main screen still draws controls and key hints that cannot be used
 
+**Status: done** (agent/main-indicators, 2026-12-05): on the main screen of two displays (`Canvas::main_of_two`) no
+scene indicator and no ribbon (user, 2026-12-05: no passive scene title either, the touch strip names the scene); the
+NavBall rows, VESSEL modes and every scene's buttons are status lamps (active one lit, the others dim, no button
+bevel), no key caps or MAP VIEW hints, and their clicks do not act. KSP's VAB page row is an indicator too. One screen
+is unchanged. docs/hmi.rst "Two displays".
+
 - **Scene / state**: every main flight scene, and the VAB.
 - **Screen**: MAIN.
 - **Problem**: these elements look interactive on a screen with no touch and no keyboard (Pi and demo renders):

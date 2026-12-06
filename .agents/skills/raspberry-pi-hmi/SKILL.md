@@ -271,6 +271,12 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   Tests `main_portrait_*` compare every string's height with the landscape draw (strings under 3 characters are
   skipped: Steampunk/Apollo letter one glyph per call). test_screenshots.py's dual check expects
   both screens in portrait from the top, and `dual_main_never_letterboxed` every waiting state, a facility and the editor.
+- Main screen controls are status lamps (D-007, 2026-12-05): on `Canvas::main_of_two` painters draw `lamp()` as a lamp
+  (Classic BG well, KSP `Paint::indicator` / `Paint::control` instead of `button()`), `keycap()` draws nothing, and
+  the Display `*_hit` wrappers answer nothing (map: only the view). A new main-screen control must follow (use
+  `p.control` in gameskin, never a raw `p.button`). KSP scene art is painted on a cached canvas of its own, so
+  `on_text` in render tests never sees KSP's key caps: check KSP with pixels (a button's rail is its outermost column,
+  1 px).
 - Touch sheet + status bar (D-001..D-003, 2026-12-05; `touchsheet.hpp`, `touchstatus.hpp`, docs/hmi.rst "Touch
   sheet and status bar"): the strip's scene name opens the MAIN SCREEN sheet (CONTROLS / SCENES / CLOSE) whose buttons
   carry the main scenes' own hits into the shared `*_action` lambdas in main.cpp (never duplicate a scene's click
