@@ -679,11 +679,18 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     auto switch_cell = [&](Ctl id, std::optional<bool> on, std::optional<bool> fitted) {
         const bool is_fitted = fitted.value_or(true);
         p.lamp(c, l.lamp[at(id)], ctl_legend(id), on.value_or(false) && is_fitted ? Lamp::Green : Lamp::Off, art);
-        p.lever(c, l.lever[at(id)], on, is_fitted, art);
+        if (art || is_fitted) p.lever(c, l.lever[at(id)], on, is_fitted, art);
         if (!art && !is_fitted) {
+            // Visual QA 2026-12-05: "NOT FITTED" was lettered across the toggle's knob, the words of neighbouring cells
+            // nearly touching. Now a plate covers the toggle and carries NOT / FITTED on two lines inside the cell.
             p.veil(c, face(id));
-            p.text(c, "NOT FITTED", 1.3f, p.veil_ink(), face(id).centerx(), l.lever[at(id)].centery(), Anchor::Center,
-                   face(id).w - .6 * u);
+            const Rect lever = l.lever[at(id)];
+            const Rect plate = Rect::f(face(id).x + .5 * u, lever.y, face(id).w - u, lever.h);
+            c.rounded_rect(plate, float(.5 * u), p.key_fill());
+            c.layout_box({Canvas::LayoutBox::Cover, plate, {}, {}, ""});
+            const double room = plate.w - .8 * u, gap = std::min(1.9 * u, plate.h * .22);
+            p.text(c, "NOT", 1.3f, p.key_ink(), plate.centerx(), plate.centery() - gap / 2 - .1 * u, Anchor::Center, room);
+            p.text(c, "FITTED", 1.3f, p.key_ink(), plate.centerx(), plate.centery() + gap / 2 + .1 * u, Anchor::Center, room);
         }
     };
     switch_cell(Ctl::Sas, nav ? std::optional<bool>(nav->sas) : std::nullopt, true);
