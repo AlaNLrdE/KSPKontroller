@@ -124,6 +124,64 @@ internal static partial class Program
               "Kerbin#normal", "normal look file name");
         BodyLookProperties();
         GeographicNormals();
+        BodyLookRetries();
+    }
+
+    /// <summary>When a body is captured again and when its on-demand loader is asked (0.19.38.0, the Mun on 2026-12-05).</summary>
+    private static void BodyLookRetries()
+    {
+        // Flat captures are placeholders; a real (synthetic) map is not; a flat normal map is never checked here.
+        var white = new byte[64 * 32 * 4];
+        for (int i = 0; i < white.Length; ++i) white[i] = 255;
+        Check(BodyLookRetry.IsPlaceholderPixels(white, 64, 32), "white.dds blitted full size is a placeholder");
+        var grey = new byte[64 * 32 * 4];
+        for (int i = 0; i < grey.Length; ++i) grey[i] = (byte)(128 + i % 3);  // within FlatRange
+        Check(BodyLookRetry.IsPlaceholderPixels(grey, 64, 32), "a near-uniform grey is a placeholder");
+        Check(!BodyLookRetry.IsPlaceholderPixels(SampleLookRgba(), 8, 4), "a colour ramp is a real map");
+        var crater = (byte[])grey.Clone();
+        int k = (16 * 64 + 40) * 4;  // one sampled texel darker: a real Mun-like map
+        crater[k] = crater[k + 1] = crater[k + 2] = 60;
+        Check(!BodyLookRetry.IsPlaceholderPixels(crater, 64, 32), "one dark crater makes the map real");
+        Check(BodyLookRetry.IsPlaceholderPixels(null, 0, 0) && BodyLookRetry.IsPlaceholderPixels(new byte[4], 2, 2),
+              "missing or short pixels are a placeholder");
+
+        Check(BodyLookRetry.Delay(1) == 5 && BodyLookRetry.Delay(2) == 10 && BodyLookRetry.Delay(3) == 20 &&
+              BodyLookRetry.Delay(9) == 120 && BodyLookRetry.Delay(100) == 120, "back-off 5, 10, 20 ... 120 s");
+
+        var r = new BodyLookRetry();
+        Check(r.Due("Mun", "7:4x4", 0), "a body never read is due");
+        r.Started("Mun", "9:2048x1024");
+        Check(!r.Due("Mun", "9:2048x1024", 1), "the same texture is not read twice");
+        Check(r.Due("Mun", "11:2048x1024", 1), "a new texture instance is read");
+        Check(r.WasPlaceholder("Mun", 10) == 5 && r.IsPlaceholder("Mun"), "a flat capture waits 5 s");
+        Check(!r.Due("Mun", "9:2048x1024", 14) && r.Due("Mun", "9:2048x1024", 15), "the flat capture is retried after its back-off");
+        Check(r.WasPlaceholder("Mun", 15) == 10 && !r.Due("Mun", "9:2048x1024", 20), "the second flat capture waits 10 s");
+        r.Hurry(21);
+        Check(r.Due("Mun", "9:2048x1024", 21), "an SOI change makes the retry due at once");
+        r.WasCaptured("Mun");
+        Check(!r.IsPlaceholder("Mun") && !r.Due("Mun", "9:2048x1024", 500), "a real capture is kept until its texture changes");
+        r.Forget();
+        Check(r.Due("Mun", "9:2048x1024", 501), "the periodic pass reads every texture again");
+
+        // Forced on-demand loads: only near the vessel, without any look, while the colour map is a placeholder.
+        var f = new BodyLookRetry();
+        Check(!f.ForceLoadDue("Mun", false, false, true, 0), "a far body is never forced");
+        Check(!f.ForceLoadDue("Mun", true, true, true, 0), "a body with a look (PluginData) is never forced");
+        Check(!f.ForceLoadDue("Mun", true, false, false, 0), "a body whose map is loaded needs no force");
+        Check(f.ForceLoadDue("Mun", true, false, true, 0), "the Mun near the vessel without a look is forced");
+        f.ForceLoadTried("Mun", 0);
+        Check(!f.ForceLoadDue("Minmus", true, false, true, 5), "one forced body per 10 s");
+        Check(f.ForceLoadDue("Minmus", true, false, true, 10), "the next body after 10 s");
+        Check(!f.ForceLoadDue("Mun", true, false, true, 20) && f.ForceLoadDue("Mun", true, false, true, 30), "the Mun again after 30 s");
+        f.ForceLoadTried("Mun", 30);
+        f.ForceLoadTried("Mun", 100);
+        f.Hurry(200);
+        Check(f.ForcedTries("Mun") == 3 && !f.ForceLoadDue("Mun", true, false, true, 300), "at most three tries per body");
+
+        var near = BodyLookRetry.NearBodies("Kerbin", "Sun", new[] { "Mun", "Minmus" }, "Mun", "Sun");
+        Check(string.Join(",", near.ToArray()) == "Kerbin,Mun,Minmus", "near Kerbin: Kerbin, the target Mun, Minmus; never the Sun");
+        near = BodyLookRetry.NearBodies("Mun", "Kerbin", new string[0], null, "Sun");
+        Check(string.Join(",", near.ToArray()) == "Mun,Kerbin", "near the Mun: the Mun, then Kerbin");
     }
 
     /// <summary>Which texture is the colour map (0.19.22.0): the live game's materials of 2026-12-04, as KSP.log lists them.</summary>

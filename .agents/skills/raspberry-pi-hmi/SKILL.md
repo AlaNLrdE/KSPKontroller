@@ -744,6 +744,26 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   cache `~/.cache/ksphmi/looks/<name>-<hash>.png`. Offscreen renders use SDL's software renderer, which samples
   geometry textures nearest (blocky); the Pi's GL renderer filters them linearly (blurry at 512 px). Before/after
   frames: `KSPHMI_SHOTS=DIR ksphmi_render_tests map_view_draws` (synthetic planet, never game textures).
+- **No Mun in MAP VIEW (2026-12-05, plugin 0.19.38.0)**. Diagnose in this order before blaming the looks: (1) the
+  plugin side, read-only kRPC `c.ksphmi_bodies.list()` / `.details()` (PluginData keeps looks across sessions, so a
+  body can be served although KSP.log only shows `placeholder` lines this session; `.rgb` files are rewritten on
+  every capture, the PNG only when its hash changes, and an unchanged capture logs nothing); (2) the Pi cache
+  `~/.cache/ksphmi/looks`: detail PNGs are fetched only for bodies drawn 40 px or more (`want_body_detail`), so a
+  missing `Mun-<hash>.png` while the Mun is small is normal; (3) the framing: in the game's FLIGHT view the old
+  FOLLOW GAME used KSP's map framing (11.7 Mm from the Mun) and the Mun was ~8 px under the vessel, Ap/Pe, node
+  and `MUN ·5` pin. Now: flight view frames the active vessel's body + orbit (`map_fit_distance`, direction from the
+  plugin's framing), map view stays exact; cluster pins avoid the focused disc's centre (`pin_clear_of_disc`), markers
+  over a focused disc under 3u are drawn at 55 %; a body without any colour map uses `visible_body_color`.
+  Plugin: `BodyLookRetry` (flat captures never stored, back-off, Hurry on SOI/vessel/map events) and a forced
+  on-demand load for near bodies without any look. On-demand APIs read with the REA tools (2026-12-05): Parallax
+  Continued `Parallax.Scaled_System.ScaledOnDemandComponent` (on the scaled body; public field `scaledBody` =
+  `ParallaxScaledBody` with public `Load()`, `Unload()`, `LoadAsync()`, `Loaded`, `IsLoading`; it unloads below
+  `unloadScreenSizePixels` after `unloadDelaySeconds`, at once below `forceUnloadScreenSizePixels`, sets `_ColorMap`/
+  `_BumpMap` through KSPTextureLoader); Kopernicus `Kopernicus.OnDemand.ScaledSpaceOnDemand` (public `LoadTextures()`,
+  `UnloadTextures()`, field `isLoaded`; `LateUpdate` unloads after `_unloadTime`, only `_MainTex`/`_BumpMap`; this
+  install logs no `[OD]` lines: its OnDemand loader is off). Parallax's `Load()` is synchronous: capture in the same
+  Update (`Graphics.Blit` copies before the loader can unload). Frames: `KSPHMI_SHOTS=DIR ksphmi_render_tests
+  map_view_keeps_the_focused_body` (`*_map_no_look.png`, `*_map_small_focus.png`, 5 skins, portrait too).
 - **Off-axis spheres (2026-12-04, Minmus)**: in perspective a sphere off the view's axis projects to an ellipse
   larger than `f * R / sqrt(D^2 - R^2)` (8 % at 60 degrees' field): anything drawn as a circle of that radius (rim,
   halo, the cached square) sits inside the mesh or clips it. Use the projected limb circle (centre at

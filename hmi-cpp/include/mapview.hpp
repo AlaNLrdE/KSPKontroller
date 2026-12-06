@@ -234,6 +234,18 @@ private:
 /// or the body and its moons fill about 80 % of the view.
 double map_fit_distance(const MapReport& r, const std::string& focus_kind, const Vec3& focus, double t, double fov_deg);
 
+/// The colour MAP VIEW draws a body in while it has no colour map (no look from the game yet, user 2026-12-05: the
+/// Mun was black on the black sky): the game's map colour `c`, else (black, unknown) the look's `average` when
+/// given, else a moon grey; lifted to a luminance of at least 90 / 255, hue kept, so it never vanishes. A real look
+/// arriving later replaces it (the texture cache is keyed by the look's hash).
+MapRgb visible_body_color(const MapRgb& c, const uint8_t* average = nullptr);
+
+/// Where a cluster pin (its tip at `tip`, box `w` x `h` above the tip) goes so it leaves the centre of the focused
+/// body's disc (`centre`, screen radius `radius`) clear (user 2026-12-05, "MUN ·5" over the Mun): unchanged when its
+/// box keeps out of the protected circle (the disc up to 4 units, `u` pixels each, plus a margin); else lifted
+/// straight up until the box sits above that circle, or put below it when `top` (the view's top edge) leaves no room.
+Point2 pin_clear_of_disc(Point2 tip, double w, double h, Point2 centre, double radius, double u, double top);
+
 /// Perspective projection of a pose onto a w x h view (origin top left): nothing behind the near plane.
 struct MapProjector {
     Vec3 eye, forward, up, right;

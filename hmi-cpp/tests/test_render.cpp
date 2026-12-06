@@ -5015,6 +5015,82 @@ TEST(map_scene_fits_every_screen_in_every_skin) {
         }
 }
 
+TEST(map_view_keeps_the_focused_body_visible_without_a_look_and_under_cluster_pins) {
+    // The user, 2026-12-05, approaching the Mun: MAP VIEW showed no Mun at all, only icons, the escape path and a
+    // "MUN ·5" pin over where the Mun should be. A body without any colour map (no game look, no stock art) is drawn in
+    // its game colour lifted to stay visible (here the game's colour is black), and no cluster pin covers the centre
+    // of the focused body's disc: every skin, landscape and portrait. The shared fixture with Kerbin renamed to a
+    // world without stock art and its colour black.
+    std::string text(demo_map_text());
+    for (size_t at = text.find("Kerbin"); at != std::string::npos; at = text.find("Kerbin", at)) text.replace(at, 6, "Tekto");
+    const std::string colour = "color=4f86e0";
+    CHECK(text.find(colour) != std::string::npos);
+    text.replace(text.find(colour), colour.size(), "color=000000");
+    auto parsed = parse_map_report(text);
+    CHECK(parsed && parsed->body("Tekto") && OrbitArt::material_key("Tekto") == "tekto");
+    if (!parsed) return;
+    const auto report = std::make_shared<const MapReport>(std::move(*parsed));
+    const std::pair<int, int> sizes[] = {{1920, 1080}, {1260, 840}, {1080, 1920}, {1680, 2520}};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const auto& [w, h] : sizes) {
+            const std::string where = std::string(skin) + " " + std::to_string(w) + "x" + std::to_string(h);
+            Screen s(w, h, skin);
+            MapControl control;
+            s.display->set_map_control(&control);
+            s.display->set_flight_scene(FlightScene::Map);
+            Snapshot snap = demo(0);
+            snap.contract_events.reset();
+            snap.map = report;
+            snap.map_at = 1;
+            auto brightness = [&](int x, int y) {
+                const uint32_t p = s.pixel(std::clamp(x, 0, w - 1), std::clamp(y, 0, h - 1));
+                return int((p >> 16) & 255) + int((p >> 8) & 255) + int(p & 255);
+            };
+            // Close: the whole disc is drawn, lit side and night side both above the black sky.
+            CHECK(control.configure("free,-100,10,4000,body"));
+            s.display->draw(snap, 1);
+            s.canvas->flush();
+            MapFrameInfo f = s.display->last_map();
+            CHECK(f.focus_body == "Tekto" && f.focus_radius > 20);
+            if (f.focus_radius > 20) {
+                int lit = 0, total = 0;
+                const double r = f.focus_radius * .8;
+                for (double dy = -r; dy <= r; dy += r / 6)
+                    for (double dx = -r; dx <= r; dx += r / 6) {
+                        if (dx * dx + dy * dy > r * r) continue;
+                        ++total;
+                        lit += brightness(int(f.focus_centre.x + dx), int(f.focus_centre.y + dy)) > 36;
+                    }
+                if (!(total > 0 && lit * 10 >= total * 9))  // a few samples under the vessel's icons
+                    check::fail(__FILE__, __LINE__, where + ": the body without a look is not all visible: " +
+                                                        std::to_string(lit) + " of " + std::to_string(total));
+            }
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + where.substr(0, where.find(' ')) + "_" + std::to_string(w) + "x" +
+                                              std::to_string(h) + "_map_no_look.png"));
+            // Far: the disc a few pixels across under the vessel's markers. The pin never covers its centre.
+            CHECK(control.configure("free,-100,10,40000,body"));
+            s.display->draw(snap, 1);
+            s.canvas->flush();
+            f = s.display->last_map();
+            CHECK(f.focus_body == "Tekto" && f.focus_radius > 0 && f.focus_radius < 3 * 20);
+            for (const auto& cl : f.clusters) {
+                const double keep = std::max(f.focus_radius, 1.0);
+                const double nx = std::clamp(double(f.focus_centre.x), double(cl.pin.x), double(cl.pin.right()));
+                const double ny = std::clamp(double(f.focus_centre.y), double(cl.pin.y), double(cl.pin.bottom()));
+                if (std::hypot(nx - f.focus_centre.x, ny - f.focus_centre.y) < keep)
+                    check::fail(__FILE__, __LINE__, where + ": cluster pin " + cl.legend + " covers the focused body");
+            }
+            // The centre pixel itself shows the body (markers over a small disc are see-through), not black.
+            if (brightness(int(f.focus_centre.x), int(f.focus_centre.y)) <= 36)
+                check::fail(__FILE__, __LINE__, where + ": the focused body's centre is black");
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                CHECK(save_png(s.surface, std::string(dir) + "/" + where.substr(0, where.find(' ')) + "_" + std::to_string(w) + "x" +
+                                              std::to_string(h) + "_map_small_focus.png"));
+            s.display->set_map_control(nullptr);
+        }
+}
+
 TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
     // The user, 2026-12-04, just launched from the pad (MAP VIEW "looks weird": black space, two straight lines in a
     // V, no Kerbin). Fixtures from that game (tests/data/map_view_suborbital_v1.txt, map_view_pad_v1.txt): Kerbin
@@ -5048,11 +5124,16 @@ TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
             if (const char* dir = std::getenv("KSPHMI_SHOTS"))
                 CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_map_" + name + ".png"));
         };
-        // FOLLOW GAME with the game in its flight view: KSP's map framing, 1200 km from the vessel.
+        // FOLLOW GAME with the game in its flight view (0.19.38.0): Kerbin and the vessel's arc fill the view, seen
+        // from where KSP's map framing looks (not 1200 km from the vessel: near the Mun that left a dot).
+        auto fit = [](const MapReport& r) {
+            const MapVessel* v = r.active();
+            return v ? map_fit_distance(r, "vessel", r.body_position(v->body, r.ut), r.ut, r.camera ? r.camera->fov : 60) : 0.0;
+        };
         s.display->draw(snap, 1);
         MapFrameInfo f = s.display->last_map();
         CHECK(f.drawn && f.following && f.framing && !f.game_map);
-        CHECK_NEAR(f.distance, 1.2e6, 1e3);
+        CHECK_NEAR(f.distance / fit(*flight), 1, .02);
         CHECK(f.spheres >= 1 && f.patches == 1);
         CHECK(marked(f, "vessel") && marked(f, "body:Kerbin") && !marked(f, "Pe"));
         CHECK(!f.events.empty() && f.events[0].label == "IMPACT");
@@ -5084,7 +5165,7 @@ TEST(map_scene_shows_the_planet_and_a_suborbital_arc_near_the_surface) {
         s.display->draw(ground, 1);
         f = s.display->last_map();
         CHECK(f.following && f.framing && f.patches == 0 && f.events.empty());
-        CHECK_NEAR(f.distance, 1.2e6, 1e3);
+        CHECK_NEAR(f.distance / fit(*pad), 1, .02);
         CHECK(marked(f, "vessel") && !marked(f, "impact") && f.spheres >= 1);
         shot("pad_follow");
         // The vessel on Kerbin's far side (the Pi, 2026-12-04: KSP's map framing looked at the pad through the

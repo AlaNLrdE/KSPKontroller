@@ -5822,17 +5822,32 @@ TEST(map_follow_outside_the_game_map_uses_ksp_map_framing) {
     if (!flight || !pad || !flight->camera || !pad->camera) return;
     CHECK(!flight->camera->map && flight->camera->framing);
     CHECK(!pad->camera->map && !pad->camera->framing);
+    // The user, 2026-12-05, approaching the Mun: KSP's map framing was 11.7 Mm away and the Mun a dot. In the flight
+    // view FOLLOW GAME now frames the active vessel's body (the pivot), the body and the vessel's orbit filling the
+    // view, from the direction KSP's map framing looks.
     MapControl m;
     MapPose p = m.pose(*flight, flight->ut, &*flight->camera, 0);
     CHECK(m.following());
-    CHECK(gap(p.eye - p.pivot, flight->camera->eye) < 1e-6);
-    CHECK_NEAR(std::sqrt(dot(p.eye - p.pivot, p.eye - p.pivot)), 1.2e6, 1);
+    const MapVessel* fv = flight->active();
+    CHECK(fv != nullptr);
+    if (fv) CHECK(gap(p.pivot, flight->body_position(fv->body, flight->ut)) < 1e-6);
+    const Vec3 dir = flight->camera->eye * (1 / std::sqrt(dot(flight->camera->eye, flight->camera->eye)));
+    const double dist = std::sqrt(dot(p.eye - p.pivot, p.eye - p.pivot));
+    CHECK(gap((p.eye - p.pivot) * (1 / dist), dir) < 1e-9);
+    CHECK_NEAR(dist, map_fit_distance(*flight, "vessel", p.pivot, flight->ut, flight->camera->fov), 1e-3);
     MapControl old;
     p = old.pose(*pad, pad->ut, &*pad->camera, 0);
     CHECK(old.following());
     const Vec3 off = p.eye - p.pivot;
-    CHECK_NEAR(std::sqrt(dot(off, off)), 200 * MapControl::STOCK_SCALED_SPACE, 1e-3);  // not the flight camera's 50 m
+    CHECK_NEAR(std::sqrt(dot(off, off)), map_fit_distance(*pad, "vessel", p.pivot, pad->ut, pad->camera->fov), 1e-3);
+    CHECK(std::sqrt(dot(off, off)) > 1e6);  // not the flight camera's 50 m
     CHECK_NEAR(off.z / std::sqrt(dot(off, off)), std::sin(28.6479 * PI / 180), 1e-6);
+    // In KSP's map view FOLLOW GAME stays exact: the game's own eye offset.
+    MapCamera in_map = *flight->camera;
+    in_map.map = true;
+    MapControl exact;
+    p = exact.pose(*flight, flight->ut, &in_map, 0);
+    CHECK(gap(p.eye - p.pivot, in_map.eye) < 1e-6);
     // From above the vessel's longitude: the vessel is on the near side of Kerbin.
     const MapVessel* v = pad->active();
     CHECK(v && v->fixed && v->situation == "prelaunch");
@@ -5847,6 +5862,33 @@ TEST(map_follow_outside_the_game_map_uses_ksp_map_framing) {
     const auto cam = parse_map_camera("v=1 ut=5\ncamera focus=X kind=vessel map=0 framing=map fov=60 distance=200 hdg=0 "
                                       "pitch=28 pivot=0,0,0 eye=1,2,3 fwd=1,0,0 up=0,0,1\n", &ut);
     CHECK(cam && cam->framing && !cam->map && ut == 5);
+}
+
+TEST(map_body_without_a_look_and_pins_keep_the_focused_body_visible) {
+    // The user, 2026-12-05: no Mun in MAP VIEW. A body without a colour map keeps a visible colour; a cluster pin
+    // leaves the focused body's centre clear.
+    auto lum = [](const MapRgb& c) { return .2126 * c.r + .7152 * c.g + .0722 * c.b; };
+    CHECK(visible_body_color({155, 155, 155}) == (MapRgb{155, 155, 155}));  // bright enough: unchanged
+    const MapRgb black = visible_body_color({0, 0, 0});
+    CHECK(black == (MapRgb{150, 150, 150}));                              // unknown: a moon grey
+    const uint8_t avg[3] = {160, 120, 80};
+    CHECK(visible_body_color({0, 0, 0}, avg) == (MapRgb{160, 120, 80}));   // the look's average when given
+    const MapRgb navy = visible_body_color({0, 0, 60});
+    CHECK(lum(navy) >= 89 && navy.b > navy.r);                             // dark blue lifted, still bluish
+    const MapRgb red = visible_body_color({40, 10, 10});
+    CHECK(lum(red) >= 89 && red.r > red.g);
+    const double u = 10;
+    const Point2 centre{500, 400};
+    // A pin far from the disc stays; one over the centre is lifted above the protected circle (radius 8 + 4).
+    CHECK(pin_clear_of_disc({200, 400}, 60, 26, centre, 8, u, 0) == (Point2{200, 400}));
+    const Point2 up = pin_clear_of_disc({500, 400}, 60, 26, centre, 8, u, 0);
+    CHECK(up.first == 500 && up.second <= 400 - 12 && up.second > 400 - 20);
+    // A big disc: only its centre region (4 units) is kept clear, the pin stays near its markers.
+    const Point2 big = pin_clear_of_disc({500, 420}, 60, 26, centre, 300, u, 0);
+    CHECK(big.second <= 400 - 44 + 1e-9 && big.second > 400 - 60);
+    // No room above (the view's top edge): below the circle.
+    const Point2 down = pin_clear_of_disc({500, 400}, 60, 26, centre, 8, u, 390);
+    CHECK(down.second - 26 >= 400 + 12);
 }
 
 TEST(map_projector_projects_and_hides_behind_spheres) {

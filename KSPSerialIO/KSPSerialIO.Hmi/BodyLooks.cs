@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Text;
 using System.Threading;
 using UnityEngine;
@@ -25,6 +26,13 @@ namespace KSPSerialIO.Hmi
     /// normals, BodyLookFormat.GeographicNormals): what makes mountains and craters show from orbit in the game.
     /// 0.19.24.0: each EVE cloud layer's texture (BodyClouds) the same way into the RGBA detail look
     /// body + "#clouds:" + layer, rows in EVE's texture v order (no flip), alpha the cloud cover.
+    /// 0.19.38.0 (user, 2026-12-05: approaching the Mun the HMI's MAP VIEW had no Mun until KSP's own map view was
+    /// opened): BodyLookRetry decides every capture. A capture that comes out flat (a placeholder blitted at full
+    /// size) is neither stored nor saved and is tried again with a back-off; an SOI change, a vessel switch or the map
+    /// view hurry the retries; and a body the HMI draws near the vessel that has no look at all while its colour map
+    /// is a placeholder is loaded through Parallax's or Kopernicus' own on-demand loader (reflection, guarded, one
+    /// body at a time, at most three tries), captured in the same frame, and left to that loader to unload by its
+    /// own rules.
     /// </summary>
     [KSPAddon(KSPAddon.Startup.AllGameScenes, false)]
     public class BodyLooks : MonoBehaviour
@@ -34,8 +42,10 @@ namespace KSPSerialIO.Hmi
         private const double FrameBudgetMs = 3.0;
         private readonly Queue<Job> pending = new Queue<Job>();
         private readonly HashSet<string> queued = new HashSet<string>();
-        /// <summary>Body -> the texture (instance, size) read this session: the watch captures again when it changes.</summary>
-        private readonly Dictionary<string, string> read = new Dictionary<string, string>();
+        /// <summary>What was read and what must be read again (texture changes, placeholder retries, forced loads).</summary>
+        private readonly BodyLookRetry retry = new BodyLookRetry();
+        /// <summary>Body -> its colour map was a placeholder at the last look (ColourMap).</summary>
+        private readonly Dictionary<string, bool> placeholderNow = new Dictionary<string, bool>();
         private readonly HashSet<string> logged = new HashSet<string>();
         private float nextWatch, nextPass;
         private Capture active;
@@ -73,6 +83,8 @@ namespace KSPSerialIO.Hmi
         private sealed class Result
         {
             public string Name, Log;
+            /// <summary>The capture was flat (BodyLookRetry.IsPlaceholderPixels): nothing stored, retried later.</summary>
+            public bool Placeholder;
             public byte[] Rgb;
             public int W, H;
             public BodyLookFormat.Detail Detail;
@@ -90,6 +102,27 @@ namespace KSPSerialIO.Hmi
             BodyLookCache.LoadOnce();
             nextWatch = Time.realtimeSinceStartup + 3f;  // let Kopernicus finish its scaled-space setup
             nextPass = nextWatch + PassSeconds;
+            GameEvents.onVesselSOIChanged.Add(OnSoiChanged);
+            GameEvents.onVesselChange.Add(OnVesselChange);
+            GameEvents.OnMapEntered.Add(Hurry);
+        }
+
+        private void OnSoiChanged(GameEvents.HostedFromToAction<Vessel, CelestialBody> change)
+        {
+            Hurry();
+        }
+
+        private void OnVesselChange(Vessel v)
+        {
+            Hurry();
+        }
+
+        /// <summary>What the HMI draws changed: placeholder retries and forced loads are due at the next watch.</summary>
+        private void Hurry()
+        {
+            float now = Time.realtimeSinceStartup;
+            retry.Hurry(now);
+            nextWatch = Math.Min(nextWatch, now);
         }
 
         /// <summary>Unity: the capture in progress (a few strips), else the watch once a second.</summary>
@@ -108,9 +141,11 @@ namespace KSPSerialIO.Hmi
                 if (now >= nextPass)  // a theme may repaint a texture in place: read every body again now and then
                 {
                     nextPass = now + PassSeconds;
-                    read.Clear();
+                    retry.Forget();
                 }
-                Watch();
+                Watch(now);
+                if (pending.Count == 0) ForceLoad(now);
+                if (active != null) return;
             }
             if (pending.Count > 0)
             {
@@ -132,11 +167,14 @@ namespace KSPSerialIO.Hmi
         /// <summary>Unity: a capture in progress frees its render texture.</summary>
         public void OnDestroy()
         {
+            GameEvents.onVesselSOIChanged.Remove(OnSoiChanged);
+            GameEvents.onVesselChange.Remove(OnVesselChange);
+            GameEvents.OnMapEntered.Remove(Hurry);
             Abort();
         }
 
         /// <summary>Queue every body whose real colour map (or normal map) is not the one read this session.</summary>
-        private void Watch()
+        private void Watch(float now)
         {
             foreach (CelestialBody b in FlightGlobals.Bodies)
             {
@@ -147,9 +185,7 @@ namespace KSPSerialIO.Hmi
                     if (queued.Contains(job.Key)) continue;
                     string property, seen;
                     Texture texture = normal ? NormalMap(b, out property) : ColourMap(b, out property, out seen);
-                    if (texture == null) continue;
-                    string last;
-                    if (read.TryGetValue(job.Key, out last) && last == Key(texture)) continue;
+                    if (texture == null || !retry.Due(job.Key, Key(texture), now)) continue;
                     pending.Enqueue(job);
                     queued.Add(job.Key);
                 }
@@ -160,9 +196,7 @@ namespace KSPSerialIO.Hmi
                 if (queued.Contains(job.Key)) continue;
                 float[] mask;
                 Texture texture = BodyClouds.MainTexture(layer, out mask);
-                if (texture == null) continue;
-                string last;
-                if (read.TryGetValue(job.Key, out last) && last == Key(texture)) continue;
+                if (texture == null || !retry.Due(job.Key, Key(texture), now)) continue;
                 pending.Enqueue(job);
                 queued.Add(job.Key);
             }
@@ -187,6 +221,99 @@ namespace KSPSerialIO.Hmi
             }
         }
 
+        /// <summary>A body the HMI draws near the vessel without any look while its colour map is a placeholder: ask
+        /// its on-demand loader for it and capture it in this frame, before the loader can unload it again.</summary>
+        private void ForceLoad(float now)
+        {
+            if (active != null) return;
+            Vessel vessel = FlightGlobals.ActiveVessel;
+            CelestialBody main = vessel != null ? vessel.mainBody : null;
+            if (main == null && PlanetariumCamera.fetch != null && PlanetariumCamera.fetch.target != null)
+            {
+                MapObject t = PlanetariumCamera.fetch.target;
+                main = t.celestialBody != null ? t.celestialBody : t.vessel != null ? t.vessel.mainBody : null;
+            }
+            if (main == null) return;
+            var target = vessel != null ? vessel.targetObject as CelestialBody : null;
+            var children = new List<string>();
+            if (main.orbitingBodies != null)
+                foreach (CelestialBody c in main.orbitingBodies)
+                    if (c != null) children.Add(c.bodyName);
+            string parent = main.referenceBody != null && main.referenceBody != main ? main.referenceBody.bodyName : null;
+            string sun = Planetarium.fetch != null && Planetarium.fetch.Sun != null ? Planetarium.fetch.Sun.bodyName : null;
+            foreach (string name in BodyLookRetry.NearBodies(main.bodyName, parent, children, target != null ? target.bodyName : null, sun))
+            {
+                CelestialBody b = FlightGlobals.GetBodyByName(name);
+                if (b == null || queued.Contains(name)) continue;
+                string property, seen;
+                if (ColourMap(b, out property, out seen) != null) continue;  // real: the watch has it
+                bool flat;
+                placeholderNow.TryGetValue(name, out flat);
+                if (!retry.ForceLoadDue(name, true, BodyLookCache.Has(name), flat, now)) continue;
+                retry.ForceLoadTried(name, now);
+                var watch = Stopwatch.StartNew();
+                string path = OnDemandLoad(b);
+                double ms = watch.Elapsed.TotalMilliseconds;
+                if (path == null)
+                {
+                    if (logged.Add(name + "#ondemand"))
+                        Debug.Log(Tag + "body look of " + name + ": its colour map is a placeholder and no Parallax / Kopernicus on-demand loader was found");
+                    return;
+                }
+                Texture texture = ColourMap(b, out property, out seen);
+                Debug.Log(Tag + "body look of " + name + ": asked " + path + " for its colour map (try " + retry.ForcedTries(name) + ", " +
+                          ms.ToString("F0") + " ms): " + (texture != null ? "loaded, capturing now" : "not loaded yet, the watch retries"));
+                if (texture == null) return;
+                try
+                {
+                    Begin(new Job { Body = b });
+                }
+                catch (Exception e)
+                {
+                    Abort();
+                    if (logged.Add(name + e.Message)) Debug.LogWarning(Tag + "body look of " + name + " failed: " + e.Message);
+                }
+                return;  // one body at a time
+            }
+        }
+
+        /// <summary>Load the body's scaled textures through the mod that keeps them on demand, as it would when the body
+        /// comes into view; that mod unloads them again by its own rules. Parallax Continued:
+        /// ScaledOnDemandComponent.scaledBody (ParallaxScaledBody).Load(); Kopernicus: ScaledSpaceOnDemand.LoadTextures().
+        /// Reflection only (neither is referenced). Returns the path used, or null when there is none.</summary>
+        private static string OnDemandLoad(CelestialBody body)
+        {
+            if (body.scaledBody == null) return null;
+            const BindingFlags Public = BindingFlags.Public | BindingFlags.Instance;
+            foreach (MonoBehaviour m in body.scaledBody.GetComponents<MonoBehaviour>())
+            {
+                if (m == null) continue;
+                Type type = m.GetType();
+                if (type.Name == "ScaledOnDemandComponent")
+                {
+                    FieldInfo field = type.GetField("scaledBody", Public);
+                    object scaled = field != null ? field.GetValue(m) : null;
+                    if (scaled == null) continue;
+                    Type st = scaled.GetType();
+                    PropertyInfo loading = st.GetProperty("IsLoading", Public);
+                    if (loading != null && loading.PropertyType == typeof(bool) && (bool)loading.GetValue(scaled, null))
+                        return "Parallax (already loading)";
+                    MethodInfo load = st.GetMethod("Load", Public, null, Type.EmptyTypes, null);
+                    if (load == null) continue;
+                    load.Invoke(scaled, null);
+                    return "Parallax " + type.Name + ".scaledBody.Load()";
+                }
+                if (type.Name == "ScaledSpaceOnDemand")
+                {
+                    MethodInfo load = type.GetMethod("LoadTextures", Public, null, Type.EmptyTypes, null);
+                    if (load == null) continue;
+                    load.Invoke(m, null);
+                    return "Kopernicus ScaledSpaceOnDemand.LoadTextures()";
+                }
+            }
+            return null;
+        }
+
         private static Material ScaledMaterial(CelestialBody body)
         {
             Renderer renderer = body.scaledBody != null ? body.scaledBody.GetComponent<Renderer>() : null;
@@ -208,6 +335,7 @@ namespace KSPSerialIO.Hmi
             seen = all.ToString();
             string placeholder;
             property = BodyLookFormat.ChooseColour(names, widths, heights, out placeholder);
+            placeholderNow[body.bodyName] = property == null && placeholder != null;
             string shader = material.shader != null ? material.shader.name : "?";
             if (property == null)
             {
@@ -283,7 +411,7 @@ namespace KSPSerialIO.Hmi
             Texture texture = job.Cloud != null ? BodyClouds.MainTexture(job.Cloud, out mask)
                             : job.Normal ? NormalMap(body, out property) : ColourMap(body, out property, out seen);
             if (texture == null) return;
-            read[job.Key] = Key(texture);
+            retry.Started(job.Key, Key(texture));
             int w = job.Normal ? BodyLookFormat.NormalWidth(texture.width) : BodyLookFormat.DetailWidth(texture.width), h = w / 2;
             var c = new Capture
             {
@@ -402,6 +530,13 @@ namespace KSPSerialIO.Hmi
                     alpha = true;
                     png = BodyLookFormat.Png(c.W, c.H, c.Rgba, true);
                 }
+                else if (BodyLookRetry.IsPlaceholderPixels(c.Rgba, c.W, c.H))  // never stored: retried later
+                {
+                    r.Placeholder = true;
+                    r.Log = c.W + "x" + c.H + " from " + c.Source + " is flat";
+                    lock (done) done.Add(r);
+                    return;
+                }
                 else
                 {
                     r.W = Math.Min(BodyLookFormat.BaseWidth, c.W);
@@ -448,6 +583,15 @@ namespace KSPSerialIO.Hmi
                     if (logged.Add(r.Name + r.Error)) Debug.LogWarning(Tag + "body look of " + r.Name + " not saved: " + r.Error);
                     continue;
                 }
+                if (r.Placeholder)
+                {
+                    double delay = retry.WasPlaceholder(r.Name, Time.realtimeSinceStartup);
+                    if (logged.Add(r.Name + "#flat"))
+                        Debug.Log(Tag + "body look of " + r.Name + ": the capture is a placeholder (" + r.Log + "), not kept; trying again in " +
+                                  delay.ToString("F0") + " s");
+                    continue;
+                }
+                retry.WasCaptured(r.Name);
                 bool changed = r.Rgb != null && BodyLookCache.Put(r.Name, r.Rgb, r.W, r.H);
                 changed |= BodyLookCache.PutDetail(r.Detail);
                 if (changed) Debug.Log(Tag + "body look of " + r.Name + " captured, " + r.Log + ", revision " + BodyLookCache.Revision);
@@ -516,6 +660,12 @@ namespace KSPSerialIO.Hmi
                 details[name] = new BodyLookFormat.Detail { Name = name, Width = w, Height = h, Hash = hash, Bytes = new FileInfo(file).Length, File = file };
             }
             if (looks.Count > 0 || details.Count > 0) ++Revision;
+        }
+
+        /// <summary>True when `name` has a v1 look or a detail look.</summary>
+        public static bool Has(string name)
+        {
+            return looks.ContainsKey(name) || details.ContainsKey(name);
         }
 
         /// <summary>Store a v1 look; true when it is new or changed.</summary>

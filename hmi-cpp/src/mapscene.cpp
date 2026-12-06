@@ -85,6 +85,12 @@ struct Frame {
     static constexpr double BEHIND_BODY_OPACITY = .5;
     /// Opacity of what marker() / node() last placed: 1, or BEHIND_BODY_OPACITY behind a body.
     double dim = 1;
+    /// The focused body's disc on screen (centre, radius in pixels) once the bodies are placed: cluster pins keep
+    /// its centre clear, and markers over a small one are drawn see-through (user 2026-12-05: "MUN ·5" and the
+    /// vessel's icons hid the whole Mun).
+    std::optional<std::pair<Pt, double>> focus_disc;
+    /// Markers over a focused disc smaller than this many units are see-through.
+    static constexpr double SMALL_DISC_UNITS = 3, OVER_SMALL_DISC_OPACITY = .55;
     /// `c` at the current marker's opacity.
     Color k(Color c) const { return Color{c.r, c.g, c.b, uint8_t(std::lround(c.a * dim))}; }
     /// Deep inside a body (the part of an orbit under the surface): never drawn, not even faded.
@@ -128,6 +134,9 @@ struct Frame {
         const Pt at{float(q->first), float(q->second)};
         if (at.x < area.x || at.x >= area.right() || at.y < area.y || at.y >= area.bottom()) return std::nullopt;
         if (hidden(p)) dim = BEHIND_BODY_OPACITY;
+        if (focus_disc && focus_disc->second < SMALL_DISC_UNITS * u &&
+            std::hypot(at.x - focus_disc->first.x, at.y - focus_disc->first.y) < focus_disc->second + .6 * u)
+            dim = std::min(dim, OVER_SMALL_DISC_OPACITY);
         return at;
     }
     bool free(const Rect& box) const {
@@ -412,10 +421,19 @@ void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies,
             cl.members.emplace_back(n.rfind("body:", 0) == 0 ? upper(n.substr(5)) : n, f.tags[i].value);
         }
         f.dim = 1;
-        // A cluster pin that would land on a pin drawn before it (AN on KERBIN ·3, visual QA 2026-12-05) rises until
-        // it is clear (at most 6u), a leader line joining its tip to the cluster.
+        // Never over the focused body's centre: lifted off it, a leader to the markers (body-retry). Then a cluster
+        // pin that would land on a pin drawn before it (AN on KERBIN ·3, visual QA 2026-12-05) rises until it is clear
+        // (at most 6u), a leader line joining its tip to the cluster.
         Pt tip = at;
+        if (f.focus_disc) {
+            const double w = c.text_width(c.font(1.5f), cl.legend) + .9 * u, h = 2.6 * u;
+            const Point2 moved = pin_clear_of_disc({at.x, at.y}, w, h, {f.focus_disc->first.x, f.focus_disc->first.y},
+                                                   f.focus_disc->second, u, f.area.y);
+            tip = Pt{float(moved.first), float(moved.second)};
+            if (tip.y != at.y) ++f.info.pins_moved;
+        }
         {
+            const Pt base = tip;
             const double w = c.text_width(c.font(1.5f), cl.legend) + .9 * u, h = 2.0 * u, t = .6 * u;
             auto clear = [&](Pt q) {
                 const Rect b = Rect::f(q.x - w / 2, q.y - t - h, w, h);
@@ -424,10 +442,11 @@ void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies,
                 return true;
             };
             for (int k = 0; k < 6 && !clear(tip); ++k) tip.y -= float(u);
-            if (!clear(tip)) tip = at;
+            if (!clear(tip)) tip = base;
             if (tip.y != at.y) c.line(at, tip, float(std::max(1.0, .15 * u)), f.k(Color{255, 255, 255}));
         }
         const Rect box = pin(f, tip, cl.legend, Color{255, 255, 255});
+        cl.pin = box;
         placer.reserve(box);
         f.mark("cluster", at);
         f.info.clusters.push_back(std::move(cl));
@@ -1108,6 +1127,20 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
     }
     std::sort(views.begin(), views.end(), [](const BodyView& a, const BodyView& b) { return a.depth > b.depth; });
     info.bodies = int(r.bodies.size());
+    {  // the focus's body (a body itself, a vessel's main body, else the active vessel's): its disc stays visible
+        std::string name = r.body(info.focus) ? info.focus : std::string();
+        for (const MapVessel& v : r.vessels)
+            if (name.empty() && v.name == info.focus) name = v.body;
+        if (name.empty())
+            if (const MapVessel* a = r.active()) name = a->body;
+        info.focus_body = name;
+        for (const BodyView& v : views)
+            if (v.at && r.bodies[size_t(v.index)].name == name) {
+                info.focus_centre = Pt{float(v.at->first), float(v.at->second)};
+                info.focus_radius = v.screen;
+                f.focus_disc = std::make_pair(info.focus_centre, std::max(v.screen, .4 * u));
+            }
+    }
     const double half_diagonal = std::atan(std::hypot(area.w, area.h) / 2 / P.f);
     std::set<std::string> cached_now;  // bodies whose sphere or ray cache this frame used: the others are freed
     for (const BodyView& v : views) {
@@ -1143,7 +1176,8 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         Texture& map = textures_[b.name];
         const double dt = t - r.ut;
         SDL_Texture* shade_map = relief || normal ? surface_shade(c, map, relief.get(), normal.get(), b, dt, light, u0, du) : nullptr;
-        const Color base = rgb(b.color);
+        const auto own_look = OrbitArt::look(b.name);
+        const Color base = rgb(visible_body_color(b.color, own_look ? own_look->average : nullptr));
         // EVE's cloud layers over it (plugin 0.19.24.0), lowest first, turned to this frame's game time; a layer whose
         // texture has not arrived yet is left out. Its texture is asked for with the body's detail look.
         std::vector<CloudShell> shells;
@@ -1219,7 +1253,9 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
                     auto q = P.project(v.center + dir * (b.radius + lift));
                     const double lambert = dot(dir, light);
                     // With a relief the light is the shade texture's (per texel, the terrain's normals), else per vertex.
-                    const double shade = shade_map ? 1 : .07 + .93 * std::pow(std::clamp(lambert * 1.15 + .08, 0.0, 1.0), .75);
+                    // Without a colour map the night side keeps a little light: never black on the black sky.
+                    const double night = texture ? .07 : .2;
+                    const double shade = shade_map ? 1 : night + (1 - night) * std::pow(std::clamp(lambert * 1.15 + .08, 0.0, 1.0), .75);
                     const Color tint = texture ? scaled(Color{255, 255, 255}, shade) : scaled(base, shade);
                     verts.push_back({{q ? float(q->first) : 0.f, q ? float(q->second) : 0.f}, {tint.r, tint.g, tint.b, 255},
                                      {float(tu), float(double(i) / LAT)}});
@@ -1802,7 +1838,7 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         if (q.x < area.x - 50 || q.x > area.right() + 50 || q.y < area.y - 50 || q.y > area.bottom() + 50) continue;
         f.dim = f.hidden(p) ? Frame::BEHIND_BODY_OPACITY : 1;  // behind a nearer body: faded, as KSP's icons
         if (v.screen < 3) {
-            const Color ink = v.index == sun ? Color{255, 240, 190} : rgb(b.color);
+            const Color ink = v.index == sun ? Color{255, 240, 190} : rgb(visible_body_color(b.color));
             if (!game_icon("map.body", q, 1.8, ink)) {
                 c.circle(q.x, q.y, float(.55 * u), f.k(Color{0, 0, 0, 200}));
                 c.circle(q.x, q.y, float(.4 * u), f.k(ink));
@@ -1881,6 +1917,13 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
         f.labels.push_back(Frame::around(*q, 1.35 * u * k));
         if (v->active || v->target) f.tag(*q, Frame::around(*q, 1.35 * u * k), v->name, "", ink, 1.6f, v->name);
     }
+    // A small focused disc under its markers keeps an outline in its colour on top of them (user 2026-12-05: the Mun
+    // was lost under the vessel, Ap / Pe and node icons).
+    if (f.focus_disc && info.focus_radius >= 3 && info.focus_radius < Frame::SMALL_DISC_UNITS * u)
+        if (const MapBody* fb = r.body(info.focus_body)) {
+            const Color ink = rgb(visible_body_color(fb->color), 200);
+            c.ring(f.focus_disc->first.x, f.focus_disc->first.y, float(info.focus_radius + .25 * u), std::max(1.5f, float(.14 * u)), ink);
+        }
     place_tags(f, body_points, space);
     // Overlay: what this view follows.
     {
