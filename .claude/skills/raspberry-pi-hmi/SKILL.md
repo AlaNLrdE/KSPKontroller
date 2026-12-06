@@ -415,6 +415,15 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - A build tree OUTSIDE `hmi-cpp/` (e.g. `cmake -B ~/wk/devKSP/p2-builds/x`) cannot find `assets/`: ctest then fails
   with "planet material ./assets/bodies/kerbin.bmp: Parameter 'src' is invalid" and vessel fixture counts. Run
   `KSPHMI_APP_DIR=<checkout>/hmi-cpp ctest --test-dir <build>` (and the same for `ksphmi_render_tests`).
+- Arial Bold (Mac fallback) is wider than the Pi's FreeSans Bold: a label fitted to a room shrinks more on the Mac,
+  so "smaller than landscape" checks fail only there (visual QA T-03, Classic gauge labels). Fit to the room the
+  cell really has instead of loosening the check; a label that fits at full size is unchanged on the Pi.
+- SDL's software rasteriser (every `--screenshot`, the tests) can leave the pixel row just above a triangle fan's
+  horizontal edge open: `Canvas::rounded_rect` showed its backing through the top-left corner (CL-20). Opaque fills
+  overlap the corner fans by a row; check corner work with a pixel test, not by eye.
+- Every address a screen draws goes through `shown_address()`, also on the touch panel (CL-13): `Display`
+  registers the kRPC host with `add_hidden_name()`. Test hidden output with the `hide` overloads
+  (`shown_address(text, names, true)`, `touch_status_lines(s, true)`): the test build does not set the option.
 - The `screenshots` / `web_service` ctests can fail when several agents build and test in parallel on one Mac;
   `ctest --rerun-failed` passing alone shows it was contention, not the change.
 - Link status (R-007): `Snapshot::link_lost` is set in `Source::publish` (Connecting after a published link);
