@@ -37,12 +37,13 @@
 #   ./ci hmi_sysroot [--force] Copy the Pi's headers and libraries into build/pi-sysroot (only when its packages changed)
 #   ./ci build_hmi_pi        Cross-compile the HMI, ksptui and their tests for the Pi (aarch64) into build/hmi-cpp-pi
 #                            (Linux/WSL)
-#   ./ci deploy_hmi          Cross-build the HMI and ksptui (build_hmi_pi), copy them to the Pi over SSH, run their
-#                            tests there (ksptui: also a --dump frame), then replace the installed ksphmi and ksptui
+#   ./ci deploy_hmi [--full] Cross-build the HMI and ksptui (build_hmi_pi), copy them to the Pi over SSH, run their
+#                            tests there (quick set by default; --full or HMI_PI_FULL=1: also the render and golden-frame
+#                            suites, required for major releases; ksptui: also a --dump frame), then replace the installed ksphmi and ksptui
 #                            (.prev kept; ksptui is no service), install ksphmi.service and restart; builds on the Pi
 #                            only when no cross compiler is available here. Then the smoke test (smoke_hmi: fails the deploy, no
 #                            rollback) and the kiosk boot (setup-kiosk.sh, asks for the sudo password) when it changed
-#   ./ci install_hmi         On the Pi itself: build the HMI natively from this checkout into build/hmi-cpp-pi, then
+#   ./ci install_hmi [--full] On the Pi itself: build the HMI natively from this checkout into build/hmi-cpp-pi, then
 #                            the same tests, install, restart and kiosk steps as deploy_hmi, with local commands
 #   ./ci build_hmi_web       Build the HMI as WebAssembly for web browsers (Emscripten SDK in build/emsdk) into
 #                            build/hmi-cpp-web, and the page bundle into build/hmi-web (docs/hmi.rst "HMI in the browser")
@@ -89,6 +90,7 @@
 #   HMI_KRPC_ADDRESS  kRPC server address the Pi uses (default: this PC's <hostname>.local when the Pi resolves it
 #                     to this PC, else this PC's address as the Pi sees it)
 #   NO_KIOSK      Set to 1 to make deploy_hmi only report an outdated kiosk boot instead of applying it
+#   HMI_PI_FULL   Set to 1 for the full Pi test set in deploy_hmi/install_hmi (same as --full; major releases)
 
 set -euo pipefail
 
@@ -860,9 +862,18 @@ HMI_CROSS_DEBS="g++-13-aarch64-linux-gnu gcc-13-aarch64-linux-gnu cpp-13-aarch64
 # docs/tui.rst; no service, nothing starts it: run by hand over SSH or on a spare tty).
 HMI_PI_PROGRAMS="ksphmi ksptui"
 # The test programs the Pi runs before a cross-built ksphmi or ksptui replaces the installed one (ctest's C++ tests;
-# one line: the remote scripts expand it into a for list).
-HMI_PI_TESTS="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_audio_tests ksphmi_render_tests ksphmi_label_tests"
-HMI_PI_TESTS="$HMI_PI_TESTS ksptui_tests"
+# one line: the remote scripts expand it into a for list). Two tiers (user, 2026-12-06: the full set took too long on
+# the Pi; docs/building.rst "Pi test tiers"):
+#   quick (the default: fixes, tests, features in development): the unit suites, then test_setup_kiosk.py,
+#     test_screenshots.py (the real ksphmi draws frames: a crash fails here), the ksptui --dump frame and, after the
+#     restart, the smoke test. Its only job is to never install an HMI that crashes on the Pi.
+#   full (--full or HMI_PI_FULL=1; required for major releases): adds the render/layout suite (ksphmi_render_tests,
+#     minutes on the Pi) and ksptui's golden frames (ksptui_tests).
+# The PC and the Mac still run every suite (./ci test_hmi) before a deploy; the full tier adds the Pi's own aarch64
+# build (FMA, fonts) to them.
+HMI_PI_TESTS_QUICK="ksphmi_tests ksphmi_redux_tests ksphmi_intro_tests ksphmi_audio_tests ksphmi_label_tests"
+HMI_PI_TESTS_FULL="$HMI_PI_TESTS_QUICK ksphmi_render_tests ksptui_tests"
+HMI_PI_TESTS="$HMI_PI_TESTS_QUICK"
 # ksphmi has top priority on the Pi (user, 2026-12-05): the tests and builds a deploy runs there take nice 15 and the
 # idle I/O class (no root needed), so they never starve a running HMI. Put first in a remote script: it lowers that
 # shell, and with it every program the script starts.
@@ -1401,7 +1412,8 @@ build_hmi_pi_here() {
     -DKSPHMI_PI_SYSROOT="$sysroot" -DKSPHMI_TEST_SOURCE_DIR=. ${launcher[@]+"${launcher[@]}"} >/dev/null
   cmake --build "$tree" -j"$(nproc 2>/dev/null || echo 4)"
   mkdir -p "$HMI_PI_BUILD"
-  for b in $HMI_PI_PROGRAMS $HMI_PI_TESTS; do
+  # every test program of both tiers (the WSL run cannot see --full): deploy_hmi ships only its tier's
+  for b in $HMI_PI_PROGRAMS $HMI_PI_TESTS_FULL; do
     if [ "$tree" != "$HMI_PI_BUILD" ] && ! cmp -s "$tree/$b" "$HMI_PI_BUILD/$b"; then cp "$tree/$b" "$HMI_PI_BUILD/$b"; fi
   done
   hmi_pi_abi_check
@@ -1413,7 +1425,7 @@ build_hmi_pi_here() {
 # and then fail at start on the Pi ("GLIBCXX_3.4.xx not found").
 hmi_pi_abi_check() {
   local lib="$HMI_PI_SYSROOT/usr/lib/aarch64-linux-gnu" b file version missing="" newest=""
-  for b in $HMI_PI_PROGRAMS $HMI_PI_TESTS; do
+  for b in $HMI_PI_PROGRAMS $HMI_PI_TESTS_FULL; do
     while read -r file version; do
       [ -f "$lib/$file" ] || { missing="$missing $b:$file"; continue; }
       "$HMI_PI_READELF" -V "$lib/$file" |
@@ -1522,6 +1534,24 @@ hmi_pack_sources() {
   local tar_opts=()
   [ "$(uname -s)" = Darwin ] && tar_opts=(--no-xattrs --no-mac-metadata)
   (cd "$HMI_DIR" && COPYFILE_DISABLE=1 tar ${tar_opts[@]+"${tar_opts[@]}"} -cf - CMakeLists.txt cmake config.toml include src tests systemd assets web)
+}
+
+# The Pi test tier of deploy_hmi, install_hmi and build_hmi_pi: --full (or HMI_PI_FULL=1) selects the full set.
+hmi_pi_tier() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      --full) HMI_PI_FULL=1 ;;
+      *) die "unknown option: $arg (only --full: the full Pi test set, for major releases)" ;;
+    esac
+  done
+  if [ "${HMI_PI_FULL:-0}" = 1 ]; then
+    HMI_PI_TESTS="$HMI_PI_TESTS_FULL"
+    log "Pi tests: full set (render and golden-frame suites included)"
+  else
+    HMI_PI_TESTS="$HMI_PI_TESTS_QUICK"
+    log "Pi tests: quick set (crash guard); --full for major releases"
+  fi
 }
 
 deploy_hmi() {
@@ -1970,10 +2000,10 @@ case "${1:-help}" in
   test_hmi_container) test_hmi_container ;;
   hmi_desktop) test_hmi_container desktop ;;
   test_hmi_desktop) test_hmi_container desktop-smoke ;;
-  deploy_hmi)        deploy_hmi ;;
-  install_hmi)       install_hmi ;;
+  deploy_hmi)        shift; hmi_pi_tier "$@"; deploy_hmi ;;
+  install_hmi)       shift; hmi_pi_tier "$@"; install_hmi ;;
   hmi_sysroot)       shift; hmi_sysroot "$@" ;;
-  build_hmi_pi)      build_hmi_pi ;;
+  build_hmi_pi)      shift; hmi_pi_tier "$@"; build_hmi_pi ;;
   # internal: what Windows runs inside WSL for the two targets above, and deploy_hmi's toolchain probe
   build_hmi_pi_here) build_hmi_pi_here ;;
   hmi_sysroot_unpack) hmi_sysroot_unpack ;;

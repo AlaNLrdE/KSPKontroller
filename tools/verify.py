@@ -898,8 +898,8 @@ def check_tui_deploy(ctx):
     programs = re.search(r'^HMI_PI_PROGRAMS="([^"]*)"', ci, re.M)
     if not programs or "ksptui" not in programs.group(1).split():
         problems.append("HMI_PI_PROGRAMS lacks ksptui")
-    if not re.search(r'^HMI_PI_TESTS="[^"]*\bksptui_tests\b', ci, re.M):
-        problems.append("HMI_PI_TESTS lacks ksptui_tests")
+    if not re.search(r'^HMI_PI_TESTS_FULL="[^"]*\bksptui_tests\b', ci, re.M):
+        problems.append("HMI_PI_TESTS_FULL lacks ksptui_tests")
     bodies = {}
     for name in ("build_hmi_pi_here", "build_hmi_pi_native", "hmi_ship_cross", "hmi_build_on_pi", "hmi_test_and_install"):
         body = re.search(r"^%s\(\) \{\n.*?^\}" % name, ci, re.M | re.S)

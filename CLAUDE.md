@@ -71,6 +71,11 @@ Read only what the task needs (grep + offsets, not whole files or logs). Docs an
     build on the Pi while the HMI is in use: builds are cross-compiled on the PC (`./ci deploy_hmi`).
 12. **Never put the Pi's address or user in the repo** (it is public): reach it only as `ssh ksphmi`. Anything
     needing `sudo` there is run by the user. **Never `console=ttynull`** in the Pi's cmdline (it hung the Pi at boot).
+13. **Quick tests on the Pi, the full set only for major releases** (user, 2026-12-06: the render tests took too
+    long there). `./ci deploy_hmi` / `install_hmi` run the quick set by default (unit suites, kiosk and screenshot
+    tests, the ksptui `--dump` frame, then the smoke test): a crash guard, enough for fixes, tests and features in
+    development. Major releases (and a Pi-only render/layout doubt) use `--full` (or `HMI_PI_FULL=1`), which adds
+    `ksphmi_render_tests` and `ksptui_tests`. Every suite still runs on the PC/Mac (`./ci test_hmi`) before a deploy.
 
 ## Working with agents
 
