@@ -157,6 +157,23 @@ struct Paint {
         text(label, cap > 0 ? std::min(size, cap) : size, active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
              r.centerx(), r.centery(), Anchor::Center, r.w - .7 * u);
     }
+    /// D-007: a control on the main screen of two displays (no touch) as a status lamp, not a button: no raised rail,
+    /// face or highlight line; unlit a recessed well in a faint rim with the muted legend, lit a flat face in `on`.
+    void indicator(const Rect& r, const std::string& label, bool active, Color on = GREEN, float cap = 0) {
+        if (active) c.rounded_rect(r, float(.5 * u), on);
+        else {
+            c.rounded_rect(r, float(.5 * u), blend(well, rail, .25));
+            c.rounded_rect(r.inflate(-.15 * u, -.15 * u), float(.4 * u), blend(well, Color{0, 0, 0}, .35));
+        }
+        const float size = std::min(3.0f, float(r.h / u * .68));
+        text(label, cap > 0 ? std::min(size, cap) : size, active ? Color{12, 25, 11} : muted, r.centerx(), r.centery(),
+             Anchor::Center, r.w - .7 * u);
+    }
+    /// button() on one screen, indicator() on the main screen of two displays (D-007).
+    void control(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false) {
+        if (c.main_of_two) indicator(r, label, active, on);
+        else button(r, label, active, on, filled);
+    }
     /// `unit_split`: KSP2 draws a short last word ("120 km") as a small cyan unit; off for words ("LINK LOST").
     void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art,
                 bool unit_split = true) {
@@ -323,7 +340,7 @@ void mode_strip(Paint& p, const Rect& r, const std::string& mode) {
     static const char* labels[] = {"BUILD", "ACTIONS", "CREW & CARGO"};
     const int shown = mode == "actions" ? 1 : mode == "crew" || mode == "cargo" ? 2 : 0;
     for (int i = 0; i < 3; ++i)
-        p.button(Rect::f(r.x + i * r.w / 3.0, r.y, r.w / 3.0 - .6 * p.u, r.h), labels[i], i == shown, p.green);
+        p.control(Rect::f(r.x + i * r.w / 3.0, r.y, r.w / 3.0 - .6 * p.u, r.h), labels[i], i == shown, p.green);  // D-007
 }
 struct OrbitScope {
     Display& d;
@@ -373,7 +390,12 @@ public:
     void text(Canvas&, const std::string& s, float units, Color color, double x, double y, Anchor a, double room) override {
         p_.text(s, readable_units(units), color, x, y, a, room > 0 ? room : 1e9);
     }
-    void lamp(Canvas&, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
+    void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
+        if (c.main_of_two) {  // D-007: a status lamp on the main screen of two displays
+            if (art) p_.indicator(r, legend, false, GREEN, legend_units);
+            else if (lit != Lamp::Off) p_.indicator(r, legend, true, lamp_color(lit), legend_units);
+            return;
+        }
         if (art) p_.button(r, legend, false, GREEN, false, legend_units);
         else if (lit != Lamp::Off) p_.button(r, legend, true, lamp_color(lit), true, legend_units);
     }
@@ -541,7 +563,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     // building) name 3.4u; B: body / situation 2.6u (on INSTRUMENTS the vessel name leads it); C: KSP 1's altitude
     // odometer in flight, else the game clock 2.6u; D: the status button. The product label only while waiting.
     const bool flight = s.state == State::Flight;
-    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments;
+    // The main screen of two displays has no scene indicator (the touch screen picks its scene): INSTRUMENTS letters
+    // the vessel name in slot A as the other scenes do.
+    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments && !c.main_of_two;
     const bool waiting = !flight && !s.ship && !find_view(s.scene);
     const Color name_ink = redux_ ? WHITE : AMBER;
     const std::string title = flight ? s.vessel : s.ship ? s.ship->name : find_view(s.scene) ? find_view(s.scene)->title : "";
@@ -728,8 +752,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         const auto cells = Display::vessel_mode_cells(
             Rect::f(layout.vessel.x + u, layout.vessel.y + 4.5 * u, layout.vessel.w - 2 * u, 2.7 * u), .6 * u);
         for (int i = 0; i < VESSEL_MODES && !s.eva(); ++i)  // a kerbal has no drawing to switch
-            p.button(cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)),
-                     static_cast<int>(d_.vessel_mode()) == i, p.green);
+            p.control(cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)),
+                      static_cast<int>(d_.vessel_mode()) == i, p.green);
     }
     const Rect ball = ball_rect(c, layout.navball);
     const auto globe = Navball::globe_geometry(c, ball, false, redux_);
@@ -795,11 +819,11 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                                          : s.nav->speed_mode == (i == 2   ? "orbit"
                                                                  : i == 3 ? "surface"
                                                                           : "target"));
-            p.button(instrument_face(buttons, ctl[i]), modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
+            p.control(instrument_face(buttons, ctl[i]), modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
         }
         const auto& modes = Navball::sas_modes();
         for (int i = 0; i < int(modes.size()) && !s.eva(); ++i)
-            p.button(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second,
+            p.control(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second,
                      s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
         auto& n = d_.navball();
         const bool chrome = n.chrome;

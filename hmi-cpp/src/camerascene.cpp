@@ -115,8 +115,10 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     const int count = feed ? int(feed->list.cameras.size()) : 0;
     const CameraInfo* cam = feed ? feed->current() : nullptr;
     const bool ksp2 = s.game == "ksp2";
-    p.lamp(c, l.prev, "PREV", count > 1 ? Lamp::White : Lamp::Off, false);
-    p.lamp(c, l.next, "NEXT", count > 1 ? Lamp::White : Lamp::Off, false);
+    // D-007: PREV / NEXT hold no state, so on the main screen of two displays (status lamps only) they stay unlit
+    const Lamp steps = count > 1 && !c.main_of_two ? Lamp::White : Lamp::Off;
+    p.lamp(c, l.prev, "PREV", steps, false);
+    p.lamp(c, l.next, "NEXT", steps, false);
 
     // The picture, or why there is none, on black.
     c.fill_rect(float(l.viewport.x), float(l.viewport.y), float(l.viewport.w), float(l.viewport.h), Color{0, 0, 0});

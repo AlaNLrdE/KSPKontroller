@@ -81,6 +81,8 @@ constexpr float STALE_TAG_UNITS = 3.2f;
 struct SceneIndicator {
     Rect box, prev, next;
 };
+/// Empty (w = 0: nothing drawn, no arrow to click) on the main screen of two displays (Canvas::main_of_two), whose
+/// scene the touch screen picks.
 SceneIndicator scene_indicator(const Canvas& c, const std::string& skin);
 /// -1 (previous scene) or +1 (next scene) for a click on an arrow, with a 0.4u margin around each arrow.
 std::optional<int> scene_indicator_hit(const SceneIndicator& si, double u, int x, int y);
@@ -88,7 +90,7 @@ struct SceneIndicatorStyle {
     Color fill, arrow_fill, arrow_ink, ink;
 };
 /// The indicator's text: the scene's name and its position among the flight scenes the screen shows (Canvas::
-/// scene_mask), "INSTRUMENTS 1/10" on one screen (GLANCE made ten, S-031), "1/8" on the main screen of two displays.
+/// scene_mask), "INSTRUMENTS 1/10" on one screen (GLANCE made ten, S-031).
 std::string scene_indicator_label(const Canvas& c);
 /// Draws the indicator: opaque rounded rects, two convex triangles and the label, 3.2u (owner, 2026-12-05), between
 /// the arrows; each skin's box is wide enough for it (it would only step down towards 2.6u if a font were wider).

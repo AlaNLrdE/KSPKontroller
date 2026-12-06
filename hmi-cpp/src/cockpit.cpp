@@ -89,6 +89,12 @@ RibbonLayout ribbon_layout(const Canvas& c) {
     r.ribbon = Rect::f(m, 11.4 * u, W - 2 * m, 4.4 * u);
     // The touch screen of two displays has no ribbon (its control strip navigates): no tabs to draw or press.
     if (c.touch_panel) return r;
+    // Nor the main screen of two displays (the touch screen picks its scene): on its portrait canvas an empty ribbon
+    // 1.6u above INSTRUMENTS' panels (12.4u), so every scene's panels start where INSTRUMENTS' do.
+    if (c.main_of_two) {
+        if (main_portrait(c)) r.ribbon = Rect::f(m, 10.8 * u, W - 2 * m, 0);
+        return r;
+    }
     // A tab per scene this screen shows (Canvas::scene_mask: the main screen of two displays lists its own only).
     int n = 0;
     for (int i = 0; i < FLIGHT_SCENES; ++i) n += shows_scene(c, static_cast<FlightScene>(i));
@@ -147,7 +153,8 @@ std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::stri
 }
 
 void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
-    if (c.touch_panel) return;  // the touch screen of two displays: its control strip is the navigation
+    // The touch screen of two displays: its control strip is the navigation, and it picks the main screen's scene.
+    if (c.touch_panel || c.main_of_two) return;
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
     if (art) {
@@ -564,6 +571,7 @@ void CockpitPainter::readout(Canvas& c, const Rect& r, const std::string&, const
 }
 
 void CockpitPainter::keycap(Canvas& c, const Rect& r, const std::string& key) {
+    if (c.main_of_two) return;  // D-007: nothing on the main screen of two displays is pressed (no key hints)
     Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
     c.rounded_rect(r, float(.35 * c.u), key_fill());
     text(c, key, float(r.h / c.u * .58), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
@@ -852,8 +860,12 @@ void ClassicCockpitPainter::lamp(Canvas& c, const Rect& r, const std::string& le
     float units = std::min(1.7f, float(r.h / u * .5));
     if (legend_units > 0) units = std::min(units, legend_units);
     if (art) {
-        c.rounded_rect(r, rad, Color{38, 50, 68});
-        text(c, legend, units, Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center, r.w - .8 * u);
+        // D-007: on the main screen of two displays (no touch) a control is a status lamp, not a button: unlit, a
+        // recessed well with a dim legend (no raised slate face); lit, the same lamp colour as a button.
+        const bool indicator = c.main_of_two;
+        c.rounded_rect(r, rad, indicator ? theme::BG : Color{38, 50, 68});
+        text(c, legend, units, indicator ? theme::LABEL : Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center,
+             r.w - .8 * u);
         return;
     }
     if (lit == Lamp::Off) return;

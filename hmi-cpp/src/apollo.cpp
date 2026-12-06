@@ -835,6 +835,7 @@ public:
         c.circle(float(cx), float(tip), float(std::max(3.0, .75 * u)), metal);
     }
     void keycap(Canvas& c, const Rect& r, const std::string& key) override {
+        if (c.main_of_two) return;  // D-007: no key hints on the main screen of two displays
         Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
         c.rounded_rect(r, rnd(.35 * c.u), key_fill());
         text(c, key, float(r.h / c.u * .55), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
@@ -1137,7 +1138,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     const double u = c.u;
     if (brass) {
         // The main screen's portrait canvas (two displays): name and clock plates across the first row, the four
-        // status lamps in the band below, two either side of INSTRUMENTS' scene indicator.
+        // status lamps in the band below, two at either end (no scene indicator there: the touch screen picks the scene).
         const bool tall = main_portrait(c);
         const Rect nameplate = Rect::f(1.2 * u, .8 * u, tall ? 54.8 * u : c.w * .35 - 1.2 * u, 5.5 * u);
         const Rect clockplate = tall ? Rect::f(57.2 * u, .8 * u, c.w - 58.4 * u, 5.5 * u) : Rect::f(c.w * .36, .8 * u, c.w * .23, 5.5 * u);

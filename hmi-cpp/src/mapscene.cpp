@@ -2033,7 +2033,7 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
             flush();
             if (cut) break;
         }
-    if (y + 6.2 * u <= limit) {
+    if (y + 6.2 * u <= limit && !c.main_of_two) {  // D-007: no touch or keyboard hints on the main screen of two
         data.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, data.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, col_w - 3 * u);
         data.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, data.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, col_w - 3 * u);
     }

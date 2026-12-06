@@ -239,6 +239,7 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
 }
 
 SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
+    if (c.main_of_two) return {};  // two displays: the touch screen picks the main screen's scene (no arrows, no name)
     const double u = c.u, W = c.w;
     Rect box;
     if (skin == "apollo" && main_portrait(c)) box = Rect::f(1.2 * u, 1.0 * u, 33 * u, 4.4 * u);  // row 1, left
@@ -331,6 +332,7 @@ std::string scene_indicator_label(const Canvas& c) {
 }
 
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& st, const std::string& name) {
+    if (si.box.w <= 0) return;  // none on this screen (the main screen of two displays)
     const double u = c.u;
     c.rounded_rect(si.box, float(.6 * u), st.fill);
     for (int side = 0; side < 2; ++side) {
@@ -416,12 +418,14 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
                         VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
         return;
     }
-    // REAL / WIRE / FUEL / HEAT / STATE: a row of buttons under the title, the chosen one lit.
+    // REAL / WIRE / FUEL / HEAT / STATE: a row of buttons under the title, the chosen one lit (status lamps on the
+    // main screen of two displays, D-007).
     const auto cells = vessel_mode_cells(Rect::f(rect.x + 1.2 * u, rect.y + 4.6 * u, rect.w - 2.4 * u, 2.3 * u), .5 * u);
     for (int i = 0; i < VESSEL_MODES; ++i) {
         const bool on = static_cast<int>(vessel_mode_) == i;
         const Rect& r = cells[size_t(i)];
-        c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : Color{36, 44, 58});
+        // D-007: on the main screen of two displays (no touch) the unlit modes are dark lamps, not raised buttons
+        c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : c_.main_of_two ? BG : Color{36, 44, 58});
         c_.text(vessel_mode_name(static_cast<VesselMode>(i)), 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
     }
     vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 7.5 * u, rect.w - 2.4 * u, rect.h - 8.7 * u), s,
@@ -1277,14 +1281,15 @@ std::optional<FlightScene> Display::ribbon_tab_hit(int x, int y) const {
 }
 
 std::optional<Ctl> Display::instruments_hit(int x, int y) const {
-    if (!instruments_shown_) return std::nullopt;
+    // D-007: the main screen of two displays shows these rows as status lamps; the touch screen works them.
+    if (!instruments_shown_ || c_.main_of_two) return std::nullopt;
     for (const auto& b : instrument_buttons(c_, skin_, instruments_eva_))
         if (x >= b.hit.x && x < b.hit.right() && y >= b.hit.y && y < b.hit.bottom()) return b.ctl;
     return std::nullopt;
 }
 
 std::optional<OrbitHit> Display::orbit_hit(int x, int y) const {
-    if (!orbit_scene_shown_) return std::nullopt;
+    if (!orbit_scene_shown_ || c_.main_of_two) return std::nullopt;  // D-007: lamps there (the sheet works them)
     return orbit_scene_hit(orbit_scene_layout(c_), x, y);
 }
 
@@ -1301,7 +1306,7 @@ void Display::orbit_scene_classic(const Snapshot& s) {
 }
 
 std::optional<VesselHit> Display::vessel_hit(int x, int y) const {
-    if (!vessel_scene_shown_) return std::nullopt;
+    if (!vessel_scene_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return vessel_scene_hit(vessel_scene_layout(c_), x, y);
 }
 
@@ -1314,7 +1319,10 @@ void Display::vessel_scene_classic(const Snapshot& s) {
 
 std::optional<MapHit> Display::map_hit(int x, int y) const {
     if (!map_shown_) return std::nullopt;
-    return map_scene_hit(map_scene_layout(c_), x, y);
+    const auto hit = map_scene_hit(map_scene_layout(c_), x, y);
+    // D-007: on the main screen of two displays only the view itself (a drag) answers, not its lamps
+    if (hit && c_.main_of_two && hit->kind != MapHit::View) return std::nullopt;
+    return hit;
 }
 
 MapFrameInfo Display::map_view(const Rect& area, const Snapshot& s, double now) {
@@ -1333,7 +1341,7 @@ void Display::map_scene_classic(const Snapshot& s, double now) {
 }
 
 std::optional<CamerasHit> Display::cameras_hit(int x, int y) const {
-    if (!cameras_shown_) return std::nullopt;
+    if (!cameras_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return cameras_scene_hit(cameras_scene_layout(c_), cameras_.get(), x, y);
 }
 
@@ -1373,7 +1381,7 @@ void Display::cameras_classic(const Snapshot& s, double now) {
 }
 
 std::optional<DockingHit> Display::docking_hit(int x, int y) const {
-    if (!docking_shown_) return std::nullopt;
+    if (!docking_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return docking_scene_hit(docking_scene_layout(c_), x, y);
 }
 
@@ -1384,12 +1392,12 @@ void Display::docking_classic(const Snapshot& s) {
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {
-    if (!contracts_shown_) return std::nullopt;
+    if (!contracts_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return contracts_scene_hit(contracts_scene_layout(c_), x, y);
 }
 
 std::optional<GlanceHit> Display::glance_hit(int x, int y) const {
-    if (!glance_shown_) return std::nullopt;
+    if (!glance_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return glance_scene_hit(glance_scene_layout(c_), x, y);
 }
 
@@ -1420,9 +1428,10 @@ void Display::header(const Snapshot& snap, double now) {
     const int w = c_.w;
     if (snap.state == State::Flight) {
         const std::string name = snap.vessel.empty() ? "Unnamed vessel" : snap.vessel;
-        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it.
-        const double room = flight_scene_ == FlightScene::Instruments ? scene_indicator(c_, "classic").box.x - 4.0 * u
-                                                                      : w - 30 * u;
+        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it (none on
+        // the main screen of two displays: the name takes the room it has on the other scenes).
+        const SceneIndicator si = scene_indicator(c_, "classic");
+        const double room = flight_scene_ == FlightScene::Instruments && si.box.w > 0 ? si.box.x - 4.0 * u : w - 30 * u;
         c_.text(name, fit_units(c_, name, 5.2f, room, 3.0f), VALUE, 2.5 * u, top);
         c_.text(snap.body + "  \xC2\xB7  " + fmt::situation(snap.situation), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
         c_.text(fmt::clock(snap.ut, day_hours_), 3.4, LABEL, w - 2.5 * u, top + 5.0 * u, Anchor::TopRight);
