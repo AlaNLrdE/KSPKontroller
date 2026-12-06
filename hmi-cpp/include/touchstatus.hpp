@@ -69,6 +69,10 @@ struct TouchStatus {
 /// "LOW FUEL", "ESCAPE", "".
 const char* touch_caution_words(Caution c, bool link_lost);
 
+/// The touch overlay's repaint key (bar + skin): the chrome follows the skin, so a skin change alone repaints the
+/// header and the control strip even when the bar's text is the same. status: null when the bar is not shown.
+std::string touch_overlay_key(const std::string& skin, const TouchStatus* status);
+
 /// The bar's content at `now`: `skin` picks the LOW FUEL input as that skin's header does (caution_fuel), `popup` is
 /// the main screen's current contract popup (null: none).
 TouchStatus touch_status(const Snapshot& s, double now, const std::string& skin, const ContractEvent* popup);

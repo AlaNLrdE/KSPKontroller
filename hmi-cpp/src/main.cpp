@@ -1846,11 +1846,12 @@ int run(int argc, char** argv) {
                         sheet.close();
                         log::info(LOG, "touch sheet closed (idle or out of flight)");
                     }
-                    std::string key = s.display->skin() + "#";  // the chrome follows the skin
-                    if (s.layout.status.h > 0) {
-                        status_shown = touch_status(*snap, tick, s.display->skin(), primary.display->popups().shown());
-                        key = status_shown.key();
-                    }
+                    // The skin this frame will draw in (draw() resolves it too, idempotently): keyed before the
+                    // draw, so a numpad key or a context reply repaints the chrome in the same frame as the scene.
+                    s.display->resolve_skin(*snap);
+                    const bool bar = s.layout.status.h > 0;
+                    if (bar) status_shown = touch_status(*snap, tick, s.display->skin(), primary.display->popups().shown());
+                    std::string key = touch_overlay_key(s.display->skin(), bar ? &status_shown : nullptr);
                     if (sheet.is_open()) key += "#" + std::to_string(int(sheet.tab())) + sheet_view().key();
                     if (key != touch_overlay_drawn) touch_overlay_drawn = key, s.overlay_dirty = true;
                 }

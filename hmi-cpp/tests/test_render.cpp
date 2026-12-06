@@ -1184,6 +1184,29 @@ TEST(skin_latest_request_wins_between_key_and_context) {
     CHECK_EQ(first.display->skin(), std::string("apollo"));
 }
 
+// The touch screen's header and control strip stayed in a pixel skin (bit16) after another skin was chosen
+// (user, 2026-12-06): the overlay key was the bar's text alone (no skin) and was taken before draw() resolved the
+// new skin. Now main.cpp resolves the skin first and the key carries it.
+TEST(touch_overlay_repaints_on_a_skin_change) {
+    Screen s(1280, 800, "bit16");
+    Snapshot snap = demo(0);
+    snap.skin = "";
+    s.display->draw(snap, monotonic());
+    CHECK_EQ(s.display->skin(), std::string("bit16"));
+    const double now = monotonic();
+    const TouchStatus before = touch_status(snap, now, s.display->skin(), nullptr);
+    const std::string drawn = touch_overlay_key(s.display->skin(), &before);
+    s.display->choose_skin("ksp1");  // the numpad key, between two frames
+    s.display->resolve_skin(snap);   // what main.cpp does before keying the overlay
+    CHECK_EQ(s.display->skin(), std::string("ksp1"));
+    const TouchStatus after = touch_status(snap, now, s.display->skin(), nullptr);
+    CHECK(touch_overlay_key(s.display->skin(), &after) != drawn);  // the chrome is repainted in ksp1
+    CHECK(touch_overlay_key("bit16", nullptr) != touch_overlay_key("classic", nullptr));
+    s.display->resolve_skin(snap);  // idempotent: draw() resolving again keeps the choice
+    s.display->draw(snap, monotonic());
+    CHECK_EQ(s.display->skin(), std::string("ksp1"));
+}
+
 // KSPHMI_SHOTS=DIR saves the apollo screens that --demo --screenshot cannot reach (facility, no vessel, stale).
 TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
     // A kerbal on EVA (user, 2026-12-01: VESSEL "looked weird", the NavBall "made no sense"): what a kerbal does not
