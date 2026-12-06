@@ -44,6 +44,13 @@ std::string screen_applied_file(const std::string& control_file);
 /// context 50012, no discovery, no preferred MAC, label "SIMULATOR".
 KrpcSource::Options simulator_options(const KrpcSource::Options& game);
 
+struct Config;
+
+/// The game source of the settings, shared by ksphmi and ksptui: kRPC ([krpc], discovery unless the address was given
+/// on the command line), KSP 2 Redux (source = "redux" / "auto", or KSPHMI_SOURCE), and on the Pi the live GAME /
+/// SIMULATOR switch when a control file exists (screen_source_file()). Not started. The demo is the caller's.
+std::unique_ptr<Source> make_game_source(const Config& cfg, bool explicit_address);
+
 class SwitchSource final : public Source {
 public:
     using Factory = std::function<std::unique_ptr<Source>(ScreenTarget)>;

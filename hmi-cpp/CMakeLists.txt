@@ -134,6 +134,12 @@ if(EMSCRIPTEN)
   return()  # the test programs run natively (./ci test_hmi); the web build makes only ksphmi
 endif()
 
+# ksptui, the terminal HMI (docs/tui.rst): only ksphmi_core, no SDL; its own VT layer, no curses.
+add_library(ksptui_lib STATIC src/tui_cells.cpp src/tui_gfx.cpp src/tui_input.cpp src/tui_scenes.cpp src/tui_term.cpp)
+target_link_libraries(ksptui_lib PUBLIC ksphmi_core)
+add_executable(ksptui src/tui_main.cpp)
+target_link_libraries(ksptui PRIVATE ksptui_lib)
+
 enable_testing()
 # Where the test programs read config.toml and tests/data: this source tree, or "." for binaries that run from a
 # copy of hmi-cpp in their working directory (./ci build_hmi_pi: the Pi runs them in ~/.local/share/ksphmi.next).
@@ -186,6 +192,12 @@ add_test(NAME qa_scenes COMMAND ksphmi_qa_scene_tests)
 target_compile_definitions(ksphmi_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
 target_compile_definitions(ksphmi_render_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
 target_compile_options(ksphmi_tests PRIVATE -Wno-missing-field-initializers)
+
+# ksptui: golden text + attribute frames of every phase 1 scene at each tier and both sizes (tests/data/tui/).
+add_executable(ksptui_tests tests/test_tui.cpp)
+target_link_libraries(ksptui_tests PRIVATE ksptui_lib)
+target_compile_definitions(ksptui_tests PRIVATE KSPHMI_SOURCE_DIR="${KSPHMI_TEST_SOURCE_DIR}")
+add_test(NAME tui COMMAND ksptui_tests)
 
 # setup-kiosk.sh edits the Pi's boot files with python3 (present on Raspberry Pi OS): test that part when we can.
 find_package(Python3 COMPONENTS Interpreter QUIET)

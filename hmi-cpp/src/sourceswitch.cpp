@@ -8,6 +8,7 @@
 
 #include "config.hpp"
 #include "log.hpp"
+#include "redux_source.hpp"
 
 #if defined(_WIN32)
 #include <process.h>
@@ -225,6 +226,35 @@ void SwitchSource::run() {
         const ScreenTarget t = wanted();
         if (t != target()) switch_to(t, "control file");
     }
+}
+
+std::unique_ptr<Source> make_game_source(const Config& cfg, bool explicit_address) {
+    KrpcSource::Options o;
+    o.address = cfg.krpc.address;
+    o.rpc_port = cfg.krpc.rpc_port;
+    o.stream_port = cfg.krpc.stream_port;
+    o.rate_hz = cfg.krpc.rate_hz;
+    o.retry_seconds = cfg.krpc.retry_seconds;
+    o.discovery = cfg.krpc.discovery && !explicit_address;
+    o.prefer_mac = cfg.krpc.prefer_mac;
+    // KSP 2 Redux (docs/hmi.rst "KSP 2 Redux source"): config source, or KSPHMI_SOURCE for older Pi drop-ins.
+    const char* env = std::getenv("KSPHMI_SOURCE");
+    const std::string mode = env && *env ? env : cfg.source;
+    auto game = [o, mode]() -> std::unique_ptr<Source> {
+        if (mode == "redux" || mode == "auto") return std::make_unique<ReduxSource>(o, mode == "auto");
+        return std::make_unique<KrpcSource>(o);
+    };
+    // The Pi screen: GAME or SIMULATOR, chosen live on kspsim's control page. An explicit address (tests,
+    // screenshots) or no control file (desktops) keeps the plain game source.
+    const std::string control = explicit_address ? "" : screen_source_file();
+    if (control.empty()) return game();
+    const KrpcSource::Options sim = simulator_options(o);
+    return std::make_unique<SwitchSource>(
+        [game, sim](ScreenTarget t) -> std::unique_ptr<Source> {
+            if (t == ScreenTarget::Sim) return std::make_unique<KrpcSource>(sim);
+            return game();
+        },
+        control, screen_applied_file(control));
 }
 
 }  // namespace ksphmi

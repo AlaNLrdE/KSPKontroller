@@ -287,6 +287,16 @@ void apply_toml(Config& c, const TomlValues& m) {
     apply_vab(c, m);
     // [input]
     c.input.hmi_shortcuts = to_bool(m, "input.hmi_shortcuts", c.input.hmi_shortcuts);
+    // [tui]
+    const double tui_fps = to_double(m, "tui.fps", c.tui.fps);
+    if (!std::isfinite(tui_fps) || std::floor(tui_fps) != tui_fps || tui_fps < 1 || tui_fps > 30)
+        throw std::runtime_error("tui.fps must be a whole number between 1 and 30");
+    c.tui.fps = static_cast<int>(tui_fps);
+    c.tui.theme = to_string(m, "tui.theme", c.tui.theme);
+    if (c.tui.theme != "stock" && c.tui.theme != "phosphor" && c.tui.theme != "amber")
+        throw std::runtime_error("tui.theme must be stock, phosphor or amber");
+    c.tui.bell = to_bool(m, "tui.bell", c.tui.bell);
+    c.tui.notify = to_bool(m, "tui.notify", c.tui.notify);
     // [audio]: master and category gains are finite and within 0..1
     c.audio.enabled = to_bool(m, "audio.enabled", c.audio.enabled);
     for (auto [key, field] : {std::pair<const char*, double*>{"audio.volume", &c.audio.volume},

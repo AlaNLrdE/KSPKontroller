@@ -73,6 +73,12 @@ day_hours = 6            # KSP calendar (6 h days); 24 if the game uses Earth ti
 hmi_shortcuts = false    # the HMI's Ctrl shortcuts (skins, scenes, VESSEL / MAP / ORBIT, mute); always off with two
                          # displays. KSP's flight keys typed into the HMI window still go to the game
 
+[tui]                    # ksptui, the terminal HMI (docs/tui.rst): read-only in phase 1, never on the Pi's HMI screens
+fps = 10                 # frames a second (1-30); lowered by itself when the terminal's output backs up
+theme = "stock"          # stock | phosphor | amber; Ctrl+T cycles
+bell = false             # ring the terminal bell when a master caution starts
+notify = false           # desktop notification (OSC 9 / OSC 777) when a master caution starts
+
 [audio]                  # cockpit sounds (docs/hmi.rst "Audio"); Ctrl+M mutes, --no-audio turns them off
 enabled = true
 volume = 0.6             # master gain, 0..1
