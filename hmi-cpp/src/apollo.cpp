@@ -1165,7 +1165,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             subtitle = upper(s.body) + " / " + upper(fmt::situation(s.situation));
         } else if (screen == VAB && s.ship) {
             title = upper(s.ship->name);
-            subtitle = "VAB / " + editor_mode_label(s.ship->editor_mode);
+            subtitle = (s.scene == "sph" ? "SPH / " : "VAB / ") + editor_mode_label(s.ship->editor_mode);
         } else if (screen == FACILITY)
             subtitle = upper(find_view(s.scene)->subtitle);
         // S-015: title 3.0u and situation 2.2u on one baseline, centred in the plate (the situation sat on its rail).
@@ -1273,7 +1273,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         line2 = upper(s.body) + "   \xC2\xB7   " + upper(fmt::situation(s.situation));
     } else if (screen == VAB && s.ship) {
         title = upper(s.ship->name.empty() ? "Untitled ship" : s.ship->name);
-        line2 = "VAB   \xC2\xB7   " + editor_mode_label(s.ship->editor_mode);
+        line2 = std::string(s.scene == "sph" ? "SPH" : "VAB") + "   \xC2\xB7   " + editor_mode_label(s.ship->editor_mode);
     } else if (screen == FACILITY) {
         title = "KSP KONTROLLER", line2 = upper(find_view(s.scene)->subtitle);
     } else {

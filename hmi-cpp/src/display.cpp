@@ -1422,7 +1422,7 @@ void Display::header(const Snapshot& snap, double now) {
     } else if (snap.state == State::NoVessel && snap.scene == "vab" && snap.ship) {
         const std::string name = snap.ship->name.empty() ? "Untitled ship" : snap.ship->name;
         c_.text(clip_utf8(name, 60), 5.2, VALUE, 2.5 * u, top);
-        c_.text("VEHICLE ASSEMBLY  \xC2\xB7  " + editor_mode_label(snap.ship->editor_mode), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
+        c_.text(std::string(snap.scene == "sph" ? "SPACEPLANE HANGAR" : "VEHICLE ASSEMBLY") + "  \xC2\xB7  " + editor_mode_label(snap.ship->editor_mode), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
     } else if (snap.state == State::NoVessel && find_view(snap.scene)) {
         c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
         c_.text(find_view(snap.scene)->subtitle, 3.0, LABEL, 2.5 * u, top + 5.4 * u);

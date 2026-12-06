@@ -313,7 +313,7 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
 Rect ball_rect(const Canvas& c, const Rect& r) { return Rect(r.x, r.y, r.w, r.h - int(5 * c.u)); }
 std::string context(const Snapshot& s) {
     if (s.state == State::Flight) return upper(s.body) + " / " + upper(fmt::situation(s.situation));
-    if (s.state == State::NoVessel && s.ship) return "VAB / " + editor_mode_label(s.ship->editor_mode);
+    if (s.state == State::NoVessel && s.ship) return (s.scene == "sph" ? "SPH / " : "VAB / ") + editor_mode_label(s.ship->editor_mode);
     if (s.state == State::NoVessel)
         if (const auto* v = find_view(s.scene)) return upper(v->title);
     return s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
