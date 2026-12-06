@@ -6633,7 +6633,9 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_lamps_do_not_act) {
         Display& d = *s.display;
         const MapSceneLayout l = map_scene_layout(*s.canvas);
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
-        const Rect buttons[] = {l.follow, l.free, l.focus, l.reset, l.zoom_in, l.zoom_out};
+        // No touch on the main screen: FOCUS / RESET VIEW / ZOOM (actions) are not drawn; the mode lamps stay.
+        CHECK(l.focus.w == 0 && l.reset.w == 0 && l.zoom_in.w == 0 && l.zoom_out.w == 0);
+        const Rect buttons[] = {l.follow, l.free};
         for (const Rect& r : buttons) CHECK(screen.contains(r) && l.data.contains(r));
         for (size_t i = 0; i < std::size(buttons); ++i)
             for (size_t j = i + 1; j < std::size(buttons); ++j) CHECK(!buttons[i].collides(buttons[j]));
@@ -6648,9 +6650,7 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_lamps_do_not_act) {
         d.draw(demo(30), 2);
         CHECK(d.map_shown());
         using K = MapHit::Kind;
-        const std::pair<Rect, K> hits[] = {{l.follow, K::Follow}, {l.free, K::Free},       {l.focus, K::Focus},
-                                           {l.reset, K::Reset},   {l.zoom_in, K::ZoomIn}, {l.zoom_out, K::ZoomOut},
-                                           {l.viewport, K::View}};
+        const std::pair<Rect, K> hits[] = {{l.follow, K::Follow}, {l.free, K::Free}, {l.viewport, K::View}};
         for (const int rotation : {90, 270}) {
             for (const auto& [r, kind] : hits) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
@@ -6714,9 +6714,11 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamp
         const double u = s.canvas->u;
         const CamerasSceneLayout l = cameras_scene_layout(*s.canvas);
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
-        for (const Rect& r : {l.view, l.side, l.prev, l.next, l.prev_key, l.next_key, l.list, l.info}) CHECK(screen.contains(r));
+        for (const Rect& r : {l.view, l.side, l.list, l.info}) CHECK(screen.contains(r));
+        // No touch on the main screen: no PREV / NEXT and no key hints; the list starts under the title.
+        CHECK(l.prev.w == 0 && l.next.w == 0 && l.prev_key.w == 0 && l.next_key.w == 0);
         CHECK(l.view.y > l.ribbon.ribbon.bottom() && !l.view.collides(l.side) && l.side.contains(l.list));
-        CHECK(!l.list.collides(l.info) && !l.prev.collides(l.list) && !l.next.collides(l.info) && l.rows.size() >= 6);
+        CHECK(!l.list.collides(l.info) && l.rows.size() >= 6);
         for (const Rect& r : l.rows) CHECK(l.list.contains(r));
         CHECK(s.canvas->h - l.side.bottom() <= 2 * u + 1);
         // KSP's 16:9 picture fills the viewport's width (the canvas's), about as large as the landscape scene's
@@ -6726,7 +6728,6 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamp
         flat.canvas->scene_mask = s.canvas->scene_mask;
         const CamerasSceneLayout w = cameras_scene_layout(*flat.canvas);
         CHECK(shown.w / u > letterbox(w.viewport, 16.0 / 9).w / flat.canvas->u * .98);
-        CHECK(l.prev.w / u >= w.prev.w / flat.canvas->u - .1);
         // with a feed: nothing lettered smaller than in landscape, the facts inside the panel
         const Snapshot snap = demo(0);
         auto feed = camera_state(3, 0x20c040u);
@@ -6750,7 +6751,7 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamp
         }
         for (const int rotation : {90, 270}) {
             using K = CamerasHit::Kind;
-            for (const auto& [r, kind] : {std::pair<Rect, K>{l.prev, K::Prev}, {l.next, K::Next}, {l.viewport, K::Next}}) {
+            for (const auto& [r, kind] : {std::pair<Rect, K>{l.viewport, K::Next}}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
                 const auto hit = cameras_scene_hit(l, d.cameras(), x, y);  // the layout's lamp, through the rotation
                 if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a CAMERAS lamp");
@@ -6817,7 +6818,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) 
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
         CHECK(screen.contains(l.summary) && screen.contains(l.list) && !l.summary.collides(l.list));
         CHECK(l.summary.y > l.ribbon.ribbon.bottom() && s.canvas->h - l.list.bottom() <= 2 * u + 1);
-        CHECK(l.summary.contains(l.next) && l.summary.contains(l.page) && l.cells.size() == 5);
+        CHECK(l.next.w == 0 && l.summary.contains(l.page) && l.cells.size() == 5);  // no NEXT PAGE key there
         // the readouts are wider than the landscape strip's, and never under NEXT PAGE
         Screen flat(2520, 1680, skin);
         const ContractsSceneLayout w = contracts_scene_layout(*flat.canvas);
@@ -6848,7 +6849,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) 
         d.draw(snap, 2);
         CHECK(d.contracts_shown());
         for (const int rotation : {90, 270}) {
-            for (const Rect& r : {l.next, l.page, l.list}) {
+            for (const Rect& r : {l.page, l.list}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
                 const auto hit = contracts_scene_hit(l, x, y);  // the layout's lamp, through the rotation
                 if (!hit || hit->kind != ContractsHit::NextPage) check::fail(__FILE__, __LINE__, sk + ": a click missed NEXT PAGE");
