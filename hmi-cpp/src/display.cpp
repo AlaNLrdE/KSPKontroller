@@ -611,8 +611,15 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
     const double u = c_.u;
     c_.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), Color{0, 0, 0});  // Vessel Viewer's black
     const double legend_h = 4.0 * u;
-    const Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
+    Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
     const bool offer_3d = model_allowed_ && model && model->revision() == wire.revision;
+    // The caption line (3D / WIRE, or why REAL shows the wireframe) gets its own row above the drawing: the craft was
+    // drawn over "NO 3D VIEW HERE: WIREFRAME" (visual QA 2026-12-05).
+    const bool will_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
+    const bool caption = (offer_3d && !vessel_mode_plain(vessel_mode_)) ||
+                         (vessel_mode_ == VesselMode::Real && !(offer_3d && will_3d && model_ready(model)));
+    const double caption_y = plot.y + .1 * u;
+    if (caption && plot.h > 12 * u) plot.y += int(2.0 * u), plot.h -= int(2.0 * u);
     model_drawn_ = false;
     if (plot.w > 4 && plot.h > 4) {
         vessel_spinning_ = !spin_hold_;
@@ -647,10 +654,10 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         }
         if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
-            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         } else if (vessel_mode_ == VesselMode::Real && !model_drawn_) {  // REAL without a model: the wireframe, and why
             const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
-            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         }
     }
     // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
