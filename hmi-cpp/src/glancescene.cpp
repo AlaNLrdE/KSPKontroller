@@ -114,7 +114,8 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
     if (art) {
         p.frame(c, l.caution, "");
         for (size_t i = 0; i < std::size(frames); ++i) {
-            p.frame(c, frames[i], titles[i]);
+            // the main screen's portrait block has a title like every other block (visual QA K1-32, K2-19)
+            p.frame(c, frames[i], i == 1 && main_portrait(c) ? "ALTITUDE  \xC2\xB7  VERTICAL" : titles[i]);
             if (i < 7) p.data_module(c, module_of(frames[i], u), true);
         }
         return;
@@ -161,13 +162,18 @@ void paint_glance_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
     {
         const Rect m = module_of(l.height, u);
         const double half = m.h / 2;
-        data.text(c, "ALTITUDE", exact_units(2.2f), k.dim, m.x + 1.2 * u, m.y + 1.6 * u, Anchor::MidLeft, m.w);
+        // Portrait (as wide as the canvas): each caption on its value's line, larger, not in the corner far from it
+        // (visual QA K1-32, K2-19).
+        const bool beside = main_portrait(c);
+        const float cap = exact_units(beside ? 3.0f : 2.2f);
+        const double alt_y = beside ? m.y + half * .58 : m.y + 1.6 * u, vert_y = beside ? m.y + half * 1.58 : m.y + half + 1.6 * u;
+        data.text(c, "ALTITUDE", cap, k.dim, m.x + 1.2 * u, alt_y, Anchor::MidLeft, beside ? m.w * .3 : m.w);
         big(c, data, fmt::distance(s.altitude), 6.4f * grow, k.value, m.right() - 1.2 * u, m.y + half * .58, Anchor::MidRight,
-            m.w - 2.4 * u);
-        data.text(c, "VERTICAL", exact_units(2.2f), k.dim, m.x + 1.2 * u, m.y + half + 1.6 * u, Anchor::MidLeft, m.w);
+            beside ? m.w * .66 : m.w - 2.4 * u);
+        data.text(c, "VERTICAL", cap, k.dim, m.x + 1.2 * u, vert_y, Anchor::MidLeft, beside ? m.w * .3 : m.w);
         const Color vs = std::isfinite(s.vertical_speed) && s.vertical_speed < 0 && s.altitude < 10000 ? k.warn : k.value;
         big(c, data, signed_speed(s.vertical_speed), 6.4f * grow, vs, m.right() - 1.2 * u, m.y + half * 1.58,
-            Anchor::MidRight, m.w - 2.4 * u);
+            Anchor::MidRight, beside ? m.w * .66 : m.w - 2.4 * u);
     }
 
     // ---- APOAPSIS | PERIAPSIS | STAGE delta-v: 4.6u, countdowns 3.4u ----
