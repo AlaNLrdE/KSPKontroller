@@ -100,11 +100,14 @@ void paint_indicator(Canvas& c, CockpitPainter& p, const Rect& well, const Docki
     // The scale holds the target and where its drift takes it.
     const double scale = docking_scale(std::max(std::hypot(sol.x, sol.y), std::hypot(sol.x + sol.vx * DRIFT_SECONDS,
                                                                                     sol.y + sol.vy * DRIFT_SECONDS)));
-    p.text(c, "SCALE " + docking_metres(scale), 1.6f, k.scale, well.x + 1.2 * u, well.y + 1.6 * u, Anchor::MidLeft,
+    // The main screen's portrait well is about twice the landscape one: its letters 1.35 times larger (the 1.3u ring
+    // label was ~9 px caps there: visual QA K1-30, K2-13).
+    const float g = main_portrait(c) ? 1.35f : 1.0f;
+    p.text(c, "SCALE " + docking_metres(scale), 1.6f * g, k.scale, well.x + 1.2 * u, well.y + 1.6 * g * u, Anchor::MidLeft,
            well.w * .45);
-    p.text(c, fmt::str("ANGLE %.0f\xC2\xB0", ANGLE_FULL_SCALE), 1.6f, k.align, well.right() - 1.2 * u,
-           well.y + 1.6 * u, Anchor::MidRight, well.w * .45);
-    p.text(c, docking_metres(scale / 2), 1.3f, k.scale, cx + r * .5 + .5 * u, cy + .5 * u, Anchor::TopLeft);
+    p.text(c, fmt::str("ANGLE %.0f\xC2\xB0", ANGLE_FULL_SCALE), 1.6f * g, k.align, well.right() - 1.2 * u,
+           well.y + 1.6 * g * u, Anchor::MidRight, well.w * .45);
+    p.text(c, docking_metres(scale / 2), 1.3f * g, k.scale, cx + r * .5 + .5 * u, cy + .5 * u, Anchor::TopLeft);
     // Roll: the fixed index at the top, the target's top on the rim.
     const float rim = float(r + 1.1 * u);
     c.polygon({{float(cx), float(cy - r - .3 * u)}, {float(cx - .9 * u), float(cy - rim - .9 * u)},
@@ -151,11 +154,11 @@ void paint_indicator(Canvas& c, CockpitPainter& p, const Rect& well, const Docki
         c.line({a.x, a.y - float(1.2 * u)}, {a.x, a.y - float(2.2 * u)}, thick, ac);
     }
     // Legend along the bottom of the well.
-    const double ly = well.bottom() - 1.9 * u, third = well.w / 3;
+    const double ly = well.bottom() - 1.9 * g * u, third = well.w / 3;
     const std::string target = d.target == Docking::Target::Vessel ? "VESSEL CENTRE" : "TARGET PORT";
-    p.text(c, target, 1.5f, k.port, well.x + third * .5, ly, Anchor::Center, third - u);
-    p.text(c, "STEER TO ALIGN", 1.5f, k.align, well.x + third * 1.5, ly, Anchor::Center, third - u);
-    p.text(c, fmt::str("DRIFT %.0f s", DRIFT_SECONDS), 1.5f, k.drift, well.x + third * 2.5, ly,
+    p.text(c, target, 1.5f * g, k.port, well.x + third * .5, ly, Anchor::Center, third - u);
+    p.text(c, "STEER TO ALIGN", 1.5f * g, k.align, well.x + third * 1.5, ly, Anchor::Center, third - u);
+    p.text(c, fmt::str("DRIFT %.0f s", DRIFT_SECONDS), 1.5f * g, k.drift, well.x + third * 2.5, ly,
            Anchor::Center, third - u);
 }
 
@@ -234,7 +237,8 @@ DockingSceneLayout docking_scene_layout(const Canvas& c) {
         l.ports = Rect::f(m, l.view.bottom() + gap, w, 14.0 * u);
         const double aw = 61.0 * u;
         l.approach = Rect::f(m, l.ports.bottom() + 1.4 * u, aw, approach_h);
-        l.alignment = Rect::f(l.approach.right() + gap, l.approach.y, w - aw - gap, (4.4 + 2 * ERROR_ROW + .6) * u);
+        // as tall as APPROACH beside it: the shorter panel left a hole above the lamps (visual QA K1-30, K2-14, SP-16)
+        l.alignment = Rect::f(l.approach.right() + gap, l.approach.y, w - aw - gap, approach_h);
         const double lamps_y = bottom - lh;  // along the foot (the rows above round down)
         const double lgap = .8 * u, warn_gap = 2.0 * u, lw = (w - 3 * lgap - warn_gap) / 5;
         for (size_t i = 0; i < l.lamps.size(); ++i)

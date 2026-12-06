@@ -12,6 +12,10 @@ std::string editor_mode_label(const std::string& mode) {
     return "CONSTRUCTION";
 }
 
+std::string editor_header_label(const std::string& scene, const std::string& mode, const char* separator) {
+    return std::string(scene == "sph" ? "SPH" : "VAB") + separator + editor_mode_label(mode);
+}
+
 PageSlice page_slice(size_t count, size_t rows, double received) {
     rows = std::max(size_t(1), rows);
     PageSlice p;
@@ -76,8 +80,13 @@ EditorPage editor_page(const ShipReport& r) {
             {"sas", "Toggle stability assist"}, {"rcs", "Toggle reaction control"}};
         for (const auto& command : stock)
             if (r.selected_group == command.first) p.right.insert(p.right.begin(), {"STOCK VESSEL COMMAND", "", command.second, false});
-        if (p.right.empty()) p.right.push_back({r.selected_group.empty() ? "NO GROUP SELECTED" : "NO PART ACTIONS ASSIGNED", "", "Select a group in KSP", false});
-        p.right.insert(p.right.begin(), {destination_label(r.selected_group), "", "Selected action group", false});
+        // Without a selected group there is no group to name: one "NO GROUP SELECTED" row, not an empty title above it
+        // (visual QA K2-39).
+        if (r.selected_group.empty()) p.right = {{"NO GROUP SELECTED", "", "Select a group in KSP", false}};
+        else {
+            if (p.right.empty()) p.right.push_back({"NO PART ACTIONS ASSIGNED", "", "Select a group in KSP", false});
+            p.right.insert(p.right.begin(), {destination_label(r.selected_group), "", "Selected action group", false});
+        }
         p.metrics = {{"GROUPS", "17"}, {"ASSIGNED", std::to_string(assigned)}, {"ACTIONS", std::to_string(r.actions.size())}, {"FLIGHT INPUTS", "2"}};
     } else {
         // Style review S-030 (owner Q7): KSP's CREW and CARGO editor screens share one page, both sparse alone. KPI row:

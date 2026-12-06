@@ -299,6 +299,11 @@ std::optional<ShipReport> parse_ship_report(const std::string& text, std::string
                         !number(f[2], st.delta_v_vac) || !number(f[3], st.twr) || !number(f[4], st.burn))
                         throw bad();
                     st.stage = static_cast<int>(stage);
+                    // A stage without thrust (no engines: decouplers, chutes) has no TWR or burn time: KSP sends 0 for
+                    // both, which the tables showed as valid values ("0.00", "0s"). Unknown instead, drawn as "--"
+                    // (visual QA SIM-03).
+                    if (!(st.twr > 0)) st.twr = std::numeric_limits<double>::quiet_NaN();
+                    if (!(st.burn > 0) && !(st.delta_v > 0)) st.burn = std::numeric_limits<double>::quiet_NaN();
                     for (size_t i = 5; i < f.size(); ++i) {
                         const size_t colon = f[i].find(':');
                         long long k;

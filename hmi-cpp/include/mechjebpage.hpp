@@ -37,8 +37,10 @@ struct MjText {
 struct MjReadout {
     /// Number: in its field's units (a segment window); Text: report text; Orbit: "PE x AP" of key (periapsis) and
     /// key2 (apoapsis), as MechJeb's Rendezvous Planner writes it; Duration: seconds as "12m 03s"; Message: the
-    /// Rendezvous Planner's message line (mj_rendezvous_message), amber; Angle: "0.42°"; Distance: "8.42 km".
-    enum Kind { Number, Text, Orbit, Duration, Message, Angle, Distance };
+    /// Rendezvous Planner's message line (mj_rendezvous_message), amber; Angle: "0.42°"; Distance: "8.42 km";
+    /// Plain: report text as MechJeb writes it (not upper-cased: "24s" keeps its unit's case). Every kind but
+    /// Message is drawn right-aligned in the value column (visual QA CL-15).
+    enum Kind { Number, Text, Orbit, Duration, Message, Angle, Distance, Plain };
     Rect face;
     std::string key;
     Kind kind = Number;
@@ -75,6 +77,9 @@ struct MechJebLayout {
 /// height under a page bar with "MODULES" (back to the list) at its left. Both bars hold a red DISENGAGE at the
 /// right, drawn and active only while an autopilot runs; PAGE n/m at the bottom when a page has several sheets.
 MechJebLayout mechjeb_layout(const Canvas& c, MjPage page, int path, int sheet = 0, bool home = false);
+/// The horizontal bar of a stepper key's drawn - / + glyph (the + adds the same bar upright): 40 % of the key's
+/// shorter side long, 9 % (at least 2 px) thick, centred. Replaces the font's tiny "-" (visual QA CL-11).
+Rect stepper_glyph(const Rect& key);
 
 /// The touch list's module order (MJ_MODULES indices): ASCENT, MANEUVER PLANNER, NODE EXECUTOR, RENDEZVOUS, DOCKING,
 /// LANDING, TRANSLATRON, SPACEPLANE, SMART A.S.S.

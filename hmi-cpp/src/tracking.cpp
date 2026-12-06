@@ -326,24 +326,29 @@ void paint_tracking_station(Canvas& c, bool art, const Snapshot& s, CockpitPaint
                 c.circle(px, py, float(.85 * u), planet_color(s, b.name));
                 const Color label = n ? theme::VALUE : theme::LABEL;  // the scope is dark in every skin
                 const std::string text = n ? upper(b.name) + "  " + std::to_string(n) : upper(b.name);
-                p.text(c, text, n ? 1.5f : 1.3f, label, px, float(py + 2.4 * u), Anchor::Center);
+                // a dark plate under the name: orbit rings and the sweep crossed it (visual QA CL-19, K2-37)
+                const float units = n ? 1.5f : 1.3f;
+                const double tw = p.measure(c, text, units) + .8 * u, th = units * u * 1.25;
+                c.rounded_rect(Rect::f(px - tw / 2, py + 2.4 * u - th / 2, tw, th), float(.3 * u), Color{0, 0, 0, 170});
+                p.text(c, text, units, label, px, float(py + 2.4 * u), Anchor::Center);
             }
     }
 
     // ---- the fleet list, paged every 8 s when it does not fit ----
     {
-        const std::vector<FleetRow> rows = fleet_rows(f);
+        const std::vector<FleetRow> all = fleet_rows(f);
         const double row_h = 2.75 * u, y0 = l.fleet.y + 4.6 * u, bottom = l.fleet.bottom() - 3.2 * u;
         const size_t per_page = std::max<size_t>(1, size_t((bottom - y0) / row_h));
-        const size_t pages = rows.empty() ? 1 : (rows.size() + per_page - 1) / per_page;
+        const auto paged = fleet_pages(all, per_page);
+        const size_t pages = paged.size();
         const size_t page = pages > 1 ? size_t(std::fmod(now / 8.0, double(pages))) : 0;
+        const std::vector<FleetRow>& rows = paged[page];
         const double x = l.fleet.x + 1.4 * u, right = l.fleet.right() - 1.4 * u;
         const double name_x = x + 3.4 * u, info_x = right - (l.fleet.w * .36), crew_x = info_x - 1.2 * u;
         double y = y0;
         if (rows.empty())
             p.text(c, "NO VESSELS IN FLIGHT", 1.8f, p.dim_ink(), l.fleet.centerx(), l.fleet.centery(), Anchor::Center);
-        const size_t first = page * per_page, last = std::min(rows.size(), first + per_page);
-        for (size_t i = first; i < last; ++i) {
+        for (size_t i = 0; i < rows.size(); ++i) {
             const FleetRow& r = rows[i];
             const float cy = float(y + row_h / 2);
             if (r.kind == FleetRow::Heading) {

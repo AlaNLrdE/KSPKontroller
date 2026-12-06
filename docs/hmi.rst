@@ -230,8 +230,12 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   answering only while an autopilot runs (``mj_any_engaged``), else MechJeb's state. Leaving the scene and coming
   back reopens the last module (``MechJebInput::reset``). Without MechJeb data one sentence covers the page
   ("MECHJEB NOT ON THIS VESSEL", "MECHJEB IS NOT INSTALLED", "NO MECHJEB DATA"). The module page is one column with
-  1.7 times taller rows (7.8u; readouts keep 1u) and, when it needs several sheets, a full-width PAGE n/m key naming
-  the next sheet's first group. RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
+  1.7 times taller rows (7.8u; readouts keep 1u, captions 1.25 times larger) and, when it needs several sheets, a
+  full-width PAGE n/m key naming the next sheet's first group. A group goes to the first sheet with room for it, so a
+  long group moved on does not leave half a sheet empty (SPACEPLANE: HOLDS under AUTOPILOT, AUTOLAND on sheet 2).
+  FLIGHT's captions sit right-aligned just above their own windows, the four windows share one pattern; the
+  steppers' - / + are drawn bars (``stepper_glyph``), not font glyphs; text readouts (BURN TIME as MechJeb writes it,
+  "24s"; target names) are right-aligned in the value column (visual QA 2026-12-06). RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
   DISENGAGE, final distance, max phasing orbits, max closing speed, auto-warp, status) and PLANNER (target and
   current orbit Pe x Ap, relative inclination, time to and separation at closest approach, MechJeb's message, ALIGN
   PLANES, ESTABLISH NEW ORBIT AT [km], INTERCEPT WITH HOHMANN TRANSFER, MATCH VELOCITIES AT CLOSEST APPROACH, GET
@@ -298,7 +302,7 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   (``glance_scene_layout``): the caution band, NEXT EVENT and ALTITUDE / VERTICAL across the width, then the apsis
   row and the THROTTLE / LOWEST RESOURCE / SAS row; its big values are 1.3x their landscape size. ORBIT
   (``orbit_scene_layout``): the view across the width (taller than the landscape scene's), ORBIT DATA below it in
-  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one), then PORTS across the width, APPROACH (as wide as the landscape column) beside ALIGNMENT ERRORS, and the five lamps along the foot. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
+  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right; on the main screen of two displays the rows are 6.6u tall with letters that grow with them. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one, its scale and legend letters 1.35 times larger), then PORTS across the width, APPROACH (as wide as the landscape column) beside an equally tall ALIGNMENT ERRORS, and the five lamps along the foot. GLANCE: the ALTITUDE · VERTICAL block has a title and each caption on its value's line. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
   ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
   never smaller than in landscape, SAS lamps and scene lamps reached through rotation 90 and 270 without acting, no
   scene indicator, ribbon or tab click on the main screen).
@@ -2313,7 +2317,8 @@ Report text, format version 1 (``hmi-cpp/include/shipreport.hpp``; the shared fi
   funds (absent outside career games), parts, crew and seats, height and width (m), engines.
 * ``st=`` lines in firing order: stage number, delta-v in the situation of KSP's editor delta-v app, delta-v in
   vacuum (m/s), TWR in that situation, burn time (s), then ``kind:count`` for what the stage fires (engines,
-  decouplers, chutes, clamps, fairings). Until KSP finishes its first delta-v calculation the report has a single
+  decouplers, chutes, clamps, fairings). A stage without thrust (TWR 0, and burn 0 without delta-v) gets no TWR or
+  burn time: the tables show ``--``, not ``0.00`` / ``0s``. Until KSP finishes its first delta-v calculation the report has a single
   ``dv=pending`` line instead, and the screen says it is calculating.
 * ``kasl=stage:dv,...`` (plugin 0.19.4.1 and later, optional): each stage's delta-v at Kerbin sea level, computed
   independently of the situation selected in KSP's delta-v app, so the mission delta-v below never depends on the
@@ -2488,11 +2493,13 @@ skin through its ``CockpitPainter``:
   flight. A figure the save does not have (sandbox: no funds, reputation or contracts) is left out.
 * **KERBOL SYSTEM** scope: Kerbol in the middle, each planet on its orbit at its real longitude (square-root
   distance scale, so Moho and Eeloo both fit) with the number of vessels at it or its moons. A radar sweep turns
-  every 6 s and planets with vessels flash as it passes. The scope is a dark well in every skin.
+  every 6 s and planets with vessels flash as it passes. The scope is a dark well in every skin; body names sit on a
+  dark plate so rings and the sweep do not cross them.
 * **FLEET** list: COMING DOWN first (periapsis inside the atmosphere or under the surface while still in flight,
   debris last), then one group per body in planet order, each planet followed by its moons, Kerbol's own vessels
   last; crewed vessels first in a group, debris and derelicts dimmed. Rows show KSP's map symbol for the vessel
-  type, the crew, the situation and Ap x Pe. A list longer than the panel pages every 8 s.
+  type, the crew, the situation and Ap x Pe. A list longer than the panel pages every 8 s (``fleet_pages``): a page
+  never ends on a group heading, and a page that starts inside a group repeats its heading.
 
 ``FleetPoller`` (telemetry thread) reads it only from stock kRPC (``SpaceCenter``: ``Vessels``, each vessel's name,
 type, situation, crew and orbit, the star's satellites and their positions, ``Funds`` / ``Science`` /

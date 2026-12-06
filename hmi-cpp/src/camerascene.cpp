@@ -11,6 +11,9 @@ namespace ksphmi {
 namespace {
 
 constexpr double ROW = 4.4;  ///< list row height (u)
+/// The main screen of two displays (no touch, 1680x2520): taller rows with larger letters. At 4.4u the sub-lines were
+/// ~11 px caps and the list filled a third of its panel (visual QA K1-31, K2-08, CL-05, SP-15).
+constexpr double ROW_MAIN = 6.6;
 
 }  // namespace
 
@@ -27,7 +30,8 @@ CamerasSceneLayout cameras_scene_layout(const Canvas& c) {
         l.view = Rect::f(pm, ptop, view_w, (view_w - 2.0 * u) * 9 / 16 + 5.4 * u);
         l.viewport = Rect::f(l.view.x + 1.0 * u, l.view.y + 4.4 * u, l.view.w - 2.0 * u, l.view.h - 5.4 * u);
         l.side = Rect::f(pm, l.view.bottom() + 1.8 * u, view_w, bottom - l.view.bottom() - 1.8 * u);
-        const double lw = l.side.w / 2, bw = (lw - 3.6 * u) / 2, bh = 4.6 * u, x0 = l.side.x + 1.2 * u;
+        // the list starts under the frame's title (x + 1.6u), not left of it (CL-06)
+        const double lw = l.side.w / 2, bw = (lw - 3.6 * u) / 2, bh = 4.6 * u, x0 = l.side.x + 1.6 * u;
         l.prev = Rect::f(x0, l.side.y + 5.6 * u, bw, bh);
         l.next = Rect::f(x0 + bw + 1.2 * u, l.prev.y, bw, bh);
         l.prev_key = Rect::f(l.prev.centerx() - 3.4 * u, l.prev.bottom() + .5 * u, 6.8 * u, 2.2 * u);
@@ -36,10 +40,11 @@ CamerasSceneLayout cameras_scene_layout(const Canvas& c) {
         // starts under the title (user, 2026-12-05).
         if (c.main_of_two) l.prev = l.next = l.prev_key = l.next_key = Rect();
         const double list_top = c.main_of_two ? l.side.y + 5.6 * u : l.prev_key.bottom() + 1.6 * u;
-        const int fit = int(std::floor((l.side.bottom() - 1.0 * u - list_top - 2.6 * u) / (ROW * u)));
+        const double row = (c.main_of_two ? ROW_MAIN : ROW) * u;
+        const int fit = int(std::floor((l.side.bottom() - 1.0 * u - list_top - 2.6 * u) / row));
         const int rows = std::clamp(fit, 1, c.main_of_two ? 16 : 10);
-        l.list = Rect::f(x0, list_top, lw - 2.4 * u, 2.6 * u + rows * ROW * u);
-        for (int i = 0; i < rows; ++i) l.rows.push_back(Rect::f(l.list.x, l.list.y + 2.6 * u + i * ROW * u, l.list.w, ROW * u - .4 * u));
+        l.list = Rect::f(x0, list_top, lw - 2.8 * u, 2.6 * u + rows * row);
+        for (int i = 0; i < rows; ++i) l.rows.push_back(Rect::f(l.list.x, l.list.y + 2.6 * u + i * row, l.list.w, row - .4 * u));
         l.info = Rect::f(l.side.x + lw, l.side.y + 4.4 * u, l.side.w - lw, l.side.h - 4.4 * u);
         return l;
     }
@@ -178,9 +183,13 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         const bool sel = index == feed->selected;
         if (sel) c.rounded_rect(r, float(.5 * u), p.lamp_color(Lamp::Green));
         const Color text = sel ? p.lit_ink() : ink;
-        p.text(c, fmt::str("%d  ", index + 1) + ci.name, 1.9f, text, r.x + .8 * u, r.y + r.h * .34, Anchor::MidLeft, r.w - 1.6 * u);
-        p.text(c, camera_kind_label(ci.kind) + "  " + ci.part, 1.4f, sel ? p.lit_ink() : p.dim_ink(), r.x + .8 * u,
-               r.y + r.h * .76, Anchor::MidLeft, r.w - 1.6 * u);
+        // letters grow with the row (1.9u / 1.4u at the 4.0u touch row); the sub-line clear of the highlight's bottom
+        // edge (CL-06: its descenders touched it)
+        const float name_units = float(std::max(1.9, r.h / u * .40)), sub_units = float(std::max(1.4, r.h / u * .30));
+        p.text(c, fmt::str("%d  ", index + 1) + ci.name, name_units, text, r.x + .8 * u, r.y + r.h * .32, Anchor::MidLeft,
+               r.w - 1.6 * u);
+        p.text(c, camera_kind_label(ci.kind) + "  " + ci.part, sub_units, sel ? p.lit_ink() : p.dim_ink(), r.x + .8 * u,
+               r.y + r.h * .72, Anchor::MidLeft, r.w - 1.6 * u);
     }
     if (count > int(l.rows.size()))
         p.text(c, fmt::str("%d-%d OF %d", first + 1, std::min(count, first + int(l.rows.size())), count), 1.5f,

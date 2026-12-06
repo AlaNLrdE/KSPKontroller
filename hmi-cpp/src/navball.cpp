@@ -545,8 +545,10 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
             c.line({static_cast<float>(cx + inner * std::cos(angle)), static_cast<float>(cy + inner * std::sin(angle))},
                    {static_cast<float>(cx + outer * std::cos(angle)), static_cast<float>(cy + outer * std::sin(angle))},
                    std::max(1.0f, rnd(.15 * u)), INK);
-            c.text(std::to_string(number), 1.5, INK, cx + (r + 5.2 * u) * std::cos(angle),
-                   cy + (r + 5.2 * u) * std::sin(angle), Anchor::Center);
+            // the main screen of two displays (1680x2520): 2.1u, the 1.5u numbers were ~10 px caps (visual QA CL-10)
+            const double out = c.main_of_two ? 5.6 : 5.2;
+            c.text(std::to_string(number), c.main_of_two ? 2.1 : 1.5, INK, cx + (r + out * u) * std::cos(angle),
+                   cy + (r + out * u) * std::sin(angle), Anchor::Center);
         }
         long long count = std::max(1LL, std::min(80LL, py_round(value / maximum * 80)));
         std::vector<Pt> filled = side == -1 ? std::vector<Pt>(arc.begin(), arc.begin() + count + 1)
@@ -586,7 +588,15 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         const bool lamp = c.main_of_two;
         c.rounded_rect(button, std::max(1.0f, rnd(.3 * u)),
                        active ? Color{62, 91, 63} : lamp ? Color{10, 14, 20} : Color{37, 46, 54});
-        c.text(modes[i].second, 1.6, active ? GREEN : lamp ? Color{122, 140, 164} : INK, button.centerx(), button.centery(),
+        // larger on the main screen of two displays (CL-10: ~11 px caps), as long as the legend fits its gadget
+        float units = 1.6f;
+        if (lamp)
+            for (float want = 2.2f; want > units; want -= .1f)
+                if (c.text_width(c.font(want), modes[i].second) <= button.w - .8 * u) {
+                    units = want;
+                    break;
+                }
+        c.text(modes[i].second, units, active ? GREEN : lamp ? Color{122, 140, 164} : INK, button.centerx(), button.centery(),
                Anchor::Center);
     }
     if (n.node_remaining) {
