@@ -67,11 +67,20 @@ class KspProcessPatternTest(unittest.TestCase):
     """pgrep -f matches the whole command line, so the pattern must not hit agent paths (2026-11-19 false positive)."""
 
     GAME = ("/Users/a/Library/Application Support/Steam/steamapps/common/Kerbal Space Program/KSP.app/Contents/MacOS/KSP",
-            "/home/a/.steam/steam/steamapps/common/Kerbal Space Program/KSP.x86_64 -single-instance")
+            "/home/a/.steam/steam/steamapps/common/Kerbal Space Program/KSP.x86_64 -single-instance",
+            # Steam Proton on a Linux PC: the wine process of the Windows build (2026-12-06)
+            "Z:\\home\\a\\.local\\share\\Steam\\steamapps\\common\\Kerbal Space Program\\KSP_x64.exe",
+            "/home/a/.local/share/Steam/steamapps/common/Kerbal Space Program/KSP_x64.exe -popupwindow",
+            "C:\\Games\\Kerbal Space Program\\KSP.exe")
     NOT_GAME = ("python3 tools/agent_daemon.py --config /Users/a/wk/devKSP/run/agent-mailbox/mac-agentsapp.json "
                 "--repo /Users/a/wk/devKSP/apps/iKSPModAgentsApp run",
                 "python3 /Users/a/wk/devKSP/ksp1/KSPKontroller/tools/agent_mailbox.py watch --once",
-                "open /Users/a/Downloads/KSPxapp.zip")
+                "open /Users/a/Downloads/KSPxapp.zip",
+                # shell commands that only mention the Windows game must not read as a running game
+                "grep -qi KSP_x64.exe",
+                '/mnt/c/Windows/System32/tasklist.exe /FI "IMAGENAME eq KSP_x64.exe"',
+                "taskkill /IM KSP_x64.exe",
+                "ls /games/KSP_x64.exe.bak /games/MyKSP.exe")
 
     def test_matches_the_game_and_not_agent_command_lines(self):
         import re
@@ -117,6 +126,23 @@ class KspProcessPatternTest(unittest.TestCase):
                 mock.patch.object(verify.os.path, "isfile", return_value=False), \
                 mock.patch("sys.stderr", new_callable=io.StringIO):
             self.assertTrue(verify.ksp_running())                # not on PATH and no /mnt/c: running
+
+    def test_native_linux_fails_closed_when_pgrep_cannot_run(self):
+        """Kubuntu PC without procps, or pgrep failing: unknown state reads as running (2026-12-06)."""
+        import io
+        from unittest import mock
+        for effect in (FileNotFoundError("pgrep"), verify.subprocess.TimeoutExpired("pgrep", 30),
+                       mock.Mock(returncode=2), mock.Mock(returncode=3)):
+            kw = {"side_effect": effect} if isinstance(effect, BaseException) else {"return_value": effect}
+            with mock.patch.dict(os.environ, {"KSP_WSL": "0"}), mock.patch.object(verify.os, "name", "posix"), \
+                    mock.patch.object(verify.subprocess, "run", **kw), \
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as err:
+                self.assertTrue(verify.ksp_running(), repr(effect))
+                self.assertIn("cannot check KSP", err.getvalue())
+        for rc, running in ((0, True), (1, False)):
+            with mock.patch.dict(os.environ, {"KSP_WSL": "0"}), mock.patch.object(verify.os, "name", "posix"), \
+                    mock.patch.object(verify.subprocess, "run", return_value=mock.Mock(returncode=rc)):
+                self.assertEqual(verify.ksp_running(), running)
 
     def test_ci_uses_the_same_pattern(self):
         with open(os.path.join(verify.ROOT, "ci"), encoding="utf-8") as f:
