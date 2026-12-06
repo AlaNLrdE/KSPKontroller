@@ -129,7 +129,7 @@ RibbonLayout ribbon_layout(const Canvas& c) {
 std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::string& skin) {
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
-    const bool game = skin == "ksp1" || skin == "ksp2";
+    const bool game = skin == "ksp1" || skin == "ksp2" || skin == "terminal";
     const double top = (game ? 6.0 : skin == "apollo" ? 10.9 : skin == "steampunk" ? 7.0 : 11.0) * u;
     const double bottom = (game ? 15.8 : 16.4) * u;
     std::array<Rect, FLIGHT_SCENES> hits{};

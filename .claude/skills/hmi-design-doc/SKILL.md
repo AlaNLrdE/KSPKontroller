@@ -148,3 +148,11 @@ background, never with copied rows, which ghost the neighbouring line). Check th
   synthetic `Kerbin-<fnv1a32 of the PNG bytes, 8 hex>.png` (any 256x128 RGBA PNG) and `Kerbin%23normal-<hash>.png`
   (flat 128,128,255), as the render tests' FakeLookCache does, then `ksphmi --dual --demo-waiting search`. In bash
   use `env KSPHMI_LOOK_CACHE=... ./ksphmi`: an assignment produced by `${VAR:+X=Y}` is not an assignment.
+* Retro skins (2026-12-06): `terminal` is variant `RetroVariant::Terminal` of `RetroSkin` (`hmi-cpp/include/retroskin.hpp`,
+  `src/retroskin.cpp`); `bit8` and `bit16` are reserved names for the next two variants. Capture it with
+  `--skin terminal` like any other skin (`--screenshot` turns its glyph flicker off; the code rain of the waiting
+  screens depends on `--seconds`, so two captures at different seconds differ). Its one-hue rule is checked by the
+  render test `terminal_skin_is_one_hue_on_every_scene_with_rain_and_flicker` (every non-background pixel has
+  g >= r and g >= b; `KSPHMI_SHOTS=DIR` saves `terminal_hue_*.png`). The approved proposal mockups are on the Mac in
+  `/Users/alan/Claude_Designs/proposals/retro-skins/` (`index.html`, `full/`, the generators `tools/mock.py` and
+  `tools/pixfont.py`); real renderer captures go to `real/terminal/` there, never into the repo.

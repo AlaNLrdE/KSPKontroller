@@ -1198,6 +1198,49 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             c.circle(centre.x, centre.y, float(rs), Color{255, 246, 214});
             continue;
         }
+        if (c.retro) {  // a one-hue skin: a wire globe (limb, parallels and meridians in the view's own perspective)
+            ++info.spheres;
+            const Vec3 rel = pose.eye - v.center;
+            const Vec3 axis = rel * (1 / D);
+            const Vec3 helper = std::fabs(axis.z) < .9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+            const Vec3 e1 = *unit(cross(axis, helper)), e2 = cross(axis, e1);
+            const Vec3 mid = v.center + axis * (b.radius * b.radius / D);
+            const double lr = b.radius * std::sqrt(std::max(0.0, 1 - b.radius * b.radius / (D * D)));
+            std::vector<Pt> rim;
+            for (int i = 0; i < 96; ++i) {
+                const double a = TWO_PI * i / 96;
+                if (auto q = P.project(mid + (e1 * std::cos(a) + e2 * std::sin(a)) * lr)) rim.push_back(Pt{float(q->first), float(q->second)});
+            }
+            if (rim.size() == 96) c.polygon(rim, c.retro->bg, false);  // clears the disc: the far orbits stay behind it
+            const Vec3 north = unit(b.north).value_or(Vec3{0, 0, 1});
+            const Vec3 side = std::fabs(north.z) < .9 ? Vec3{0, 0, 1} : Vec3{1, 0, 0};
+            const Vec3 x0 = *unit(cross(side, north)), y0 = cross(north, x0);
+            std::vector<Pt> seg;
+            const float thin = std::max(1.0f, float(.08 * u));
+            auto flush = [&] {
+                if (seg.size() > 1) c.polyline(seg, false, thin, c.retro->dim);
+                seg.clear();
+            };
+            auto add = [&](double lat, double lon) {
+                const Vec3 n = (x0 * std::cos(lon) + y0 * std::sin(lon)) * std::cos(lat) + north * std::sin(lat);
+                if (dot(n, rel) < b.radius) return flush();  // beyond the limb
+                if (auto q = P.project(v.center + n * b.radius)) seg.push_back(Pt{float(q->first), float(q->second)});
+                else flush();
+            };
+            if (rs >= 1.2 * u) {
+                const int step = rs > 12 * u ? 4 : 8;
+                for (int lat = -60; lat <= 60; lat += 30) {
+                    for (int lon = 0; lon <= 360; lon += step) add(lat * TWO_PI / 360, lon * TWO_PI / 360);
+                    flush();
+                }
+                for (int lon = 0; lon < 360; lon += 30) {
+                    for (int lat = -90; lat <= 90; lat += step) add(lat * TWO_PI / 360, lon * TWO_PI / 360);
+                    flush();
+                }
+            }
+            if (rim.size() == 96) c.polyline(rim, true, std::max(1.0f, float(.16 * u)), c.retro->ink);
+            continue;
+        }
         // Lit by the Sun, textured with the body's colour map turned as the game turns it.
         Vec3 light = r.sun_direction.value_or(Vec3{1, 0, 0});
         if (sun >= 0 && sun != v.index)

@@ -236,6 +236,8 @@ void apply_toml(Config& c, const TomlValues& m) {
     c.display.output = to_string(m, "display.output", c.display.output);
     c.display.fbdev = to_string(m, "display.fbdev", c.display.fbdev);
     c.display.skin = to_string(m, "display.skin", c.display.skin);
+    c.display.crt_effects = to_bool(m, "display.crt_effects", c.display.crt_effects);
+    c.display.glyph_flicker = to_bool(m, "display.glyph_flicker", c.display.glyph_flicker);
     c.display.fps = to_int(m, "display.fps", c.display.fps);
     c.display.layer_cache = to_string(m, "display.layer_cache", c.display.layer_cache);
     c.cameras.fps = to_int(m, "cameras.fps", c.cameras.fps);

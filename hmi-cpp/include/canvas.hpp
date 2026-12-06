@@ -153,6 +153,8 @@ public:
     /// Copy u and the screen's role (above) from the live canvas into an art canvas of the same size.
     void same_screen_as(const Canvas& o) {
         u = o.u, scene_mask = o.scene_mask, touch_panel = o.touch_panel, main_portrait = o.main_portrait;
+        retro = o.retro;
+        if (retro) retro->halo = false;  // cached art gets its glow baked in instead
         on_box = o.on_box, on_layout_text = o.on_layout_text;  // layout tests see the cached art too
         main_of_two = o.main_of_two;
     }
@@ -271,6 +273,16 @@ public:
     void layout_box(const LayoutBox& b) {
         if (on_box && !measuring_) on_box(b);
     }
+    /// When set, every text drawn is appended with its face, size and ink (the retro skin's cached art: the
+    /// lettering its glyph flicker may touch).
+    struct TextRun {
+        std::string text, face;
+        Rect r;
+        int px = 0;
+        Color ink;
+        bool key = false;  ///< lettered while a Key box owned the text (a button's or lamp's legend)
+    };
+    std::vector<TextRun>* text_runs = nullptr;
     /// When set, every text rectangle drawn is appended (Display: where stale tags may go without covering text).
     std::vector<Rect>* text_log = nullptr;
     /// Stale telemetry (Display, live pass only): text and lit segment digits are drawn in this dim value colour
@@ -278,11 +290,51 @@ public:
     std::optional<Color> stale_ink;
     Color ink(Color c) const {
         if (!stale_ink || int(c.r) + c.g + c.b < 240) return c;  // dark lettering on light plates stays readable
+        if (retro && c == retro->hot) return c;  // the one-hue skins' caution / lit step keeps its meaning
         const bool warning = c.r >= 200 && c.b <= 130 && c.g <= 205;  // amber, orange, red
         return warning ? c : Color{stale_ink->r, stale_ink->g, stale_ink->b, c.a};
     }
 
+    /// The one-hue guard of the retro "terminal" skin (retroskin.hpp; owner decision D1, 2026-12-06). While set,
+    /// every colour drawn through this canvas is mapped onto the skin's brightness ramp (the ramp's own colours pass
+    /// unchanged) and nothing is filled except in the background colour: a filled rect, circle or polygon becomes
+    /// its outline over a background-coloured interior, thin fills (rules, ticks, dots) stay strokes, wide strokes
+    /// are thinned. Textures other than glyph atlases are not drawn unless a RetroTextures scope says the texture is
+    /// already in the ramp (the skin's cached panel, converted rasters). So shared compositions and Display's own
+    /// drawing (ORBIT, VESSEL, MAP VIEW, popups, stale tags, badges) cannot show another hue or a fill in that skin.
+    struct Retro {
+        Color bg, faint, dim, ink, value, hot;
+        /// Live strokes get a wide FAINT stroke under polylines, arcs and rings (the cheap two-pass halo, D2).
+        bool halo = false;
+        /// The ramp step for a stroke or outline in colour `c` (alpha kept): warm cautions and warnings -> hot,
+        /// violet (planned) -> value, else by luminance.
+        Color shape(Color c) const;
+        /// As shape(), but lettering is never below `dim`; dark lettering (meant for a lit face) is `hot`.
+        Color text(Color c) const;
+        bool is_bg(Color c) const { return c.r == bg.r && c.g == bg.g && c.b == bg.b; }
+    };
+    std::optional<Retro> retro;
+    /// While alive, textured draws (image, textured triangles) pass the retro guard: the texture is in the ramp.
+    struct RetroTextures {
+        Canvas& c;
+        explicit RetroTextures(Canvas& canvas) : c(canvas) { ++c.retro_textures_; }
+        ~RetroTextures() { --c.retro_textures_; }
+        RetroTextures(const RetroTextures&) = delete;
+        RetroTextures& operator=(const RetroTextures&) = delete;
+    };
+    /// While alive, shapes are drawn as given (the retro skin's own materials, already in the ramp).
+    struct RetroRaw {
+        Canvas& c;
+        explicit RetroRaw(Canvas& canvas) : c(canvas) { ++c.retro_raw_; }
+        ~RetroRaw() { --c.retro_raw_; }
+        RetroRaw(const RetroRaw&) = delete;
+        RetroRaw& operator=(const RetroRaw&) = delete;
+    };
+
 private:
+    bool guarded() const { return retro && retro_raw_ == 0; }
+    float retro_stroke() const { return std::max(1.0f, float(int(.13 * u + .5))); }
+    int retro_textures_ = 0, retro_raw_ = 0;
     void begin(SDL_Texture* texture, int vertices, int indices);
     int vertex(float x, float y, Color c, float u = 0, float v = 0);
     void tri(int a, int b, int c);
@@ -303,6 +355,13 @@ private:
     std::vector<int> indices_;
     std::map<std::tuple<std::string, int, bool>, std::unique_ptr<Font>> fonts_;
 };
+
+/// ARGB8888 pixels onto a retro ramp in place: each pixel's luminance picks bg, faint, dim, ink, value or hot (the
+/// VESSEL wireframe raster, whose colours carry data). Alpha is kept.
+void retro_quantise(uint32_t* argb, size_t count, const Canvas::Retro& ramp);
+/// A one-bit ordered dither (4x4 Bayer) of `src` into `dst` (both w * h ARGB8888): `on` where the luminance beats
+/// the threshold, else `off` (camera feeds, the DESCENT ground map).
+void retro_dither(const uint32_t* src, uint32_t* dst, int w, int h, Color on, Color off);
 
 /// The window's (or software surface's) own pixel size, whatever render target is selected. SDL2's
 /// SDL_GetRendererOutputSize answers the selected target texture's size instead: measured while a dual screen's

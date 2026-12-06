@@ -38,7 +38,15 @@ struct Config {
     } demo;
     struct {
         std::string output = "sdl", fbdev = "/dev/fb0";
-        std::string skin = "auto";     ///< auto (default: ksp1 for KSP 1, ksp2 for KSP2 Redux) | apollo | classic | steampunk | ksp1 | ksp2
+        /// auto (default: ksp1 for KSP 1, ksp2 for KSP2 Redux) | apollo | classic | steampunk | ksp1 | ksp2 | terminal
+        /// (the green one-hue retro console; never picked by auto)
+        std::string skin = "auto";
+        /// The retro skins' CRT look: scanlines and vignette (one static overlay), glow baked into the cached art and
+        /// a halo under live lines. false: plain strokes.
+        bool crt_effects = true;
+        /// The terminal skin's glyph flicker: now and then one to three caption letters show a katakana glyph for
+        /// about a tenth of a second (never values, cautions or keys).
+        bool glyph_flicker = true;
         int fps = 10;
         /// auto | on | off: compose NavBall-only animation frames over a cached render target (auto = GPU only)
         std::string layer_cache = "off";

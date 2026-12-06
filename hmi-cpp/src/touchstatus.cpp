@@ -7,6 +7,7 @@
 #include "fmt.hpp"
 #include "flightdeck.hpp"
 #include "gameskin.hpp"
+#include "retroskin.hpp"
 #include "steampunk.hpp"
 #include "theme.hpp"
 
@@ -16,6 +17,7 @@ std::string skin_typeface(const std::string& skin) {
     if (skin == "apollo") return flight_deck_font();
     if (skin == "steampunk") return steam_font(true);
     if (skin == "ksp1" || skin == "ksp2") return game_skin_font(skin == "ksp2");
+    if (const auto v = retro_variant(skin)) return retro_font(*v);
     return "";
 }
 
@@ -35,6 +37,11 @@ ChromeStyle chrome_style(const std::string& skin) {
         st.bg = {26, 29, 30}, st.rule = {116, 121, 127}, st.panel = {59, 64, 70}, st.frame = {116, 121, 127};
         st.value = {231, 235, 239}, st.label = {182, 190, 193}, st.muted = {150, 158, 162};
         st.accent = {143, 232, 29}, st.accent_ink = {20, 26, 10};
+    } else if (const auto v = retro_variant(skin)) {  // one hue: brightness steps only; a lit key is the HOT outline
+        const RetroPalette& p = retro_palette(*v);
+        st.bg = p.bg, st.rule = p.dim, st.panel = p.bg, st.frame = p.faint;
+        st.value = p.ink, st.label = p.dim, st.muted = p.dim;
+        st.accent = p.hot, st.accent_ink = p.hot, st.band_ink = p.hot;
     } else if (skin == "ksp2") {  // KSP2 Redux's navy, violet rails and green lamps
         st.bg = {10, 14, 23}, st.rule = {66, 73, 155}, st.panel = {17, 20, 34}, st.frame = {117, 128, 157};
         st.value = {231, 235, 239}, st.label = {162, 172, 199}, st.muted = {140, 150, 180};

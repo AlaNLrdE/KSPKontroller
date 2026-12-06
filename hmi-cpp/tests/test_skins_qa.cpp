@@ -253,7 +253,7 @@ TEST(simulator_badge_sits_in_the_skin_header_slot_in_its_face) {
 
 TEST(touch_chrome_takes_the_skin_face_and_colours) {
     // K1-06 / K2-42 / AP-22 / SP-28: the status bar and the strip were Classic's navy in the plain sans everywhere.
-    for (const std::string skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+    for (const std::string skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal"}) {
         const ChromeStyle st = chrome_style(skin);
         CHECK_EQ(st.face, skin_typeface(skin));
         CHECK_EQ(st.face.empty(), skin == "classic");

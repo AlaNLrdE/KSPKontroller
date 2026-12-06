@@ -58,6 +58,14 @@ public:
     /// The game's own NavBall markers and level indicator (KSP1 Stock skin with plugin 0.19.23.0's game art): drawn
     /// in place of symbol() and the drawn boresight when set and the icon exists. Display sets it before each draw.
     const GameIcons* icons = nullptr;
+    /// The retro skins' globe (retroskin.hpp): no filled cells, lighting or label sprites. The net is drawn as
+    /// polylines from the same attitude: the horizon brightest, the usual ladder ticks and meridians, a parallel every
+    /// 30 degrees above the horizon and every 10 degrees below it with extra half meridians there, so the ground side
+    /// is told by its denser net; pitch numbers and bearings are plain upright text at their projected places.
+    struct Wire {
+        Color bg, net, strong, horizon, label, bearing, marker, hot;
+    };
+    std::optional<Wire> wire;
     /// Stale telemetry: the drawn attitude stays where it is (no smoothing towards an old sample) and the
     /// boresight and every marker (prograde, normal, radial, target, maneuver) are drawn in this dim colour.
     std::optional<Color> stale;
@@ -115,6 +123,7 @@ private:
 
     std::vector<Cell> cells_;
     std::vector<Line> lines_;
+    std::vector<Line> wire_lines_;  ///< the wire globe's extra parallels and ground meridians (built on first use)
     std::vector<Label> labels_;
     SDL_Renderer* renderer_ = nullptr;
     SDL_Texture* label_atlas_ = nullptr;

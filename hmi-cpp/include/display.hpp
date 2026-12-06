@@ -35,6 +35,7 @@ class FacilityInput;  // facilitytouch.hpp
 
 class ApolloSkin;
 class GameSkin;
+class RetroSkin;
 class OrbitArt;
 
 /// Shared right-column layout profiles: ORBIT and VESSEL above the NavBall. The default keeps the classic
@@ -382,7 +383,7 @@ public:
     std::optional<Pt> last_node_marker;
     /// ORBIT draws its own title and INERTIAL caption (the apollo skin paints them on the bezel instead).
     bool panel_titles = true;
-    /// The skin drawn now: "classic", "apollo", "steampunk", "ksp1" or "ksp2". The context reply's skin (simulator) wins over [display] skin.
+    /// The skin drawn now: "classic", "apollo", "steampunk", "ksp1", "ksp2" or "terminal". The context reply's skin (simulator) wins over [display] skin.
     const std::string& skin() const { return skin_; }
     static bool known_skin(const std::string& name);
     /// [display] skin = "auto": the game's own look, ksp2 for KSP2 Redux, ksp1 for KSP 1 and before any game answers.
@@ -403,6 +404,14 @@ public:
     Color orbit_ink(Color original) const;
     ApolloSkin* apollo() { return apollo_.get(); }
     ApolloSkin* steampunk() { return steampunk_.get(); }
+    /// The retro skin (terminal), once it was drawn.
+    RetroSkin* retro_skin() { return retro_.get(); }
+    /// [display] crt_effects / glyph_flicker of the retro skins (retroskin.hpp); --screenshot turns the flicker off.
+    void set_crt_effects(bool on) { crt_effects_ = on; }
+    void set_glyph_flicker(bool on) { glyph_flicker_ = on; }
+    /// Changes exactly when the retro skin's glyph flicker changes what is on screen (0 in any other skin): the
+    /// frame loop repaints on its change, never every tick for it.
+    uint64_t flicker_stamp(double now) const;
     GameSkin* game_skin() { return skin_=="ksp1"?ksp1_.get():skin_=="ksp2"?ksp2_.get():nullptr; }
     int maneuver_builds = 0;
     /// Colours of the target orbit and marker and of the encounter patch in ORBIT; skins set their own (ksp1/ksp2:
@@ -656,6 +665,10 @@ private:
     std::unique_ptr<ApolloSkin> apollo_;
     std::unique_ptr<ApolloSkin> steampunk_;
     std::unique_ptr<GameSkin> ksp1_, ksp2_;
+    std::unique_ptr<RetroSkin> retro_;
+    bool crt_effects_ = true, glyph_flicker_ = true;
+    bool wire_retro_ = false, camera_retro_ = false;
+    std::vector<uint32_t> retro_pixels_;
 };
 
 /// Sets Display::descent_title (and its text size) for one ORBIT drawing and puts the previous values back.

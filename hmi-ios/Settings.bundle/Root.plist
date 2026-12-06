@@ -76,6 +76,7 @@
         <string>Apollo Flight Deck</string>
         <string>Classic</string>
         <string>Steampunk</string>
+        <string>Terminal (green CRT)</string>
       </array>
       <key>Values</key>
       <array>
@@ -85,6 +86,7 @@
         <string>apollo</string>
         <string>classic</string>
         <string>steampunk</string>
+        <string>terminal</string>
       </array>
     </dict>
     <dict>

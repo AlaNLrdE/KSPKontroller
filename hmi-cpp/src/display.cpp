@@ -8,6 +8,7 @@
 #include "facilitytouch.hpp"
 #include "mechjebpage.hpp"
 #include "gameskin.hpp"
+#include "retroskin.hpp"
 #include "orbitart.hpp"
 #include "resource_ui.hpp"
 
@@ -153,12 +154,13 @@ Display::Display(const Config& cfg, Canvas& canvas)
         game_art_ = fixed_game_art_ = load_game_art_file(file, &why);
         log::info("ksphmi.display", game_art_ ? std::string("game art from ") + file : "KSPHMI_GAME_ART " + std::string(file) + ": " + why);
     }
+    crt_effects_ = cfg.display.crt_effects, glyph_flicker_ = cfg.display.glyph_flicker;
     if (!known_skin(cfg.display.skin) && cfg.display.skin != "auto")
         log::warning("ksphmi.display", "unknown skin '" + cfg.display.skin + "', using auto");
     log::info("ksphmi.display", "skin: " + skin_ + (config_skin_ == "auto" ? " (auto until a game answers)" : " (config)"));
 }
 
-bool Display::known_skin(const std::string& name) { return name == "classic" || name == "apollo" || name == "steampunk" || name == "ksp1" || name == "ksp2"; }
+bool Display::known_skin(const std::string& name) { return name == "classic" || name == "apollo" || name == "steampunk" || name == "ksp1" || name == "ksp2" || name == "terminal"; }
 
 void Display::set_skin(const std::string& name, const char* why) {
     if (!known_skin(name) || name == skin_) return;
@@ -247,7 +249,7 @@ SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
     Rect box;
     if (skin == "apollo" && main_portrait(c)) box = Rect::f(1.2 * u, 1.0 * u, 33 * u, 4.4 * u);  // row 1, left
     else if (skin == "apollo") box = Rect::f(1.2 * u, 1.0 * u, W * .19 - 1.6 * u, 4.4 * u);  // the header's name plate
-    else if (skin == "ksp1" || skin == "ksp2") box = Rect::f(1.3 * u, 1.0 * u, std::min(W * .32 - 1.3 * u, 33 * u), 4.3 * u);
+    else if (skin == "ksp1" || skin == "ksp2" || is_retro_skin(skin)) box = Rect::f(1.3 * u, 1.0 * u, std::min(W * .32 - 1.3 * u, 33 * u), 4.3 * u);
     else if (skin == "steampunk" && main_portrait(c)) {  // portrait: centred in the band above the tiles
         const Rect band = instruments_portrait(c, false).band;
         box = Rect::f(band.centerx() - 17 * u, band.centery() - 2.2 * u, 34 * u, 4.4 * u);
@@ -279,7 +281,7 @@ std::vector<InstrumentButton> instrument_buttons(const Canvas& c, const std::str
     std::vector<InstrumentButton> out;
     // hx / hy: the whole margin added around a face (half on each side), its share of the gaps between buttons.
     auto add = [&](Ctl ctl, const Rect& face, double hx, double hy) { out.push_back({ctl, face, face.inflate(hx, hy)}); };
-    if (skin == "ksp1" || skin == "ksp2") {
+    if (skin == "ksp1" || skin == "ksp2" || is_retro_skin(skin)) {
         const Rect nav = flight_layout(c, true).navball;
         // SAS RCS ORBIT SURFACE TARGET, then the ten SAS modes: two rows about 5u tall (R-010, style review S-011:
         // they take the band of the node windows NEXT EVENTS made redundant). A kerbal on EVA has no SAS or RCS: the
@@ -447,7 +449,7 @@ std::array<Rect, VESSEL_MODES> Display::vessel_mode_cells(const Rect& r, double 
 
 std::optional<bool> Display::vessel_view_lamp(const Snapshot& s) const {
     // REAL is always the model and WIRE always lines: the switch is for the data modes only, dark otherwise.
-    if (vessel_mode_plain(vessel_mode_) || !model_allowed_ || !s.vessel_model || !s.vessel_wire || s.vessel_model->revision() != s.vessel_wire->revision)
+    if (c_.retro || vessel_mode_plain(vessel_mode_) || !model_allowed_ || !s.vessel_model || !s.vessel_wire || s.vessel_model->revision() != s.vessel_wire->revision)
         return std::nullopt;
     return model_chosen_;
 }
@@ -622,7 +624,7 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
     c_.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), Color{0, 0, 0});  // Vessel Viewer's black
     const double legend_h = 4.0 * u;
     Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
-    const bool offer_3d = model_allowed_ && model && model->revision() == wire.revision;
+    const bool offer_3d = model_allowed_ && !c_.retro && model && model->revision() == wire.revision;  // one-hue skins: wire only
     // The caption line (3D / WIRE, or why REAL shows the wireframe) gets its own row above the drawing: the craft was
     // drawn over "NO 3D VIEW HERE: WIREFRAME" (visual QA 2026-12-05).
     const bool will_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
@@ -648,12 +650,14 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
             model_drawn_ = true;
         } else {
             const bool changed = wire_drawn_ != &wire || wire_mode_ != vessel_mode_ || plot.w != wire_raster_.width() ||
-                                 plot.h != wire_raster_.height() || (spin_hold_ && spin != wire_spin_);
+                                 plot.h != wire_raster_.height() || (spin_hold_ && spin != wire_spin_) ||
+                                 wire_retro_ != c_.retro.has_value();
             if (changed || now_ - wire_at_ >= 1.0 / VESSEL_WIRE_HZ || now_ < wire_at_) {
                 if (plot.w != wire_raster_.width() || plot.h != wire_raster_.height()) wire_raster_.resize(plot.w, plot.h);
                 wire_lines_ = draw_vessel_wire(wire_raster_, wire, vessel_mode_, spin, pulse, marker);
                 ++wire_rasters_;
                 wire_drawn_ = &wire, wire_mode_ = vessel_mode_, wire_at_ = now_, wire_spin_ = spin;
+                wire_retro_ = c_.retro.has_value();
                 c_.flush();  // the batch may still hold last frame's copy of the texture
                 if (!wire_texture_ || wire_tw_ != plot.w || wire_th_ != plot.h) {
                     if (wire_texture_) gpu::destroy(wire_texture_);
@@ -662,9 +666,17 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
                     if (wire_texture_) SDL_SetTextureBlendMode(wire_texture_, SDL_BLENDMODE_NONE);
                     wire_tw_ = plot.w, wire_th_ = plot.h;
                 }
-                if (wire_texture_) SDL_UpdateTexture(wire_texture_, nullptr, wire_raster_.pixels(), plot.w * 4);
+                if (wire_texture_ && c_.retro) {  // the raster's colours carry data: onto the ramp by brightness
+                    retro_pixels_.assign(wire_raster_.pixels(), wire_raster_.pixels() + size_t(plot.w) * size_t(plot.h));
+                    retro_quantise(retro_pixels_.data(), retro_pixels_.size(), *c_.retro);
+                    SDL_UpdateTexture(wire_texture_, nullptr, retro_pixels_.data(), plot.w * 4);
+                } else if (wire_texture_)
+                    SDL_UpdateTexture(wire_texture_, nullptr, wire_raster_.pixels(), plot.w * 4);
             }
-            if (wire_texture_) c_.image(wire_texture_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+            if (wire_texture_) {
+                const Canvas::RetroTextures ramp(c_);  // quantised above in a one-hue skin
+                c_.image(wire_texture_, float(plot.x), float(plot.y), float(plot.w), float(plot.h));
+            }
         }
         if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
@@ -1028,7 +1040,13 @@ bool Display::animate() {
     c_.blit(under_, Rect(0, 0, under_rect_.w, under_rect_.h), under_rect_);
     const Rect keep = c_.clip();
     c_.set_clip(under_rect_);
-    navball_.redraw(c_);
+    if (retro_ && is_retro_skin(skin_)) {  // the wire globe letters its pitch numbers in the skin's face
+        const TypefaceScope face(c_, retro_font(retro_->variant()));
+        const Canvas::NoTracking untracked(c_);
+        navball_.redraw(c_);
+        retro_->overlay(c_, under_rect_);
+    } else
+        navball_.redraw(c_);
     c_.set_clip(keep);
     c_.flush();
     return true;
@@ -1040,6 +1058,14 @@ void Display::draw_screen(const Snapshot& snap, double now) {
         source_badge(snap.source_label, snap.state == State::Flight);
         c_.flush();
     }
+    if (retro_ && is_retro_skin(skin_)) {  // the CRT overlay, last (scanlines and vignette, one static texture)
+        retro_->overlay(c_, Rect(0, 0, c_.w, c_.h));
+        c_.flush();
+    }
+}
+
+uint64_t Display::flicker_stamp(double now) const {
+    return retro_ && is_retro_skin(skin_) && glyph_flicker_ ? retro_->flicker_stamp(now) : 0;
 }
 
 void Display::source_badge(const std::string& label, bool flight) {
@@ -1059,7 +1085,7 @@ void Display::source_badge(const std::string& label, bool flight) {
     const double w = c_.text_width(f, label) + 2 * pad, h = slot.w > 0 ? slot.h : f.height() + 0.6 * u;
     // KSP1 / KSP2 on the main screen's portrait canvas: slot B fills the middle of the first header row, so the badge
     // sits in the second row's free middle (between KSP 1's odometer / the clock and the status button).
-    const bool game = skin_ == "ksp1" || skin_ == "ksp2", second_row = main_portrait(c_) && game;
+    const bool game = skin_ == "ksp1" || skin_ == "ksp2" || is_retro_skin(skin_), second_row = main_portrait(c_) && game;
     double x = second_row ? 58 * u : c_.w / 2.0, y = second_row ? 8.9 * u - h / 2 : 1.0 * u;
     // Visual QA 2026-12-05: at the top centre the badge sat on KSP1 / KSP2's header bar border and on Steampunk's
     // UNIVERSAL TIME plate. Landscape: KSP1 / KSP2 centre it in the bar between the scene name and the status
@@ -1081,6 +1107,7 @@ Color stale_ink_of(const std::string& skin) {
     if (skin == "steampunk") return Color{194, 172, 126};  // #C2AC7E
     if (skin == "ksp1") return Color{182, 190, 193};       // #B6BEC1
     if (skin == "ksp2") return Color{162, 172, 199};       // #A2ACC7
+    if (const auto v = retro_variant(skin)) return retro_palette(*v).stale;  // terminal: the DIM step
     return Color{122, 140, 164};                           // classic #7A8CA4
 }
 }  // namespace
@@ -1096,6 +1123,11 @@ void Display::draw_scene(const Snapshot& snap, double now) {
     else if (known_skin(snap.skin)) set_skin(snap.skin, "context");
     else if (config_skin_ == "auto") set_skin(auto_skin(snap.game), snap.game.empty() ? "auto" : "auto, game");
     else set_skin(config_skin_, "config");
+    // A one-hue retro skin: the guard stays on the canvas while that skin is shown (also for Display::animate() and
+    // the tags and badges drawn after the skin), and comes off with any other skin.
+    c_.retro = retro_guard(skin_);
+    if (c_.retro) c_.retro->halo = crt_effects_;
+    else navball_.wire.reset();
     const bool old = snap.state == State::Flight && stale(snap, now);
     struct Restore {
         Canvas& c;
@@ -1151,7 +1183,7 @@ void Display::stale_tags(const Snapshot& snap, double now) {
         const CamerasSceneLayout l = cameras_scene_layout(c_);
         panels = {l.view, l.side};
     } else {
-        FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2");
+        FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2" || is_retro_skin(skin_));
         if (skin_ != "classic" && eva_card_left(snap)) {  // S-022: ORBIT spans the row, the card is a left panel
             l.orbit.w = l.vessel.right() - l.orbit.x;
             l.vessel = Rect();
@@ -1203,7 +1235,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     map_shown_ = map_scene(snap);
     cameras_shown_ = cameras_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
-    navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2";
+    navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2" || is_retro_skin(skin_);
     if (snap.game_art) game_art_ = snap.game_art;  // kept while a sample lacks it (dropped on a source switch: draw())
     icons_.set(c_, game_art_);
     navball_.icons = game_icons();
@@ -1211,6 +1243,13 @@ void Display::draw_skin(const Snapshot& snap, double now) {
         auto& skin=skin_=="ksp2"?ksp2_:ksp1_;
         if(!skin)skin=std::make_unique<GameSkin>(*this,skin_=="ksp2");
         skin->draw(snap,now);return;
+    }
+    if (const auto variant = retro_variant(skin_)) {
+        if (!retro_ || retro_->variant() != *variant) retro_ = std::make_unique<RetroSkin>(*this, *variant);
+        retro_->crt = crt_effects_;
+        retro_->flicker = glyph_flicker_;
+        retro_->draw(snap, now);
+        return;
     }
     if (skin_ == "steampunk") {
         if (!steampunk_) steampunk_ = std::make_unique<ApolloSkin>(*this, cfg_, true);
@@ -1266,7 +1305,7 @@ void Display::contract_popup(Canvas& c, CockpitPainter& p, const Snapshot& s, do
     popup_rect_ = paint_contract_popup(c, p, *e, popups_.age(now), popups_.waiting(), popup_flight_deck());
 }
 
-bool Display::popup_flight_deck() const { return skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2"; }
+bool Display::popup_flight_deck() const { return skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2" || is_retro_skin(skin_); }
 
 bool Display::popup_hit(int x, int y) const {
     const Rect& r = popup_rect_;
@@ -1402,13 +1441,21 @@ void Display::camera_image(const Rect& viewport) {
         SDL_SetTextureBlendMode(camera_texture_, SDL_BLENDMODE_NONE);
         SDL_SetTextureScaleMode(camera_texture_, SDL_ScaleModeLinear);
     }
-    if (camera_uploaded_ != f) {
+    if (camera_uploaded_ != f || camera_retro_ != c_.retro.has_value()) {
         c_.flush();  // the batch may still hold a copy of the previous frame
-        SDL_UpdateTexture(camera_texture_, nullptr, f->pixels.data(), f->w * 4);
+        camera_retro_ = c_.retro.has_value();
+        if (camera_retro_) {  // a one-hue skin: a one-bit ordered dither of the feed, INK on the background
+            retro_pixels_.resize(f->pixels.size());
+            retro_dither(f->pixels.data(), retro_pixels_.data(), f->w, f->h, c_.retro->ink, c_.retro->bg);
+            SDL_UpdateTexture(camera_texture_, nullptr, retro_pixels_.data(), f->w * 4);
+        } else
+            SDL_UpdateTexture(camera_texture_, nullptr, f->pixels.data(), f->w * 4);
+        SDL_SetTextureScaleMode(camera_texture_, camera_retro_ ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
         camera_uploaded_ = f;
         ++camera_uploads_;
     }
     const Rect r = letterbox(viewport, double(f->w) / f->h);
+    const Canvas::RetroTextures ramp(c_);  // dithered above in a one-hue skin
     c_.image(camera_texture_, float(r.x), float(r.y), float(r.w), float(r.h));
 }
 

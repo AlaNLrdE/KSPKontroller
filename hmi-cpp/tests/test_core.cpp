@@ -2007,6 +2007,14 @@ TEST(keyboard_maps_ksp_default_flight_keys) {
     Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     auto key = [](Key k) { return KeyEvent{k}; };
     auto digit = [](int d, bool ctrl = false, bool alt = false) { return KeyEvent{Key::Digit, d, ctrl, alt}; };
+    {  // Ctrl+Shift+1: the terminal skin; Ctrl+Shift+2 / 3 are reserved (bit8, bit16) and do nothing yet
+        Keyboard chords{true};
+        CHECK_EQ(chords.down(KeyEvent{Key::Digit, 1, true, false, true}, 0).skin, std::string("terminal"));
+        CHECK(chords.down(KeyEvent{Key::Digit, 2, true, false, true}, 0).skin.empty());
+        CHECK(chords.down(KeyEvent{Key::Digit, 3, true, false, true}, 0).skin.empty());
+        CHECK_EQ(chords.down(KeyEvent{Key::Digit, 1, true}, 0).skin, std::string("classic"));  // Ctrl+1..5 as before
+        CHECK_EQ(chords.down(KeyEvent{Key::Digit, 5, true}, 0).skin, std::string("ksp2"));
+    }
     auto only = [](const KeyResult& r, Command c) { return r.commands.size() == 1 && r.commands[0] == c; };
     // One-shot keys, as KSP binds them
     CHECK(only(kb.down(key(Key::T), 0), Command{Command::ToggleSas}));

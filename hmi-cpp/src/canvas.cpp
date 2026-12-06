@@ -193,6 +193,59 @@ void Canvas::tri(int a, int b, int c) {
     indices_.push_back(c);
 }
 
+namespace {
+double luminance(Color c) { return .3 * c.r + .59 * c.g + .11 * c.b; }
+bool same_rgb(Color a, Color b) { return a.r == b.r && a.g == b.g && a.b == b.b; }
+Color with_alpha(Color c, uint8_t a) { return Color{c.r, c.g, c.b, a}; }
+}  // namespace
+
+Color Canvas::Retro::shape(Color c) const {
+    for (const Color& step : {bg, faint, dim, ink, value, hot})
+        if (same_rgb(c, step)) return c;
+    const double l = luminance(c);
+    const int hi = std::max({c.r, c.g, c.b}), lo = std::min({c.r, c.g, c.b});
+    Color m;
+    if (c.r >= 200 && c.b <= 130 && c.g <= 205) m = hot;                 // amber, orange, red: cautions and warnings
+    else if (c.b >= 225 && c.r >= 150 && c.g <= 175 && c.r < c.b) m = value;  // violet: planned (dashed by its painter)
+    else if (l < 30) m = bg;
+    else if (l < 75) m = faint;
+    else if (l < 150) m = hi - lo > 90 ? ink : dim;  // a saturated colour is a line with a meaning, grey a caption
+    else if (l < 215) m = ink;
+    else m = value;
+    return with_alpha(m, c.a);
+}
+
+Color Canvas::Retro::text(Color c) const {
+    const Color m = shape(c);
+    if (is_bg(m)) return with_alpha(hot, c.a);   // dark lettering: it was meant for a lit face
+    if (same_rgb(m, faint)) return with_alpha(dim, c.a);
+    return m;
+}
+
+void retro_quantise(uint32_t* argb, size_t count, const Canvas::Retro& ramp) {
+    const Color steps[6] = {ramp.bg, ramp.faint, ramp.dim, ramp.ink, ramp.value, ramp.hot};
+    uint32_t packed[6];
+    for (int i = 0; i < 6; ++i) packed[i] = uint32_t(steps[i].r) << 16 | uint32_t(steps[i].g) << 8 | steps[i].b;
+    for (size_t i = 0; i < count; ++i) {
+        const uint32_t p = argb[i];
+        const unsigned l = (77 * ((p >> 16) & 255) + 151 * ((p >> 8) & 255) + 28 * (p & 255)) >> 8;
+        const int k = l < 12 ? 0 : l < 45 ? 1 : l < 110 ? 2 : l < 185 ? 3 : l < 238 ? 4 : 5;
+        argb[i] = (p & 0xff000000u) | packed[k];
+    }
+}
+
+void retro_dither(const uint32_t* src, uint32_t* dst, int w, int h, Color on, Color off) {
+    static const uint8_t bayer[4][4] = {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, {15, 7, 13, 5}};
+    const uint32_t a = 0xff000000u | uint32_t(on.r) << 16 | uint32_t(on.g) << 8 | on.b;
+    const uint32_t b = 0xff000000u | uint32_t(off.r) << 16 | uint32_t(off.g) << 8 | off.b;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x) {
+            const uint32_t p = src[size_t(y) * size_t(w) + size_t(x)];
+            const unsigned l = (77 * ((p >> 16) & 255) + 151 * ((p >> 8) & 255) + 28 * (p & 255)) >> 8;
+            dst[size_t(y) * size_t(w) + size_t(x)] = l > unsigned(bayer[y & 3][x & 3]) * 16 + 8 ? a : b;
+        }
+}
+
 void Canvas::clear(Color c) {
     flush();
     SDL_RenderSetClipRect(renderer_, nullptr);
@@ -248,6 +301,16 @@ void Canvas::blit(SDL_Texture* texture, const Rect& src, const Rect& dst) {
 
 void Canvas::fill_rect(float x, float y, float rw, float rh, Color c) {
     if (rw <= 0 || rh <= 0) return;
+    if (guarded()) {  // a background fill clears, a thin fill is a stroke, anything else becomes its outline
+        const RetroRaw raw(*this);
+        const Color m = retro->shape(c);
+        if (retro->is_bg(m) || std::min(rw, rh) <= std::max(2.0f, float(.45 * u))) return fill_rect(x, y, rw, rh, m);
+        const float s = std::min(retro_stroke(), std::min(rw, rh) / 2);
+        fill_rect(x, y, rw, rh, with_alpha(retro->bg, c.a));
+        fill_rect(x, y, rw, s, m), fill_rect(x, y + rh - s, rw, s, m);
+        fill_rect(x, y + s, s, rh - 2 * s, m), fill_rect(x + rw - s, y + s, s, rh - 2 * s, m);
+        return;
+    }
     if (!aa_) {  // software renderer: SDL_FillRect / blended fill, far faster than rasterising two triangles
         flush();
         SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, c.a);
@@ -288,6 +351,23 @@ void Canvas::check_mark(float x, float cy, float h, Color c) {
 
 void Canvas::polygon(const std::vector<Pt>& p, Color c, bool feather) {
     if (p.size() < 3) return;
+    if (guarded()) {
+        const RetroRaw raw(*this);
+        const Color m = retro->shape(c);
+        float bx0 = p[0].x, by0 = p[0].y, bx1 = bx0, by1 = by0, area = 0;
+        for (size_t i = 0; i < p.size(); ++i) {
+            const Pt& a = p[i];
+            const Pt& b = p[(i + 1) % p.size()];
+            bx0 = std::min(bx0, a.x), by0 = std::min(by0, a.y), bx1 = std::max(bx1, a.x), by1 = std::max(by1, a.y);
+            area += a.x * b.y - b.x * a.y;
+        }
+        // the mean thickness across its longer side: a sliver (a stroke drawn as a quad, a small arrow head) stays
+        const float thickness = std::fabs(area) / 2 / std::max(1.0f, std::max(bx1 - bx0, by1 - by0));
+        if (retro->is_bg(m) || thickness <= std::max(2.0f, float(.4 * u))) return polygon(p, m, feather);
+        polygon(p, with_alpha(retro->bg, c.a), false);
+        polyline(p, true, retro_stroke(), m);
+        return;
+    }
     float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
     for (const Pt& q : p) x0 = std::min(x0, q.x), y0 = std::min(y0, q.y), x1 = std::max(x1, q.x), y1 = std::max(y1, q.y);
     if (outside(x0, y0, x1, y1)) return;
@@ -319,6 +399,15 @@ void Canvas::polygon(const std::vector<Pt>& p, Color c, bool feather) {
 
 void Canvas::gradient_polygon(const std::vector<Pt>& p, const std::vector<Color>& colors) {
     if (p.size() < 3 || colors.size() != p.size()) return;
+    if (guarded()) {  // a glow fading to nothing is not drawn; a shaded face is outlined in its brightest step
+        Color best = colors[0];
+        for (const Color& k : colors) {
+            if (k.a == 0) return;
+            if (luminance(k) > luminance(best)) best = k;
+        }
+        polygon(p, best, false);
+        return;
+    }
     float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
     for (const Pt& q : p) x0 = std::min(x0, q.x), y0 = std::min(y0, q.y), x1 = std::max(x1, q.x), y1 = std::max(y1, q.y);
     if (outside(x0, y0, x1, y1)) return;
@@ -330,6 +419,7 @@ void Canvas::gradient_polygon(const std::vector<Pt>& p, const std::vector<Color>
 }
 
 void Canvas::rounded_rect(const Rect& r, float radius, Color c) {
+    if (guarded()) return fill_rect(float(r.x), float(r.y), float(r.w), float(r.h), c);  // square corners, outlined
     float rr = std::floor(std::min({radius, r.w / 2.0f, r.h / 2.0f}));
     if (rr < 1 || c.a < 255) {  // translucent: one polygon, so no overlap is blended twice
         if (rr < 1) {
@@ -397,6 +487,14 @@ bool Canvas::outside(float x0, float y0, float x1, float y1) const {
 
 void Canvas::circle(float cx, float cy, float radius, Color c) {
     if (radius <= 0 || outside(cx - radius, cy - radius, cx + radius, cy + radius)) return;
+    if (guarded()) {
+        const RetroRaw raw(*this);
+        const Color m = retro->shape(c);
+        if (retro->is_bg(m) || radius <= std::max(2.0f, float(.5 * u))) return circle(cx, cy, radius, m);  // a dot
+        circle(cx, cy, radius, with_alpha(retro->bg, c.a));
+        arc(cx, cy, radius, 0, TAU, std::min(retro_stroke(), radius), m);
+        return;
+    }
     int n = segments_for(radius);
     float core = aa_ ? std::max(0.0f, radius - 0.5f) : radius;
     begin(nullptr, 2 * n + 1, 9 * n);
@@ -423,6 +521,18 @@ void Canvas::circle(float cx, float cy, float radius, Color c) {
 
 void Canvas::arc(float cx, float cy, float radius, double start, double stop, float width, Color c) {
     if (radius <= 0 || width <= 0 || outside(cx - radius, cy - radius, cx + radius, cy + radius)) return;
+    if (guarded()) {
+        const RetroRaw raw(*this);
+        const Color m = retro->shape(c);
+        const float limit = std::max(2.0f, float(.32 * u));
+        if (!retro->is_bg(m) && width > limit) radius -= (width - limit) / 2, width = limit;  // a band becomes a stroke
+        if (retro->halo && c.a == 255 && luminance(m) > luminance(retro->dim)) {
+            const float h = std::max(1.0f, float(.14 * u));
+            arc(cx, cy, radius + h, start, stop, width + 2 * h, retro->faint);
+        }
+        arc(cx, cy, radius, start, stop, width, m);
+        return;
+    }
     while (stop < start) stop += TAU;
     double sweep = stop - start;
     int n = segments_for(radius, sweep);
@@ -459,6 +569,11 @@ void Canvas::ring(float cx, float cy, float radius, float width, Color c) {
 }
 
 void Canvas::line(Pt a, Pt b, float width, Color c) {
+    if (guarded()) {
+        const Color m = retro->shape(c);
+        c = m;
+        if (!retro->is_bg(m)) width = std::min(width, std::max(2.0f, float(.32 * u)));
+    }
     float dx = b.x - a.x, dy = b.y - a.y, l = std::sqrt(dx * dx + dy * dy);
     float pad = width + 2;
     if (l < 1e-4f || outside(std::min(a.x, b.x) - pad, std::min(a.y, b.y) - pad, std::max(a.x, b.x) + pad,
@@ -483,11 +598,21 @@ void Canvas::line(Pt a, Pt b, float width, Color c) {
 }
 
 void Canvas::polyline(const std::vector<Pt>& p, bool closed, float width, Color c) {
+    if (guarded()) {
+        const RetroRaw raw(*this);
+        const Color m = retro->shape(c);
+        if (!retro->is_bg(m)) width = std::min(width, std::max(2.0f, float(.32 * u)));
+        if (retro->halo && c.a == 255 && luminance(m) > luminance(retro->dim))
+            polyline(p, closed, width + 2 * std::max(1.0f, float(.14 * u)), retro->faint);
+        polyline(p, closed, width, m);
+        return;
+    }
     for (size_t i = 1; i < p.size(); ++i) line(p[i - 1], p[i], width, c);
     if (closed && p.size() > 2) line(p.back(), p.front(), width, c);
 }
 
 void Canvas::triangles(SDL_Texture* texture, const SDL_Vertex* v, int nv, const int* idx, int ni) {
+    if (retro && retro_textures_ == 0) return;  // raw meshes and textures are not in the ramp
     begin(texture, nv, ni);
     int base = static_cast<int>(vertices_.size());
     vertices_.insert(vertices_.end(), v, v + nv);
@@ -502,6 +627,7 @@ void Canvas::copy(SDL_Texture* texture, const SDL_Rect& src, const SDL_FRect& ds
 }
 
 void Canvas::image(SDL_Texture* texture, float x, float y, float iw, float ih, Color mod) {
+    if (retro && retro_textures_ == 0) return;
     if (!aa_) {
         int tw = 0, th = 0;
         SDL_QueryTexture(texture, nullptr, nullptr, &tw, &th);
@@ -530,7 +656,15 @@ Font& Canvas::font_px(int px, bool bold) {
 
 Font& Canvas::font(float size_units, bool bold) { return font_px(std::max(8, static_cast<int>(size_units * u)), bold); }
 
+namespace {
+/// The one-hue retro skins letter in capitals only (ASCII; anything else is drawn as written).
+void retro_caps(std::vector<uint32_t>& cps) {
+    for (uint32_t& cp : cps)
+        if (cp >= 'a' && cp <= 'z') cp -= 32;
+}
+}  // namespace
 int Canvas::tracking(Font& f, const std::vector<uint32_t>& codepoints) const {
+    if (retro) return 0;  // one monospaced face: no extra tracking
     if (!track_caps || codepoints.size() < 2 || u <= 0) return 0;
     bool capital = false;
     for (uint32_t cp : codepoints) {
@@ -546,7 +680,8 @@ int Canvas::tracking(Font& f, const std::vector<uint32_t>& codepoints) const {
 int Canvas::text_width(Font& f, const std::string& s) {
     int width = 0;
     uint32_t previous = 0;
-    const std::vector<uint32_t> cps = utf8_decode(s);
+    std::vector<uint32_t> cps = utf8_decode(s);
+    if (retro) retro_caps(cps);
     for (uint32_t cp : cps) {
         if (previous) width += f.kerning(previous, cp);
         width += f.glyph(cp).advance;
@@ -557,6 +692,7 @@ int Canvas::text_width(Font& f, const std::string& s) {
 
 Rect Canvas::text(const std::string& s, float size_units, Color c, double x, double y, Anchor anchor) {
     c = ink(c);
+    if (retro) c = retro->text(c);
     Font& f = font(size_units);
     int tw = text_width(f, s), th = f.height();
     int ix = static_cast<int>(x), iy = static_cast<int>(y);
@@ -579,7 +715,8 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
     }
     int pen = r.x;
     uint32_t previous = 0;
-    const std::vector<uint32_t> cps = utf8_decode(s);
+    std::vector<uint32_t> cps = utf8_decode(s);
+    if (retro) retro_caps(cps);  // capitals only; the hooks below still get the text as written
     const int track = tracking(f, cps);
     for (uint32_t cp : cps) {
         if (previous) pen += f.kerning(previous, cp) + track;
@@ -603,6 +740,13 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
     if (on_text) on_text(s, r);
     if (on_layout_text) on_layout_text(s, r, text_owner);
     if (text_log) text_log->push_back(r);
+    if (text_runs) {
+        std::string shown = s;
+        if (retro)
+            for (char& ch : shown)
+                if (ch >= 'a' && ch <= 'z') ch = char(ch - 32);
+        text_runs->push_back({shown, font_path_, r, f.px(), c, text_owner && text_owner->kind == LayoutBox::Key});
+    }
     return r;
 }
 
