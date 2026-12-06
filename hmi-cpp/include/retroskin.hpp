@@ -34,8 +34,10 @@ namespace ksphmi {
 
 class Display;
 
-enum class RetroVariant { Terminal /* , Bit8, Bit16 */ };
-/// The variant a skin name selects ("terminal"; later "bit8", "bit16"), nullopt for every other skin.
+class PixelSkin;  // retro_pixel.hpp: the pixel variants' own screens
+
+enum class RetroVariant { Terminal, Bit8 /* , Bit16 */ };
+/// The variant a skin name selects ("terminal", "bit8"; later "bit16"), nullopt for every other skin.
 std::optional<RetroVariant> retro_variant(const std::string& skin);
 inline bool is_retro_skin(const std::string& skin) { return retro_variant(skin).has_value(); }
 const char* retro_skin_name(RetroVariant v);
@@ -47,7 +49,8 @@ struct RetroPalette {
     Color bg, faint, dim, ink, value, hot, stale;
 };
 const RetroPalette& retro_palette(RetroVariant v);
-/// The Canvas guard for a variant (Canvas::retro); nullopt for variants that may use several hues (Bit8, Bit16).
+/// The Canvas guard for a variant (Canvas::retro): terminal's one-hue ramp, or a pixel variant's flat palette
+/// (retro_pixel.hpp pixel_guard).
 std::optional<Canvas::Retro> retro_guard(const std::string& skin);
 /// The variant's typeface file. Terminal: $KSPHMI_RETRO_FONT when set, else assets/fonts/terminal.ttf when someone
 /// dropped one in, else the bundled IBM Plex Mono SemiBold (OFL), else Chakra Petch SemiBold.
@@ -176,6 +179,7 @@ private:
     double failed_at_ = -1e9;
     std::string failed_key_;
     NetInfo net_;
+    std::unique_ptr<PixelSkin> pixel_;  // Bit8: every screen is PixelSkin's
     // CRT overlay
     SDL_Texture* overlay_ = nullptr;
     int overlay_w_ = 0, overlay_h_ = 0;

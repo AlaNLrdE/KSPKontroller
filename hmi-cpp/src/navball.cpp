@@ -347,6 +347,7 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
     std::vector<Vec3> projected_cell(4);
     std::vector<Pt> pts;
     if (wire) c.circle(float(cx), float(cy), float(r), wire->bg);  // clears the disc: nothing is filled
+    if (wire && wire->disc) wire->disc(c, cx, cy, r, axes);
     for (const Cell& cell : cells_) {
         if (wire) break;
         for (int i = 0; i < 4; ++i) projected_cell[i] = projected(cell.v[i], axes);
@@ -361,7 +362,7 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         float stroke = std::max(1.0f, rnd(width * .13 * u));
         c.polyline(segment, false, stroke, INK);
     };
-    if (wire) {
+    if (wire && !wire->disc) {
         if (wire_lines_.empty()) {
             for (int pitch = -80; pitch <= 60; pitch += 10) {
                 if (pitch == 0 || (pitch > 0 && pitch % 30 != 0)) continue;
@@ -520,6 +521,11 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
             double x = p.x, y = p.y;
             if (length > limit) x = x * limit / length, y = y * limit / length;
             // Stale telemetry: drawn glyphs in the dim colour, never the game's coloured icons.
+            if (wire && wire->symbol) {  // the pixel skins' sprites
+                wire->symbol(c, kind, stale ? *stale : m.vector == &n.prograde ? wire->hot : wire->marker,
+                             static_cast<float>(cx + x * r), static_cast<float>(cy + y * r));
+                continue;
+            }
             if (stale || !icons ||
                 !icons->draw(c, std::string("navball.") + kind, static_cast<float>(cx + x * r), static_cast<float>(cy + y * r),
                              static_cast<float>(2.2 * marker_size)))
@@ -528,7 +534,9 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
         }
     }
     // Fixed stock-style gold aircraft / boresight symbol with a dark outline and a centre dot.
-    if (stale) {  // dim, drawn, never the game's gold icon
+    if (wire && wire->symbol) {
+        wire->symbol(c, "level", stale ? *stale : wire->hot, fx, fy);
+    } else if (stale) {  // dim, drawn, never the game's gold icon
         std::vector<Pt> wings = {{fx - 5 * fu, fy},         {fx - 2.3f * fu, fy}, {fx - .8f * fu, fy + 1.2f * fu},
                                  {fx + .8f * fu, fy + 1.2f * fu}, {fx + 2.3f * fu, fy}, {fx + 5 * fu, fy}};
         c.polyline(wings, false, std::max(3.0f, rnd(.75 * u)), {30, 32, 34});

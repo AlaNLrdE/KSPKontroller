@@ -1403,6 +1403,39 @@ Design and code invariants every HMI change keeps (they were in CLAUDE.md; only 
   dashes, markers and annotations. Cache identity includes body and colour mode; bound memory to the latest
   body per mode. Unknown custom worlds may provide a safely named BMP, otherwise use neutral shading,
   never Kerbin geography. Restore hooks/palette/clip; convert luminance only when loading a material.
+- 8-BIT skin (`bit8`, retro pixel variant, 2026-12-06; Ctrl+Shift+2 / `--skin bit8`; `retro_pixel.hpp`). Lessons:
+  - The pixel pipeline is in the canvas: `Canvas::set_pixels(4)` makes `w`, `h` and `u` logical (W/4 x H/4) and
+    draws into a texture; `present_pixels()` copies it by exactly 4 with nearest-neighbour and leaves the real
+    screen selected, so the next frame starts with `set_target(nullptr)`. `real_w()` / `real_h()` are the screen.
+    Every point from the real screen (taps, test helpers) is divided by `Canvas::pixels()` before a hit test; hit
+    boxes are the logical rects times the pixel size. A new pixel variant (`bit16`) adds a `PixelStyle` and its
+    scale in `pixel_scale_of`; `Display::draw` falls back to `terminal` when the logical texture cannot be made.
+  - `Canvas::Retro::flat` snaps every colour to the palette and drops alpha below one half; nothing may blend.
+    Textures are refused unless made by `retro_pixel.cpp` (globe, NavBall disc, camera feed with a Bayer dither).
+  - Lettering is a bitmap `Font` behind `Canvas::font` (5x7 at 1x / 2x / 3x, 3x5 tiny), so the shared fitters work;
+    a size asked in units maps to a face (tiny under 7 px, 2x from 17 px, 3x from 27 px). Rows that must share a
+    size pick one face for the row first (mixed faces in one row were the most common defect in review).
+    `bit8_faces_cover_every_character_the_scenes_draw` lists code points without a glyph: add them to `pixfont.cpp`.
+  - Skin-specific drawing goes in `retro_bit8.cpp` through hooks with do-nothing defaults: `CockpitPainter::
+    sas_mode`, `choice`, `group_key`, `guard_cover`, `vessel_3d` (added for bit8) and main's `module_row`, `badge`,
+    `meter`, `ChromeStyle::painter` (`pixel_chrome`). The overlay's chrome is painted by the shared entry points;
+    `main.cpp` only selects the overlay's logical canvas before and presents it after.
+  - Test helpers: `Screen::pixel()` reads the logical canvas, `real_pixel()` the screen. Portrait-vs-landscape text
+    size tests allow one face step (5x7 to tiny, 0.7) for a pixel skin and nothing more (`portrait_floor`).
+  - The pixel size is per screen (`pixel_scale_of(skin, w, h)`: landscape needs 360 logical pixels of height,
+    portrait 270 of width; 4, else 3, else 2). Never test `Canvas::pixels()` to mean "pixel skin" in drawing code:
+    the cached art is drawn on a plain canvas (pixels() == 1) with the same guard, so the two passes would lay out
+    differently. Use `c.retro && c.retro->flat`, or the skin name where only the canvas size is known.
+  - Texts reach `on_text` hooks as written (the faces fold to capitals themselves): do not upper-case before
+    drawing, or tests that look a legend up fail. Legends that do not fit: `pixel::short_legend`, never "..".
+  - `Rect::inflate(d, d)` grows the rect by d in total (d / 2 a side): a 1 px rule around `r` is
+    `fill(r.inflate(4, 4))` then `fill(r.inflate(2, 2))`.
+  - Comparing a skin's renders between two builds: `--screenshot` frames are not repeatable where demo values or
+    the terminal flicker move (six shots gave six files), so compare static screens (VAB, Space Center, CONTRACTS),
+    the touch screen (repeats within a few shots), and the waiting screens with `KSPHMI_SHOTS` from the render
+    tests of two builds with the same `KSPHMI_HIDE_ADDRESSES` (only the build id line differs).
+  - Merging main into a branch with no commits: `git stash -u`, `git merge main` (fast-forward), `git stash pop`,
+    then resolve and `git stash drop` once the build and tests pass. Unmeasured on the Pi: bit8's frame time.
 - Terminal skin (retro, 2026-12-06; `RetroSkin`, Ctrl+Shift+1 / `--skin terminal`). Lessons from building it:
   - The one-hue and no-fill rules live in the canvas (`Canvas::retro`, set by `Display::draw_scene` while a retro
     skin is shown): colours are mapped to the ramp, fills become outlines, text is drawn in capitals (hooks still

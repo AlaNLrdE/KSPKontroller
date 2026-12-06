@@ -843,11 +843,11 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                 p.lamp(c, item.face, item.legend, mj && mj->flag(k.key).value_or(false) ? Lamp::Green : Lamp::Off, art);
                 break;
             case MjControl::Path:
-                p.lamp(c, item.face, item.legend, mechjeb_path(s) == k.index ? Lamp::Green : Lamp::Off, art);
+                p.choice(c, item.face, item.legend, mechjeb_path(s) == k.index ? Lamp::Green : Lamp::Off, art);
                 break;
             case MjControl::Choice: {
                 const std::optional<double> v = mj ? mj->number(k.key) : std::nullopt;
-                p.lamp(c, item.face, item.legend, v && *v == k.index ? Lamp::Green : Lamp::Off, art);
+                p.choice(c, item.face, item.legend, v && *v == k.index ? Lamp::Green : Lamp::Off, art);
                 if (!art && mj && k.key == "maneuver.time_ref" && mj->has("maneuver.time_refs") &&
                     std::find(offered.begin(), offered.end(), std::to_string(k.index)) == offered.end())
                     p.veil(c, item.face);  // not offered by this operation

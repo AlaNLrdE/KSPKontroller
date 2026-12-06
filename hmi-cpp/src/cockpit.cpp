@@ -129,7 +129,7 @@ RibbonLayout ribbon_layout(const Canvas& c) {
 std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::string& skin) {
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
-    const bool game = skin == "ksp1" || skin == "ksp2" || skin == "terminal";
+    const bool game = skin == "ksp1" || skin == "ksp2" || skin == "terminal" || skin == "bit8";
     const double top = (game ? 6.0 : skin == "apollo" ? 10.9 : skin == "steampunk" ? 7.0 : 11.0) * u;
     const double bottom = (game ? 15.8 : 16.4) * u;
     std::array<Rect, FLIGHT_SCENES> hits{};
@@ -159,8 +159,10 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     const double u = c.u;
     if (art) {
         c.rounded_rect(r.ribbon, float(.5 * u), p.ribbon_fill());
-        p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft);
-        p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight);
+        // a pixel skin's smallest readable face can be wider than the caption's 13u at a small pixel size: fitted there
+        const double room = c.retro && c.retro->flat ? 11.4 * u : 0;
+        p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft, room);
+        p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight, room);
     }
     // S-009: one legend size for the whole ribbon, the largest at which its longest legend still fits.
     float units = 1e9f;
@@ -622,7 +624,17 @@ Rect guard_plate(const Canvas& c, const Rect& guard) {
     return guard.inflate(-2 * GUARD_PLATE_INSET * c.u, -2 * GUARD_PLATE_INSET * c.u);  // inflate() changes the whole size
 }
 
+void CockpitPainter::sas_mode(Canvas& c, const Rect& r, int index, const std::string& legend, Lamp lit, bool art) {
+    lamp(c, r, "", lit, art);
+    if (art || lit != Lamp::Off) {
+        const Color ink = face_ink(lit);
+        sas_icon(c, index, r.centerx(), r.y + r.h * .38, std::min(r.w, r.h) * .22, ink);
+        text(c, legend, 1.7f, ink, r.centerx(), r.bottom() - r.h * .2, Anchor::Center, r.w - .6 * c.u);
+    }
+}
+
 void paint_guarded(Canvas& c, CockpitPainter& p, const Rect& r, const std::string& legend, Lamp lit, bool open) {
+    if (!open && p.guard_cover(c, r, legend, lit)) return;  // the skin's own closed cover
     p.guard(c, r, open);
     if (open) return;  // lifted: the button itself shows, its legend and lamp unchanged
     // Closed (R-027): ARM's pattern. A solid plate in the key cap colour inside the stripes, the legend on it, and
@@ -729,7 +741,9 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
             const Rect plate = Rect::f(face(id).x + .5 * u, lever.y, face(id).w - u, lever.h);
             c.rounded_rect(plate, float(.5 * u), p.key_fill());
             c.layout_box({Canvas::LayoutBox::Cover, plate, {}, {}, ""});
-            const double room = plate.w - .8 * u, gap = std::min(1.9 * u, plate.h * .22);
+            const double room = plate.w - .8 * u;
+            // a pixel skin's rows are whole glyph rows apart (5 px and a gap)
+            const double gap = std::max(std::min(1.9 * u, plate.h * .22), c.retro && c.retro->flat ? 7.0 : 0.0);
             p.text(c, "NOT", 1.3f, p.key_ink(), plate.centerx(), plate.centery() - gap / 2 - .1 * u, Anchor::Center, room);
             p.text(c, "FITTED", 1.3f, p.key_ink(), plate.centerx(), plate.centery() + gap / 2 + .1 * u, Anchor::Center, room);
         }
@@ -762,19 +776,14 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
         const Rect& r = face(id);
         const bool selected = nav && nav->sas_mode == SAS_MODES_HMI[i].name;
         const Lamp lit = selected ? (nav->sas ? Lamp::Green : Lamp::White) : Lamp::Off;
-        p.lamp(c, r, "", lit, art);
-        if (art || lit != Lamp::Off) {
-            const Color ink = p.face_ink(lit);
-            sas_icon(c, i, r.centerx(), r.y + r.h * .38, std::min(r.w, r.h) * .22, ink);
-            p.text(c, SAS_MODES_HMI[i].legend, 1.7f, ink, r.centerx(), r.bottom() - r.h * .2, Anchor::Center, r.w - .6 * u);
-        }
+        p.sas_mode(c, r, i, SAS_MODES_HMI[i].legend, lit, art);
         if (!art && sas_mode_unavailable(i, s)) p.veil(c, r);
     }
     // Speed reference
     static const char* const speed_modes[3] = {"orbit", "surface", "target"};
     for (int i = 0; i < 3; ++i) {
         const Ctl id = ctl_at(Ctl::RefOrbit, i);
-        p.lamp(c, face(id), ctl_legend(id), nav && nav->speed_mode == speed_modes[i] ? Lamp::Green : Lamp::Off, art);
+        p.choice(c, face(id), ctl_legend(id), nav && nav->speed_mode == speed_modes[i] ? Lamp::Green : Lamp::Off, art);
         if (!art && i == 2 && nav && !nav->target) p.veil(c, face(id));
     }
     p.readout(c, l.speed_readout, "88888.8",
@@ -878,7 +887,7 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     // Action groups
     for (int i = 0; i < 10; ++i) {
         const Ctl id = ctl_at(Ctl::Group1, i);
-        p.lamp(c, face(id), ctl_legend(id), k && k->groups[size_t(i)].value_or(false) ? Lamp::Green : Lamp::Off, art);
+        p.group_key(c, face(id), ctl_legend(id), k && k->groups[size_t(i)].value_or(false) ? Lamp::Green : Lamp::Off, art);
     }
 
     // Throttle, time warp, view

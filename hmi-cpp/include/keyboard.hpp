@@ -21,7 +21,7 @@ enum class Key {
     W, S, A, D, Q, E,                       // pitch down / up, yaw left / right, roll left / right
     H, N, I, K, J, L,                       // translate forward / back, down / up, left / right
     LeftShift, LeftCtrl,                    // throttle up / down (held)
-    Digit,                                  // 0-9: action groups; Ctrl+1-5 skins, Ctrl+Shift+1 the terminal skin, Ctrl+0 VESSEL view; Alt+digit SAS modes
+    Digit,                                  // 0-9: action groups; Ctrl+1-5 skins, Ctrl+Shift+1 / 2 the terminal / bit8 skins, Ctrl+0 VESSEL view; Alt+digit SAS modes
     Plus, Minus,                            // Ctrl+"+" / Ctrl+"-": next / previous flight scene
     Enter,                                  // only the MechJeb keypad uses it (SET)
     Escape, Quit,                           // Esc and q close the HMI
@@ -33,7 +33,7 @@ struct KeyEvent {
     int digit = -1;     ///< 0-9 for Key::Digit
     bool ctrl = false;  ///< either Ctrl (Ctrl+1 through Ctrl+5 choose the skin)
     bool alt = false;   ///< either Alt / Option (Alt+digit chooses the SAS mode)
-    bool shift = false; ///< either Shift (Ctrl+Shift+1 chooses the terminal skin; Ctrl+Shift+2 / 3 are reserved)
+    bool shift = false; ///< either Shift (Ctrl+Shift+1 terminal, Ctrl+Shift+2 bit8; Ctrl+Shift+3 is reserved)
 };
 
 /// A one-shot game action, sent by the telemetry thread in flight (only ToggleSas / ToggleRcs in the VAB).

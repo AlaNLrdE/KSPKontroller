@@ -208,7 +208,9 @@ std::vector<std::vector<ContractCard>> contract_pages(const Rect& list, double u
     for (const Contract* ct : order) {
         const size_t rows = std::min(ct->params.size(), max_rows);
         const double h = card_height(rows, u);
-        if (y > iy && y + h > iy + ih) {  // next column, else next page
+        // (one pixel of slack: the list's rect is rounded to whole pixels, which at a small u is a visible part of
+        // a row; three cards that fill the column exactly must not turn the page for it)
+        if (y > iy && y + h > iy + ih + 1) {  // next column, else next page
             y = iy;
             if (++column == columns) column = 0, pages.emplace_back();
         }
@@ -268,7 +270,9 @@ void paint_contracts_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainte
     // D-007: NEXT PAGE holds no state: unlit on the main screen of two displays (status lamps only)
     if (l.next.w > 0) p.lamp(c, l.next, "NEXT PAGE", count > 1 ? Lamp::White : Lamp::Off, false);
     if (count > 1)
-        p.text(c, fmt::str("PAGE %d/%d", page + 1, count), 1.6f, k.text, l.page.right(), l.page.centery(), Anchor::MidRight, l.page.w);
+        // (a pixel skin's smallest face is wider than 8u at a small pixel size: the free band at its left as well)
+        p.text(c, fmt::str("PAGE %d/%d", page + 1, count), 1.6f, k.text, l.page.right(), l.page.centery(), Anchor::MidRight,
+               c.retro && c.retro->flat ? l.page.w + 5 * c.u : l.page.w);
     if (count) {
         for (size_t i = 0; i < pages[size_t(page)].size(); ++i) {
             const ContractCard& card = pages[size_t(page)][i];

@@ -64,6 +64,11 @@ public:
     /// is told by its denser net; pitch numbers and bearings are plain upright text at their projected places.
     struct Wire {
         Color bg, net, strong, horizon, label, bearing, marker, hot;
+        /// The pixel skins (retro_pixel.hpp): when set, the globe is this drawing (a two-tone pixel disc computed from
+        /// the attitude) instead of the net and its numbers.
+        std::function<void(Canvas&, double cx, double cy, double radius, const Basis& axes)> disc = nullptr;
+        /// When set, markers ("prograde" ... "maneuver") and the fixed boresight ("level") are this drawing (sprites).
+        std::function<void(Canvas&, const std::string& kind, Color ink, float x, float y)> symbol = nullptr;
     };
     std::optional<Wire> wire;
     /// Stale telemetry: the drawn attitude stays where it is (no smoothing towards an old sample) and the

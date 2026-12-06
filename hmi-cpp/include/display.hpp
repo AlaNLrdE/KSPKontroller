@@ -383,7 +383,7 @@ public:
     std::optional<Pt> last_node_marker;
     /// ORBIT draws its own title and INERTIAL caption (the apollo skin paints them on the bezel instead).
     bool panel_titles = true;
-    /// The skin drawn now: "classic", "apollo", "steampunk", "ksp1", "ksp2" or "terminal". The context reply's skin (simulator) wins over [display] skin.
+    /// The skin drawn now: "classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal" or "bit8". The context reply's skin (simulator) wins over [display] skin.
     const std::string& skin() const { return skin_; }
     static bool known_skin(const std::string& name);
     /// [display] skin = "auto": the game's own look, ksp2 for KSP2 Redux, ksp1 for KSP 1 and before any game answers.
@@ -668,6 +668,8 @@ private:
     std::unique_ptr<RetroSkin> retro_;
     bool crt_effects_ = true, glyph_flicker_ = true;
     bool wire_retro_ = false, camera_retro_ = false;
+    void resolve_skin(const Snapshot& snap);  ///< keyboard, context reply, [display] skin: before the frame's target is chosen
+    bool pixels_failed_ = false;             ///< no logical render target: a pixel skin is shown as terminal
     std::vector<uint32_t> retro_pixels_;
 };
 

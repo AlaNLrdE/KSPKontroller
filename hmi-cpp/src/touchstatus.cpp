@@ -8,6 +8,7 @@
 #include "flightdeck.hpp"
 #include "gameskin.hpp"
 #include "retroskin.hpp"
+#include "retro_pixel.hpp"
 #include "retro_terminal.hpp"
 #include "steampunk.hpp"
 #include "theme.hpp"
@@ -44,6 +45,7 @@ ChromeStyle chrome_style(const std::string& skin) {
         st.value = p.ink, st.label = p.dim, st.muted = p.dim;
         st.accent = p.hot, st.accent_ink = p.hot, st.band_ink = p.hot;
         if (*v == RetroVariant::Terminal) st.painter = terminal_chrome();
+        else st.painter = pixel_chrome(*v);
     } else if (skin == "ksp2") {  // KSP2 Redux's navy, violet rails and green lamps
         st.bg = {10, 14, 23}, st.rule = {66, 73, 155}, st.panel = {17, 20, 34}, st.frame = {117, 128, 157};
         st.value = {231, 235, 239}, st.label = {162, 172, 199}, st.muted = {140, 150, 180};

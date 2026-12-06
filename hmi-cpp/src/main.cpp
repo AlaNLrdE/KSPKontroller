@@ -32,6 +32,7 @@
 #include "cockpit.hpp"
 #include "controlstrip.hpp"
 #include "facilitytouch.hpp"
+#include "retro_pixel.hpp"
 #include "retroskin.hpp"
 #include "display.hpp"
 #include "dualscreen.hpp"
@@ -99,7 +100,7 @@ struct Args {
 void usage(FILE* out) {
     std::fprintf(out,
                  "usage: ksphmi [--config FILE] [--demo | --demo-eva | --demo-tracking | --demo-descent] [--address HOST] [--windowed | --desktop] [--size WxH]\n"
-                 "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2|terminal] [--monitor auto|N]\n"
+                 "              [--skin auto|classic|apollo|steampunk|ksp1|ksp2|terminal|bit8] [--monitor auto|N]\n"
                  "              [--screenshot FILE] [--seconds S] [--fps N] [--bench N [--bench-anim]] [--offscreen]\n"
                  "              [--layer-cache auto|on|off] [--no-audio] [--dual | --dual-rotated]\n"
                  "       ksphmi --splash [--screenshot FILE --size WxH [--splash-state STAGE]]\n\n"
@@ -116,7 +117,7 @@ void usage(FILE* out) {
                  "                     noflight (NOT IN FLIGHT) or sim (the SIMULATOR's LINK SEARCH)\n"
                  "  --demo-cameras N   with a demo: N synthetic cameras on the CAMERAS scene (default 3, 0 = none)\n"
                  "  --address HOST     kRPC server address (overrides the settings, disables discovery)\n"
-                 "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1, ksp2 or terminal\n"
+                 "  --skin NAME        auto (the game's look), classic, apollo, steampunk, ksp1, ksp2, terminal or bit8\n"
                  "  --windowed         window instead of full screen (development on a PC)\n"
                  "  --desktop          on the PC that runs the game (./ci hmi): fills the chosen secondary monitor\n"
                  "                     (full-screen desktop), else a window; KSPHMI_WSLG=1: always a window\n"
@@ -606,11 +607,13 @@ struct Screen {
 
     /// A point on the canvas the scene was laid out on -> the scene's own pixels, or nullopt outside the scene.
     std::optional<std::pair<int, int>> to_scene(double cx, double cy) const {
-        if (!dual()) return std::pair<int, int>{int(cx), int(cy)};
+        // A pixel skin lays the scene out on its logical canvas: a screen point is divided by the pixel size.
+        const int px = canvas ? canvas->pixels() : 1;
+        if (!dual()) return std::pair<int, int>{int(cx) / px, int(cy) / px};
         const Box& r = layout.scene;
         if (!r.contains(int(cx), int(cy))) return std::nullopt;
-        return std::pair<int, int>{int((cx - r.x) * layout.scene_px_w / std::max(1, r.w)),
-                                   int((cy - r.y) * layout.scene_px_h / std::max(1, r.h))};
+        return std::pair<int, int>{int((cx - r.x) * layout.scene_px_w / std::max(1, r.w)) / px,
+                                   int((cy - r.y) * layout.scene_px_h / std::max(1, r.h)) / px};
     }
 
     /// Dual: the scene (and the strip) turned and scaled onto the panel, ready for present().
@@ -1896,12 +1899,18 @@ int run(int argc, char** argv) {
                     // K1-06 / K2-42 / AP-22 / SP-28: the chrome in the skin's face and colours
                     const ChromeStyle chrome = chrome_style(s.display->skin());
                     s.overlay->retro = retro_guard(s.display->skin());  // a one-hue skin's chrome: guarded as its screens
+                    // A pixel skin: the chrome (ChromeStyle::painter) is painted on the overlay's logical canvas and
+                    // presented by whole pixels; the boxes hit are the same real ones.
+                    const auto variant = retro_variant(s.display->skin());
+                    const bool pixels = variant && is_pixel_variant(*variant) && s.display->canvas().pixels() > 1 &&
+                                        s.overlay->set_pixels(s.display->canvas().pixels());
+                    if (!pixels) s.overlay->set_pixels(1);
+                    s.overlay->set_target(nullptr);
+                    if (sheet.is_open()) sheet.layout(sheet_area(s), sheet_view());  // D-001
                     paint_control_strip(*s.overlay, s.strip, StripView{primary.scene, s.scene}, chrome);
                     paint_touch_status(*s.overlay, s.layout.status, status_shown, chrome);  // D-002
-                    if (sheet.is_open()) {                                                  // D-001
-                        sheet.layout(sheet_area(s), sheet_view());
-                        paint_touch_sheet(*s.overlay, sheet, chrome);
-                    }
+                    if (sheet.is_open()) paint_touch_sheet(*s.overlay, sheet, chrome);
+                    if (pixels) s.overlay->present_pixels();
                     s.overlay_dirty = false;
                 }
                 if (s.dual()) s.compose();

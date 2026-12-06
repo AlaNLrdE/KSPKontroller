@@ -44,7 +44,7 @@ The window
 
 * **Game**: *Flight*; *Space center* (the board gets no telemetry and goes idle, the HMI shows
   ``NOT IN FLIGHT``); *KSP closed* (kRPC ports closed: the HMI shows ``OFFLINE`` and reconnects when the
-  game "starts" again). *HMI skin* (``config`` / ``classic`` / ``apollo`` / ``steampunk`` / ``ksp1`` / ``ksp2`` / ``terminal``, or ``--skin``) adds
+  game "starts" again). *HMI skin* (``config`` / ``classic`` / ``apollo`` / ``steampunk`` / ``ksp1`` / ``ksp2`` / ``terminal`` / ``bit8``, or ``--skin``) adds
   ``skin=<name>`` to the UDP 50002 context reply: the Pi HMI switches its look at once (``config`` sends no
   field, as KSPSerialIO, so the HMI's own setting decides). Changes are logged as ``HMI skin ...``.
   *VAB ship* picks what the ``KSPHMI`` kRPC service (``KSPSerialIO.Hmi.dll`` in the game) reports in the VAB and
@@ -296,7 +296,8 @@ Web control page
 ``--web-port PORT`` (``--web-host``, default all interfaces) serves ``tools/kspsim/webcontrol.py``, a standard
 library HTTP page without external scripts: scenarios, pause/resume, time warp, scene, throttle, STAGE, SAS/RCS
 and the other game flags, SAS mode, the Mun as target, a maneuver node, contract completion or failure, the HMI's
-numpad remote (scene steps, side/system views, skins 1-5, map keys), the VAB ship; and what is going on: the
+numpad remote (scene steps, side/system views, skins 1-5, map keys), the retro skins by name (``terminal``, ``bit8``
+and ``config``, sent as ``skin=`` on the context channel since they have no numpad key), the VAB ship; and what is going on: the
 vessel, pending events, the kRPC clients connected (name, address, calls, streams) and every procedure served.
 ``GET /api/state`` and ``POST /api/action`` (``{"action": ..., "value": ...}``) are the same as JSON for scripts.
 POSTs must be same-origin JSON. There is no PIN: the page drives the simulator only, never the game; use

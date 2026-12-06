@@ -7,6 +7,7 @@
 #include <stdexcept>
 
 #include "log.hpp"
+#include "pixfont.hpp"
 
 namespace ksphmi {
 
@@ -93,18 +94,56 @@ Font::Font(SDL_Renderer* renderer, const std::string& path, int px, bool bold) :
     }
 }
 
+Font::Font(SDL_Renderer* renderer, int face, int scale)
+    : renderer_(renderer), face_(face ? 1 : 0), scale_(std::max(1, scale)) {
+    const pixfont::Metrics m = pixfont::metrics(face_ ? pixfont::Face::Normal : pixfont::Face::Tiny);
+    height_ = m.h * scale_;
+    px_ = height_;
+    atlas_w_ = atlas_h_ = 16 * (m.w * scale_ + 1) + 2;  // room for ~200 glyphs
+    atlas_ = gpu::create(renderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, atlas_w_, atlas_h_);
+    if (!atlas_) throw std::runtime_error(std::string("cannot create the glyph atlas: ") + SDL_GetError());
+    SDL_SetTextureBlendMode(atlas_, SDL_BLENDMODE_BLEND);
+    SDL_SetTextureScaleMode(atlas_, SDL_ScaleModeNearest);
+    std::vector<uint32_t> zero(static_cast<size_t>(atlas_w_) * atlas_h_, 0);
+    SDL_UpdateTexture(atlas_, nullptr, zero.data(), atlas_w_ * 4);
+}
+
 Font::~Font() {
     if (atlas_) gpu::destroy(atlas_);
     if (font_) TTF_CloseFont(font_);
 }
 
 int Font::kerning(uint32_t previous, uint32_t current) const {
+    if (!font_) return 0;
     return TTF_GetFontKerningSizeGlyphs32(font_, previous, current);
 }
 
 const Font::Glyph& Font::glyph(uint32_t cp) {
     auto it = glyphs_.find(cp);
     if (it != glyphs_.end()) return it->second;
+    if (!font_) {  // a bitmap face: white dots, `scale_` px each; a box for a character the face lacks
+        const pixfont::Face face = face_ ? pixfont::Face::Normal : pixfont::Face::Tiny;
+        const pixfont::Metrics m = pixfont::metrics(face);
+        const uint32_t shown = pixfont::folded(cp);
+        if (shown != cp) return glyphs_[cp] = glyph(shown);
+        Glyph g;
+        g.advance = m.advance * scale_;
+        const int gw = m.w * scale_, gh = m.h * scale_;
+        if (cp != ' ') {
+            if (pen_x_ + gw + 1 > atlas_w_) pen_x_ = 1, pen_y_ += gh + 1;
+            if (pen_y_ + gh + 1 > atlas_h_) return glyphs_[cp] = cp == '?' ? g : glyph('?');
+            std::vector<uint32_t> px(static_cast<size_t>(gw) * gh, 0);
+            for (int y = 0; y < gh; ++y) {
+                const uint8_t bits = pixfont::row(face, cp, y / scale_);
+                for (int x = 0; x < gw; ++x)
+                    if (bits & (1 << (m.w - 1 - x / scale_))) px[static_cast<size_t>(y) * gw + x] = 0xffffffffu;
+            }
+            g.src = {pen_x_, pen_y_, gw, gh};
+            SDL_UpdateTexture(atlas_, &g.src, px.data(), gw * 4);
+            pen_x_ += gw + 1;
+        }
+        return glyphs_[cp] = g;
+    }
     if (cp != '?' && !TTF_GlyphIsProvided32(font_, cp)) return glyphs_[cp] = glyph('?');
     Glyph g;
     int minx = 0, maxx = 0, miny = 0, maxy = 0, advance = 0;
@@ -148,7 +187,10 @@ Canvas::Canvas(SDL_Renderer* renderer, int width, int height, bool antialias, st
     indices_.reserve(1 << 17);
 }
 
-Canvas::~Canvas() { fonts_.clear(); }
+Canvas::~Canvas() {
+    fonts_.clear();
+    if (pixel_tex_) gpu::destroy(pixel_tex_);
+}
 
 void Canvas::flush() {
     if (!indices_.empty()) {
@@ -199,6 +241,123 @@ bool same_rgb(Color a, Color b) { return a.r == b.r && a.g == b.g && a.b == b.b;
 Color with_alpha(Color c, uint8_t a) { return Color{c.r, c.g, c.b, a}; }
 }  // namespace
 
+Color Canvas::Retro::nearest(Color c) const {
+    Color best = bg;
+    long least = -1;
+    for (int i = 0; i < colors; ++i) {
+        const Color& p = palette[i];
+        // weighted by the eye's sensitivity, plus the difference in colourfulness: a grey stays a grey
+        const long dr = long(c.r) - p.r, dg = long(c.g) - p.g, db = long(c.b) - p.b;
+        const long cs = std::max({c.r, c.g, c.b}) - std::min({c.r, c.g, c.b});
+        const long ps = std::max({p.r, p.g, p.b}) - std::min({p.r, p.g, p.b});
+        const long d = 3 * dr * dr + 4 * dg * dg + 2 * db * db + 2 * (cs - ps) * (cs - ps);
+        if (least < 0 || d < least) least = d, best = p;
+    }
+    return best;
+}
+
+bool Canvas::flat_ink(Color& c) const {
+    if (c.a < 128) return false;
+    c = retro->nearest(c);
+    c.a = 255;
+    return true;
+}
+
+void Canvas::pixel_rects(const std::vector<SDL_Rect>& rects, Color c) {
+    if (rects.empty()) return;
+    flush();
+    SDL_SetRenderDrawColor(renderer_, c.r, c.g, c.b, 255);
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+    SDL_RenderFillRects(renderer_, rects.data(), static_cast<int>(rects.size()));
+    SDL_SetRenderDrawBlendMode(renderer_, blend_);
+}
+
+// Bresenham from a to b on whole pixels (the pixel at floor(x), floor(y)), as runs along the major axis; a thick
+// line is the same run widened across the minor axis.
+void Canvas::pixel_line(Pt a, Pt b, int t, std::vector<SDL_Rect>& out) const {
+    int x0 = static_cast<int>(std::floor(a.x)), y0 = static_cast<int>(std::floor(a.y));
+    const int x1 = static_cast<int>(std::floor(b.x)), y1 = static_cast<int>(std::floor(b.y));
+    const int limit = 4 * (w + h) + 64;  // a far-away end point: the clip check passed, never loop for long
+    if (std::abs(x1 - x0) > limit || std::abs(y1 - y0) > limit) return;
+    const int dx = std::abs(x1 - x0), dy = -std::abs(y1 - y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    const bool steep = -dy > dx;
+    const int off = (t - 1) / 2;
+    int err = dx + dy, run_x = x0, run_y = y0, len = 1;
+    auto emit = [&](int ex, int ey) {
+        if (steep) out.push_back({run_x - off, std::min(run_y, ey), t, std::abs(ey - run_y) + 1});
+        else out.push_back({std::min(run_x, ex), run_y - off, std::abs(ex - run_x) + 1, t});
+    };
+    (void)len;
+    int px = x0, py = y0;
+    while (true) {
+        if (x0 == x1 && y0 == y1) break;
+        const int e2 = 2 * err;
+        int nx = x0, ny = y0;
+        if (e2 >= dy) err += dy, nx += sx;
+        if (e2 <= dx) err += dx, ny += sy;
+        if (steep ? nx != run_x : ny != run_y) {  // the minor coordinate steps: close the run
+            emit(px, py);
+            run_x = nx, run_y = ny;
+        }
+        x0 = nx, y0 = ny;
+        px = x0, py = y0;
+    }
+    emit(px, py);
+}
+
+bool Canvas::set_pixels(int scale) {
+    if (scale <= 1) scale = 1;
+    if (scale == pixel_scale_) return true;
+    flush();
+    if (pixel_scale_ > 1) {  // back to the real screen
+        w = real_w_, h = real_h_, u *= pixel_scale_;
+        aa_ = real_aa_;
+        gpu::destroy(pixel_tex_), pixel_tex_ = nullptr;
+        pixel_scale_ = 1;
+        clip_ = Rect(-1, -1, -1, -1);
+        SDL_SetRenderTarget(renderer_, screen_);
+        set_clip(Rect(0, 0, w, h));
+    }
+    if (scale == 1) return true;
+    if (w / scale < 16 || h / scale < 16 || !SDL_RenderTargetSupported(renderer_)) return false;
+    SDL_Texture* t = gpu::create(renderer_, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_TARGET, w / scale, h / scale);
+    if (!t) return false;
+    SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+    SDL_SetTextureScaleMode(t, SDL_ScaleModeNearest);
+    pixel_tex_ = t;
+    real_w_ = w, real_h_ = h, real_aa_ = aa_;
+    pixel_scale_ = scale;
+    w /= scale, h /= scale, u /= scale;
+    aa_ = false;
+    clip_ = Rect(-1, -1, -1, -1);
+    SDL_SetRenderTarget(renderer_, pixel_tex_);
+    set_clip(Rect(0, 0, w, h));
+    SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+    SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+    SDL_RenderClear(renderer_);
+    SDL_SetRenderDrawBlendMode(renderer_, blend_);
+    return true;
+}
+
+void Canvas::present_pixels() {
+    if (pixel_scale_ <= 1 || !pixel_tex_) return;
+    flush();
+    SDL_SetRenderTarget(renderer_, screen_);
+    SDL_RenderSetClipRect(renderer_, nullptr);
+    if (w * pixel_scale_ != real_w_ || h * pixel_scale_ != real_h_) {  // the remainder: cleared, never stale
+        SDL_SetRenderDrawBlendMode(renderer_, SDL_BLENDMODE_NONE);
+        SDL_SetRenderDrawColor(renderer_, 0, 0, 0, 0);
+        SDL_RenderClear(renderer_);
+        SDL_SetRenderDrawBlendMode(renderer_, blend_);
+    }
+    const SDL_Rect dst{0, 0, w * pixel_scale_, h * pixel_scale_};
+    SDL_SetTextureColorMod(pixel_tex_, 255, 255, 255);
+    SDL_SetTextureAlphaMod(pixel_tex_, 255);
+    SDL_RenderCopy(renderer_, pixel_tex_, nullptr, &dst);
+    // The real screen stays selected (a read-back or present follows); set_target(nullptr) selects the logical
+    // canvas again and applies its clip there.
+}
+
 Color Canvas::Retro::shape(Color c) const {
     for (const Color& step : {bg, faint, dim, ink, value, hot})
         if (same_rgb(c, step)) return c;
@@ -223,6 +382,24 @@ Color Canvas::Retro::text(Color c) const {
 }
 
 void retro_quantise(uint32_t* argb, size_t count, const Canvas::Retro& ramp) {
+    if (ramp.flat) {  // a pixel skin: the nearest palette colour, and no partial alpha
+        uint32_t last = 0, last_out = 0;
+        bool have = false;
+        for (size_t i = 0; i < count; ++i) {
+            const uint32_t p = argb[i];
+            if ((p >> 24) < 128) {
+                argb[i] = 0;
+                continue;
+            }
+            const uint32_t rgb = p & 0xffffffu;
+            if (!have || rgb != last) {
+                const Color n = ramp.nearest(Color{uint8_t(rgb >> 16), uint8_t(rgb >> 8), uint8_t(rgb)});
+                last = rgb, last_out = 0xff000000u | uint32_t(n.r) << 16 | uint32_t(n.g) << 8 | n.b, have = true;
+            }
+            argb[i] = last_out;
+        }
+        return;
+    }
     const Color steps[6] = {ramp.bg, ramp.faint, ramp.dim, ramp.ink, ramp.value, ramp.hot};
     uint32_t packed[6];
     for (int i = 0; i < 6; ++i) packed[i] = uint32_t(steps[i].r) << 16 | uint32_t(steps[i].g) << 8 | steps[i].b;
@@ -281,7 +458,7 @@ void Canvas::set_screen(SDL_Texture* texture) {
 
 void Canvas::set_target(SDL_Texture* texture) {
     flush();
-    SDL_SetRenderTarget(renderer_, texture ? texture : screen_);
+    SDL_SetRenderTarget(renderer_, texture ? texture : pixel_tex_ ? pixel_tex_ : screen_);
     Rect keep = clip_;
     clip_ = Rect(-1, -1, -1, -1);  // force set_clip to apply it to this target
     set_clip(keep);
@@ -301,6 +478,12 @@ void Canvas::blit(SDL_Texture* texture, const Rect& src, const Rect& dst) {
 
 void Canvas::fill_rect(float x, float y, float rw, float rh, Color c) {
     if (rw <= 0 || rh <= 0) return;
+    if (flat() && blend_ == SDL_BLENDMODE_BLEND) {  // whole pixels: the edges rounded, never a row lost
+        if (!flat_ink(c)) return;
+        const float x1 = std::floor(x + rw + .5f), y1 = std::floor(y + rh + .5f);
+        x = std::floor(x + .5f), y = std::floor(y + .5f);
+        rw = std::max(1.0f, x1 - x), rh = std::max(1.0f, y1 - y);
+    }
     if (guarded()) {  // a background fill clears, a thin fill is a stroke, anything else becomes its outline
         const RetroRaw raw(*this);
         const Color m = retro->shape(c);
@@ -351,6 +534,7 @@ void Canvas::check_mark(float x, float cy, float h, Color c) {
 
 void Canvas::polygon(const std::vector<Pt>& p, Color c, bool feather) {
     if (p.size() < 3) return;
+    if (flat() && !flat_ink(c)) return;
     if (guarded()) {
         const RetroRaw raw(*this);
         const Color m = retro->shape(c);
@@ -399,6 +583,12 @@ void Canvas::polygon(const std::vector<Pt>& p, Color c, bool feather) {
 
 void Canvas::gradient_polygon(const std::vector<Pt>& p, const std::vector<Color>& colors) {
     if (p.size() < 3 || colors.size() != p.size()) return;
+    if (flat()) {  // no gradients: the mean colour, or nothing when it fades out
+        int r = 0, g = 0, b = 0, a = 0;
+        for (const Color& k : colors) r += k.r, g += k.g, b += k.b, a += k.a;
+        const int n = static_cast<int>(colors.size());
+        return polygon(p, Color{uint8_t(r / n), uint8_t(g / n), uint8_t(b / n), uint8_t(a / n)}, false);
+    }
     if (guarded()) {  // a glow fading to nothing is not drawn; a shaded face is outlined in its brightest step
         Color best = colors[0];
         for (const Color& k : colors) {
@@ -419,6 +609,7 @@ void Canvas::gradient_polygon(const std::vector<Pt>& p, const std::vector<Color>
 }
 
 void Canvas::rounded_rect(const Rect& r, float radius, Color c) {
+    if (flat()) return fill_rect(float(r.x), float(r.y), float(r.w), float(r.h), c);  // square corners
     if (guarded()) return fill_rect(float(r.x), float(r.y), float(r.w), float(r.h), c);  // square corners, outlined
     float rr = std::floor(std::min({radius, r.w / 2.0f, r.h / 2.0f}));
     if (rr < 1 || c.a < 255) {  // translucent: one polygon, so no overlap is blended twice
@@ -487,6 +678,20 @@ bool Canvas::outside(float x0, float y0, float x1, float y1) const {
 
 void Canvas::circle(float cx, float cy, float radius, Color c) {
     if (radius <= 0 || outside(cx - radius, cy - radius, cx + radius, cy + radius)) return;
+    if (flat()) {  // a scanline disc on whole pixels
+        if (!flat_ink(c)) return;
+        std::vector<SDL_Rect> rows;
+        const float rr = std::max(radius, .6f);
+        for (int yy = static_cast<int>(std::floor(cy - rr)); yy <= static_cast<int>(std::ceil(cy + rr)); ++yy) {
+            const float dy = yy + .5f - cy;
+            if (std::fabs(dy) > rr) continue;
+            const float half = std::sqrt(rr * rr - dy * dy);
+            const int x0 = static_cast<int>(std::ceil(cx - half - .5f)), x1 = static_cast<int>(std::floor(cx + half - .5f));
+            if (x1 >= x0) rows.push_back({x0, yy, x1 - x0 + 1, 1});
+        }
+        if (rows.empty()) rows.push_back({static_cast<int>(std::floor(cx)), static_cast<int>(std::floor(cy)), 1, 1});
+        return pixel_rects(rows, c);
+    }
     if (guarded()) {
         const RetroRaw raw(*this);
         const Color m = retro->shape(c);
@@ -521,6 +726,24 @@ void Canvas::circle(float cx, float cy, float radius, Color c) {
 
 void Canvas::arc(float cx, float cy, float radius, double start, double stop, float width, Color c) {
     if (radius <= 0 || width <= 0 || outside(cx - radius, cy - radius, cx + radius, cy + radius)) return;
+    if (flat()) {  // points along the middle of the band, a square brush as wide as the band
+        if (!flat_ink(c)) return;
+        while (stop < start) stop += TAU;
+        const int t = std::max(1, static_cast<int>(width + .5f));
+        const float mid = std::max(.5f, radius - width / 2);
+        const int n = std::max(8, static_cast<int>((stop - start) * mid * 1.5f));
+        std::vector<SDL_Rect> dots;
+        int lx = INT32_MIN, ly = INT32_MIN;
+        for (int i = 0; i <= n; ++i) {
+            const double a = start + (stop - start) * i / n;
+            const int x = static_cast<int>(std::floor(cx + mid * std::cos(a) - (t - 1) / 2.0f));
+            const int y = static_cast<int>(std::floor(cy - mid * std::sin(a) - (t - 1) / 2.0f));
+            if (x == lx && y == ly) continue;
+            dots.push_back({x, y, t, t});
+            lx = x, ly = y;
+        }
+        return pixel_rects(dots, c);
+    }
     if (guarded()) {
         const RetroRaw raw(*this);
         const Color m = retro->shape(c);
@@ -569,6 +792,15 @@ void Canvas::ring(float cx, float cy, float radius, float width, Color c) {
 }
 
 void Canvas::line(Pt a, Pt b, float width, Color c) {
+    if (flat()) {
+        if (!flat_ink(c)) return;
+        const float pad = width + 2;
+        if (outside(std::min(a.x, b.x) - pad, std::min(a.y, b.y) - pad, std::max(a.x, b.x) + pad, std::max(a.y, b.y) + pad))
+            return;
+        std::vector<SDL_Rect> runs;
+        pixel_line(a, b, std::max(1, static_cast<int>(width + .5f)), runs);
+        return pixel_rects(runs, c);
+    }
     if (guarded()) {
         const Color m = retro->shape(c);
         c = m;
@@ -598,6 +830,19 @@ void Canvas::line(Pt a, Pt b, float width, Color c) {
 }
 
 void Canvas::polyline(const std::vector<Pt>& p, bool closed, float width, Color c) {
+    if (flat()) {  // one batch for the whole line
+        if (!flat_ink(c) || p.size() < 2) return;
+        const int t = std::max(1, static_cast<int>(width + .5f));
+        std::vector<SDL_Rect> runs;
+        auto seg = [&](Pt a, Pt b) {
+            const float pad = width + 2;
+            if (!outside(std::min(a.x, b.x) - pad, std::min(a.y, b.y) - pad, std::max(a.x, b.x) + pad, std::max(a.y, b.y) + pad))
+                pixel_line(a, b, t, runs);
+        };
+        for (size_t i = 1; i < p.size(); ++i) seg(p[i - 1], p[i]);
+        if (closed && p.size() > 2) seg(p.back(), p.front());
+        return pixel_rects(runs, c);
+    }
     if (guarded()) {
         const RetroRaw raw(*this);
         const Color m = retro->shape(c);
@@ -628,6 +873,10 @@ void Canvas::copy(SDL_Texture* texture, const SDL_Rect& src, const SDL_FRect& ds
 
 void Canvas::image(SDL_Texture* texture, float x, float y, float iw, float ih, Color mod) {
     if (retro && retro_textures_ == 0) return;
+    if (flat()) {  // never a translucent copy: the texture's own pixels are in the palette, a blend would not be
+        if (mod.a < 128) return;
+        mod = Color{255, 255, 255, 255};
+    }
     if (!aa_) {
         int tw = 0, th = 0;
         SDL_QueryTexture(texture, nullptr, nullptr, &tw, &th);
@@ -648,13 +897,29 @@ std::string Canvas::use_font(const std::string& path) {
 }
 
 Font& Canvas::font_px(int px, bool bold) {
+    if (flat()) return bitmap_font(px);
     auto key = std::make_tuple(font_path_, px, bold);
     auto it = fonts_.find(key);
     if (it == fonts_.end()) it = fonts_.emplace(key, std::make_unique<Font>(renderer_, font_path_, px, bold)).first;
     return *it->second;
 }
 
-Font& Canvas::font(float size_units, bool bold) { return font_px(std::max(8, static_cast<int>(size_units * u)), bold); }
+// The pixel skins' faces by nominal size (retro_pixel.hpp "Lettering"): the 5x7 face at 1x from the floor up, at 2x
+// and 3x where the layout's size has room for the wider cell, and the 3x5 tiny face at the readable floor (2.0u and
+// below, or under 7 logical pixels): what the fitters shrink a legend to before they shorten it.
+Font& Canvas::bitmap_font(double px) {
+    const bool tiny = px < 7.0 || px <= 2.0 * u + .01;
+    const int scale = tiny ? 1 : px >= 27.0 ? 3 : px >= 17.0 ? 2 : 1;
+    const auto key = std::make_tuple(std::string("#pixfont"), (tiny ? 0 : 10) + scale, false);
+    auto it = fonts_.find(key);
+    if (it == fonts_.end()) it = fonts_.emplace(key, std::make_unique<Font>(renderer_, tiny ? 0 : 1, scale)).first;
+    return *it->second;
+}
+
+Font& Canvas::font(float size_units, bool bold) {
+    if (flat()) return bitmap_font(size_units * u);
+    return font_px(std::max(8, static_cast<int>(size_units * u)), bold);
+}
 
 namespace {
 /// The one-hue retro skins letter in capitals only (ASCII; anything else is drawn as written).
@@ -692,7 +957,14 @@ int Canvas::text_width(Font& f, const std::string& s) {
 
 Rect Canvas::text(const std::string& s, float size_units, Color c, double x, double y, Anchor anchor) {
     c = ink(c);
-    if (retro) c = retro->text(c);
+    bool unseen = false;
+    if (flat()) {  // lettering is opaque and in the palette; a faded text keeps a readable step, never black on black
+        const bool dark = int(c.r) + c.g + c.b < 120;
+        unseen = c.a < 60;
+        Color m = retro->nearest(Color{uint8_t(c.r * c.a / 255), uint8_t(c.g * c.a / 255), uint8_t(c.b * c.a / 255), 255});
+        if (!dark && retro->is_bg(m)) m = retro->dim;
+        c = m;
+    } else if (retro) c = retro->text(c);
     Font& f = font(size_units);
     int tw = text_width(f, s), th = f.height();
     int ix = static_cast<int>(x), iy = static_cast<int>(y);
@@ -705,7 +977,11 @@ Rect Canvas::text(const std::string& s, float size_units, Color c, double x, dou
         case Anchor::MidLeft: r.y = iy - th / 2; break;
         case Anchor::MidRight: r.x = ix - tw, r.y = iy - th / 2; break;
     }
-    if (measuring_) return r;
+    if (measuring_) {
+        if (flat()) r.h += 2;  // a bitmap face has no leading of its own: stacked lines get it from the measure
+        return r;
+    }
+    if (unseen) return r;
     SDL_Texture* atlas = f.texture();
     float aw = 0, ah = 0;
     {
