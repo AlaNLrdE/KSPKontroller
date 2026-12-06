@@ -1470,42 +1470,68 @@ void Display::waiting(const Snapshot& snap, double now) {
     // The main screen's portrait canvas (two displays): a larger illustration under the header and the sentences
     // wrapped to the width, the same type sizes as the landscape screen.
     const bool tall = main_portrait(c_);
-    const double cx = c_.w / 2.0, cy = tall ? 70 * u : c_.h * 0.5;
-    const double k = tall ? 1.8 : 1.0, oy = cy - (tall ? 24 : 12) * u;  // the illustration's scale and centre
-    // A small moon circling a planet, so a frozen screen is easy to tell from a waiting one.
-    orbit_art_->body(c_, "Kerbin", cx, oy, 6 * k * u, false);
-    double ang = waiting_sweep_angle("classic", now);  // the radar ping follows it
-    c_.ring(static_cast<float>(cx), static_cast<float>(oy), static_cast<float>(11 * k * u),
-            std::max(1.0f, static_cast<float>(static_cast<int>(0.25 * u))), GRID);
-    c_.circle(static_cast<float>(cx + 11 * k * u * std::cos(ang)), static_cast<float>(oy + 11 * k * u * std::sin(ang)),
-              static_cast<float>(1.2 * (tall ? 1.4 : 1.0) * u), ACCENT);
-    // The caption every skin's waiting screen carries (R-035): 2.2u LABEL #7A8CA4, its top 2u below the orbit ring
-    // (ring bottom at cy - 1u), clear of the moon's 1.2u dot and above the 8u headline at cy + 4u.
-    c_.text("LINK SEARCH / ILLUSTRATION", 2.2, LABEL, cx, cy + 1 * u, Anchor::MidTop);
+    const double cx = c_.w / 2.0;
     bool no_vessel = snap.state == State::NoVessel;
     const bool sim = !snap.source_label.empty();
-    c_.text(no_vessel ? "Not in flight" : sim ? "Waiting for the simulator" : "Waiting for KSP", 8, VALUE, cx, cy + 4 * u,
-            Anchor::MidTop);
+    const std::string headline = no_vessel ? "Not in flight" : sim ? "Waiting for the simulator" : "Waiting for KSP";
     const std::string hint = no_vessel ? "Launch or switch to a vessel to see its orbit"
                              : sim     ? "This screen follows kspsim on this Pi (kRPC 50010): GAME / SIMULATOR on its page :8090"
                                        : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)";
-    const std::string detail =
-        snap.detail.empty() ? "" : clip_utf8(shown_address(snap.detail, {config().krpc.address}), 110);
-    if (!tall) {
-        c_.text(hint, 3.4, LABEL, cx, cy + 13 * u, Anchor::MidTop);
-        if (!detail.empty()) c_.text(detail, 2.8, MUTED, cx, cy + 19 * u, Anchor::MidTop);
-    } else {
-        double y = cy + 14 * u;
-        auto block = [&](const std::string& text, float units, Color color, double step) {
-            const auto measure = [&](const std::string& t) { return double(c_.text_width(c_.font(units), t)); };
-            for (const auto& line : wrap_words(text, c_.w - 8 * u, measure)) {
-                c_.text(line, units, color, cx, y, Anchor::MidTop);
-                y += step * u;
-            }
+    const double ang = waiting_sweep_angle("classic", now);  // the radar ping follows it
+    const float thin = std::max(1.0f, static_cast<float>(static_cast<int>(0.25 * u)));
+    // The planet only from the game's own look of Kerbin in the look cache (user, 2026-12-05): never the stock
+    // illustration. Without it the text takes the illustration's place.
+    if (!WaitingGlobe::shown(snap)) {
+        const std::string detail =
+            snap.detail.empty() ? "" : clip_utf8(shown_address(snap.detail, {config().krpc.address}), 220);
+        const auto measure = [&](float units) {
+            return [this, units](const std::string& t) { return double(c_.text_width(c_.font(units), t)); };
         };
-        block(hint, 3.4f, LABEL, 4.8);
+        const auto hint_lines = wrap_words(hint, c_.w - 8 * u, measure(3.4f));
+        const auto detail_lines = detail.empty() ? std::vector<std::string>{} : wrap_words(detail, c_.w - 8 * u, measure(2.8f));
+        const double scan = 2.6 * u;  // a small scan ring with its dot, so a frozen screen is easy to tell
+        const double block = 2 * scan + 2.5 * u + 10 * u + hint_lines.size() * 4.8 * u + 1.6 * u + detail_lines.size() * 4.0 * u;
+        const double top = 12 * u, bottom = c_.h - 14.5 * u;
+        double y = top + std::max(0.0, (bottom - top - block) / 2);
+        c_.ring(static_cast<float>(cx), static_cast<float>(y + scan), static_cast<float>(scan), thin, GRID);
+        c_.circle(static_cast<float>(cx + scan * std::cos(ang)), static_cast<float>(y + scan + scan * std::sin(ang)),
+                  static_cast<float>(.8 * u), ACCENT);
+        y += 2 * scan + 2.5 * u;
+        c_.text(headline, 8, VALUE, cx, y, Anchor::MidTop);
+        y += 10 * u;
+        for (const auto& line : hint_lines) c_.text(line, 3.4, LABEL, cx, y, Anchor::MidTop), y += 4.8 * u;
         y += 1.6 * u;
-        if (!detail.empty()) block(detail, 2.8f, MUTED, 4.0);
+        for (const auto& line : detail_lines) c_.text(line, 2.8, MUTED, cx, y, Anchor::MidTop), y += 4.0 * u;
+    } else {
+        const double cy = tall ? 70 * u : c_.h * 0.5;
+        const double k = tall ? 1.8 : 1.0, oy = cy - (tall ? 24 : 12) * u;  // the illustration's scale and centre
+        // A small moon circling the planet, so a frozen screen is easy to tell from a waiting one.
+        waiting_globe_.draw(c_, snap, cx, oy, 6 * k * u, false);
+        c_.ring(static_cast<float>(cx), static_cast<float>(oy), static_cast<float>(11 * k * u), thin, GRID);
+        c_.circle(static_cast<float>(cx + 11 * k * u * std::cos(ang)), static_cast<float>(oy + 11 * k * u * std::sin(ang)),
+                  static_cast<float>(1.2 * (tall ? 1.4 : 1.0) * u), ACCENT);
+        // The caption every skin's waiting screen carries (R-035): 2.2u LABEL #7A8CA4, its top 2u below the orbit ring
+        // (ring bottom at cy - 1u), clear of the moon's 1.2u dot and above the 8u headline at cy + 4u.
+        c_.text("LINK SEARCH / ILLUSTRATION", 2.2, LABEL, cx, cy + 1 * u, Anchor::MidTop);
+        c_.text(headline, 8, VALUE, cx, cy + 4 * u, Anchor::MidTop);
+        const std::string detail =
+            snap.detail.empty() ? "" : clip_utf8(shown_address(snap.detail, {config().krpc.address}), 110);
+        if (!tall) {
+            c_.text(hint, 3.4, LABEL, cx, cy + 13 * u, Anchor::MidTop);
+            if (!detail.empty()) c_.text(detail, 2.8, MUTED, cx, cy + 19 * u, Anchor::MidTop);
+        } else {
+            double y = cy + 14 * u;
+            auto block = [&](const std::string& text, float units, Color color, double step) {
+                const auto measure = [&](const std::string& t) { return double(c_.text_width(c_.font(units), t)); };
+                for (const auto& line : wrap_words(text, c_.w - 8 * u, measure)) {
+                    c_.text(line, units, color, cx, y, Anchor::MidTop);
+                    y += step * u;
+                }
+            };
+            block(hint, 3.4f, LABEL, 4.8);
+            y += 1.6 * u;
+            if (!detail.empty()) block(detail, 2.8f, MUTED, 4.0);
+        }
     }
     // Where to find this display (SSH, deploys) and where it looks for the game.
     c_.text(std::string("KSP KONTROLLER HMI build ") + build_id(), 2.6, MUTED, cx, c_.h - 13.5 * u, Anchor::MidTop);

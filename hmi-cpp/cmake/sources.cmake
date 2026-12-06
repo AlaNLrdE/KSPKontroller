@@ -76,6 +76,7 @@ set(KSPHMI_UI_SOURCES
   src/mechjebpage.cpp
   src/navball.cpp
   src/orbitart.cpp
+  src/waitglobe.cpp
   src/orbitscene.cpp
   src/glyphs.cpp
   src/tracking.cpp

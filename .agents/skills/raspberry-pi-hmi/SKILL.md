@@ -744,6 +744,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   cache `~/.cache/ksphmi/looks/<name>-<hash>.png`. Offscreen renders use SDL's software renderer, which samples
   geometry textures nearest (blocky); the Pi's GL renderer filters them linearly (blurry at 512 px). Before/after
   frames: `KSPHMI_SHOTS=DIR ksphmi_render_tests map_view_draws` (synthetic planet, never game textures).
+- **Waiting-screen planet (2026-12-05, docs/hmi.rst)**: LINK SEARCH / NOT IN FLIGHT draw Kerbin only from the game's
+  look cache (`waitglobe.cpp`, MAP VIEW's `ray_cast_sphere` via `render_globe`), never the stock BMP; no cached
+  `Kerbin-*.png` or a SIM source = no planet, text layout instead (art keys carry globe/text). Render tests set
+  `KSPHMI_LOOK_CACHE` to an empty dir in main (else this machine's cache leaks into frames); `FakeLookCache` writes a
+  synthetic magenta/orange look. Frames: `KSPHMI_SHOTS=D ksphmi_render_tests waiting_screens_draw`.
 - **Off-axis spheres (2026-12-04, Minmus)**: in perspective a sphere off the view's axis projects to an ellipse
   larger than `f * R / sqrt(D^2 - R^2)` (8 % at 60 degrees' field): anything drawn as a circle of that radius (rim,
   halo, the cached square) sits inside the mesh or clips it. Use the projected limb circle (centre at

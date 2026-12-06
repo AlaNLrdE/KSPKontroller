@@ -9,6 +9,7 @@
 #include "model.hpp"
 #include "netinfo.hpp"
 #include "orbitart.hpp"
+#include "waitglobe.hpp"
 namespace ksphmi {
 class Display;
 std::string game_skin_font(bool redux);
@@ -40,6 +41,7 @@ class GameSkin {
     double failed_at_ = -1e9;  ///< last failed art build: retried a second later, plain background meanwhile
     std::string failed_key_;
     OrbitArt orbit_art_;
+    WaitingGlobe waiting_globe_;  ///< the waiting screen's planet: the game's cached look only
     NetInfo net_;
 };
 }  // namespace ksphmi

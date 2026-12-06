@@ -22,6 +22,7 @@
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
 #include "vesselscene.hpp"
+#include "waitglobe.hpp"
 #include "config.hpp"
 #include "mechjebinput.hpp"
 #include "model.hpp"
@@ -650,6 +651,7 @@ private:
     Rect popup_rect_;  ///< where the last frame drew a popup (w = 0: none)
     int mechjeb_path_ = -1;  ///< ascent path of the last MechJeb frame (its layout)
     std::unique_ptr<OrbitArt> orbit_art_;
+    WaitingGlobe waiting_globe_;  ///< the waiting screen's planet: the game's cached look only
     std::unique_ptr<OrbitArt> target_art_;  ///< the target body's own cached material
     std::unique_ptr<ApolloSkin> apollo_;
     std::unique_ptr<ApolloSkin> steampunk_;

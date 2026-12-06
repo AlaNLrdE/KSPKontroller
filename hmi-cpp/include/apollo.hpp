@@ -20,6 +20,7 @@
 #include "config.hpp"
 #include "model.hpp"
 #include "netinfo.hpp"
+#include "waitglobe.hpp"
 
 namespace ksphmi {
 
@@ -94,6 +95,7 @@ private:
     double render_now_ = 0;
     std::unique_ptr<FlightDeck> flight_deck_;
     std::unique_ptr<OrbitArt> orbit_art_;
+    WaitingGlobe waiting_globe_;  ///< the waiting screen's planet: the game's cached look only
     int day_hours_;
     std::string server_text_;
     NetInfo net_;

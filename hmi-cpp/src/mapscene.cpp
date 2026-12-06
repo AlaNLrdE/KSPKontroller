@@ -17,6 +17,7 @@
 #include "glyphs.hpp"
 #include "orbitart.hpp"
 #include "theme.hpp"
+#include "waitglobe.hpp"
 
 namespace ksphmi {
 namespace {
@@ -2045,6 +2046,51 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         data.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, data.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, col_w - 3 * u);
     }
     (void)s;
+}
+
+}  // namespace ksphmi
+
+// ================================================================================================ waiting globe
+namespace ksphmi {
+
+std::vector<uint32_t> render_globe(const GlobeLook& look, int size, double radius, Color air, double lon) {
+    std::vector<uint32_t> out;
+    if (size < 2) return out;
+    if (!look.color || !(radius > 0)) return std::vector<uint32_t>(size_t(size) * size_t(size), 0u);
+    MapBody b;  // Kerbin's size: the glow and the cloud shells' height in proportion
+    b.name = look.body, b.radius = 600000, b.atmosphere = 70000;
+    const double R = b.radius, D = 12 * R, lat = 20 * PI / 180;
+    const Vec3 dir{std::cos(lat) * std::cos(lon), std::cos(lat) * std::sin(lon), std::sin(lat)};
+    MapPose pose;
+    pose.eye = dir * D, pose.forward = dir * -1.0, pose.up = Vec3{0, 0, 1}, pose.pivot = Vec3{0, 0, 0};
+    const double f = radius * std::sqrt(D * D - R * R) / R;  // the limb `radius` pixels from the centre
+    pose.fov = 2 * std::atan(size / 2.0 / f) * 180 / PI;
+    const MapProjector P(pose, size, size);
+    RaySphere s;
+    s.body = &b;
+    s.eye = pose.eye;
+    s.a = b.lon0, s.b = b.lon90;
+    s.light = unit(P.right * -.62 + P.up * .38 + dir * .69).value_or(dir);  // upper left, the terminator on the right
+    s.u0 = .25, s.du = -.25;  // KSP's layout (MAP VIEW's default; the live game's Kerbin says the same)
+    const BodyDetail& color = *look.color;
+    s.texture = color.argb.data(), s.tw = color.width, s.th = color.height;
+    if (!color.gloss.empty()) s.gloss = color.gloss.data();
+    if (look.normal) s.normal = look.normal.get();
+    s.base = Color{120, 140, 160};
+    s.air = air;
+    // The EVE layers without their report (not cached): untinted shells a few km up, in a fixed frame.
+    std::vector<CloudLayer> layers(look.clouds.size());
+    for (size_t i = 0; i < look.clouds.size(); ++i) {
+        layers[i].altitude = 2200 + 3000.0 * double(i);
+        CloudShell shell;
+        shell.layer = &layers[i];
+        shell.texture = look.clouds[i];
+        const double m[9] = {0, 1, 0, 0, 0, 1, 1, 0, 0};
+        std::copy(m, m + 9, shell.m);
+        s.clouds.push_back(std::move(shell));
+    }
+    ray_cast_sphere(out, size, size, 0, 0, 1, P, s);
+    return out;
 }
 
 }  // namespace ksphmi
