@@ -71,6 +71,8 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   `kRPC at localhost:50000: Connection refused` (the Mac, 2026-12-06). Fix: `./ci tui --address HOST`,
   `KSPHMI_KRPC_ADDRESS=HOST`, or `[krpc] address` in the ignored `hmi-cpp/config.local.toml`; kRPC on the PC must
   listen on 0.0.0.0. The waiting screen prints the matching hint (docs/tui.rst "The game on another computer").
+- The Pi's web simulator (http://kspKontrollerPi.local:8090/) is kRPC 50010/50011, context 50012: reach it with
+  `./ci tui --sim-host kspKontrollerPi.local` (`make_simulator_source`, label SIMULATOR), never `--address`.
 
 ## Tiers and terminal facts
 

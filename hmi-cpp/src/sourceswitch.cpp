@@ -257,4 +257,15 @@ std::unique_ptr<Source> make_game_source(const Config& cfg, bool explicit_addres
         control, screen_applied_file(control));
 }
 
+std::unique_ptr<Source> make_simulator_source(const Config& cfg, const std::string& host) {
+    KrpcSource::Options game;
+    game.rate_hz = cfg.krpc.rate_hz;
+    game.retry_seconds = cfg.krpc.retry_seconds;
+    const double lan_timeout = game.tcp_timeout;  // over the LAN, not loopback
+    KrpcSource::Options o = simulator_options(game);
+    o.address = host;
+    o.tcp_timeout = lan_timeout;
+    return std::make_unique<KrpcSource>(o);
+}
+
 }  // namespace ksphmi

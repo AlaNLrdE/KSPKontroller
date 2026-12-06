@@ -51,6 +51,10 @@ struct Config;
 /// SIMULATOR switch when a control file exists (screen_source_file()). Not started. The demo is the caller's.
 std::unique_ptr<Source> make_game_source(const Config& cfg, bool explicit_address);
 
+/// The simulator of the Pi's kspsim-web.service (kRPC 50010/50011, context 50012, label "SIMULATOR") reached at
+/// `host` from another computer: `cfg`'s rates, no discovery. ksptui --sim-host (docs/tui.rst). Not started.
+std::unique_ptr<Source> make_simulator_source(const Config& cfg, const std::string& host);
+
 class SwitchSource final : public Source {
 public:
     using Factory = std::function<std::unique_ptr<Source>(ScreenTarget)>;
