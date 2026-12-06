@@ -8,19 +8,35 @@
 namespace ksphmi::tui {
 
 namespace {
-std::vector<int> numbers(const std::string& params) {
+/// The numbers of CSI parameters; a kitty sub-parameter (":event") ends its number and is kept in `events`.
+std::vector<int> numbers(const std::string& params, std::vector<int>* events = nullptr) {
     std::vector<int> out;
     std::string cur;
+    bool sub = false;
+    std::string ev;
     for (char c : params) {
-        if (c >= '0' && c <= '9') {
-            cur += c;
+        if (c == ':') {
+            sub = true, ev.clear();
+        } else if (c >= '0' && c <= '9') {
+            (sub ? ev : cur) += c;
         } else if (c == ';') {
+            if (events) events->push_back(sub && !ev.empty() ? std::atoi(ev.c_str()) : 1);
+            sub = false;
             out.push_back(cur.empty() ? 0 : std::atoi(cur.c_str()));
             cur.clear();
         }
     }
+    if (events) events->push_back(sub && !ev.empty() ? std::atoi(ev.c_str()) : 1);
     out.push_back(cur.empty() ? 0 : std::atoi(cur.c_str()));
     return out;
+}
+
+/// The kitty event type of a key's parameters (1 press, 2 repeat, 3 release) into the event.
+void key_event_type(InputEvent& e, const std::string& params) {
+    std::vector<int> ev;
+    numbers(params, &ev);
+    const int t = ev.size() >= 2 ? ev[1] : 1;
+    e.repeat = t == 2, e.release = t == 3;
 }
 }  // namespace
 
@@ -52,6 +68,7 @@ size_t InputDecoder::decode(InputEvent& e) const {
                 const auto v = numbers(params.substr(1));
                 if (v.size() >= 3) {
                     e.kind = InputEvent::Mouse, e.button = v[0], e.x = v[1] - 1, e.y = v[2] - 1, e.press = final == 'M';
+                    if (e.button >= 32 && e.button < 64) e.motion = true, e.button -= 32;
                     return used;
                 }
             }
@@ -63,6 +80,7 @@ size_t InputDecoder::decode(InputEvent& e) const {
                 case 'P': case 'Q': case 'R': case 'S':
                     if (params.empty() || params[0] != '?') {
                         e.kind = InputEvent::FKey, e.n = final - 'P' + 1;
+                        key_event_type(e, params);
                         return used;
                     }
                     break;
@@ -71,10 +89,24 @@ size_t InputDecoder::decode(InputEvent& e) const {
                     const int n = numbers(params)[0];
                     if (n > 0 && n < int(sizeof map / sizeof map[0]) && map[n]) {
                         e.kind = InputEvent::FKey, e.n = map[n];
+                        key_event_type(e, params);
                         return used;
                     }
                     break;
                 }
+                case 'u':  // kitty keyboard protocol: CSI code ; mods : event u ("CSI ? flags u" is the probe's answer)
+                    if (!params.empty() && params[0] != '?') {
+                        const int code = numbers(params)[0];
+                        key_event_type(e, params);
+                        if (code == 27) e.kind = InputEvent::Escape;
+                        else if (code == 13) e.kind = InputEvent::Enter;
+                        else if (code == 9) e.kind = InputEvent::Tab;
+                        else if (code == 127 || code == 8) e.kind = InputEvent::Backspace;
+                        else if (code >= 32) e.kind = InputEvent::Char, e.ch = char32_t(code);
+                        else break;
+                        return used;
+                    }
+                    break;
                 default: break;
             }
             e.kind = InputEvent::Reply;
@@ -109,6 +141,7 @@ size_t InputDecoder::decode(InputEvent& e) const {
     }
     if (c0 == '\r' || c0 == '\n') return e.kind = InputEvent::Enter, 1;
     if (c0 == '\t') return e.kind = InputEvent::Tab, 1;
+    if (c0 == 0x7f) return e.kind = InputEvent::Backspace, 1;
     if (c0 >= 1 && c0 <= 26) return e.kind = InputEvent::Ctrl, e.ch = char32_t('a' + c0 - 1), 1;
     size_t n = c0 < 0x80 ? 1 : (c0 >> 5) == 6 ? 2 : (c0 >> 4) == 14 ? 3 : (c0 >> 3) == 30 ? 4 : 1;
     if (b.size() < n) return 0;

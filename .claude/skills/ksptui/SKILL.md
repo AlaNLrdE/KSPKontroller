@@ -3,12 +3,21 @@ name: ksptui
 description: Building, running, testing and capturing ksptui, the terminal (TUI) variant of the HMI (hmi-cpp/src/tui_*.cpp, docs/tui.rst) - tiers t0-t3, golden frames, the --dump mode, Terminal.app captures and their gotchas. Use before any work on ksptui or when someone asks for terminal HMI screenshots.
 ---
 
-## What it is (phase 1, 2026-12-06)
+## What it is (phases 1 and 2, 2026-12-06)
 
 - `ksptui` links only `ksphmi_core` (no SDL): sources come from `DemoSource` / `make_game_source()` (sourceswitch.hpp,
   shared with ksphmi's `make_source`), values from `fmt`, `cautions`, `events`. Never duplicate flight logic in
   `tui_scenes.cpp`; add it to the core and call it from both HMIs.
-- READ-ONLY: it never calls `Source::command` / `hold`. Commands are phase 2 and must reuse the HMI's gates.
+- Commands (phase 2) leave only through `Controller` (`tui_control.*`) -> `take()` -> `Source::command`, via the
+  core's `CockpitInput` / `MechJebInput` (never a new Command path in a scene). Gate: `[input] hmi_shortcuts`, a
+  fresh flight snapshot, no EVA (`gate_refusal`); STAGE / ABORT need the `Guard` (F12 held 1 s with kitty key
+  releases, or the word typed in capitals; 5 s, one use). `Command::SetThrottle` (percent) was added to the core
+  for `throttle N`; `warp N` is steps of WarpUp / WarpDown (`warp 0` = WarpStop). Scenes never send: they register
+  `Hit`s (command lines) through `Area::button` / `Area::drag`, and the program runs them.
+- Scene files: `tui_orbit.cpp` (ORBIT, DOCKING), `tui_map.cpp` (MAP, ray-cast through `MapProjector`),
+  `tui_panels.cpp` (COCKPIT, MECHJEB, CONTRACTS, VESSEL, CAMERAS, facility screens), shared helpers in `tui_draw.hpp`.
+  The source polls cockpit / MechJeb / contracts / map / docking only while that scene shows (`scene_polls` in
+  `tui_main.cpp`), as ksphmi does.
 - Never on the Pi's HMI screens (D8): SSH or a spare tty only, below ksphmi in priority (repo rule 11).
 - Files: `tui_term` (raw mode, restore hooks, caps), `tui_cells` (buffer + diff encoder), `tui_gfx` (bars, braille,
   half blocks, big digits, dither, `convert()` per tier), `tui_input` (decoder), `tui_scenes` (layouts), `tui_main`.
@@ -25,7 +34,17 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   background-coloured spaces, so they are invisible in a dump.
 - Goldens: `hmi-cpp/tests/data/tui_<WxH>_<tier>.txt` (text + attribute map per scene; braille masked to `⠿`).
   Regenerate after an intended change: `KSPTUI_UPDATE_GOLDEN=1 build/hmi-cpp/ksptui_tests`, then read the diff.
-  Any change of `DemoSource::sample` changes them too. Colours are not in the goldens (libm rounding differs across
+  Any change of `DemoSource::sample` changes them too. Phase 2 cases run through a `Controller`
+  (`ctl.update(&s, scene, 1000)`); the test snapshot pins `map_at`, drops `body_looks` (no game art) and uses
+  `embedded_vessel_wire()` so the frames do not depend on the cache or the app directory.
+- Prove commands without a terminal or the game: `./ci tui --sim --commands --scene cockpit --exec "throttle 60;
+  STAGE; stage" --dump 120x40` (`--commands` writes `[input] hmi_shortcuts = true` into the sim settings). In
+  `--dump` mode stderr is NOT redirected: the `send:` / `refused:` lines come out on stderr; kspsim's log is
+  `build/hmi-logs/kspsim-tui.log`. `--exec` waits for the scene's data (cockpit, MechJeb) before it runs: a MechJeb
+  line run right after `scene mechjeb` finds no report yet ("no MechJeb data"), so start with `--scene mechjeb`.
+  kspsim answers `Control.ActivateNextStage` since 2026-12-06; the TUI's stage list updates a few seconds later
+  (the stages are polled slowly), so check kspsim's log line `stage (kRPC ActivateNextStage)`.
+ Colours are not in the goldens (libm rounding differs across
   platforms); colour rules are separate tests.
 
 ## Tiers and terminal facts
@@ -44,6 +63,13 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
   in `tui_gfx.cpp`; light lines at t1, DEC lines at t0); never draw text-like shapes with half blocks. At t1 a user palette made the status bar fg == bg (text invisible) and dim unreadable:
   `convert()` now uses only safe pairs (`DEFFG`/`DEFBG` attributes = SGR 39/49, reverse video for highlights and
   fills, no dim); the test `sixteen_colour_tier_never_pairs_a_colour_with_itself` guards it.
+- T0 maps every non-ASCII symbol through `dec_line()` / `ascii_map()` in `tui_gfx.cpp`; an unmapped one prints `?`.
+  Add the mapping when a scene uses a new symbol (check: `--tier t0 --dump` and `grep -c '?'`).
+- Text dumps hide colour: a half-block picture whose two halves are equal is a background-coloured space, so a MAP
+  body looks empty in `--dump` (it is not). Look at the attributes or a real capture before "fixing" it.
+- Kitty keyboard protocol: probe with `CSI ? u` (answer `CSI ? flags u` sets `Caps::kitty_keys`), push with
+  `CSI > 2 u` (event types: F12 release is `CSI 24;1:3~`), pop with `CSI < u` on every restore path. Terminal.app
+  does not answer, so F12 cannot be held there: the typed word arms instead.
 - Scoped `Rgb`: `ksphmi::Rgb` (SDL side) and `ksphmi::tui::Rgb` both exist; a file with both `using namespace`
   directives must write `tui::Rgb`.
 - Braces: `for (auto [dx, dy] : {std::pair{0, 0}, {1, 0}})` does not compile (no initializer_list deduction);

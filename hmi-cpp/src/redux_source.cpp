@@ -74,6 +74,7 @@ std::string key_name(const Command& c, int& value) {
         case Command::SasMode: value = c.value; return "sasmode";                            // kRPC SASMode
         case Command::ThrottleFull: return "throttle_full";
         case Command::ThrottleCut: return "throttle_cut";
+        case Command::SetThrottle: return "";  // ksptui's throttle N: no KSP2KEY verb yet
         case Command::WarpUp: return "warp_up";
         case Command::WarpDown: return "warp_down";
         case Command::WarpStop: return "warp_stop";

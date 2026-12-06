@@ -1,15 +1,20 @@
-// ksptui tests (docs/tui.rst): golden text + attribute frames of every phase 1 scene at each tier and both layout
-// sizes from fixed demo snapshots, plus the engine pieces (encoder, input decoder, capability guess, gfx, tiers).
-// No terminal is needed. KSPTUI_UPDATE_GOLDEN=1 rewrites tests/data/tui_*.txt after an intended change.
+// ksptui tests (docs/tui.rst): golden text + attribute frames of every scene at each tier and both layout sizes from
+// fixed demo snapshots, the engine pieces (encoder, input decoder, capability guess, gfx, tiers) and the commands
+// (guard, gate, command line, the Controller's queue). No terminal is needed. KSPTUI_UPDATE_GOLDEN=1 rewrites tests/data/tui_*.txt after an intended change.
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <fstream>
 #include <map>
 #include <sstream>
 
+#include "camerafeed.hpp"
 #include "check.hpp"
 #include "netinfo.hpp"
 #include "telemetry.hpp"
 #include "tui_cells.hpp"
+#include "tui_control.hpp"
 #include "tui_gfx.hpp"
 #include "tui_input.hpp"
 #include "tui_scenes.hpp"
@@ -26,6 +31,10 @@ Snapshot flight() {
     DemoSource demo;
     Snapshot s = demo.sample(600.0);
     s.received = 1000.0;
+    s.map_at = 1000.0;
+    s.map_camera_at = 1000.0;
+    s.body_looks.reset();  // map colours only: no game art, whatever the cache holds
+    s.vessel_wire = embedded_vessel_wire();
     return s;
 }
 
@@ -56,7 +65,50 @@ std::map<std::string, std::string> golden_cases(int w, int h, Tier tier) {
     const Snapshot s = flight();
     out["glance"] = frame_text(render(&s, w, h, view_for(tier, GLANCE)));
     out["instruments"] = frame_text(render(&s, w, h, view_for(tier, INSTRUMENTS)));
-    out["placeholder-orbit"] = frame_text(render(&s, w, h, view_for(tier, ORBIT)));
+    // phase 2 scenes, through a Controller as the program draws them
+    auto scene = [&](const char* name, int sc, const std::function<void(Controller&)>& setup = {},
+                     const Snapshot* snap = nullptr) {
+        const Snapshot& use = snap ? *snap : s;
+        Controller ctl(true);
+        if (setup) setup(ctl);
+        ctl.update(&use, sc, 1000.0);
+        View v = view_for(tier, sc);
+        v.ui = &ctl.ui();
+        out[name] = frame_text(render(&use, w, h, v));
+    };
+    scene("orbit", ORBIT);
+    scene("orbit-side", ORBIT, [&](Controller& c) { c.execute("view side", &s, 1000.0, "test"); });
+    scene("orbit-system", ORBIT, [&](Controller& c) { c.execute("view system", &s, 1000.0, "test"); });
+    scene("map", MAP);
+    scene("cockpit", COCKPIT);
+    scene("cockpit-armed", COCKPIT, [&](Controller& c) {
+        c.execute("stage", &s, 1000.0);
+        c.execute("STAGE", &s, 1000.0);
+        c.execute("gear", &s, 1000.0);
+    });
+    scene("mechjeb", MECHJEB);
+    scene("mechjeb-form", MECHJEB, [&](Controller& c) {
+        c.execute("mj page maneuver", &s, 1000.0, "test");
+        c.ui().mj_list = false;
+        c.ui().mj_row = 1;
+    });
+    scene("docking", DOCKING);
+    scene("contracts", CONTRACTS);
+    scene("vessel", VESSEL);
+    scene("cameras", CAMERAS, [&](Controller& c) {
+        DemoCameraFeed feed(3);
+        feed.set_active(true);
+        c.ui().cameras = feed.latest();
+    });
+    scene("cmdline-open", INSTRUMENTS, [&](Controller& c) {
+        c.ui().cmd.open();
+        for (char ch : std::string("sas pro")) c.ui().cmd.insert(char32_t(ch));
+    });
+    for (const char* f : {"vab", "tracking"}) {
+        Snapshot fs = std::string(f) == "tracking" ? demo_tracking() : demo_facility(f);
+        fs.received = 1000.0;
+        scene((std::string("facility-") + f).c_str(), INSTRUMENTS, {}, &fs);
+    }
     Snapshot low = s;
     for (Resource& r : low.systems->resources)
         if (r.name == "ElectricCharge") r.amount = 10;
@@ -143,7 +195,7 @@ TEST(every_scene_fits_both_sizes_at_every_tier) {
     const Snapshot s = flight();
     for (Tier t : {Tier::T0, Tier::T1, Tier::T2, Tier::T3})
         for (auto [w, h] : {std::pair{80, 24}, std::pair{120, 40}})
-            for (int scene = 1; scene <= SCENE_COUNT; ++scene) {
+            for (int scene : {1, 2, 3, 4, 5, 6, 7, 8, 9, int(VESSEL)}) {
                 const Buffer b = render(&s, w, h, view_for(t, scene));
                 CHECK_EQ(b.width(), w);
                 CHECK(b.row(h - 1).find("QUIT") != std::string::npos);
@@ -314,6 +366,7 @@ TEST(fkey_bar_hit_testing) {
     CHECK_EQ(fkey_at(80, 0), 1);
     CHECK_EQ(fkey_at(80, 72), 10);
     CHECK(fkey_spans(80).back().second <= 80);
+    CHECK_EQ(fkey_at(120, fkey_spans(120)[10].first), 11);  // F11 VESSEL on the standard bar
 }
 
 TEST(scene_names_and_titles) {
@@ -321,6 +374,10 @@ TEST(scene_names_and_titles) {
     CHECK_EQ(parse_scene("glance").value_or(0), int(GLANCE));
     CHECK_EQ(parse_scene("instr").value_or(0), int(INSTRUMENTS));
     CHECK(!parse_scene("x"));
+    CHECK_EQ(parse_scene("vessel").value_or(0), int(VESSEL));
+    CHECK_EQ(parse_scene("11").value_or(0), int(VESSEL));
+    CHECK_EQ(parse_scene("dock").value_or(0), int(DOCKING));
+    CHECK(!valid_scene(10) && valid_scene(11));
     const Snapshot s = flight();
     const std::string title = window_title(&s, view_for(Tier::T3, INSTRUMENTS));
     CHECK(title.find("INSTRUMENTS") != std::string::npos && title.find("Demo Orbiter") != std::string::npos);
@@ -459,6 +516,201 @@ TEST(utf8_round_trip) {
     CHECK_EQ(back, s);
     CHECK_EQ(text_width(s), 9);
     CHECK_EQ(utf8_decode("\xff" "a").size(), size_t(2));
+}
+
+// ------------------------------------------------------------------------------------------------- commands
+
+namespace {
+bool has(const std::vector<Command>& cmds, Command::Kind k) {
+    for (const Command& c : cmds)
+        if (c.kind == k) return true;
+    return false;
+}
+}  // namespace
+
+TEST(guard_arms_after_a_one_second_hold_and_times_out) {
+    Guard g;
+    CHECK(!g.armed(0) && !g.holding(0));
+    g.hold_start(10.0);
+    CHECK(!g.tick(10.5));
+    CHECK(g.holding(10.5) && std::fabs(*g.holding(10.5) - 0.5) < 1e-9);
+    g.hold_end();  // let go too early: nothing
+    CHECK(!g.tick(11.5) && !g.armed(11.5));
+    g.hold_start(20.0);
+    CHECK(g.tick(21.0));
+    CHECK(g.armed(21.0) && g.armed(25.9) && !g.armed(26.01));
+    CHECK(std::fabs(g.left(23.0) - 3.0) < 1e-9);
+    CHECK(g.consume(22.0));
+    CHECK(!g.armed(22.0) && !g.consume(22.0));  // one command per arm
+    g.arm(30.0);
+    CHECK(!g.consume(35.5));  // timed out
+}
+
+TEST(gate_refuses_without_shortcuts_link_flight_or_fresh_data) {
+    const Snapshot s = flight();
+    CHECK(gate_refusal(&s, false, 1000).find("hmi_shortcuts") != std::string::npos);
+    CHECK_EQ(gate_refusal(nullptr, true, 1000), std::string("no game link"));
+    CHECK_EQ(gate_refusal(&s, true, 1000), std::string(""));
+    CHECK(gate_refusal(&s, true, 1010).find("fresh") != std::string::npos);
+    Snapshot nv = s;
+    nv.state = State::NoVessel;
+    CHECK_EQ(gate_refusal(&nv, true, 1000), std::string("not in flight"));
+    // shortcuts off: nothing leaves, the refusal is logged and shown
+    Controller off(false);
+    const Message m = off.execute("gear", &s, 1000.0);
+    CHECK(m.text.find("refused") != std::string::npos && m.level == Message::Warn);
+    CHECK(off.take().empty());
+    off.execute("STAGE", &s, 1000.0);
+    off.execute("stage", &s, 1000.0);
+    off.execute("throttle 50", &s, 1000.0);
+    CHECK(off.take().empty());
+    CHECK(!off.ui().log.empty());
+}
+
+TEST(stage_and_abort_stay_locked_until_armed) {
+    const Snapshot s = flight();
+    Controller c(true);
+    Message m = c.execute("stage", &s, 1000.0);
+    CHECK(m.text.find("LOCKED") != std::string::npos);
+    CHECK(c.take().empty());
+    c.execute("STAGE", &s, 1000.0);
+    CHECK(c.ui().guard.armed(1000.0));
+    c.execute("stage", &s, 1001.0);
+    CHECK(has(c.take(), Command::Stage));
+    CHECK(!c.ui().guard.armed(1001.0));  // used up
+    c.execute("abort", &s, 1001.5);
+    CHECK(c.take().empty());
+    c.execute("ABORT", &s, 1002.0);
+    Snapshot late = s;
+    late.received = 1007.5;
+    c.execute("abort", &late, 1007.5);  // 5.5 s later: the arm timed out
+    CHECK(c.take().empty());
+    c.execute("ABORT", &late, 1007.5);
+    c.execute("abort", &late, 1008.0);
+    CHECK(has(c.take(), Command::Abort));
+}
+
+TEST(f12_hold_arms_with_key_releases_only) {
+    const Snapshot s = flight();
+    Controller c(true);
+    int scene = COCKPIT;
+    InputEvent f12;
+    f12.kind = InputEvent::FKey, f12.n = 12;
+    CHECK(c.key(f12, scene, &s, 1000.0));  // no key releases: a hint, nothing armed
+    c.update(&s, scene, 1001.5);
+    CHECK(!c.ui().guard.armed(1001.5));
+    c.ui().kitty_keys = true;
+    c.key(f12, scene, &s, 1002.0);
+    c.update(&s, scene, 1002.5);
+    CHECK(!c.ui().guard.armed(1002.5));
+    c.update(&s, scene, 1003.0);
+    CHECK(c.ui().guard.armed(1003.0));
+    InputEvent up = f12;
+    up.release = true;
+    c.key(up, scene, &s, 1003.1);
+    CHECK(!c.ui().guard.holding(1003.1));
+}
+
+TEST(command_line_parsing_completion_and_history) {
+    ParsedCommand p = parse_command("  sas   Prograde ");
+    CHECK_EQ(p.verb, std::string("sas"));
+    CHECK(p.args.size() == 1 && p.args[0] == "prograde");
+    p = parse_command(":STAGE");
+    CHECK(p.verb == "stage" && p.raw_verb == "STAGE");
+    p = parse_command("mj set ascent.Alt 80");
+    CHECK(p.args.size() == 3 && p.args[1] == "ascent.Alt");
+    CHECK(parse_command("").verb.empty());
+    auto has_line = [](const std::vector<std::string>& v, const std::string& x) {
+        return std::find(v.begin(), v.end(), x) != v.end();
+    };
+    CHECK(has_line(complete_command("thr"), "throttle"));
+    CHECK(has_line(complete_command("sas pro"), "sas prograde"));
+    CHECK(complete_command("zzz").empty());
+    CommandLine cl;
+    cl.open();
+    for (char ch : std::string("gear")) cl.insert(char32_t(ch));
+    CHECK_EQ(cl.accept(), std::string("gear"));
+    CHECK(!cl.is_open() && cl.history().size() == 1);
+    cl.open();
+    cl.up();
+    CHECK_EQ(cl.text(), std::string("gear"));
+    cl.clear();
+    for (char ch : std::string("thr")) cl.insert(char32_t(ch));
+    cl.tab();
+    CHECK_EQ(cl.text().rfind("throttle", 0), size_t(0));
+    const size_t before = utf8_decode(cl.text()).size();
+    cl.backspace();
+    CHECK_EQ(utf8_decode(cl.text()).size(), before - 1);
+}
+
+TEST(throttle_warp_and_scene_commands) {
+    Snapshot s = flight();
+    Controller c(true);
+    c.execute("throttle 40", &s, 1000.0);
+    auto out = c.take();
+    CHECK(out.size() == 1 && out[0].kind == Command::SetThrottle && out[0].value == 40);
+    c.execute("throttle 250", &s, 1000.0);
+    out = c.take();
+    CHECK(out.empty() || (out[0].kind == Command::SetThrottle && out[0].value == 100));
+    s.warp_rate = 1.0;
+    c.execute("warp 2", &s, 1000.0);
+    out = c.take();
+    CHECK(out.size() == 2 && out[0].kind == Command::WarpUp && out[1].kind == Command::WarpUp);
+    s.warp_rate = 10.0;
+    c.execute("warp 0", &s, 1000.0);
+    out = c.take();
+    CHECK(out.size() == 1 && out[0].kind == Command::WarpStop);  // warp 0: back to real time at once
+    c.execute("warp down", &s, 1000.0);
+    CHECK(has(c.take(), Command::WarpDown));
+    CHECK_EQ(warp_index(1000), 5);
+    CHECK_EQ(warp_index(3), 0);  // physics warp reads as rails index 0
+    c.execute("scene mechjeb; mj page maneuver", &s, 1000.0);
+    CHECK_EQ(c.take_scene().value_or(0), int(MECHJEB));
+    CHECK(c.ui().mj.page() == MjPage::Maneuver);
+    CHECK(c.take().empty());  // choosing a page sends nothing
+    c.execute("ag 3", &s, 1000.0);
+    out = c.take();
+    CHECK(has(out, Command::ActionGroup));
+    CHECK(c.execute("frobnicate", &s, 1000.0).level == Message::Error);
+}
+
+TEST(clickable_regions_carry_their_commands) {
+    const Snapshot s = flight();
+    Controller c(true);
+    c.update(&s, COCKPIT, 1000.0);
+    std::vector<Hit> hits;
+    View v = view_for(Tier::T3, COCKPIT);
+    v.ui = &c.ui();
+    v.hits = &hits;
+    render(&s, 120, 40, v);
+    bool stage = false, throttle = false, sas = false, fkey = false;
+    for (const Hit& h : hits) {
+        stage |= h.action == "stage";
+        throttle |= h.drag && h.action == "throttle";
+        sas |= h.action == "sas prograde";
+        fkey |= h.action == "scene 11" && h.y == 39;
+    }
+    CHECK(stage && throttle && sas && fkey);
+}
+
+TEST(kitty_keyboard_protocol_events) {
+    InputDecoder d;
+    d.feed("\x1b[24;1:3~\x1b[24~\x1b[24;1:2~\x1b[97u\x1b[13u\x1b[127u\x1b[<32;10;5M\x7f");
+    const auto ev = d.take();
+    CHECK_EQ(ev.size(), size_t(8));
+    if (ev.size() == 8) {
+        CHECK(ev[0].kind == InputEvent::FKey && ev[0].n == 12 && ev[0].release);
+        CHECK(ev[1].kind == InputEvent::FKey && ev[1].n == 12 && !ev[1].release && !ev[1].repeat);
+        CHECK(ev[2].repeat);
+        CHECK(ev[3].kind == InputEvent::Char && ev[3].ch == U'a');
+        CHECK(ev[4].kind == InputEvent::Enter);
+        CHECK(ev[5].kind == InputEvent::Backspace);
+        CHECK(ev[6].kind == InputEvent::Mouse && ev[6].motion && ev[6].button == 0 && ev[6].x == 9 && ev[6].y == 4);
+        CHECK(ev[7].kind == InputEvent::Backspace);
+    }
+    Caps caps;
+    apply_reply(caps, "\x1b[?0u");
+    CHECK(caps.kitty_keys);
 }
 
 int main(int argc, char** argv) { return RUN_TESTS(argc, argv); }

@@ -89,7 +89,7 @@ struct Config {
         /// the touch screen runs the scenes (user, 2026-12-05) and always off with two displays; KSP keys stay.
         bool hmi_shortcuts = false;
     } input;
-    /// [tui]: ksptui, the terminal HMI (docs/tui.rst). Read-only in phase 1; bell and notify are opt-in.
+    /// [tui]: ksptui, the terminal HMI (docs/tui.rst). Its commands need [input] hmi_shortcuts; bell and notify are opt-in.
     struct {
         int fps = 10;                  ///< frames a second, 1..30 (lowered by itself when the output backs up)
         std::string theme = "stock";   ///< stock | phosphor | amber (Ctrl+T cycles)

@@ -735,6 +735,9 @@ class KrpcTest(unittest.TestCase):
             nxt = [p.title for p in parts.all if p.stage == current - 1]
             self.assertTrue(nxt and all(t.startswith("Simulated part") for t in nxt))
             self.assertEqual(conn.space_center.warp_rate, sim.warp)
+            stage = sim.vessel.stage  # ksptui's :stage (Command::Stage): a short press of the stage key
+            self.assertEqual(control.activate_next_stage(), [])
+            self.assertEqual(sim.vessel.stage, stage - 1)
         finally:
             conn.close()
             server.stop()

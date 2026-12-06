@@ -86,6 +86,7 @@ Caps guess_caps(const std::function<std::string(const char*)>& env, int darwin) 
 
 void apply_reply(Caps& caps, const std::string& r) {
     if (r.size() >= 4 && r[0] == '\x1b' && r[1] == '[' && r[2] == '?' && r.back() == 'c') caps.answered = true;
+    if (r.size() >= 4 && r[0] == '\x1b' && r[1] == '[' && r[2] == '?' && r.back() == 'u') caps.kitty_keys = true;
     const char* mode = std::strstr(r.c_str(), "?2026;");
     if (mode && r.size() >= 2 && r.back() == 'y') {
         const int ps = std::atoi(mode + 6);
@@ -93,7 +94,7 @@ void apply_reply(Caps& caps, const std::string& r) {
     }
 }
 
-const char* probe_query() { return "\x1b[?2026$p\x1b[c"; }
+const char* probe_query() { return "\x1b[?u\x1b[?2026$p\x1b[c"; }
 
 bool has_da1(const std::string& bytes) {
     for (size_t i = bytes.find("\x1b[?"); i != std::string::npos; i = bytes.find("\x1b[?", i + 1)) {
@@ -107,9 +108,10 @@ bool has_da1(const std::string& bytes) {
 // ------------------------------------------------------------------------------------------------- restore hooks
 namespace {
 // Leave mouse, synchronized output, attributes, charset and the alternate screen; show the cursor.
-const char RESTORE[] = "\x1b[?1006l\x1b[?1000l\x1b[?2026l\x1b[0m\x1b(B\x1b[?25h\x1b[?1049l";
+const char RESTORE[] = "\x1b[?1006l\x1b[?1002l\x1b[?1000l\x1b[?2026l\x1b[0m\x1b(B\x1b[?25h\x1b[?1049l";
 const char RESTORE_PALETTE[] = "\x1b]R";
-volatile std::sig_atomic_t g_active = 0, g_palette = 0, g_resized = 0, g_quit = 0;
+const char KITTY_POP[] = "\x1b[<u";
+volatile std::sig_atomic_t g_active = 0, g_palette = 0, g_resized = 0, g_quit = 0, g_kitty = 0;
 
 #if defined(_WIN32)
 HANDLE g_in = INVALID_HANDLE_VALUE, g_out = INVALID_HANDLE_VALUE;
@@ -125,6 +127,7 @@ void restore_now() {
     if (!g_active) return;
     g_active = 0;
     if (g_palette) raw_write(RESTORE_PALETTE, sizeof RESTORE_PALETTE - 1);
+    if (g_kitty) raw_write(KITTY_POP, sizeof KITTY_POP - 1);
     raw_write(RESTORE, sizeof RESTORE - 1);
     SetConsoleMode(g_in, g_in_mode);
     SetConsoleMode(g_out, g_out_mode);
@@ -153,6 +156,7 @@ void restore_now() {  // async-signal-safe: write(2) and tcsetattr(3) only
     if (!g_active) return;
     g_active = 0;
     if (g_palette) raw_write(RESTORE_PALETTE, sizeof RESTORE_PALETTE - 1);
+    if (g_kitty) raw_write(KITTY_POP, sizeof KITTY_POP - 1);
     raw_write(RESTORE, sizeof RESTORE - 1);
     tcsetattr(STDIN_FILENO, TCSANOW, &g_saved);
 }
@@ -238,7 +242,7 @@ bool Terminal::open(std::string* error, bool linux_palette) {
     install_hooks();
     g_active = 1;
     open_ = true;
-    std::string enter = "\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1006h\x1b[0m\x1b[H\x1b[2J";
+    std::string enter = "\x1b[?1049h\x1b[?25l\x1b[?1000h\x1b[?1002h\x1b[?1006h\x1b[0m\x1b[H\x1b[2J";
     if (linux_palette) {
         g_palette = 1;
         char buf[16];
@@ -250,6 +254,12 @@ bool Terminal::open(std::string* error, bool linux_palette) {
     }
     write(enter);
     return true;
+}
+
+void Terminal::enable_key_releases() {
+    if (!open_ || g_kitty) return;
+    g_kitty = 1;
+    write("\x1b[>2u");
 }
 
 void Terminal::close() {

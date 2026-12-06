@@ -1289,6 +1289,11 @@ class KrpcServer:
                 return None
             if member in ('get_Gear', 'get_Lights', 'get_Brakes', 'get_Abort'):
                 return enc_bool(sim.game[member[4:].lower()])
+            if member == 'ActivateNextStage':  # the HMI's STAGE (ksptui :stage): the window's stage key, a short press
+                sim.set_manual(stage=True)
+                threading.Timer(0.3, lambda: sim.set_manual(stage=False)).start()
+                log.info("stage (kRPC ActivateNextStage)")
+                return enc_list([])
             if member == 'ToggleActionGroup':  # kRPC group 0-9, 0 = custom group 10
                 n = read_varint(args.get(1, b'\x00')) or 10
                 sim.set_game_group(n, not (sim.game_groups >> n & 1))
