@@ -202,7 +202,9 @@ for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is
 KSP's in-game debug console creates TextMeshPro UI objects per log line; off the main thread this crashes UnityPlayer
 (Access Violation in Mesh.Internal_Create, seen in 10 crash reports). All plugin logging uses `KSPLogQueue.Log`
 (direct on the main thread, queued and drained from `Update` otherwise); `./ci verify` check `no direct Debug.Log` enforces it.
-In a fresh worktree copy `build/refasm` from the main checkout before `./ci build_KSPSerialIO`.
+In a fresh worktree copy `build/refasm` from the main checkout before `./ci build_KSPSerialIO`: `mkdir -p build`
+first (`cp -r .../build/refasm build/` with no `build/` yet copies refasm's contents *as* `build/`), and copy
+`build/refasm-net471` too for KSPSerialIO.Hmi.
 
 For a direct Windows Sphinx invocation, set `PLANTUML_JAR` to a forward-slash path (as `./ci sphinx` does).
 The default backslash path is shell-quoted by `docs/conf.py` and Java can receive literal single quotes.
@@ -225,6 +227,14 @@ The default backslash path is shell-quoted by `docs/conf.py` and Java can receiv
   player to that building (`EditorDriver.editorFacility` changes, kRPC logs a scene switch, no KSP scene change).
   After New the crew manifest (`ShipConstruction.ShipManifest`) still holds the previous ship's crew. The staging
   list is `StageManager.Instance.Stages` (`StageGroup.inverseStageIndex`, `.Icons[i].Part`).
+- Stock editor buttons (2026-12-05, launch target 0.19.36.0): `EditorLogic.launchBtn` / `exitBtn` have no
+  `AddListener` in Assembly-CSharp: their onClick is wired in the scene (launch -> `launchVessel()`, which runs the
+  stock `PreFlightCheck` and its dialogs). Invoke `btn.onClick.Invoke()` after checking `interactable` and the lock
+  `EditorLogic.UpdateUI` gates it with (`ControlTypes.EDITOR_LAUNCH` / `EDITOR_EXIT`): onClick.Invoke ignores
+  interactable. With no parts the FSM's root-part mode locks EDITOR_LAUNCH (lock `EditorLogic_rootPartMode`).
+  REA (mcp__rea) had no decompiler provider configured for .NET PEs (search/decompile: provider_unavailable); use
+  tools/managed-inspect. Rebuild it into the scratchpad from the current source (`build/managed-inspect` in the
+  main checkout can be stale: IL_ALL=1 then prints nothing extra); `IL_ALL=1` prints ldc.i8 (ControlTypes masks).
 - To inspect KSP's API without decompilers: a tiny .NET 8 console using `System.Reflection.Metadata` (in the
   shared framework, no NuGet) lists a type's fields/methods and an IL dump (ldfld/call targets) of one method.
   Read the install's DLLs read-only; never write into the install.

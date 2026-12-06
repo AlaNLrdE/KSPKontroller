@@ -5,7 +5,8 @@ namespace KSPSerialIO
 {
     /// <summary>
     /// The HMI's facility command on the scene context port (UDP 50002, docs/hmi.rst "Facility commands"): open a
-    /// Space Center building or go back to the Space Center, as the touch screen's buttons ask. Plain C# without
+    /// Space Center building or go back to the Space Center, as the touch screen's buttons ask, or (0.19.36.0) launch
+    /// the editor's craft as the editor's own Launch button does. Plain C# without
     /// Unity types, so tools/plugin-shipreport-tests can test the text and the decision table; HmiContext does the
     /// KSP side on Unity's main thread.
     ///
@@ -14,18 +15,19 @@ namespace KSPSerialIO
     /// reply echoes it. Statuses: ok, disabled (HmiSceneCommands is not 1 in config.xml), invalid (unknown target),
     /// refused (not from this scene), busy (a dialog or lock: the stock UI would not take the click now), unsaved (the
     /// editor craft has unsaved changes: send again with confirm, KSP's own exit dialog then asks on the PC), failed.
-    /// Reasons are one lowercase word or words joined by '_'.
+    /// Reasons are one lowercase word or words joined by '_'. Target <c>launch</c> (only in the VAB / SPH, and only
+    /// with confirm: the HMI arms it first) presses the editor's Launch button; see LaunchCheck.
     /// </summary>
     public static class HmiSceneCommand
     {
         public const string Prefix = "KSPHMI/1 GO ";
 
         /// <summary>Every target, the same names as the context reply's scenes (launchpad / runway: the launch
-        /// site's vessel selection dialog).</summary>
+        /// site's vessel selection dialog), plus launch (the editor's Launch button).</summary>
         public static readonly string[] Targets =
         {
             "space_center", "vab", "sph", "launchpad", "runway", "tracking_station", "mission_control",
-            "astronaut_complex", "research", "administration"
+            "astronaut_complex", "research", "administration", "launch"
         };
 
         /// <summary>The Space Center's facility dialogs (they open over the SPACECENTER scene).</summary>
@@ -70,7 +72,10 @@ namespace KSPSerialIO
         }
 
         /// <summary>What a request asks the game to do, from where the game is.</summary>
-        public enum Action { Refuse, Here, OpenBuilding, CloseDialog, CloseLaunchDialog, LeaveEditor, LeaveTrackingStation }
+        public enum Action
+        {
+            Refuse, Here, OpenBuilding, CloseDialog, CloseLaunchDialog, LeaveEditor, LeaveTrackingStation, Launch
+        }
 
         /// <summary>
         /// The decision table. <paramref name="place"/> is the context scene ("space_center", a dialog such as
@@ -82,6 +87,14 @@ namespace KSPSerialIO
         public static Action Plan(string place, bool launchDialog, string target, out string reason)
         {
             reason = "";
+            if (target == "launch")
+            {
+                // The editor's Launch button: the VAB launches to the launch pad, the SPH to the runway (the game
+                // picks the site, as for the button). Nowhere else, never from flight.
+                if (place == "vab" || place == "sph") return Action.Launch;
+                reason = "not_in_editor";
+                return Action.Refuse;
+            }
             bool dialog = Array.IndexOf(Dialogs, place) >= 0;
             if (place == "space_center")
             {
@@ -117,6 +130,24 @@ namespace KSPSerialIO
             }
             reason = "scene";
             return Action.Refuse;
+        }
+
+        /// <summary>
+        /// Whether a planned launch may press the editor's Launch button now; the reply status, "ok" meaning press it.
+        /// <paramref name="hasParts"/>: the editor's ship has parts (KSP keeps the button locked with none);
+        /// <paramref name="dialog"/>: a PopupDialog is open (a stock pre-flight warning, the launch site's "occupied"
+        /// dialog...); <paramref name="buttonUsable"/>: the button is interactable and EDITOR_LAUNCH is not locked;
+        /// <paramref name="confirm"/>: the request carried confirm (the HMI's second, ARMED press). The game's own
+        /// checks and dialogs still run after "ok": the button only starts them.
+        /// </summary>
+        public static string LaunchCheck(bool hasParts, bool dialog, bool buttonUsable, bool confirm, out string reason)
+        {
+            reason = "";
+            if (!hasParts) { reason = "empty_craft"; return "refused"; }
+            if (dialog) { reason = "dialog"; return "busy"; }
+            if (!buttonUsable) { reason = "locked"; return "busy"; }
+            if (!confirm) { reason = "confirm_required"; return "refused"; }
+            return "ok";
         }
     }
 }

@@ -132,6 +132,10 @@ want COM5 and port 50000 (it checks).
   calls, errors, last error; the control page's "What kspsim served"). An error row is a gap. Native ksphmi from WSL
   needs `LD_LIBRARY_PATH=build/hmi-cpp-deps/root/usr/lib/x86_64-linux-gnu(:.../pulseaudio)` and its context port is
   fixed at 50002 (start the server with `context_port=50002` or facility screens never appear).
+- Facility command `launch` (2026-12-05): `Simulator.editor_dialog` (busy dialog), the `empty` sample ship
+  (refused empty_craft) and `confirm` mirror the plugin's `HmiSceneCommand.LaunchCheck`; a launch loads `pad` and
+  switches to flight. Plugin and kspsim share `tools/plugin-shipreport-tests/launch_command_v1.txt` (hmi-cpp's
+  facility_command_v1.txt stays untouched by plugin-only work); add a reply there first, then both sides.
 - Scenarios (`tools/kspsim/scenarios.py`, `--scenario`, window box, web page): `scenarios.apply(sim, name)` resets the
   world then sets it up; new ones via `scenarios.register(...)` (`docking`, `cameras` reserved in `HOOKS` for their
   agents). World state lives on `Simulator` (vessel_type, crew, target_body, descent_report (text or callable),
