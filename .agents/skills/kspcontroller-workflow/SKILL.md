@@ -48,6 +48,16 @@ Every identity reports alive every 10 s and always has exactly one notifier (age
    and `log:` checks run there too; a DLL built in WSL differs byte-wise from the one built on Windows (embedded
    paths), so `installed == built` fails until the install comes from the same checkout. The board's COM port is
    not visible in WSL without usbipd-win: flash and board tests stay on Windows (`.\ci.cmd`).
+6. Native Linux PC (Kubuntu 26.04, 2026-12-06; docs/building.rst "Linux PC host"): the game runs under Steam Proton
+   (`KSP_x64.exe` under wine) or native (`KSP.x86_64`). `pgrep -f` sees both: `KSP_PROCESS` in tools/verify.py and
+   `pgrep_ksp` in `ci` share one pattern; the `.exe` names must follow `/` or `\` and end the word, so commands that
+   only mention `KSP_x64.exe` (grep, taskkill, tasklist filters) do not match. pgrep missing or exit > 1 fails closed
+   (ci dies, verify.py says running); tests: `KspProcessPatternTest` (test_verify.py), `KspRunningTest`
+   (test_ci_deploy.py). Board: `/dev/ttyACM0`, user in group `dialout` (else "Permission denied"). Plugin 0.19.39.0
+   (`SerialPortList`): an empty SERIALCOMM registry key (Proton) falls back to `GetPortNames()`, native Linux adds
+   `/dev/ttyACM*`/`ttyUSB*`, and the psapi perf call logs `perf memory: no Windows API` once on native Linux/macOS.
+   `ksp_list` also reads the Proton prefix's Player.log (`compatdata/220200/pfx`, `Z:/` stripped) and
+   `~/.local/share/Steam` / Flatpak Steam. Not yet tested with the board or the game on Linux.
 
 ## Before the user opens KSP (the test must be able to work)
 

@@ -169,7 +169,9 @@ script or a profiler can parse it:
        in the game's frame; a value near the 250 ms write timeout means the board is not reading.
    * - ``ws_mb``, ``private_mb``
      - Working set and private memory of the whole KSP process, in MB (read with the Windows API;
-       Mono's ``Process.WorkingSet64`` returns 0).
+       Mono's ``Process.WorkingSet64`` returns 0 there). Under Steam Proton wine provides that API. A native
+       Linux or macOS game has no ``psapi.dll``: the plugin logs ``KSPSerialIO: perf memory: no Windows API on this
+       platform`` once, then reports ``ws_mb`` from ``Process.WorkingSet64`` and ``private_mb=-1``.
    * - ``gc_heap_mb``, ``gc0``, ``gc1``, ``gc2``
      - Managed heap size and the garbage collections of each generation during the window.
    * - ``proc_cpu_pct``
@@ -199,8 +201,12 @@ without reloading the scene. It treats the link as lost when any of these happen
 While in the flight scene it then repeats, every ``RetryIntervalMs`` (2000 ms) and without an attempt limit:
 
 #. Close the old port.
-#. Build the candidate list: the last known port first, then every non-Bluetooth name of
-   ``SerialPort.GetPortNames()``. The list is rebuilt on each attempt because the board may come back
+#. Build the candidate list: the last known port first, then the configured ``DefaultPort``, then every
+   non-Bluetooth port of the registry key ``HKLM\HARDWARE\DEVICEMAP\SERIALCOMM`` (Windows, and wine under Steam
+   Proton). When that key is missing, unreadable or empty (Proton may create it without any value), the names of
+   ``SerialPort.GetPortNames()`` are used instead. A native Linux game (``KSP.x86_64``) also lists
+   ``/dev/ttyACM*`` and ``/dev/ttyUSB*`` (the UNO R4 is ``/dev/ttyACM0``), which an old Mono's ``GetPortNames``
+   may miss (0.19.39.0, ``SerialPortList``). The list is rebuilt on each attempt because the board may come back
    under a different COM number after a reset.
 #. For each candidate: open it with ``DtrEnable = true``, wait 300 ms, send the handshake (id 0, bytes 1, 2, 3)
    and wait up to 1500 ms for 3, 1, 4. If there is no reply, close it and try the next one.
@@ -233,6 +239,10 @@ The supervisor logs with the tag ``KSPSerialIO[LINK]``:
      - The board answered 3, 1, 4.
    * - ``reconnected on <name> after <n> attempts, <ms> ms down``
      - The link is up again.
+   * - ``the registry lists no serial port; using SerialPort.GetPortNames()``
+     - Logged once: the SERIALCOMM key exists but is empty (seen under Steam Proton).
+   * - ``could not list /dev serial devices: <msg>``
+     - Native Linux only: ``/dev`` could not be read; the other sources still apply.
 
 ``./ci verify`` counts these lines in ``KSP.log`` (see ``check_reconnect_log`` in ``tools/verify.py``).
 

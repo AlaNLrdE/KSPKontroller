@@ -1251,36 +1251,33 @@ namespace KSPSerialIO
                 if (IsConfiguredPort(SettingsNStuff.DefaultPort)) configured.Add(SettingsNStuff.DefaultPort);
                 return configured;  // without identity verification, never enumerate or trust another device
             }
-            List<string> present = new List<string>();
-            bool listed = false;
+            // Sources and their order: SerialPortList (registry, else GetPortNames, plus /dev/ttyACM* on Linux).
+            List<KeyValuePair<string, string>> registry = null;
             try
             {
                 //Use registry hack to get a list of serial ports until we get system.io.ports
                 RegistryKey SerialCOMSKey = Registry.LocalMachine.OpenSubKey(@"HARDWARE\\DEVICEMAP\\SERIALCOMM\\");
                 if (SerialCOMSKey != null)
                 {
-                    listed = true;
+                    registry = new List<KeyValuePair<string, string>>();
                     foreach (string valueName in SerialCOMSKey.GetValueNames())
-                    {
-                        string portName = SerialCOMSKey.GetValue(valueName) as string;
-                        if (portName == null || valueName.IndexOf("Bth", StringComparison.OrdinalIgnoreCase) >= 0) continue;
-                        if (!present.Contains(portName)) present.Add(portName);
-                    }
+                        registry.Add(new KeyValuePair<string, string>(valueName, SerialCOMSKey.GetValue(valueName) as string));
                     SerialCOMSKey.Close();
+                    if (registry.Count == 0 && !emptyRegistryLogged)
+                    {
+                        emptyRegistryLogged = true;  // Steam Proton: wine may create the key without any value
+                        KSPLogQueue.Log("KSPSerialIO[LINK] the registry lists no serial port; using SerialPort.GetPortNames()");
+                    }
                 }
             }
             catch (Exception e) { KSPLogQueue.Log("KSPSerialIO[LINK] could not read the port list from the registry: " + e.Message); }
 
-            if (!listed)
+            bool listed;
+            List<string> present = SerialPortList.Present(registry, delegate
             {
-                try
-                {
-                    foreach (string n in SerialPort.GetPortNames())
-                        if (n.IndexOf("Bth", StringComparison.OrdinalIgnoreCase) < 0 && !present.Contains(n)) present.Add(n);
-                    listed = true;
-                }
-                catch (Exception e) { KSPLogQueue.Log("KSPSerialIO[LINK] could not list the serial ports: " + e.Message); }
-            }
+                try { return SerialPort.GetPortNames(); }
+                catch (Exception e) { KSPLogQueue.Log("KSPSerialIO[LINK] could not list the serial ports: " + e.Message); return null; }
+            }, UnixSerialDevices(), out listed);
 
             List<string> ordered = new List<string>();
             string last = PortNumber;
@@ -1289,6 +1286,29 @@ namespace KSPSerialIO
             if (!String.IsNullOrEmpty(def) && !ordered.Contains(def) && (present.Contains(def) || !listed)) ordered.Add(def);
             foreach (string n in present) if (!ordered.Contains(n)) ordered.Add(n);
             return ordered;
+        }
+
+        private static bool emptyRegistryLogged;
+
+        /**
+         * @brief The USB serial device nodes of a native Linux game (KSP.x86_64): /dev/ttyACM* (the UNO R4 is
+         * /dev/ttyACM0) and /dev/ttyUSB*, which an old Mono's GetPortNames may miss. Empty on Windows and under Steam
+         * Proton (a '\\' separator: wine maps the devices to COM names in the registry) and when /dev is unreadable.
+         * Opening one needs the user in the dialout group (docs/building.rst, "Linux PC host").
+         */
+        private static List<string> UnixSerialDevices()
+        {
+            List<string> devices = new List<string>();
+            if (System.IO.Path.DirectorySeparatorChar != '/') return devices;
+            try
+            {
+                if (!System.IO.Directory.Exists("/dev")) return devices;
+                foreach (string pattern in new string[] { "ttyACM*", "ttyUSB*" })
+                    devices.AddRange(System.IO.Directory.GetFiles("/dev", pattern));
+                devices.Sort(StringComparer.Ordinal);
+            }
+            catch (Exception e) { KSPLogQueue.Log("KSPSerialIO[LINK] could not list /dev serial devices: " + e.Message); }
+            return devices;
         }
 
         /// @brief A non-empty configured port is the only device trusted without a handshake.
@@ -1639,10 +1659,25 @@ namespace KSPSerialIO
         [DllImport("kernel32.dll")]
         private static extern IntPtr GetCurrentProcess();
 
-        /// @brief Working set and private memory of this process in MB, read with the Windows API (-1 if unavailable).
+        /// @brief False once psapi/kernel32 failed to load (native Linux or macOS Mono): never retried, logged once.
+        private static bool perfWinApi = true;
+
+        /**
+         * @brief Working set and private memory of this process in MB, read with the Windows API (-1 if unavailable).
+         *
+         * Under Steam Proton wine provides psapi.dll and kernel32.dll. A native Linux (KSP.x86_64) or macOS game has
+         * neither: the first call throws DllNotFoundException / EntryPointNotFoundException, which is logged once;
+         * from then on the summary reports the working set from System.Diagnostics.Process and private memory -1.
+         */
         private static void PerfProcessMemory(out double workingSetMb, out double privateMb)
         {
             workingSetMb = privateMb = -1;
+            if (!perfWinApi)
+            {
+                try { if (perfProc != null) workingSetMb = perfProc.WorkingSet64 / 1048576.0; }
+                catch (Exception) { }
+                return;
+            }
             try
             {
                 ProcessMemoryCounters c;
@@ -1652,7 +1687,15 @@ namespace KSPSerialIO
                     privateMb = c.PrivateUsage.ToUInt64() / 1048576.0;
                 }
             }
-            catch (Exception) { }
+            catch (Exception e)
+            {
+                if (e is DllNotFoundException || e is EntryPointNotFoundException)
+                {
+                    perfWinApi = false;
+                    KSPLogQueue.Log("KSPSerialIO: perf memory: no Windows API on this platform (" + e.GetType().Name +
+                                    "): process memory from System.Diagnostics.Process");
+                }
+            }
         }
 
         /// @brief Milliseconds elapsed since a Stopwatch timestamp.

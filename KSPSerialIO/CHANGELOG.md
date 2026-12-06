@@ -1,5 +1,18 @@
 # Changelog
 
+* **0.19.39.0**: 20261206
+  Linux PC host (the PC moves from Windows 11 + WSL2 to Kubuntu 26.04; KSP runs mostly under Steam Proton, sometimes
+  native). Port discovery: under Proton wine may create `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` without any value, which
+  used to mean "no port at all"; an empty key now falls back to `SerialPort.GetPortNames()` (a key with only Bluetooth
+  values still does not). A native Linux game (`KSP.x86_64`) also probes `/dev/ttyACM*` and `/dev/ttyUSB*` (the
+  UNO R4 is `/dev/ttyACM0`), which an old Mono's `GetPortNames` may miss. The merge is `KSPSerialIO.SerialPortList`
+  (plain C#, tested in tools/plugin-shipreport-tests). KSP.log: `KSPSerialIO[LINK] the registry lists no serial
+  port; using SerialPort.GetPortNames()` (once). The perf line's memory API (psapi/kernel32) is absent on native
+  Linux and macOS: the first failure logs `KSPSerialIO: perf memory: no Windows API on this platform` once and is
+  never retried; `ws_mb` then comes from `Process.WorkingSet64`, `private_mb=-1`. KSPSerialIO.Hmi.csproj finds the
+  game's assemblies in `KSP_Data/Managed` (native Linux) or the macOS app bundle when `KSP_x64_Data/Managed` is
+  missing. Windows behaviour is unchanged.
+  Needs a game check on the Linux PC (Proton and native) with the board on /dev/ttyACM0.
 * **0.19.38.0**: 20261205
   MAP VIEW never depends on opening the game's map view (user, 2026-12-05: approaching the Mun the Pi showed no Mun,
   only icons and a `MUN ·5` pin; Parallax Continued / Kopernicus load a body's scaled colour map only while the game

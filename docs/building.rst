@@ -318,6 +318,71 @@ The default ``config.xml`` ships a macOS ``DefaultPort`` (discovery still finds 
 ``GameData/KSPSerialIO/PluginData/KSPSerialIO/config.xml`` in the install for your port (for
 example ``COM5``) and ``BaudRate`` 115200 so KSP does not have to scan every serial port.
 
+Linux PC host
+-------------
+
+The PC moves from Windows 11 + WSL2 to Kubuntu 26.04 LTS (2026-12-06). The Mac and Windows/WSL keep working;
+``ci`` and ``tools/verify.py`` tell the platforms apart by themselves (``uname``, ``/proc/version``). On native
+Linux everything runs in the normal shell: no wrapper, no ``tasklist``.
+
+**Serial port.** The UNO R4 WiFi is a USB CDC device: ``/dev/ttyACM0`` (``arduino-cli board list`` shows it, so
+``./ci upload_sketch`` and ``deploy_all`` find it without an argument). The device belongs to group ``dialout``; the
+user must be a member once, then log out and in again (``id -nG`` lists it):
+
+.. code-block:: bash
+
+   sudo usermod -aG dialout "$USER"
+
+Without it the port opens with "Permission denied" (``KSPSerialIO[LINK] candidate /dev/ttyACM0: open failed``).
+Only one program may hold the port: close the Arduino IDE's serial monitor (and ModemManager probing, if it ever
+grabs the board) before KSP or a flash.
+
+**KSP under Proton or native.** Steam installs KSP 1.12.5 into
+``~/.local/share/Steam/steamapps/common/Kerbal Space Program`` (``~/.steam/steam`` points there; the Flatpak Steam
+uses ``~/.var/app/com.valvesoftware.Steam/.local/share/Steam``). ``./ci ksp_list`` searches all three and the
+Proton prefix's ``Player.log`` (``steamapps/compatdata/220200/pfx/.../LocalLow/Squad/Kerbal Space Program``,
+whose ``Z:/`` paths are read as Linux paths). Set ``KSPDIR`` when there is more than one:
+
+.. code-block:: bash
+
+   export KSPDIR="$HOME/.local/share/Steam/steamapps/common/Kerbal Space Program"
+
+* **Proton** (Properties > Compatibility > force a Proton version; the usual case): Steam installs the Windows
+  build, ``KSP_x64.exe`` runs under wine and the plugin sees a Windows: COM ports from the wine registry (wine maps
+  ``/dev/ttyACM0`` to a COM name such as ``COM33``; when the ``SERIALCOMM`` key is empty the plugin falls back to
+  ``SerialPort.GetPortNames()``, 0.19.39.0), ``KSP.log`` in the install folder, ``Player.log`` inside the prefix.
+  Switching between Proton and native makes Steam download the other build into the same folder.
+* **Native** (``KSP.x86_64``): the plugin also probes ``/dev/ttyACM*`` and ``/dev/ttyUSB*`` directly; the perf line
+  has no Windows memory API (``private_mb=-1``, see :doc:`plugin`); ``Player.log`` is in
+  ``~/.config/unity3d/Squad/Kerbal Space Program``; ``KSPSerialIO.Hmi`` builds against ``KSP_Data/Managed``.
+
+**KSP closed.** Rule 1 of ``CLAUDE.md`` holds on Linux too. ``./ci`` (``ksp_running``) and ``tools/verify.py``
+(``ksp_running``) run ``pgrep -f`` with one pattern that matches the native ``KSP.x86_64``, the macOS app and the
+Proton game (a ``/`` or ``\`` followed by ``KSP_x64.exe`` or ``KSP.exe`` as a whole word, so a shell command that only
+mentions the name does not count). When ``pgrep`` is missing or fails (exit code above 1) the state is unknown and
+the check fails closed: ``ci`` stops, ``verify.py`` reports the game as running. ``pgrep`` comes from ``procps``,
+installed on Kubuntu by default.
+
+**Pi cross-build in an Ubuntu 24.04 distrobox.** ``./ci build_hmi_pi`` and ``deploy_hmi`` need a cross g++ no newer
+than the Pi's gcc 14 (the ``readelf -V`` check above): Ubuntu 24.04's ``g++-13-aarch64-linux-gnu``, either installed
+or unpacked by ``hmi_unpack_debs`` with ``apt-get download``, which asks the host's own archive for exactly those
+package names. Kubuntu 26.04 is not 24.04: its default ``aarch64-linux-gnu-g++`` is newer than the Pi's gcc 14 (the
+programs would need ``GLIBCXX`` versions the Pi lacks) and the g++ 13 cross packages may be gone from its archive. So the PC builds the Pi HMI inside an Ubuntu 24.04 container that shares the
+home folder (checkout, ``~/.ssh`` with the ``ksphmi`` alias, ``~/.cache``):
+
+.. code-block:: bash
+
+   sudo apt install -y distrobox podman                       # once, on Kubuntu
+   distrobox create --name ksp-cross --image ubuntu:24.04     # once
+   distrobox enter ksp-cross -- sudo apt install -y g++-aarch64-linux-gnu cmake ninja-build \
+       pkg-config rsync openssh-client                        # once (or let hmi_unpack_debs unpack g++ 13)
+   cd ~/dev/ksp1/KSPKontroller
+   distrobox enter ksp-cross -- ./ci deploy_hmi               # every Pi deploy
+
+Do not install ``g++-aarch64-linux-gnu`` on the Kubuntu host itself: ``hmi_cross_env`` prefers an installed
+compiler, and the host's would fail the version check. Everything else (plugin, sketch, ``./ci test_hmi``, kspsim,
+``./ci verify``) runs on the host.
+
 Requirements for the documentation
 ----------------------------------
 
