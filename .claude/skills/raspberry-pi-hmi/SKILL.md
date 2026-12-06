@@ -373,6 +373,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   harfbuzz/glib include dirs: CMake refuses imported targets whose include dirs do not exist, so ci creates them.
   `build_hmi_cpp` / `test_hmi_cpp` are kept as aliases.
 - Building on `/mnt/c` from WSL is slow (minutes); for quick iterations build into `~/` inside WSL.
+- Repo inside WSL (`~/dev/ksp1/KSPKontroller`, 2026-12-06): WSL has no `~/.ssh/config` or key, so `ssh ksphmi`
+  fails ("Could not resolve hostname") and `./ci` only picks Windows OpenSSH under Git Bash. Deploy from WSL
+  with a PATH shim, never by copying the key: a directory holding an executable `ssh` that runs
+  `exec /mnt/c/WINDOWS/System32/OpenSSH/ssh.exe "$@"`, then `PATH=<shim>:$PATH ./ci deploy_hmi` (and
+  `smoke_hmi`). Worked for the whole deploy, tar over stdin included.
 - kspsim runs inside WSL with the Windows venv: `PYTHONPATH=<repo>/build/venv/Lib/site-packages
   PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION=python` (pure-Python protobuf), or set `KSPSIM_PYTHON`. Then
   `./ci test_hmi --sim`. The WSL system python3 has no krpc: `--sim` dies early without one of those.
