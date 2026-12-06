@@ -244,7 +244,7 @@ ninja-build``. Without sudo the unpacked copy is enough.
 (``~/dev/run/ksphmi/.deploy.lock``, so only one deploy runs at a time; a lock older than 30 minutes is taken over
 with a warning). It then cross-builds, copies the programs and the hmi-cpp files (``config.toml``, assets, systemd,
 test data) to ``~/.local/share/ksphmi.next`` and runs ``ksphmi_tests``, ``ksphmi_redux_tests``,
-``ksphmi_intro_tests``, ``ksphmi_audio_tests``, ``ksphmi_render_tests``, ``test_setup_kiosk.py`` and
+``ksphmi_intro_tests``, ``ksphmi_audio_tests``, ``ksphmi_render_tests``, ``ksphmi_label_tests``, ``test_setup_kiosk.py`` and
 ``test_screenshots.py`` there, at nice 15 and the idle I/O class (``HMI_PI_YIELD``: the running HMI has top
 priority on the Pi, user rule 2026-12-05; ``ksphmi.service`` itself carries the highest CPU/IO weights). Only
 when all of them pass does it install: ``~/.local/bin/ksphmi`` is replaced by a rename, the previous binary stays

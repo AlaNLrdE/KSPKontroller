@@ -45,6 +45,11 @@ std::vector<Rect> LabelPlacer::candidates(const Rect& anchor, int w, int h, int 
             Rect(cx - w / 2, anchor.y - gap - h, w, h), Rect(cx - w / 2, anchor.bottom() + gap, w, h)};
 }
 
+std::vector<Rect> LabelPlacer::corners(const Rect& anchor, int w, int h, int gap) {
+    return {Rect(anchor.right() + gap, anchor.y - gap - h, w, h), Rect(anchor.x - gap - w, anchor.y - gap - h, w, h),
+            Rect(anchor.right() + gap, anchor.bottom() + gap, w, h), Rect(anchor.x - gap - w, anchor.bottom() + gap, w, h)};
+}
+
 long LabelPlacer::overlap(const Rect& r) const {
     const Rect s = snap(r);
     long area = 0;
@@ -56,16 +61,19 @@ long LabelPlacer::overlap(const Rect& r) const {
 }
 
 Rect LabelPlacer::place(const Rect& anchor, int w, int h, int gap) {
-    const std::vector<Rect> options = candidates(anchor, w, h, gap);
-    // The four sides at the given gap, then twice more each a half label height farther out.
+    // The four sides, then the four corners, at the given gap, then twice more each a half label height farther out.
     const int step = std::max(grid_, h / 2);
-    for (int ring = 0; ring < 3; ++ring)
-        for (const Rect& r : candidates(anchor, w, h, gap + ring * step))
-            if (free(r)) {
-                reserve(r);
-                return r;
-            }
-    // Never hidden: the side (at the given gap) inside the bounds that covers the least, in the fixed order on ties.
+    std::vector<Rect> options;
+    for (int ring = 0; ring < 3; ++ring) {
+        for (const Rect& r : candidates(anchor, w, h, gap + ring * step)) options.push_back(r);
+        for (const Rect& r : corners(anchor, w, h, gap + ring * step)) options.push_back(r);
+    }
+    for (const Rect& r : options)
+        if (free(r)) {
+            reserve(r);
+            return r;
+        }
+    // Never hidden: the position inside the bounds that covers the least, the nearest (fixed order) on ties.
     const Rect* at = nullptr;
     long least = 0;
     for (const Rect& r : options)
@@ -106,6 +114,58 @@ std::vector<std::vector<size_t>> cluster_points(const std::vector<Pt>& points, d
     groups.erase(std::remove_if(groups.begin(), groups.end(), [&](const auto& g) { return g.size() < std::max<size_t>(1, min_size); }),
                  groups.end());
     return groups;
+}
+
+namespace {
+// Liang-Barsky: the parameter range [t0, t1] of a + t (b - a), 0 <= t <= 1, inside r (false: none).
+bool clip_segment(Pt a, Pt b, const Rect& r, double& t0, double& t1) {
+    if (r.w <= 0 || r.h <= 0) return false;
+    const double dx = double(b.x) - a.x, dy = double(b.y) - a.y;
+    const double p[4] = {-dx, dx, -dy, dy};
+    const double q[4] = {a.x - double(r.x), double(r.right()) - a.x, a.y - double(r.y), double(r.bottom()) - a.y};
+    t0 = 0, t1 = 1;
+    for (int i = 0; i < 4; ++i) {
+        if (p[i] == 0) {
+            if (q[i] < 0) return false;
+            continue;
+        }
+        const double t = q[i] / p[i];
+        if (p[i] < 0) t0 = std::max(t0, t);
+        else t1 = std::min(t1, t);
+        if (t0 > t1) return false;
+    }
+    return true;
+}
+Pt lerp(Pt a, Pt b, double t) { return Pt{float(a.x + (b.x - a.x) * t), float(a.y + (b.y - a.y) * t)}; }
+}  // namespace
+
+bool segment_hits(Pt a, Pt b, const Rect& r) {
+    double t0, t1;
+    return clip_segment(a, b, r, t0, t1);
+}
+
+bool polyline_hits(const std::vector<Pt>& line, const Rect& r) {
+    if (line.size() == 1) return segment_hits(line[0], line[0], r);
+    for (size_t i = 1; i < line.size(); ++i)
+        if (segment_hits(line[i - 1], line[i], r)) return true;
+    return false;
+}
+
+std::vector<std::pair<Pt, Pt>> segment_outside(Pt a, Pt b, const std::vector<Rect>& boxes) {
+    std::vector<std::pair<double, double>> cut;  // parameter ranges inside a box
+    for (const Rect& r : boxes) {
+        double t0, t1;
+        if (clip_segment(a, b, r, t0, t1)) cut.push_back({t0, t1});
+    }
+    std::sort(cut.begin(), cut.end());
+    std::vector<std::pair<Pt, Pt>> out;
+    double from = 0;
+    for (const auto& [t0, t1] : cut) {
+        if (t0 > from) out.push_back({lerp(a, b, from), lerp(a, b, t0)});
+        from = std::max(from, t1);
+    }
+    if (from < 1) out.push_back({lerp(a, b, from), b});
+    return out;
 }
 
 }  // namespace ksphmi
