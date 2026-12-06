@@ -262,7 +262,12 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   headline and sentences below it; Apollo / Steampunk: the TELEMETRY LINK frame down to the build line, the dial 1.75
   times larger, the annunciator under it; KSP1 / KSP2: LINK SEARCH across the width, LINK STATUS and CONNECTION side
   by side below it, detail, network and build lines at the foot (their SIMULATOR badge moves into the header's
-  second row, clear of slot B). Render: ``ksphmi --dual --demo-waiting search|lost|noflight|sim --screenshot F.png``.
+  second row, clear of slot B). The badge is lettered in the skin's typeface; Apollo puts it at the first lamp row's
+  height between the name plate (or the flight clock) and the lamp grid, Steampunk's main screen in the lamp band
+  between its two pairs of lamps (``ApolloSkin::badge_slot``, visual QA AP-17 / SP-26). Apollo and Steampunk say
+  LINK LOST in red after a lost link and name the port really asked (the simulator's 50010; AP-16 / AP-18). The
+  touch panel's STATUS block is centred in its frame and the GAME REPLY line reads ``NOTHING ASKED OF KSP YET``
+  (K1-04 / K2-45); Steampunk's LINK bulb and legend are centred as one group (SP-27). Render: ``ksphmi --dual --demo-waiting search|lost|noflight|sim --screenshot F.png``.
   No main-screen state is letterboxed now (``has_main_portrait_screen`` is every state outside flight;
   test_screenshots.py checks each waiting state, a facility and the editor). The boot splash and intro are not
   ksphmi's dual screens (``ksphmi-splash.service`` on the framebuffer, mpv on DRM, before ksphmi starts) and are
@@ -340,8 +345,13 @@ screen is unchanged.
   badge), the top caution of the shared order in long words (``PE SURFACE`` on a red band with a square, the others
   amber with a triangle, ``+N`` for the hidden ones, ``NO CAUTION`` dark) computed from the same inputs as the main
   header in the current skin (``caution_fuel``: KSP1 / KSP2 judge the lowest native propellant), then the vessel
-  and its situation. The overlay is repainted only when the bar's text changes. Out of flight (landscape
+  and its situation. The overlay is repainted only when the bar's text or the skin changes. Out of flight (landscape
   letterbox) there is no bar.
+* **Skin chrome** (visual QA 2026-12-06, K1-06 / K2-42 / AP-22 / SP-28). The status bar, the control strip and the
+  MAIN SCREEN sheet take the skin's typeface and colours (``chrome_style(skin)`` in ``touchstatus.hpp``: Apollo's
+  Barlow Condensed on charcoal with the CRT green, Steampunk's Cinzel on iron with brass rims and the cream plate,
+  KSP1's Roboto Condensed greys with lime, KSP2's Chakra Petch navy with green, Classic's theme colours);
+  ``main.cpp`` passes the touch Display's skin. The caution band and the SIMULATOR badge keep their amber / red.
 * **Popups** (D-003). In dual mode the touch screen's Display neither queues nor draws contract popups
   (``Display::contract_popup`` returns on a ``touch_panel`` canvas), so no press on a control is taken as a
   dismiss; the main screen shows them as before (held during burns, R-013). While the main screen shows one, the
@@ -446,7 +456,8 @@ skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin thro
 * **Space Center**, its four facility dialogs (Mission Control, Astronaut Complex, R&D, Administration) and the
   **Tracking Station**: KERBAL SPACE CENTER with VAB, SPH (BUILD), LAUNCH PAD, RUNWAY (LAUNCH), TRACKING STATION,
   MISSION CONTROL (OPERATIONS), ASTRONAUT COMPLEX, R&D, ADMINISTRATION (PROGRAM) and a full-width SPACE CENTER key.
-  The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled.
+  The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled,
+  lightly (36/255, visual QA CL-16: the cockpit's veil left the legends at about 3:1), so they stay readable.
 * **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report, two columns), ACTIVE CONTRACTS (user,
   2026-12-05: what to build for; each contract's title, its first open required parameter as NEXT:, the time to its
   deadline and its rewards, from the facility screens' 5 s ``FleetPoller`` read, which now runs in the VAB too:
@@ -2771,6 +2782,11 @@ is not drawn at all and NEXT EVENTS takes its height; the art cache key includes
   atmosphere's top as a dotted ring with ATM / IMPACT pins on a descending conic, the moons (planets around the Sun)
   with their orbits and spheres of influence (``CelestialBody.Satellites``, read about once a second), a scale bar,
   the Sun's direction on the plot edge and, with a target, SEP / REL INC / PHASE in the top left corner.
+* De-collision (visual QA 2026-12-06, SIM-01 / CL-01 / CL-03): a pin whose legend would sit on the vessel icon (Pe
+  with the vessel at periapsis, IMPACT and Ap beside a kerbal) grows its stem, up to 2.4u, toward the first free side;
+  apsis pins are drawn only from an eccentricity of 5e-5 (ORBIT DATA's 0.0000 is a circle); the time ticks' labels
+  are lettered after the pins and tags, across the trajectory away from the body, and only where they cover no pin,
+  tag, icon or label (over the planet is allowed).
 * Ctrl+8: side view (equatorial plane edge-on, north up, equator dashed; markers behind the body hidden). Ctrl+9:
   system zoom (frames the moons and their spheres; the vessel's markers hide when its orbit is a few pixels wide).
 

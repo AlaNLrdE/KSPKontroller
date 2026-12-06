@@ -91,7 +91,9 @@ TouchPanelLayout touch_panel_layout(const Canvas& c, TouchPanel kind) {
     l.notice_text = Rect::f(l.notice.x + 2 * u, l.notice.y + 5 * u, l.notice.w - 4 * u, l.notice.h - 6.2 * u);
     if (kind == TouchPanel::Status) {
         l.info = Rect::f(m, l.title.bottom() + gap, w, l.notice.y - gap - (l.title.bottom() + gap));
-        l.state_lamp = Rect::f(l.info.centerx() - 14 * u, l.info.y + l.info.h * .3 - 18 * u, 28 * u, 9 * u);
+        // K1-04 / K2-45 (visual QA 2026-12-06): the lamp, the state word and up to four lines (44.5u from the lamp's
+        // top to the last line) are centred in STATUS; they sat in its top half, the lower half empty.
+        l.state_lamp = Rect::f(l.info.centerx() - 14 * u, l.info.centery() - 22.25 * u, 28 * u, 9 * u);
         return l;
     }
     const Rect home = Rect::f(m + 1.5 * u, l.notice.y - gap - 17 * u, w - 3 * u, 17 * u);
@@ -311,6 +313,23 @@ std::string touch_panel_key(const Snapshot& s) {
     return k == TouchPanel::Ksc ? "touch:ksc" : k == TouchPanel::Editor ? "touch:editor" : "touch:status";
 }
 
+namespace {
+/// SP-27 (visual QA 2026-12-06): a bulb lamp (Steampunk) letters its legend beside the bulb at the rect's left, so the
+/// LINK lamp sat left of centre: its rect is cut to the bulb and the legend and centred where the lamp was.
+Rect status_lamp(Canvas& c, CockpitPainter& p, const Rect& r) {
+    if (!p.bulb_lamps()) return r;
+    const double u = c.u;
+    Rect out = r;
+    for (int pass = 0; pass < 2; ++pass) {
+        const float units = p.lamp_units(c, out, "LINK");
+        const double radius = std::min({out.h * .34, out.w * .16, 3.2 * u});
+        const double w = std::min(double(r.w), radius * 2.36 + .75 * u + p.measure(c, "LINK", units) + .6 * u);
+        out = Rect::f(r.centerx() - w / 2, r.y, w, r.h);
+    }
+    return out;
+}
+}  // namespace
+
 void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelView& v, CockpitPainter& p) {
     const TouchPanel kind = touch_panel_kind(s);
     const TouchPanelLayout l = touch_panel_layout(c, kind);
@@ -328,7 +347,7 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
         p.frame(c, l.notice, "GAME REPLY");
         if (kind == TouchPanel::Status) {
             p.frame(c, l.info, "STATUS");
-            p.lamp(c, l.state_lamp, "LINK", Lamp::Off, true);
+            p.lamp(c, status_lamp(c, p, l.state_lamp), "LINK", Lamp::Off, true);
         }
         for (const TouchButton& b : l.buttons) p.lamp(c, b.r, touch_key_legend(b.key), Lamp::Off, true);
         return;
@@ -357,7 +376,9 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
         }
         if (current || waiting) p.lamp(c, b.r, touch_key_legend(b.key), waiting ? Lamp::Amber : Lamp::Green, false);
         const bool usable = touch_key_enabled(b.key, s) && (b.key != TouchKey::ContractsNext || pages > 1);
-        if (!usable && !current) p.veil(c, b.r);
+        // CL-16 / AP-13 / K1-28 / K2-28 / SP-20 (visual QA 2026-12-06): the cockpit's veil (150/255) left the legends
+        // of keys that cannot act here at about 3:1; a light one (36/255) keeps them at 4.5:1 and still dims them.
+        if (!usable && !current) c.rounded_rect(b.r, float(.4 * u), Color{20, 22, 24, 36});
     }
     const double lx = l.info.x + 2.5 * u, rx = l.info.right() - 2.5 * u;
     if (kind == TouchPanel::Editor) {
@@ -409,7 +430,8 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
                 if (k.science) facts.push_back(fmt::str("+%.1f SCI", *k.science));
                 std::string line;
                 for (const auto& f : facts) line += (line.empty() ? "" : "  \xC2\xB7  ") + f;
-                if (!line.empty()) p.text(c, line, 2.2f, p.value_ink(), cx, y + 8.0 * u, Anchor::MidLeft, cw);
+                // AP-12: value_ink() is the data modules' light figure colour, near-white on Apollo's grey plate
+                if (!line.empty()) p.text(c, line, 2.2f, p.ink(), cx, y + 8.0 * u, Anchor::MidLeft, cw);
             }
             if (pages > 1)
                 p.text(c, fmt::str("PAGE %d / %d", page + 1, pages), 2.2f, p.dim_ink(), cx,
@@ -422,9 +444,9 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
         std::string state = "NOT IN FLIGHT";
         if (s.state == State::Connecting) state = s.link_lost ? "LINK LOST" : "LINK SEARCH";
         else if (s.scene == "mainmenu") state = "MAIN MENU";
-        p.lamp(c, l.state_lamp, "LINK",
+        p.lamp(c, status_lamp(c, p, l.state_lamp), "LINK",
                s.state != State::Connecting ? Lamp::Green : s.link_lost ? Lamp::Red : Lamp::Amber, false);
-        const double y0 = l.info.y + l.info.h * .3;
+        const double y0 = l.state_lamp.y + 18 * u;
         p.text(c, state, 6.0f, p.ink(), l.info.centerx(), y0, Anchor::Center, l.info.w - 4 * u);
         const std::vector<std::string> lines = touch_status_lines(s);
         for (size_t i = 0; i < lines.size(); ++i)
@@ -450,8 +472,10 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
         line(note->text, 2.6f, p.ink(), trouble ? std::optional<Lamp>(note->lamp) : std::nullopt);
     } else if (pending) {
         line(std::string("ASKING KSP: ") + touch_key_legend(*pending), 2.6f, p.ink(), std::nullopt);
-    } else if (kind != TouchPanel::Status) {
-        line(kind == TouchPanel::Editor ? "PAGE KEYS STEP LIKE THE BOARD'S SAS / RCS" : "A KEY OPENS THAT BUILDING IN KSP",
+    } else {  // K1-04 / K2-45: the reply line is never an empty frame
+        line(kind == TouchPanel::Editor ? "PAGE KEYS STEP LIKE THE BOARD'S SAS / RCS"
+             : kind == TouchPanel::Ksc  ? "A KEY OPENS THAT BUILDING IN KSP"
+                                        : "NOTHING ASKED OF KSP YET",
              2.2f, p.dim_ink(), std::nullopt);
     }
 }

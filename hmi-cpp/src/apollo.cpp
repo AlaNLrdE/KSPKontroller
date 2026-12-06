@@ -11,6 +11,7 @@
 #include <tuple>
 #include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <cstdint>
 #include <memory>
 
@@ -1006,6 +1007,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         // with or without the game's planet (WaitingGlobe): the dial's art; the sentences decide the frame's layout
         if (!WaitingGlobe::shown(s)) k.scene = "text";
         else k.scene = "globe";
+        if (s.state == State::Connecting && s.link_lost) k.scene += ":lost";  // AP-16: the engraved legend
     }
     return k;
 }
@@ -1192,6 +1194,19 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
     c.flush();
 }
 
+Rect ApolloSkin::badge_slot(Canvas& c, bool flight) const {
+    const double u = c.u;
+    if (steampunk_) {
+        if (!main_portrait(c)) return {};
+        // The lamp band (6.7u..11.7u): two lamps from 2u, two ending 2.4u from the right edge (header() status()).
+        const double left = (2.0 + 16.6 + 15.5 + 1.5) * u, right = c.w - (35.0 + 1.5) * u;
+        return Rect::f(left, 6.7 * u, right - left, 5.0 * u);
+    }
+    const HeaderGeo g = header_geo(c, false);
+    const double left = (flight ? g.ut_x + g.ut.w : g.plate.right()) + 1.5 * u, right = g.lamps[0][0].x - 1.5 * u;
+    return Rect::f(left, g.lamps[0][0].y, right - left, g.lamps[0][0].h);
+}
+
 void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int screen) {
     const double u = c.u;
     if (brass) {
@@ -1248,7 +1263,13 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             label(c, subtitle, sub_units, t.right() + 1.6 * u, top + title_ascent - sub_ascent, Anchor::TopLeft,
                   palette.DIM_INK, false, .06f);
         }
-        c.text((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE) ? fmt::clock(s.ut, day_hours_) : "--", 2.8f, palette.INK, clockplate.centerx(),
+        // SP-19 / SIM-07 (visual QA 2026-12-06): outside flight the game's clock comes with the fleet report (the SPACE
+        // PROGRAM panel's DATE); "--" only when neither is known.
+        const bool flying = screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE;
+        const std::string clock = flying ? fmt::clock(s.ut, day_hours_)
+                                  : s.fleet && std::isfinite(s.fleet->ut) && s.fleet->ut > 0 ? fmt::clock(s.fleet->ut, day_hours_)
+                                                                                             : "--";
+        c.text(clock, 2.8f, palette.INK, clockplate.centerx(),
                clockplate.y + 3.6 * u, Anchor::Center);
         const bool is_stale = stale(s, now), flight = s.state == State::Flight;
         struct Alert {
@@ -1590,9 +1611,11 @@ void ApolloSkin::vessel(Canvas& c, bool art, const Rect& rect, const Snapshot& s
                                                     Color{20, 20, 20}, palette.DIM_INK});
         return;
     }
-    const double bh = 2.3 * u, by = well.y + 1.0 * u;
+    // SP-07: the mode tabs read about 8 px on the main portrait canvas: taller tabs, legends from 1.6u there.
+    const bool tall = main_portrait(c);
+    const double bh = (tall ? 2.8 : 2.3) * u, by = well.y + 1.0 * u;
     const auto cells = Display::vessel_mode_cells(Rect::f(well.x + 1.0 * u, by, well.w - 2.0 * u, bh), .5 * u);
-    const float units = fit(c, {"FUEL", "HEAT", "STATE"}, 1.2f, cells[0].w - 1.0 * u);
+    const float units = fit(c, {"FUEL", "HEAT", "STATE"}, tall ? 1.6f : 1.2f, cells[0].w - 1.0 * u);
     for (int i = 0; i < VESSEL_MODES; ++i) {
         const bool on = static_cast<int>(d_.vessel_mode()) == i;
         lamp(c, cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), units, art,
@@ -1671,7 +1694,10 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     // speed reference lamps above the speed window
     static const char* const MODES[3][2] = {{"orbit", "ORBIT"}, {"surface", "SURF"}, {"target", "TGT"}};
     const double mw = (lw - 2 * .5 * u) / 3, mh = 2.3 * u;
-    const float mode_units = fit(c, {"ORBIT", "SURF", "TGT"}, 1.2f, mw - 1.2 * u);
+    // SP-07 (visual QA 2026-12-06): on the main portrait canvas the jewels' legends and the two captions read about
+    // 8 px; they start larger there (still fitted to their lamps).
+    const bool tall_main = main_portrait(c);
+    const float mode_units = fit(c, {"ORBIT", "SURF", "TGT"}, tall_main ? 1.6f : 1.2f, mw - 1.2 * u);
     // Steampunk's SPEED REF and SAS MODE jewels are clickable as COCKPIT's buttons (R-010): instrument_buttons()
     // places them (this code serves Steampunk only; Apollo draws FlightDeck).
     const auto buttons = instrument_buttons(c, "steampunk", false);
@@ -1683,7 +1709,7 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
     const double sw = sas_rect(0).w, sx = sas_rect(0).x, sy = sas_rect(0).y;
     std::vector<std::string> legends;
     for (const auto& m : sas) legends.push_back(m.second);
-    const float sas_units = fit(c, legends, 1.35f, sw - 1.3 * u);
+    const float sas_units = fit(c, legends, tall_main ? 1.7f : 1.35f, sw - 1.3 * u);
     if (art) {
         if (!brass) frame(c, rect, "NAVBALL  \xC2\xB7  FLIGHT DIRECTOR ATTITUDE INDICATOR");
         if (steam_art)
@@ -1699,10 +1725,12 @@ void ApolloSkin::navball(Canvas& c, bool art, const Rect& rect, const Snapshot& 
                 screw(c, g.cx + (ring - .9 * u) * std::cos(a), g.cy + (ring - .9 * u) * std::sin(a), .5 * u, a * 1.7);
             }
         }
-        label(c, "SPEED REF", 1.15f, lx, rows[0] - 1.6 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
+        label(c, "SPEED REF", tall_main ? 1.5f : 1.15f, lx, rows[0] - (tall_main ? 1.9 : 1.6) * u, Anchor::TopLeft,
+              palette.DIM_INK, true, .08f);
         for (int i = 0; i < 3; ++i) lamp(c, mode_rect(i), MODES[i][1], mode_units, true, nullptr);
         if (eva) return;
-        label(c, "SAS MODE", 1.15f, sx, sy - 1.8 * u, Anchor::TopLeft, palette.DIM_INK, true, .08f);
+        label(c, "SAS MODE", tall_main ? 1.5f : 1.15f, sx, sy - (tall_main ? 2.2 : 1.8) * u, Anchor::TopLeft,
+              palette.DIM_INK, true, .08f);
         for (int i = 0; i < 10; ++i) lamp(c, sas_rect(i), sas[i].second, sas_units, true, nullptr);
         return;
     }
@@ -2394,9 +2422,19 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
     const double cx = c.w / 2.0, sy = (tall ? 56 : 34) * u, sr = 18 * k * u;
     const Rect link_frame = Rect::f(3 * u, 13 * u, c.w - 6 * u, tall ? c.h - 30 * u : 72 * u);
     Rect annunciator = tall ? Rect::f(cx - 30 * u, 102 * u, 60 * u, 8 * u) : Rect::f(cx - 24 * u, 57 * u, 48 * u, 7.5 * u);
-    const char* legend = no_vessel ? "NOT IN FLIGHT" : "WAITING FOR KSP";
+    // AP-16 (visual QA 2026-12-06): a lost link says so in red, as the touch screen and the header lamp do.
+    const bool lost = !no_vessel && s.state == State::Connecting && s.link_lost;
+    const char* legend = no_vessel ? "NOT IN FLIGHT" : lost ? "LINK LOST" : "WAITING FOR KSP";
+    // AP-18: the port the HMI really asks (the simulator's 50010 here, not the game's default 50000).
+    int port = d_.config().krpc.rpc_port;
+    if (const size_t colon = s.server.rfind(':'); colon != std::string::npos) {
+        const int p = std::atoi(s.server.c_str() + colon + 1);
+        if (p > 0 && p < 65536) port = p;
+    }
     std::string hint = no_vessel ? "Launch or switch to a vessel to see its orbit"
-                                 : "Start KSP and the kRPC server (port 50000 on the PC's LAN address)";
+                       : !s.source_label.empty()
+                           ? fmt::str("Start kspsim, the simulator (kRPC port %d)", port)
+                           : fmt::str("Start KSP and the kRPC server (port %d on the PC's LAN address)", port);
     const std::string shown = brass ? hint : upper(hint);  // S-025: steampunk sets a sentence in Crimson Pro, as written
     if (brass) {  // W-05 / SP-25 (visual QA 2026-12-06): the bulb and its legend as one group, centred on the screen
         for (int pass = 0; pass < 2; ++pass) {  // the bulb follows the lamp's width: settle it once more
@@ -2460,7 +2498,7 @@ void ApolloSkin::waiting(Canvas& c, bool art, const Snapshot& s, double now, boo
     }
     // the annunciator blinks at 1 Hz, as a master caution
     if (waiting_lamp_lit(now)) {  // the lamp click follows it
-        Color lit = no_vessel ? palette.L_WHITE : palette.L_AMBER;
+        Color lit = no_vessel ? palette.L_WHITE : lost ? palette.L_RED : palette.L_AMBER;
         lamp(c, annunciator, legend, 3.0f, false, &lit);
     }
     if (!globe) {

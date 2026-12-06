@@ -1222,6 +1222,24 @@ the cockpit layout render test): update them.
 - The session scratchpad can be shared with other agents of the same hub: keep scripts in your own subfolder.
 - Regression tests for these: `hmi-cpp/tests/test_skins_qa.cpp` (ctest `skins_qa`).
 
+## Shared-file QA fixes: chrome, badge, orbit pins (visual QA 2026-12-06, leftovers)
+
+- The touch overlays (status bar, control strip, MAIN SCREEN sheet) take `chrome_style(skin)` (`touchstatus.hpp`):
+  face + colours per skin; `main.cpp` passes the touch Display's skin and puts it in the overlay's repaint key.
+  `skin_typeface(skin)` is the one place that maps a skin to its font file (Display's SIMULATOR badge uses it too).
+- `apollo.cpp`'s `brass` is thread_local and set only while ApolloSkin draws: code called from outside (e.g.
+  `ApolloSkin::badge_slot` from Display) must test the member `steampunk_`, or it takes Apollo's branch.
+- `Canvas::on_text` is NOT copied into art canvases (`same_screen_as` copies `on_box` / `on_layout_text` only): a
+  legend engraved in cached art (Apollo waiting annunciator) is seen in tests through `on_box` (Key title).
+- Text rect heights are not the size in units: Barlow Condensed reports about 0.76 x units (1.51u -> 1.15u high).
+  Check sizes against measured heights, and compare a portrait change with the landscape layout test
+  (`main_portrait_instruments_and_glance...`: portrait never smaller than landscape) before growing landscape text.
+- ORBIT pins (`Display::orbit_pin`) lengthen their stem (up to +2.4u) when every side is covered (vessel icon at
+  Pe); time-tick labels are placed after `place_orbit_tags()`, across the trajectory, skipped when they would cover
+  a HARD reservation (`overlap(box) >= 2 x area`; the planet is SOFT).
+- A light veil (alpha 36) keeps a dimmed key's legend at 4.5:1 on KSP1's grey keys; the cockpit's 150 gave 3:1.
+  Tests: `hmi-cpp/tests/test_skins_qa.cpp` (contrast measured as brightest / median luminance in the key).
+
 ## Contract popups, scene text sizes and out-of-tree ctest (2026-12-05, P2 R-013/R-017/R-031/R-032)
 
 - `ctest` with a build dir outside `hmi-cpp/` (e.g. `~/wk/devKSP/p2-builds/X`) cannot find `assets/` ("font not

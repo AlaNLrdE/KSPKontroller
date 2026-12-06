@@ -3364,10 +3364,14 @@ Snapshot demo_facility(const std::string& scene, const std::string& editor_mode)
         r->parts = scene == "sph" ? 27 : 42, r->crew = 1, r->seats = 3, r->engines = scene == "sph" ? 1 : 5;
         r->has_editor = true;
         r->editor_mode = editor_mode;
+        // What each stage fires (visual QA 2026-12-06 AP-14 / SP-21 / CL-18: the FIRES column was always empty in
+        // the demo): the launch stage's engines and clamps, the upper stage's decoupler and engine, then the chute.
         StageReport st;
         st.stage = 1, st.delta_v = 1890, st.delta_v_vac = 2010, st.twr = 1.41, st.burn = 71;
+        st.events = {{"engines", scene == "sph" ? 1 : 4}, {"clamps", scene == "sph" ? 0 : 2}};
         r->stages.push_back(st);
         st.stage = 0, st.delta_v = 1210, st.delta_v_vac = 1340, st.twr = .62, st.burn = 52;
+        st.events = {{"decouplers", 1}, {"engines", 1}, {"chutes", 1}};
         r->stages.push_back(st);
         s.ship = r;
     }

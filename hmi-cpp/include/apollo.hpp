@@ -41,6 +41,10 @@ public:
     /// Called for every header lamp evaluated live: its legend, and the lit colour or nullptr when unlit
     /// (the flight LOW PWR / LOW FUEL lamps are only reported when their resource is low).
     std::function<void(const std::string&, const Color*)> on_lamp;
+    /// Where the header has room for the SIMULATOR badge (Display::source_badge, visual QA AP-17 / SP-26 / W-03):
+    /// Apollo between the name plate (and the flight clock) and the lamp grid, at the first lamp row's height;
+    /// Steampunk's main portrait canvas in the lamp band between its two pairs of lamps. Empty: the default place.
+    Rect badge_slot(Canvas& c, bool flight) const;
 
 private:
     enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE, GLANCE_SCENE, TOUCH_PANEL };

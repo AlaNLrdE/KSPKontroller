@@ -667,16 +667,19 @@ struct LegendGroup {
     std::string sizing;
     LegendGroup(CockpitPainter& painter, Canvas& c, const std::vector<std::pair<Rect, std::string>>& lamps)
         : p(painter), units(painter.legend_units), sizing(painter.sizing_legend) {
-        if (!p.bulb_lamps()) return;
+        // Every skin letters a group at one size (visual QA 2026-12-06 CL-24, K2-06, K2-07: CARGO BAY and STOWED
+        // were shrunk below their neighbours); bulb lamps also size every bulb as for the longest legend.
         float least = 1e9f;
-        std::string widest;
-        int most = -1;
-        for (const auto& [r, legend] : lamps) {
-            if (r.w <= 0) continue;
-            const int w = p.measure(c, legend, 1.6f);
-            if (w > most) most = w, widest = legend;
+        if (p.bulb_lamps()) {
+            std::string widest;
+            int most = -1;
+            for (const auto& [r, legend] : lamps) {
+                if (r.w <= 0) continue;
+                const int w = p.measure(c, legend, 1.6f);
+                if (w > most) most = w, widest = legend;
+            }
+            p.sizing_legend = widest;  // every lamp's bulb as for the longest legend
         }
-        p.sizing_legend = widest;  // every lamp's bulb as for the longest legend
         for (const auto& [r, legend] : lamps)
             if (r.w > 0) least = std::min(least, p.lamp_units(c, r, legend));
         if (least < 1e9f) p.legend_units = units > 0 ? std::min(units, least) : least;
@@ -718,7 +721,9 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
         if (!art && !is_fitted) {
             // Visual QA 2026-12-05: "NOT FITTED" was lettered across the toggle's knob, the words of neighbouring cells
             // nearly touching. Now a plate covers the toggle and carries NOT / FITTED on two lines inside the cell.
-            p.veil(c, face(id));
+            // AP-24: the full veil left the name lamp's legend dark grey on dark grey; a light one keeps it readable
+            // (the NOT FITTED plate says why the switch does nothing).
+            c.rounded_rect(face(id), float(.4 * u), Color{20, 22, 24, 84});
             const Rect lever = l.lever[at(id)];
             const Rect plate = Rect::f(face(id).x + .5 * u, lever.y, face(id).w - u, lever.h);
             c.rounded_rect(plate, float(.5 * u), p.key_fill());
@@ -760,7 +765,7 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
         if (art || lit != Lamp::Off) {
             const Color ink = p.face_ink(lit);
             sas_icon(c, i, r.centerx(), r.y + r.h * .38, std::min(r.w, r.h) * .22, ink);
-            p.text(c, SAS_MODES_HMI[i].legend, 1.4f, ink, r.centerx(), r.bottom() - r.h * .2, Anchor::Center, r.w - .6 * u);
+            p.text(c, SAS_MODES_HMI[i].legend, 1.7f, ink, r.centerx(), r.bottom() - r.h * .2, Anchor::Center, r.w - .6 * u);
         }
         if (!art && sas_mode_unavailable(i, s)) p.veil(c, r);
     }
@@ -779,8 +784,8 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     // last one activated (6 on the pad with stages 5..0), so the next is current - 1 and none at 0 (user, 2026-12-04:
     // the readout said 6 for a vessel whose next stage was 5).
     const std::optional<int> current = s.systems ? s.systems->current_stage : std::nullopt;
-    p.readout(c, l.stage_readout, "88", current ? (*current > 0 ? std::to_string(std::min(*current - 1, 99)) : "--") : "",
-              art);
+    p.readout(c, l.stage_readout, "88", current ? (*current > 0 ? std::to_string(std::min(*current - 1, 99)) : "--") : "--",
+              art);  // K1-15 / SP-18: an unknown value reads "--", never an empty window
     if (!art) {
         const Rect& n = l.next_list;
         const double row = n.h / 3;
@@ -878,9 +883,9 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     // Throttle, time warp, view
     const double throttle = nav ? nav->throttle : 0;
     p.bar(c, l.throttle_bar, throttle, art);
-    p.readout(c, l.throttle_readout, "888", nav ? std::to_string(int(std::lround(throttle * 100))) : "", art);
+    p.readout(c, l.throttle_readout, "888", nav ? std::to_string(int(std::lround(throttle * 100))) : "--", art);
     const std::optional<double> warp = k ? k->warp_rate : std::nullopt;
-    p.readout(c, l.warp_readout, "888888", warp ? fmt::str("%.0f", std::min(999999.0, *warp)) : "", art);
+    p.readout(c, l.warp_readout, "888888", warp ? fmt::str("%.0f", std::min(999999.0, *warp)) : "--", art);
     for (Ctl id : {Ctl::ThrottleFull, Ctl::ThrottleCut, Ctl::WarpDown, Ctl::WarpUp, Ctl::Map, Ctl::Quicksave})
         p.lamp(c, face(id), ctl_legend(id), Lamp::Off, art);
     p.lamp(c, face(Ctl::WarpStop), ctl_legend(Ctl::WarpStop), warp && *warp <= 1.0001 ? Lamp::Green : Lamp::Off, art);

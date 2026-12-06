@@ -1,8 +1,10 @@
 #include "touchsheet.hpp"
 
 #include <algorithm>
+#include <optional>
 
 #include "controlstrip.hpp"
+#include "steampunk.hpp"
 #include "theme.hpp"
 
 namespace ksphmi {
@@ -202,28 +204,30 @@ void fit_label(Canvas& c, const std::string& s, const Box& r, double px, Color i
 
 }  // namespace
 
-void paint_touch_sheet(Canvas& c, const TouchSheet& sheet) {
+void paint_touch_sheet(Canvas& c, const TouchSheet& sheet, const ChromeStyle& st) {
     if (!sheet.is_open()) return;
+    std::optional<TypefaceScope> face;
+    if (!st.face.empty()) face.emplace(c, st.face);
     const Box& a = sheet.area();
     const Box& p = sheet.panel();
     // The cockpit above stays visible but dimmed: a press there only closes the sheet.
     if (p.y > a.y) c.fill_rect(float(a.x), float(a.y), float(a.w), float(p.y - a.y), {0, 0, 0, 150});
-    c.fill_rect(float(p.x), float(p.y), float(p.w), float(p.h), theme::BG);
-    c.fill_rect(float(p.x), float(p.y), float(p.w), 3, theme::ACCENT);
+    c.fill_rect(float(p.x), float(p.y), float(p.w), float(p.h), st.bg);
+    c.fill_rect(float(p.x), float(p.y), float(p.w), 3, st.accent);
     c.layout_box({Canvas::LayoutBox::Cover, Rect(a.x, a.y, a.w, a.h), {}, {}, ""});
     const Box& t = sheet.title();
     {
         const Rect band(t.x, t.y, t.w, t.h);
         Canvas::Owned own(c, {Canvas::LayoutBox::Frame, Rect(p.x, p.y, p.w, p.h), band, band, sheet.title_text()});
-        c.text(sheet.title_text(), float(t.h * .55 / c.u), theme::LABEL, t.x, t.y + t.h / 2.0, Anchor::MidLeft);
+        c.text(sheet.title_text(), float(t.h * .55 / c.u), st.label, t.x, t.y + t.h / 2.0, Anchor::MidLeft);
     }
     for (const SheetButton& b : sheet.buttons()) {
         const Rect r(b.r.x, b.r.y, b.r.w, b.r.h);
         Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, b.label});
         const float radius = float(r.h) * .14f;
-        c.rounded_rect(r, radius, b.lit ? theme::ACCENT : theme::GRID);
-        if (!b.lit) c.rounded_rect(r.inflate(-4, -4), radius - 2, theme::PANEL);
-        const Color ink = b.lit ? theme::BG : b.dim ? theme::MUTED : theme::VALUE;
+        c.rounded_rect(r, radius, b.lit ? st.accent : st.frame);
+        if (!b.lit) c.rounded_rect(r.inflate(-4, -4), radius - 2, st.panel);
+        const Color ink = b.lit ? st.accent_ink : b.dim ? st.muted : st.value;
         if (b.arrow) {
             const float s = float(r.h) * .24f, cx = float(r.centerx()), cy = float(r.centery());
             switch (b.arrow) {
@@ -236,7 +240,7 @@ void paint_touch_sheet(Canvas& c, const TouchSheet& sheet) {
             fit_label(c, b.label, b.r, std::min(r.h * .34, 44.0), ink);
         }
     }
-    if (!sheet.notice().empty()) fit_label(c, sheet.notice(), sheet.notice_box(), sheet.notice_box().h * .3, theme::LABEL);
+    if (!sheet.notice().empty()) fit_label(c, sheet.notice(), sheet.notice_box(), sheet.notice_box().h * .3, st.label);
 }
 
 }  // namespace ksphmi

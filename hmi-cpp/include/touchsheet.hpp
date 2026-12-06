@@ -20,6 +20,7 @@
 #include "dualscreen.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
+#include "touchstatus.hpp"
 #include "vesselscene.hpp"
 #include "vesselwire.hpp"
 
@@ -119,7 +120,7 @@ private:
     std::vector<SheetButton> buttons_;
 };
 
-/// Paint the open sheet over the touch overlay (plain theme colours, like the control strip).
-void paint_touch_sheet(Canvas& c, const TouchSheet& sheet);
+/// Paint the open sheet over the touch overlay in the skin's chrome (default: Classic's), like the control strip.
+void paint_touch_sheet(Canvas& c, const TouchSheet& sheet, const ChromeStyle& style = chrome_style(""));
 
 }  // namespace ksphmi
