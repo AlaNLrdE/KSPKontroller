@@ -287,6 +287,12 @@ their modules register them.
 Web control page
 ----------------
 
+.. figure:: images/readme-kspsim-web.png
+   :alt: kspsim web control page with scenarios, simulation state and flight controls
+   :width: 90%
+
+   The control page (``--scenario mun_transfer --web-port``, Chrome headless, dark mode).
+
 ``--web-port PORT`` (``--web-host``, default all interfaces) serves ``tools/kspsim/webcontrol.py``, a standard
 library HTTP page without external scripts: scenarios, pause/resume, time warp, scene, throttle, STAGE, SAS/RCS
 and the other game flags, SAS mode, the Mun as target, a maneuver node, contract completion or failure, the HMI's
