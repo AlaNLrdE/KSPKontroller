@@ -5,8 +5,11 @@ Scope and build graph
 ---------------------
 
 ``hmi-cpp`` is the production HMI, implemented in C++17 with SDL2 and SDL2_ttf. It reads KSP through
-the kRPC mod and the KSPSerialIO UDP context responder. Vessel controls (the remote keyboard and the cockpit
-panel's clicks) go only through the source's command queue to its telemetry thread.
+the kRPC mod (with the plugin's ``KSPHMI`` / ``KSPHMIFlight`` / ``KSPHMIBodies`` services), the KSPSerialIO UDP
+context responder and the plugin's camera channel. On the Pi one process drives two portrait screens (a touch
+screen and the main screen, :doc:`../hmi` "Two displays"); everywhere else one screen. Vessel controls (touch and
+clicks on the cockpit panel, MechJeb and the main-screen sheet, the remote keyboard) and the touch screen's facility
+commands go only through the source's command queue to its telemetry thread.
 Python remains in tests and development tools; there is no Python/pygame production HMI runtime.
 
 .. uml:: ../diagrams/components_hmi.puml
@@ -28,8 +31,18 @@ Source map
      - Responsibility
      - Boundary to preserve
    * - ``main.cpp``
-     - CLI parsing, source/output lifetime, SDL events, frame cadence and benchmark/screenshot modes.
+     - CLI parsing, source/output lifetime, SDL events, frame cadence and benchmark/screenshot modes; the
+       ``Screen`` objects of two displays (``open_screens``, one window, renderer, Canvas and Display each).
      - Rendering resources stay on this thread.
+   * - ``dualscreen.*`` / ``touchinput.*``
+     - Which DRM connector is which SDL display, panel rotation, finger-to-canvas mapping for a turned panel.
+     - Pure geometry, tested through both rotations.
+   * - ``controlstrip.*`` / ``touchsheet.*`` / ``touchstatus.*``
+     - The touch screen's control strip, MAIN SCREEN sheet and status bar (painted on its overlay).
+     - Every button at least 90 px; a sheet button carries the main scene's own hit.
+   * - ``facilitytouch.*``
+     - The touch panel outside flight: KSC facility keys, the editor panel with LAUNCH!, link status.
+     - Facility commands are sent once from the telemetry thread; the reply is published in the snapshot.
    * - ``config.hpp`` / ``config.cpp``
      - Supported TOML-like settings, application-directory lookup and environment overrides.
      - This is a small project parser, not a full TOML implementation.
@@ -55,8 +68,8 @@ Source map
        confirmation of the MechJeb scene.
      - No SDL; a missing key is unknown, never 0. Unknown keys are ignored, other versions rejected.
    * - ``mechjebpage.*``
-     - MechJeb menu and Ascent Guidance page layout, hit test, keypad overlay and composition over a skin's
-       ``CockpitPainter``.
+     - MechJeb module list / menu and every module page (layout, sheets, hit test, keypad overlay), landscape and
+       touch portrait, composed over a skin's ``CockpitPainter``.
      - One layout per screen size, page and ascent path; no values drawn without a report.
    * - ``shipreport.*``
      - VAB ship report model and parser (format v1 from ``KSPHMI.ShipReport``), percent decoding, labels.
@@ -70,6 +83,12 @@ Source map
    * - ``display.*`` / ``apollo.*`` / ``flightdeck.*`` / ``gameskin.*`` / ``steampunk.*`` / ``steamdials.*`` / ``orbitart.*`` / ``segments.*``
      - Screen composition, skins, cached instrument art and digital readouts.
      - Consume snapshots without network calls.
+   * - ``orbitscene.*``, ``dockingscene.*``, ``vesselscene.*`` / ``vessel*``, ``camerascene.*`` /
+       ``camerafeed.*``, ``contractscene.*`` / ``contractpopup.*``, ``mapscene.*`` / ``mapview.*``,
+       ``glancescene.*``, ``descent*`` / ``terrain.*``, ``tracking.*`` / ``fleet.*``, ``waitglobe.*``
+     - One flight scene or screen family each: layout (landscape and main-screen portrait), hit test and painting;
+       their models and parsers (camera stream, map report, vessel model, terrain tiles, fleet).
+     - Parsers have no SDL; layouts are checked by the render tests and the layout audit.
    * - ``navball.*`` / ``gauges.*``
      - Navigation globe, marker projection, smoothing and gauge geometry.
      - Cache static work; distinguish orientation from speed reference frame.
@@ -199,6 +218,20 @@ draw. ``Canvas`` wrappers restore target/clip state because SDL state is target-
 configuration disables this cache: measurements on the Pi GPU found it slower than a full redraw.
 Do not infer target performance from CPU rendering in Docker.
 
+Two screens
+-----------
+
+With two displays ``main.cpp`` opens one full-screen SDL window per connector, each with its own GL renderer,
+``Canvas``, ``Display`` and skin caches. Each Display draws into a render-target texture of the portrait scene;
+``Screen::compose`` copies it to the window turned by the panel's rotation, plus the touch screen's strip overlay.
+Fingers arrive in panel coordinates and ``finger_to_canvas`` turns them back. The touch screen only owns COCKPIT and
+MECHJEB in flight and the touch panel outside it; the main screen owns every other scene and has no touch, so its
+painters draw mode controls as lamps (``Canvas::main_of_two``) and the touch screen's sheet sends the same hits a
+click on the main screen would. A new control on a main-screen scene therefore needs a sheet button too
+(``touchsheet.hpp``), and a new painter primitive must report its boxes to the layout audit (``Canvas::Owned``,
+``Canvas::layout_box``; :doc:`../hmi` "Commands"). Without the Pi: ``ksphmi --demo --dual`` (two windows) and
+``--dual --screenshot F.png`` (``F-touch.png`` + ``F-main.png``).
+
 Outputs and service lifecycle
 -----------------------------
 
@@ -210,8 +243,9 @@ Outputs and service lifecycle
 * Off-screen mode uses software surfaces for tests, benchmarks and PNG screenshots, without a monitor.
   It cannot prove mode setting, scanout or physical visibility. ``Output`` explicitly flushes SDL's
   software command queue before copying a surface to fbdev or saving it as PNG. The ``screenshots``
-  CTest runs the real CLI after warm-up with SDL batching enabled/disabled for all three skins,
-  checking that the final PNG contains the NavBall rather than only the earlier drawing commands.
+  CTest runs the real CLI after warm-up with SDL batching enabled/disabled for all five skins,
+  checking that the final PNG contains the NavBall rather than only the earlier drawing commands, and both
+  portrait frames of ``--dual --screenshot`` with an empty ``XDG_CACHE_HOME``.
 * macOS supports SDL and off-screen rendering, system font fallback and native executable lookup.
   Selecting Linux fbdev there raises an explicit error.
 
@@ -223,6 +257,9 @@ DRM master until then) and takes the display (``intro.*``). Without mpv or the v
 old loading screen until the HMI writes its ready file after the first presented frame (see :doc:`../hmi`).
 Lingering allows the user service to start at boot. Root-required kiosk changes are run by the user.
 Use ``ssh ksphmi`` (configured locally); do not embed the Pi's address or account in source/docs.
+``ksphmi.service`` has the Pi's highest priority and every other unit yields (:doc:`../hmi` "Deploy"); after a
+deploy the smoke test (``./ci smoke_hmi``) checks the running service, the screen sizes, the first frame and fresh
+USR1 screenshots.
 
 Configuration layers and operations
 -----------------------------------
@@ -245,7 +282,7 @@ Build and test on a supported host:
    ./ci hmi_desktop
 
 On Windows these targets build natively with MSYS2 UCRT64 (WSL only when MSYS2 is missing). Docker
-targets use their own Linux environment; Windows Docker usage has not been validated in this session. Stop a desktop before automated tests sharing
+targets use their own Linux environment; Windows Docker usage has not been validated yet. Stop a desktop before automated tests sharing
 its architecture's build directory. The complete verification matrix is in :doc:`../testing`.
 
 Adding a displayed value
@@ -255,7 +292,8 @@ Adding a displayed value
 #. Add the call/stream to telemetry, using optional failure isolation when appropriate.
 #. Add the consumed procedure to kspsim and make the value controllable in the test app.
 #. Format centrally and render in the appropriate panel without per-frame RPC or expensive static work.
-#. Add meaningful value/geometry or clipping tests; inspect screenshots at supported sizes and both skins.
+#. Add meaningful value/geometry or clipping tests; inspect screenshots at supported sizes and all five skins,
+   on one display and on both portrait screens (``--dual``), and run the layout audit.
 #. Run the actual C++ client against the stand-in. Use real KSP for API behavior the simulator cannot
    establish, and the real Pi for driver behavior and performance.
 
