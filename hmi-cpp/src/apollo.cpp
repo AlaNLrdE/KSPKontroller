@@ -379,6 +379,17 @@ double lamp_check_room(Canvas& c, float units) {
     return Canvas::check_mark_width(float(lamp_check_height(c, units))) + .5 * c.u;
 }
 
+// A Steampunk bulb lamp's bulb: its radius and centre x. The bulb's brass rim (1.18 radius) stays inside the lamp
+// with 0.3u to spare, and a thumb-sized touch key does not grow a dinner plate (visual QA 2026-12-05: the rim crossed
+// the touch panel's group border).
+struct Bulb {
+    double radius, cx;
+};
+Bulb brass_bulb(const Canvas& c, const Rect& r) {
+    const double radius = std::min({r.h * .34, r.w * .16, 3.2 * c.u});
+    return {radius, r.x + radius * 1.18 + .3 * c.u};
+}
+
 // Square backlit annunciator. Art: housing and the unlit legend; live: the lit face over it. `check`: a check mark
 // follows the legend in the legend's ink (a reachable VAB destination, R-005).
 void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, const Color* lit,
@@ -401,7 +412,8 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
         return;
     }
     if (brass) {
-        const double radius = std::min(r.h * .34, r.w * .16), cx = r.x + radius + .3 * u, cy = r.centery();
+        const Bulb bulb = brass_bulb(c, r);
+        const double radius = bulb.radius, cx = bulb.cx, cy = r.centery();
         if (art || lit) {
             const Color glow = lit ? *lit : Color{53, 36, 15};
             c.circle(float(cx), float(cy), float(radius * 1.18), Color{31, 20, 10});
@@ -704,7 +716,9 @@ std::vector<std::pair<float, float>> groups(const seg::Layout& l) {
 void panel_frame(Canvas& c, const Rect& r, const std::string& title) { frame(c, r, title); }
 // The size a steampunk bulb lamp letters `legend` at: beside its bulb, inside `r` (lamp() below).
 float brass_lamp_units(Canvas& c, const Rect& r, const std::string& legend, float units) {
-    const double u = c.u, radius = std::min(r.h * .34, r.w * .16), x = r.x + radius + .3 * u + radius + .45 * u;
+    const double u = c.u;
+    const Bulb bulb = brass_bulb(c, r);
+    const double x = bulb.cx + bulb.radius + .45 * u;
     return fit(c, {legend}, units, r.right() - x - .2 * u);
 }
 
@@ -2149,8 +2163,8 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
             const Rect lr = lamp_rect(i);
             if (target && dests[i].key == target->key) {
                 if (brass) {
-                    const double radius = std::min(lr.h * .34, lr.w * .16);
-                    c.ring(float(lr.x + radius + .3 * u), float(lr.centery()), float(radius * 1.4),
+                    const Bulb bulb = brass_bulb(c, lr);
+                    c.ring(float(bulb.cx), float(lr.centery()), float(bulb.radius * 1.4),
                            std::max(1.0f, float(.15 * u)), palette.INK);
                 } else
                     c.rounded_rect(lr.inflate(.75 * u, .75 * u), rnd(.6 * u), palette.INK);
