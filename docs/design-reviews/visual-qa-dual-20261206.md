@@ -22,6 +22,34 @@ that draws it; if it spans both, the owner of the drawing code fixes it and tell
   countdown, T-03 Classic portrait resource labels, likely Arial vs FreeSans) go to mac-hub, except T-02 if its
   code is in `descentview.cpp`/`orbitscene.cpp` (pc-hub).
 
+## Fix status (2026-12-06, branch agent/qa-integrate)
+
+The user later moved pc-hub's half to the Mac, so six local agents fixed both halves (the split above is kept as the
+file ownership they used). `./ci test_hmi` on the Mac: 13 of 13 ctests pass, including the 10 render checks that failed
+before (T-01, T-02, T-03) and five new test programs/blocks (`visual_qa`, `skins_qa`, `qa_scenes`, label tests, render
+tests). Nothing below was checked on the Pi's own fonts before the deploy.
+
+* **Waiting screens**: W-01 (crosshair stops above the caption; KSP1/KSP2 caption moved under the globe), W-02, W-03 /
+  SP-26, W-04 / K1-01 / K2-01, W-05 / SP-25, K1-02, K2-27, CL-20, CL-21, AP-16, AP-17, AP-18, SP-19, K1-33.
+* **Addresses**: the touch STATUS panel obeys `KSPHMI_HIDE_ADDRESSES` (CL-13, AP-15, SP-27, K1-03, K1-05, K2-43, K2-44,
+  SIM-05).
+* **Touch**: status bar, strip and sheet use the skin's font and palette (K1-06, K2-42, AP-22, SP-28); cockpit and
+  panels K1-15, SP-01, SP-02, SP-18, CL-24, K2-06, K2-07, K1-04, K2-45; facility keys CL-16, AP-13, K1-28, K2-28, SP-20;
+  AP-12.
+* **ORBIT / EVA / descent / map**: SIM-01, CL-01, CL-02, CL-03, AP-08, AP-11, K1-07, K1-08, K1-12, K2-03, K2-12, K2-25,
+  SP-10, SP-17 (pins and time ticks); CL-09, SP-11, K1-20, K2-30 (impact time); K2-31, K1-21, SP-12 (ground map);
+  AP-10, CL-07, SP-13, K1-10, K2-16 (MAP VIEW); label placement tries corners and the least-covered spot.
+* **Skins**: AP-01, AP-02, AP-03, AP-20, AP-24, SP-03, SP-04, SP-06, SP-07, SP-08, SP-22, K1-13, K1-14, K1-23, K1-24,
+  K1-29, K2-04, K2-05, K2-24, K2-26, K2-32, K2-33, K2-34, K2-38, CL-10, CL-12 (part).
+* **MechJeb, editor, tracking, other scenes**: AP-04, AP-06, CL-11, CL-12, CL-14, CL-15, K1-17, K1-18, K1-19, K2-21,
+  K2-22, K2-23 (part), K2-39, SIM-03, AP-14, SP-21, CL-18, AP-07, K2-36, K2-37, K1-27, CL-19, CL-06, K1-31, K2-08
+  (part), K1-30, K2-13, K2-14, SP-16, K1-32, K2-19, SIM-07.
+* **Not fixed**: SP-05 (dial size needs taller tiles, a design change); SIM-02 (a wider cameras margin breaks the
+  check that the picture fills the width: decision pending); SIM-04 (VAB crew/cargo text, `editorpage.cpp`); CL-05,
+  K2-09, SP-15 (cameras panel partly empty); AP-05, SP-30 (readout box widths); CL-23, CL-25, CL-26, SP-32; K2-02 and
+  SIM-06's BURN NOW badge not re-checked; K2-29; popups still cannot be exercised by the demo (AP-19, K1-16). Any ID
+  not listed here was not confirmed fixed.
+
 ## Waiting screen (the overlap the user saw)
 
 * W-01: with a cached Kerbin look (as on the Pi after any game session) the globe's vertical crosshair runs through
