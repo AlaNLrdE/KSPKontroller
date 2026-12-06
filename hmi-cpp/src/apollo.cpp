@@ -1449,7 +1449,9 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
     }
     // 2.6u here, starting right of the centred ORBIT plate and shrinking to the room left (it read "OI" under the
     // chips at 2520x1680 and vanished at 1024x768, 2026-12-05).
-    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - 2.2 * u, 2.0 * u), 2.6f,
+    // The chips end left of the art's INERTIAL tag (visual QA 2026-12-05: IMPACT ran over it in Steampunk).
+    const double inertial = spaced_width(c, "INERTIAL", 1.3f, .08f) + 3.6 * u;
+    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - inertial, 2.0 * u), 2.6f,
                                   bezel_title_extent(c, orbit, "ORBIT"));
     orbit_view(c, orbit_well, s);
 }

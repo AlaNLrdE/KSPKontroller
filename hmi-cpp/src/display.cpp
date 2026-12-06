@@ -1010,10 +1010,16 @@ void Display::source_badge(const std::string& label) {
     const double w = c_.text_width(f, label) + 2 * pad, h = f.height() + 0.6 * u;
     // KSP1 / KSP2 on the main screen's portrait canvas: slot B fills the middle of the first header row, so the badge
     // sits in the second row's free middle (between KSP 1's odometer / the clock and the status button).
-    const bool second_row = main_portrait(c_) && (skin_ == "ksp1" || skin_ == "ksp2");
-    const double x = second_row ? 58 * u : c_.w / 2.0, y = second_row ? 8.9 * u - h / 2 : 0.6 * u;
+    const bool game = skin_ == "ksp1" || skin_ == "ksp2", second_row = main_portrait(c_) && game;
+    double x = second_row ? 58 * u : c_.w / 2.0, y = second_row ? 8.9 * u - h / 2 : 1.0 * u;
+    // Visual QA 2026-12-05: at the top centre the badge sat on KSP1 / KSP2's header bar border and on Steampunk's
+    // UNIVERSAL TIME plate. Landscape: KSP1 / KSP2 centre it in the bar between the scene name and the status
+    // button, Steampunk at the free right end of its name plate.
+    if (!main_portrait(c_) && game) x = c_.w * .62, y = 3.5 * u - h / 2;
+    if (!main_portrait(c_) && skin_ == "steampunk") x = c_.w * .35 - 1.2 * u - w / 2 - u, y = 3.55 * u - h / 2;
     const Rect box = Rect::f(x - w / 2, y, w, h);
     c_.rounded_rect(box.inflate(0.5 * u, 0.5 * u), static_cast<float>(0.9 * u), Color{30, 18, 0, 255});
+    c_.layout_box({Canvas::LayoutBox::Cover, box.inflate(u, u), {}, {}, ""});
     c_.rounded_rect(box, static_cast<float>(0.8 * u), Color{255, 176, 40, 255});
     c_.text(label, 2.6f, Color{20, 14, 0, 255}, x, box.centery(), Anchor::Center);
 }

@@ -111,6 +111,10 @@ struct Paint {
     }
     void group(const Rect& r, const std::string& title) {
         box(r);
+        if (title.empty()) {  // no title, no bar: GLANCE's caution read across an empty bar (visual QA 2026-12-05)
+            c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, ""});
+            return;
+        }
         const Rect bar = Rect::f(r.x + .7 * u, r.y + .7 * u, r.w - 1.4 * u, 3.4 * u);
         gradient(bar, redux ? Color{68, 76, 164} : Color{91, 96, 104}, redux ? Color{44, 49, 116} : Color{67, 72, 79});
         // The accent tab holds the title as text() letters it (3.0u, tracked capitals) clear of its 1.5u slant: it
