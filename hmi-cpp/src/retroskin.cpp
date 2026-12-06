@@ -25,6 +25,7 @@
 #include "mechjebpage.hpp"
 #include "navball.hpp"
 #include "resource_ui.hpp"
+#include "retro_terminal.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
 #include "steampunk.hpp"
@@ -261,44 +262,9 @@ struct Mat {
         const double w = std::min(double(width(upper(title), 2.6f)) + 3.2 * u, r.w - 4.0 * u);
         return Rect::f(r.x + 2.0 * u, r.y + (TITLE_Y - 1.3) * u, w, 2.6 * u);
     }
-    /// A frame: a thin DIM box with heavier INK corner ticks, its title cutting the top rule as "[ TITLE ]" (the
-    /// brackets are strokes, the title its plain text).
-    void group(const Rect& r, const std::string& title) {
-        const double top = title.empty() ? r.y : r.y + TITLE_Y * u;
-        const Rect line = Rect::f(r.x, top, r.w, r.bottom() - top);
-        outline(c, line, thin(), P.dim);
-        const float k = bold(), len = float(1.5 * u);
-        {
-            const Canvas::RetroRaw raw(c);
-            for (int corner = 0; corner < 4; ++corner) {
-                const bool right = corner & 1, low = corner & 2;
-                const float x = right ? float(line.right()) : float(line.x), y = low ? float(line.bottom()) : float(line.y);
-                c.fill_rect(right ? x - len : x, low ? y - k : y, len, k, P.ink);
-                c.fill_rect(right ? x - k : x, low ? y - len : y, k, len, P.ink);
-            }
-        }
-        if (title.empty()) {
-            c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, ""});
-            return;
-        }
-        const Rect band = Rect::f(r.x, r.y, r.w, 3.4 * u);
-        const Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, band, band, title});
-        const double room = r.w - 7.6 * u, x = r.x + 3.8 * u;
-        Rect at;
-        {
-            const Canvas::Measure measuring(c);
-            at = text(title, 2.6f, P.ink, x, top, Anchor::MidLeft, room);
-        }
-        const double x0 = at.x - 1.9 * u, x1 = at.right() + 1.9 * u, half = 1.05 * u;
-        c.fill_rect(float(x0), float(top - 1.3 * u), float(x1 - x0), float(2.6 * u), P.bg);  // the title cuts the rule
-        const float w = std::max(1.0f, float(.14 * u));
-        for (int side = 0; side < 2; ++side) {  // "[" and "]"
-            const float bx = float(side ? x1 - .7 * u : x0 + .7 * u), dir = side ? -1.0f : 1.0f;
-            c.polyline({{bx + dir * float(.5 * u), float(top - half)}, {bx, float(top - half)}, {bx, float(top + half)},
-                        {bx + dir * float(.5 * u), float(top + half)}}, false, w, P.ink);
-        }
-        text(title, 2.6f, P.ink, x, top, Anchor::MidLeft, room);
-    }
+    term::Pen pen() { return term::Pen{c, P, now, cover}; }
+    /// A character frame, "+--[ TITLE ]------+" (retro_terminal.hpp).
+    void group(const Rect& r, const std::string& title) { term::frame(pen(), r, title); }
     /// The size button() letters `label` at in `r`.
     float button_units(const Rect& r, const std::string& label, float cap = 0) {
         float size = std::min(3.0f, float(r.h / u * .62));
@@ -310,73 +276,37 @@ struct Mat {
         for (const float least = fitted * .8f; fitted > least && width(s, fitted) > room;) fitted -= .05f;
         return fitted;
     }
-    /// A lamp or key. Unlit: a FAINT rim and a DIM legend. Lit: a double HOT border and the HOT legend between
-    /// "> <" marks when they fit. `on` WARN: a caution (the outlined triangle); BAD: a warning (the outlined square,
-    /// the inner border blinking at 1 Hz).
-    void lamp(const Rect& r, const std::string& label, bool active, Color on, float size) {
-        if (r.w <= 0 || r.h <= 0) return;
-        if (!active) {
-            const Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, label});
-            outline(c, r, thin(), P.faint);
-            text(label, size, P.dim, r.centerx(), r.centery(), Anchor::Center, r.w - 1.0 * u);
-            return;
-        }
-        const bool caution = on == AMBER, warning = on == RED;
-        c.fill_rect(float(r.x), float(r.y), float(r.w), float(r.h), P.bg);
-        c.layout_box({Canvas::LayoutBox::Cover, r, {}, {}, ""});  // the lit face hides the unlit legend
-        const Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, label});
-        const float w = std::max(1.0f, float(int(.16 * u + .5)));
-        outline(c, r, w, P.hot);
-        const double inset = w + std::max(2.0, std::min(.3 * u, r.h * .08));
-        if (!(warning && std::fmod(now, 1.0) >= .5) && r.h > 4 * inset && r.w > 4 * inset)
-            outline(c, r.inflate(-2 * inset, -2 * inset), thin(), P.hot);
-        const double room = r.w - 2 * inset - .6 * u;
-        const std::string s = upper(label);
-        const Canvas::NoTracking untracked(c);
-        const double tw = std::min(room, double(width(s, size)));
-        const double mark = std::min(1.3 * u, r.h * .4);
-        if ((caution || warning) && !s.empty() && tw + 2 * (mark + .6 * u) <= room) {
-            theme::caution_mark(c, r.centerx() - tw / 2 - mark - .5 * u, r.centery(), mark, warning, P.hot);
-        } else if (!caution && !warning && !s.empty() && tw + 3.4 * u <= room) {  // "> LEGEND <" as strokes
-            const float k = float(std::min(.55 * u, r.h * .16)), sw = std::max(1.0f, float(.14 * u));
-            for (int side = 0; side < 2; ++side) {
-                const float dir = side ? -1.0f : 1.0f;
-                const float x = float(r.centerx() + (side ? 1 : -1) * (tw / 2 + 1.2 * u)), y = float(r.centery());
-                c.polyline({{x - dir * k * .5f, y - k}, {x + dir * k * .5f, y}, {x - dir * k * .5f, y + k}}, false, sw, P.hot);
-            }
-        }
-        text(label, size, P.hot, r.centerx(), r.centery(), Anchor::Center, room);
+    /// A control as console lettering (retro_terminal.hpp): a command "[ X ]", a radio "( ) X", a toggle "[ ] X" or
+    /// an indicator "- X". `on` WARN: a caution; BAD: a warning (the outlined mark between double rules).
+    void lamp(const Rect& r, const std::string& label, bool active, Color on, float size, term::Kind kind = term::Kind::Command) {
+        term::key(pen(), r, label, kind, active,
+                  !active ? term::Mark::None : on == AMBER ? term::Mark::Caution : on == RED ? term::Mark::Warning : term::Mark::None,
+                  size);
     }
     void button(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false, float cap = 0) {
         (void)filled;
         lamp(r, label, active, on, button_units(r, label, cap));
     }
     void indicator(const Rect& r, const std::string& label, bool active, Color on = GREEN, float cap = 0) {
-        lamp(r, label, active, on, button_units(r, label, cap));
+        lamp(r, label, active, on, button_units(r, label, cap), term::Kind::Status);
     }
-    void control(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false) {
-        button(r, label, active, on, filled);
+    /// One of a choice group (a radio item), or with `toggle` an on / off item.
+    void control(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool toggle = false) {
+        lamp(r, label, active, on, button_units(r, label), toggle ? term::Kind::Toggle : term::Kind::Radio);
     }
-    /// A readout tile: the DIM caption top left over an L-shaped rule, the value below it; a caution or warning
-    /// value is HOT inside a double border with its outlined mark (the warning's inner border blinks at 1 Hz).
+    /// A readout tile: "CAPTION ........" (the dot leader runs to the tile's edge), the value below it; a caution or
+    /// warning value is HOT between double "=" rules with its outlined mark (the warning's rules blink at 1 Hz).
     void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art,
                 bool unit_split = true, bool tile = false) {
         (void)unit_split, (void)tile;
-        const Rect title = Rect::f(r.x, r.y, r.w, 3.0 * u);
         if (art) {
-            const Canvas::RetroRaw raw(c);
-            c.fill_rect(float(r.x), float(r.y), thin(), float(r.h), P.dim);
-            c.fill_rect(float(r.x), float(r.bottom()) - thin(), float(r.w), thin(), P.dim);
-            const Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, title, title, label});
-            text(label, 2.4f, P.dim, r.x + 1.0 * u, r.y + 1.6 * u, Anchor::MidLeft, r.w - 1.6 * u);
+            term::metric_art(pen(), r, label);
             return;
         }
         const bool caution = ink == AMBER, warning = ink == RED;
         double right = r.w - 1.6 * u;
         if (caution || warning) {
-            outline(c, r, std::max(1.0f, float(int(.16 * u + .5))), P.hot);
-            const double inset = .45 * u;
-            if (!(warning && std::fmod(now, 1.0) >= .5)) outline(c, r.inflate(-2 * inset, -2 * inset), thin(), P.hot);
+            term::alert_rules(pen(), r, warning);
             const double mark = 1.5 * u;
             theme::caution_mark(c, r.right() - mark - 1.0 * u, r.y + (r.h + 3.0 * u) / 2, mark, warning, P.hot);
             right -= mark + 1.0 * u;
@@ -419,34 +349,9 @@ struct Mat {
         }
         text(shown, units, ink, x, cy, Anchor::MidLeft, room);
     }
-    /// A bar as lettering, "[||||....]": the brackets and a dot per cell are art, a stroke per filled cell is live.
+    /// A bar as lettering, "[####......]" (retro_terminal.hpp).
     void bar(const Rect& r, double fraction, Color ink, bool art = false) {
-        if (r.w < 4 * u || r.h <= 0) return;
-        const double bw = .7 * u, inner = r.w - 2 * bw;
-        const int n = std::clamp(int(inner / (.95 * u)), 6, 48);
-        const double cell = inner / n, cy = r.centery(), half = std::min(r.h * .42, 1.5 * u);
-        if (art) {
-            const float w = std::max(1.0f, float(.16 * u));
-            for (int side = 0; side < 2; ++side) {
-                const float x = float(side ? r.right() - .2 * u : r.x + .2 * u), dir = side ? -1.0f : 1.0f;
-                c.polyline({{x + dir * float(.5 * u), float(cy - half)}, {x, float(cy - half)}, {x, float(cy + half)},
-                            {x + dir * float(.5 * u), float(cy + half)}}, false, w, P.ink);
-            }
-            const float d = std::max(2.0f, float(.2 * u));
-            const Canvas::RetroRaw raw(c);
-            for (int i = 0; i < n; ++i)
-                c.fill_rect(float(r.x + bw + (i + .5) * cell - d / 2), float(cy + half - d), d, d, P.dim);
-            return;
-        }
-        const int lit = int(std::lround(std::clamp(fraction, 0.0, 1.0) * n));
-        const float w = std::max(2.0f, float(.22 * u));
-        const Color stroke = ink == AMBER || ink == RED ? P.hot : ink;
-        const Canvas::RetroRaw raw(c);
-        for (int i = 0; i < lit; ++i) {
-            const double x = r.x + bw + (i + .5) * cell;
-            c.fill_rect(float(x - cell * .45), float(cy - half), float(cell * .9), float(2 * half), P.bg);
-            c.fill_rect(float(x - w / 2), float(cy - half), w, float(2 * half), stroke);
-        }
+        term::bar(pen(), r, fraction, ink == AMBER || ink == RED ? P.hot : ink, art);
     }
 };
 
@@ -525,8 +430,9 @@ void RetroPainter::lamp(Canvas& c, const Rect& r, const std::string& legend, Lam
     float units = lamp_units(c, r, legend);
     if (legend_units > 0) units = std::min(units, legend_units);
     const float size = readable_units(units);
-    if (art) m.lamp(r, legend, false, GREEN, size);
-    else if (lit != Lamp::Off) m.lamp(r, legend, true, lit == Lamp::Amber ? AMBER : lit == Lamp::Red ? RED : GREEN, size);
+    const term::Kind kind = ribbon ? term::Kind::Radio : term::Kind::Command;  // scene tabs are a choice
+    if (art) m.lamp(r, legend, false, GREEN, size, kind);
+    else if (lit != Lamp::Off) m.lamp(r, legend, true, lit == Lamp::Amber ? AMBER : lit == Lamp::Red ? RED : GREEN, size, kind);
 }
 
 void RetroPainter::lever(Canvas& c, const Rect& r, std::optional<bool> on, bool fitted, bool art) {
@@ -548,11 +454,8 @@ void RetroPainter::lever(Canvas& c, const Rect& r, std::optional<bool> on, bool 
 }
 
 void RetroPainter::readout(Canvas& c, const Rect& r, const std::string&, const std::string& text, bool art) {
-    if (art) {  // an underline with a short rise at its left end
-        const Mat m(c, pal_, now_);
-        const Canvas::RetroRaw raw(c);
-        c.fill_rect(float(r.x), float(r.bottom()) - m.thin(), float(r.w), m.thin(), pal_.dim);
-        c.fill_rect(float(r.x), float(r.bottom() - .9 * c.u), m.thin(), float(.9 * c.u), pal_.dim);
+    if (art) {  // a dot leader along its foot
+        term::leader(term::Pen{c, pal_, now_, false}, r);
         return;
     }
     this->text(c, text, float(r.h / c.u * .6), pal_.value, r.right() - .8 * c.u, r.centery(), Anchor::MidRight, r.w - 1.6 * c.u);
@@ -561,7 +464,6 @@ void RetroPainter::readout(Canvas& c, const Rect& r, const std::string&, const s
 void RetroPainter::keycap(Canvas& c, const Rect& r, const std::string& key) {
     if (c.main_of_two) return;  // D-007: nothing on the main screen of two displays is pressed (no key hints)
     const Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
-    outline(c, r, Mat(c, pal_).thin(), pal_.faint);
     text(c, key, float(r.h / c.u * .55), pal_.dim, r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
 }
 
@@ -604,12 +506,18 @@ void RetroPainter::veil(Canvas& c, const Rect& r) {
 
 void RetroPainter::feedback(Canvas& c, const Rect& r, CockpitInput::Feedback f, double now) {
     if (f == CockpitInput::Feedback::None) return;
+    const term::Pen p{c, pal_, now, false};
     const double u = c.u;
-    if (f == CockpitInput::Feedback::Rejected) {
-        if (std::fmod(now, .4) < .25) outline(c, r.inflate(.7 * u, .7 * u), std::max(2.0f, float(.32 * u)), pal_.hot);
+    if (f == CockpitInput::Feedback::Rejected) {  // refused: slashes blink over and under the control
+        if (std::fmod(now, .4) < .25) {
+            term::hrule(p, r.x, r.right(), r.y - .2 * u, pal_.hot, '/');
+            term::hrule(p, r.x, r.right(), r.bottom() + .2 * u, pal_.hot, '/');
+        }
         return;
     }
-    outline(c, r.inflate(.5 * u, .5 * u), std::max(2.0f, float(.2 * u)), pal_.value);
+    term::corners(p, r.inflate(.8 * u, .8 * u), true);  // sent: a cursor rule under it
+    const Canvas::RetroRaw raw(c);
+    c.fill_rect(float(r.x), float(r.bottom() + .2 * u), float(r.w), std::max(2.0f, float(.2 * u)), pal_.value);
 }
 
 // ============================================================================================ the skin
@@ -932,8 +840,8 @@ void RetroSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     }
     status = caution_text(status, other_cautions(flags));
     p.cover = false;  // the lamp clears its own face
-    p.button(tall ? Rect::f(c.w - 31.2 * u, r2.y + .5 * u, 30 * u, 4.3 * u) : Rect::f(c.w * .86, 1.0 * u, c.w * .13 - 1.2 * u, 4.3 * u),
-             status, true, ink, true);
+    p.indicator(tall ? Rect::f(c.w - 31.2 * u, r2.y + .5 * u, 30 * u, 4.3 * u) : Rect::f(c.w * .86, 1.0 * u, c.w * .13 - 1.2 * u, 4.3 * u),
+             status, true, ink);
 }
 
 void RetroSkin::orbit_style(Canvas& c, const Snapshot& s) {
@@ -1522,6 +1430,7 @@ void RetroSkin::staging(Canvas& c, bool art, const Rect& r, const Snapshot& s) {
         const std::string values[] = {std::to_string(t.number), t.parts ? std::to_string(*t.parts) : "--",
                                       opt(t.delta_v, [](double v) { return number(v); }), status(t)};
         const bool active = current && t.number == *current;
+        if (active) p.text(">", 2.6f, p.green, oth.x, y, Anchor::MidLeft, 2 * u);  // the console table's row cursor
         for (int j = 0; j < 4; ++j)  // the stage table at LABEL 2.6u (S-032)
             p.text(values[j], 2.6f, active ? p.green : p.muted, oth.x + oth.w * columns[j], y, Anchor::Center, oth.w * .24);
     }
@@ -1684,36 +1593,36 @@ void RetroSkin::construction(Canvas& c, bool art, const Snapshot& s) {
                 p.text(fmt::str("STAGES PAGE %zu / %zu", slice.page + 1, slice.pages), tall ? 2.2f : 1.5f, p.muted, stages.x + u,
                        stages.bottom() - 2.5 * u, Anchor::TopLeft, stages.w - 2 * u);
         }
+        // DESTINATIONS as a console listing: "[OK] KERBIN ORBIT 3400" in HOT when the mission delta-v reaches it,
+        // "[--] MUN ORBIT 4570 -1340" in DIM with the shortfall when not ("[..]" while computing); ">" and a cursor
+        // rule mark the target. One size for the whole table, every row from its cell's left edge.
         const auto& ds = d_.config().vab.destinations;
         const double cellw = (destinations.w - 2 * u) / 3;
+        std::vector<std::string> legends;
+        float size = std::min(2.8f, float(4.4 * .68));
+        const int lead = 7;  // cells kept for the ">" cursor and the "[OK] " tag
+        for (const auto& d : ds) {
+            const ReachMark mark = reach_mark(mission.total, d.delta_v, pending);
+            legends.push_back(destination_label(d.key) + " " + number(d.delta_v) + (mark.known && !mark.reach ? "  " + mark.shortfall : ""));
+            const double room = cellw - .7 * u - .3 * u;
+            while (size > 1.2f && c.text_width(c.font(size), upper(legends.back())) + lead * c.text_width(c.font(size), "M") > room)
+                size -= .05f;
+        }
+        const int cw = c.text_width(c.font(size), "M");
         for (size_t i = 0; i < ds.size(); ++i) {
             const auto& d = ds[i];
             const Rect r = Rect::f(destinations.x + u + (i % 3) * cellw, destinations.y + (5 + (i / 3) * 5.5) * u,
                                    cellw - .7 * u, 4.4 * u);
-            const Color on = pending ? p.muted : mission.total >= d.delta_v ? p.green : RED;
-            // R-005: the legend ends with the shortfall ("DUNA ORBIT 5090  -20") or, reached, a check mark in the
-            // legend's ink; sized to fit the button whole (never "...").
             const ReachMark mark = reach_mark(mission.total, d.delta_v, pending);
-            const std::string legend = destination_label(d.key) + " " + number(d.delta_v) +
-                                       (mark.known && !mark.reach ? "  " + mark.shortfall : "");
-            p.button(r, "", !pending, on);
-            const Color ink = !pending ? on : p.muted;
-            float size = std::min(3.0f, float(r.h / u * .68));
-            const float check_h = float(std::max(.7 * size, 1.2) * u);
-            const double check_room = mark.reach ? Canvas::check_mark_width(check_h) + .5 * u : 0;
-            const double room = r.w - .7 * u - check_room;
-            size *= float(std::min(1.0, room / std::max(1, c.text_width(c.font(size), legend))));
-            while (size > .5f && c.text_width(c.font(size), legend) > room) size -= .05f;
-            const double tw = c.text_width(c.font(size), legend), x = r.centerx() - (tw + check_room) / 2;
-            p.text(legend, size, ink, x, r.centery(), Anchor::MidLeft, room);
-            if (mark.reach) c.check_mark(float(x + tw + .5 * u), float(r.centery()), check_h, ink);
-            if (dest && dest->key == d.key) {
-                const Rect outline = r.inflate(.35 * u, .35 * u);
-                c.polyline({{float(outline.x), float(outline.y)},
-                            {float(outline.right()), float(outline.y)},
-                            {float(outline.right()), float(outline.bottom())},
-                            {float(outline.x), float(outline.bottom())}},
-                           true, 1, WHITE);
+            const bool reach = mark.known && mark.reach, target = dest && dest->key == d.key;
+            const Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legends[i]});
+            const Color ink = reach ? pal_.hot : target ? pal_.ink : pal_.dim;
+            p.text(!mark.known ? "[..]" : reach ? "[OK]" : "[--]", size, ink, r.x + 2 * cw, r.centery(), Anchor::MidLeft, 5 * cw);
+            const Rect at = p.text(legends[i], size, ink, r.x + lead * cw, r.centery(), Anchor::MidLeft, r.w - lead * cw);
+            if (target) {
+                p.text(">", size, pal_.hot, r.x + .3 * cw, r.centery(), Anchor::MidLeft, 2 * cw);
+                const Canvas::RetroRaw raw(c);
+                c.fill_rect(float(at.x), float(r.centery() + .62 * size * u), float(at.w), std::max(2.0f, float(.18 * u)), pal_.hot);
             }
         }
         auto v = [&](const std::optional<double>& x) { return x ? number(*x, 1) : "--"; };

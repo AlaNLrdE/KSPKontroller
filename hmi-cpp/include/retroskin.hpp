@@ -81,7 +81,13 @@ struct FlickerCell {
 /// the touch panel, popups).
 class RetroPainter : public CockpitPainter {
 public:
-    explicit RetroPainter(RetroVariant v, double now = 0) : pal_(retro_palette(v)), now_(now) {}
+    explicit RetroPainter(RetroVariant v, double now = 0) : pal_(retro_palette(v)), now_(now), variant_(v) {}
+    bool cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& view) override;  // retro_terminal.cpp
+    bool module_row(Canvas& c, const Rect& face, const std::string& legend, const std::string& title,
+                    const std::string& summary, bool home, bool shown, int run, bool art) override;
+    bool badge(Canvas& c, const Rect& r, const std::string& word, Lamp lit) override;
+    bool meter(Canvas& c, const Rect& r, double fraction) override;
+    bool terminal() const { return variant_ == RetroVariant::Terminal; }
     Color ink() const override { return pal_.ink; }
     Color dim_ink() const override { return pal_.dim; }
     Color lit_ink() const override { return pal_.hot; }
@@ -114,6 +120,7 @@ public:
 private:
     const RetroPalette& pal_;
     double now_;
+    RetroVariant variant_;
 };
 
 class RetroSkin {

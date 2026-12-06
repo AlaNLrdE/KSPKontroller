@@ -16,6 +16,26 @@
 
 namespace ksphmi {
 
+class ControlStrip;
+struct StripView;
+class TouchSheet;
+struct TouchStatus;
+struct ChromeStyle;
+
+/// A skin that draws the touch chrome whole, in an idiom of its own (terminal: a console status line, a function-key
+/// bar, a text menu sheet; retro_terminal.hpp), on the same boxes the shared painters use, so every hit test holds.
+/// ChromeStyle::painter is null for the skins that only recolour the shared chrome.
+struct ChromePainter {
+    virtual ~ChromePainter() = default;
+    /// The status bar: `link`, `caution` and `right` are the shared painter's three slots inside `bar`.
+    virtual void status(Canvas& c, const Box& bar, const Box& link, const Box& caution, const Box& right,
+                        const TouchStatus& st, const ChromeStyle& style) const = 0;
+    /// The control strip's buttons and, when open, the picker's rows (the overlay is already cleared).
+    virtual void strip(Canvas& c, const ControlStrip& strip, const StripView& view, const ChromeStyle& style) const = 0;
+    /// The open MAIN SCREEN sheet.
+    virtual void sheet(Canvas& c, const TouchSheet& sheet, const ChromeStyle& style) const = 0;
+};
+
 /// The touch screen's own chrome (status bar, control strip, MAIN SCREEN sheet) in the skin's typeface and colours
 /// (visual QA 2026-12-06 K1-06, K2-42, AP-22, SP-28: they were Classic's navy and the plain sans in every skin).
 struct ChromeStyle {
@@ -24,6 +44,7 @@ struct ChromeStyle {
     Color value{}, label{}, muted{};       ///< key legends, the vessel line, NO CAUTION / unusable keys
     Color accent{}, accent_ink{};          ///< a lit key and its legend
     Color band_ink{};           ///< legends on the caution / SIMULATOR bands
+    const ChromePainter* painter = nullptr;  ///< a skin with chrome of its own (terminal), else null
 };
 /// Each skin's chrome; unknown names get Classic's.
 ChromeStyle chrome_style(const std::string& skin);

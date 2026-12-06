@@ -103,8 +103,10 @@ void paint_card(Canvas& c, CockpitPainter& p, const ContractCard& card, const In
         // The skin's lit lamp colour and lettering (its lamps' own legends are too small in some skins).
         const double bw = p.measure(c, right, 1.9f) + 2.4 * u, bh = 3.2 * u;
         const Rect badge = Rect::f(r.right() - .2 * u - bw, y - bh / 2, bw, bh);
-        c.rounded_rect(badge, float(.5 * u), p.lamp_color(lit));
-        p.text(c, right, 1.9f, p.lit_ink(), badge.centerx(), badge.centery(), Anchor::Center, bw - u);
+        if (!p.badge(c, badge, right, lit)) {
+            c.rounded_rect(badge, float(.5 * u), p.lamp_color(lit));
+            p.text(c, right, 1.9f, p.lit_ink(), badge.centerx(), badge.centery(), Anchor::Center, bw - u);
+        }
         right_w = int(bw - .2 * u);
     } else {
         p.text(c, right, 2.2f, right_ink, r.right() - .4 * u, y, Anchor::MidRight);

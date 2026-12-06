@@ -156,3 +156,9 @@ background, never with copied rows, which ghost the neighbouring line). Check th
   g >= r and g >= b; `KSPHMI_SHOTS=DIR` saves `terminal_hue_*.png`). The approved proposal mockups are on the Mac in
   `/Users/alan/Claude_Designs/proposals/retro-skins/` (`index.html`, `full/`, the generators `tools/mock.py` and
   `tools/pixfont.py`); real renderer captures go to `real/terminal/` there, never into the repo.
+  Its controls are a text console's own (2026-12-06, `include/retro_terminal.hpp`, `src/retro_terminal.cpp`:
+  character frames, `[ CMD ]`, `( ) / (*)` radio lists, `[ON ]` toggles, `[LOCKED]` guards, `[####....]` bars, a
+  function-key strip); captures of that version are in `real/terminal-v2/`. When reviewing it, a control that
+  reads as another skin's widget in green (a lever, a boxed key, an icon tile, a card) is a defect. A skin replaces
+  a control's whole drawing through hooks with do-nothing defaults (`CockpitPainter::cockpit` / `module_row` /
+  `badge` / `meter`, `ChromeStyle::painter`), always on the shared layout's rectangles so hit tests hold.

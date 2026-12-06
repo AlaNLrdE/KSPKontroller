@@ -41,6 +41,10 @@ void paint_control_strip(Canvas& c, const ControlStrip& strip, const StripView& 
     c.set_blend(SDL_BLENDMODE_NONE);  // the overlay starts transparent: paint replaces, alpha included
     c.fill_rect(0, 0, float(c.w), float(c.h), {0, 0, 0, 0});
     c.set_blend(SDL_BLENDMODE_BLEND);
+    if (st.painter) {
+        st.painter->strip(c, strip, view, st);
+        return;
+    }
     const Rect bar = to_rect(strip.strip());
     c.fill_rect(float(bar.x), float(bar.y), float(bar.w), float(bar.h), st.bg);
     c.fill_rect(float(bar.x), float(bar.y), float(bar.w), 3, st.rule);

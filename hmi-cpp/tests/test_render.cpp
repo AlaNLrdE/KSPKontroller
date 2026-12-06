@@ -2759,7 +2759,8 @@ TEST(cockpit_closed_guards_carry_their_legend_on_a_plate) {
                 for (const auto& [t, r] : texts) {
                     if (!plate.contains(r)) continue;
                     joined += t;
-                    if (t.find('.') != std::string::npos || r.collides(glint))
+                    // terminal: a textual lock ("ABORT" over "[LOCKED]" between slash rules), no plate and no glint
+                    if (t.find('.') != std::string::npos || (std::string(skin) != "terminal" && r.collides(glint)))
                         check::fail(__FILE__, __LINE__, std::string(skin) + ": guard legend cut or under the glint: " + t);
                 }
                 if (joined.find(legend) == std::string::npos)
@@ -8124,6 +8125,44 @@ TEST(terminal_skin_is_one_hue_on_every_scene_with_rain_and_flicker) {
         s.display->draw(demo_facility("vab"), 2);
         check(s, name + "_vab");
         CHECK_EQ(s.display->retro_skin()->rain_cells(), 0);  // only the waiting screens rain
+    }
+}
+
+TEST(terminal_controls_are_console_lettering_inside_their_touch_cells) {
+    // The terminal skin's own controls (src/retro_terminal.cpp): every cockpit control reports a Key box in its
+    // touch cell, the states are lettered ("[ON ]", "(*)", "[LOCKED]"), and no other skin letters them.
+    for (const char* skin : {"terminal", "classic"}) {
+        PortraitTouch touch(skin);
+        Screen& s = touch.screen;
+        s.display->set_flight_scene(FlightScene::Cockpit);
+        std::vector<Canvas::LayoutBox> keys;
+        std::string lettered;
+        s.canvas->on_box = [&](const Canvas::LayoutBox& b) {
+            if (b.kind == Canvas::LayoutBox::Key) keys.push_back(b);
+        };
+        s.canvas->on_layout_text = [&](const std::string& t, const Rect&, const Canvas::LayoutBox*) { lettered += t + "\n"; };
+        const Snapshot snap = demo(30);
+        s.display->draw(snap, snap.received + .2);
+        s.canvas->flush();
+        s.canvas->on_box = nullptr, s.canvas->on_layout_text = nullptr;
+        const bool console = std::string(skin) == "terminal";
+        for (const char* form : {"[ON ]", "(*)", "( )", "[LOCKED]", "[*]"})
+            if ((lettered.find(form) != std::string::npos) != console)
+                check::fail(__FILE__, __LINE__, std::string(skin) + (console ? " does not letter " : " letters ") + form);
+        if (!console) continue;
+        const CockpitLayout l = cockpit_layout(*s.canvas);
+        int faces = 0;
+        for (size_t i = 0; i < l.face.size(); ++i) {
+            const Rect& f = l.face[i];
+            if (f.w <= 0) continue;
+            ++faces;
+            bool keyed = false;
+            for (const auto& k : keys) // the box is the touch cell, or (ARM, between its guard rules) a plate inside it over its centre
+            keyed = keyed || (f.inflate(2, 2).contains(k.r) && k.r.contains(Rect(f.centerx(), f.centery(), 1, 1)));
+            if (!keyed) check::fail(__FILE__, __LINE__, std::string("a cockpit control without its Key box: ") + ctl_legend(Ctl(i)));
+            CHECK(f.w >= 90 - 1 && f.h >= 90 - 1);
+        }
+        CHECK(faces > 30);
     }
 }
 

@@ -2735,13 +2735,36 @@ panel, popups) the same materials. Its screens use the KSP skins' geometry.
 
 * **One hue** (decision D1). Six brightness steps and nothing else: background ``#010602``, FAINT ``#0E3A1A`` (unlit
   rims, grids; never text), DIM ``#259040`` (captions, frames, stale values), INK ``#40DC60`` (legends, lines), VALUE
-  ``#96FFA0`` (live values) and HOT ``#DCFFD7`` (lit lamps, cautions and warnings). A caution is HOT inside a double
-  border with the outlined triangle, a warning adds the outlined square and a 1 Hz blink of the inner border; planned
-  (maneuver) items are dashed in VALUE. No amber, red, blue or violet anywhere, the touch chrome, popups, STALE tags
-  and the SIMULATOR badge included.
-* **Nothing is filled** except in the background colour. Frames are a thin box with heavier corner ticks and the
-  title cutting the top rule as ``[ TITLE ]``; a lit lamp is a double border with its legend between ``> <``; bars
-  are ``[||||....]``; guards are a hatched rim. All lettering is in capitals.
+  ``#96FFA0`` (live values) and HOT ``#DCFFD7`` (lit and selected items, cautions and warnings). A caution is HOT
+  between double ``=`` rules with the outlined triangle, a warning adds the outlined square and a 1 Hz blink of the
+  rules; planned (maneuver) items are dashed in VALUE. No amber, red, blue or violet anywhere, the touch chrome,
+  popups, STALE tags and the SIMULATOR badge included.
+* **Nothing is filled** except in the background colour. All lettering is in capitals.
+* **A text console's own controls** (owner, 2026-12-06: the first version's levers, key mosaics, icon tiles and
+  card frames were the other skins' widgets stroked in green). ``include/retro_terminal.hpp`` /
+  ``src/retro_terminal.cpp`` hold them; all are lettering and strokes on the typeface's character grid:
+
+  * frames are character borders, ``+--[ TITLE ]------+`` with ``|`` sides (strokes on the cell pitch, the title
+    lettered); readout tiles are ``CAPTION ........`` over the value, numeric windows a dot leader up to the value;
+  * a push button is ``[ STAGE ]``, lit or selected ``>[ STAGE ]<`` in HOT over a cursor rule; a choice is a radio
+    item ``( ) HOLD`` / ``(*) PRO`` (``(-)`` when it cannot be used now; a row of narrow keys drops to ``HOLD`` /
+    ``>PRO<``); a toggle is ``[X] SAS`` or, on COCKPIT, ``SAS ........ [ON ]`` / ``[OFF]`` / ``[N/A]`` (not
+    fitted) / ``[ ? ]`` (unknown); an indicator is ``* LIVE`` / ``- OPEN``; action groups read ``AG01 [*]``;
+  * guards (ABORT, CUT, LOAD, ARM) are a hatch-of-slashes rule over and under the word and ``[LOCKED]``, opening to
+    ``[ARMED] > CONFIRM`` in HOT; they are lettered inside the control's Key box, so they never flicker;
+  * bars are ``[####......]`` with stroked hashes; MechJeb's module list is a text menu (``-`` / ``*`` / ``>``
+    markers, ``[RUNNING]`` / ``[FLYING]``); a finished contract reads ``[COMPLETED]`` / ``[FAILED]``;
+  * VAB destinations are a listing: ``[OK] KERBIN ORBIT 3400`` in HOT when reached, ``[--] MUN ORBIT 4570 -1340``
+    in DIM with the shortfall, ``[..]`` while computing, ``>`` and a cursor rule on the target;
+  * the touch chrome is a console status line (``* LIVE | NO CAUTION | vessel``, a caution ``! PE ATMO !`` between
+    double rules, a popup as ``> ... [ OK ]``), a function-key bar (``F1 PREV <<``, ``F2 MAIN SCREEN``, ``F3 NEXT
+    >>``, ``F4`` / ``F5 TOUCH``; the shown one ``>COCKPIT<``) and text menus (``> 03  ORBIT ..... <``).
+
+  Hit testing is unchanged: every control is drawn inside the rectangle the shared layout gives it
+  (``cockpit_layout``, ``ControlStrip``, ``TouchSheet``, the status bar's slots). The other skins do not change:
+  they keep the default of each hook (``CockpitPainter::cockpit``, ``module_row``, ``badge``, ``meter``;
+  ``ChromeStyle::painter``, a ``ChromePainter``, null for them). The NavBall, ORBIT, MAP and VESSEL wire art is
+  as before.
 * **Enforced on the canvas.** While the skin is shown ``Display`` sets ``Canvas::retro``: every colour drawn through
   the canvas is mapped onto the ramp, fills become outlines, text is drawn in capitals and textures are refused
   unless the code says they are already in the ramp (``Canvas::RetroTextures``). So shared drawing code cannot break
