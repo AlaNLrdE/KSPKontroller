@@ -833,7 +833,8 @@ def check_facility_command(ctx):
     """The touch screen's facility command (plugin 0.19.34.0, docs/hmi.rst "Facility commands"): the plugin
     (HmiSceneCommand + HmiFacilityCommands), the HMI (scenes.cpp, facilitytouch.cpp) and kspsim (facility.py) use the
     same "KSPHMI/1 GO" text and target names, all three test the shared fixture, and the shipped config.xml keeps the
-    command off (HmiSceneCommands 0: the game stays read-only until the user enables it)."""
+    command off (HmiSceneCommands 0: the game stays read-only until the user enables it). The launch target (0.19.36.0)
+    presses the editor's own Launch button and is tested by plugin and kspsim against launch_command_v1.txt."""
     plugin = read(os.path.join(ROOT, "KSPSerialIO", "KSPSerialIO", "HmiSceneCommand.cs"))
     game = read(os.path.join(HMI_PLUGIN_DIR, "HmiFacilityCommands.cs"))
     hmi = read(os.path.join(HMI_DIR, "src", "scenes.cpp")) + read(os.path.join(HMI_DIR, "src", "facilitytouch.cpp"))
@@ -847,7 +848,13 @@ def check_facility_command(ctx):
                       all('"%s"' % n in t for n in targets for t in (plugin, hmi, sim))),
                      ("the game side uses the stock click paths",
                       all(k in game for k in ("OnLeftClick()", "exitBtn.onClick.Invoke()", "LeaveBtn.onClick.Invoke()",
-                                              "KSC_FACILITIES", "Unsaved("))),
+                                              "KSC_FACILITIES", "Unsaved(", "launchBtn.onClick.Invoke()",
+                                              "ControlTypes.EDITOR_LAUNCH", "HmiSceneCommand.LaunchCheck("))),
+                     ("launch target in plugin and kspsim, tested by both against launch_command_v1.txt",
+                      all('"launch"' in t for t in (plugin, sim)) and "def launch_check(" in sim and
+                      os.path.isfile(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "launch_command_v1.txt")) and
+                      "launch_command_v1.txt" in read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "SceneCommandTests.cs")) and
+                      "launch_command_v1.txt" in read(os.path.join(ROOT, "tools", "kspsim", "test_kspsim.py"))),
                      ("shared fixture tested by plugin and kspsim", os.path.isfile(fixture) and
                       "facility_command_v1.txt" in read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "SceneCommandTests.cs")) and
                       "facility_command_v1.txt" in read(os.path.join(ROOT, "tools", "kspsim", "test_kspsim.py"))),

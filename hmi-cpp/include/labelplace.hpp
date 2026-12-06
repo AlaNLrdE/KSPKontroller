@@ -31,11 +31,12 @@ public:
     /// The four candidates in their fixed order: right, left, above, below.
     static std::vector<Rect> candidates(const Rect& anchor, int w, int h, int gap);
     const std::vector<Rect>& taken() const { return taken_; }
+    /// Area of r (snapped) over what is reserved, each piece times its weight (0: free of everything reserved).
+    long overlap(const Rect& r) const;
     const Rect& bounds() const { return bounds_; }
 
 private:
     Rect snap(const Rect& r) const;
-    long overlap(const Rect& r) const;  ///< area of r (snapped) over what is reserved
     bool inside(const Rect& r) const;
     int grid_ = 1;
     Rect bounds_;

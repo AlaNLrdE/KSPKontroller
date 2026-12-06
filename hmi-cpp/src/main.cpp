@@ -1120,6 +1120,7 @@ int run(int argc, char** argv) {
                 s.canvas->scene_mask = 0;
                 for (FlightScene f : s.scenes) s.canvas->scene_mask |= 1u << static_cast<int>(f);
                 s.canvas->touch_panel = s.role == Screen::Role::Touch;
+                s.canvas->main_of_two = s.role == Screen::Role::Main;  // the touch screen picks its scene
                 // COCKPIT / MECHJEB's portrait layouts and unit on the touch screen, INSTRUMENTS / GLANCE's on the main one
                 if (s.portrait) s.role == Screen::Role::Touch ? set_touch_portrait(*s.canvas) : set_main_portrait(*s.canvas);
             }

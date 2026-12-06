@@ -412,7 +412,22 @@ void place_tags(Frame& f, const std::vector<std::pair<std::string, Pt>>& bodies,
             cl.members.emplace_back(n.rfind("body:", 0) == 0 ? upper(n.substr(5)) : n, f.tags[i].value);
         }
         f.dim = 1;
-        const Rect box = pin(f, at, cl.legend, Color{255, 255, 255});
+        // A cluster pin that would land on a pin drawn before it (AN on KERBIN ·3, visual QA 2026-12-05) rises until
+        // it is clear (at most 6u), a leader line joining its tip to the cluster.
+        Pt tip = at;
+        {
+            const double w = c.text_width(c.font(1.5f), cl.legend) + .9 * u, h = 2.0 * u, t = .6 * u;
+            auto clear = [&](Pt q) {
+                const Rect b = Rect::f(q.x - w / 2, q.y - t - h, w, h);
+                for (const Rect& r : f.labels)
+                    if (r.collides(b)) return false;
+                return true;
+            };
+            for (int k = 0; k < 6 && !clear(tip); ++k) tip.y -= float(u);
+            if (!clear(tip)) tip = at;
+            if (tip.y != at.y) c.line(at, tip, float(std::max(1.0, .15 * u)), f.k(Color{255, 255, 255}));
+        }
+        const Rect box = pin(f, tip, cl.legend, Color{255, 255, 255});
         placer.reserve(box);
         f.mark("cluster", at);
         f.info.clusters.push_back(std::move(cl));
@@ -755,6 +770,14 @@ MapSceneLayout map_scene_layout(const Canvas& c) {
     y = l.focus_key.bottom() + 1.2 * u;
     l.zoom_in = Rect::f(x0, y, bw, bh);
     l.zoom_out = Rect::f(x1, y, bw, bh);
+    if (c.main_of_two) {
+        // The main screen of two displays has no touch (user, 2026-12-05): FOLLOW GAME / FREE stay as the camera
+        // mode's lamps; FOCUS, RESET VIEW and the zoom keys (actions, no state) and the key hints go, and the data
+        // rows start under the lamps. Zero-width rects keep the columns' edges.
+        l.follow_key = l.focus_key = l.focus = l.reset = Rect();
+        l.zoom_in = Rect(int(x0), l.follow.y, 0, l.follow.h);
+        l.zoom_out = Rect(int(x1 + bw), l.follow.y, 0, l.follow.h);
+    }
     return l;
 }
 
@@ -1889,10 +1912,9 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         p.frame(c, l.data, "MAP CAMERA");
         p.lamp(c, l.follow, "FOLLOW GAME", Lamp::Off, true);
         p.lamp(c, l.free, "FREE", Lamp::Off, true);
-        p.lamp(c, l.focus, "FOCUS", Lamp::Off, true);
-        p.lamp(c, l.reset, "RESET VIEW", Lamp::Off, true);
-        p.lamp(c, l.zoom_in, "ZOOM IN", Lamp::Off, true);
-        p.lamp(c, l.zoom_out, "ZOOM OUT", Lamp::Off, true);
+        for (const auto& [r, legend] : {std::pair<Rect, const char*>{l.focus, "FOCUS"}, {l.reset, "RESET VIEW"},
+                                        {l.zoom_in, "ZOOM IN"}, {l.zoom_out, "ZOOM OUT"}})
+            if (r.w > 0) p.lamp(c, r, legend, Lamp::Off, true);
         p.keycap(c, l.follow_key, "Ctrl+6");
         p.keycap(c, l.focus_key, "Ctrl+7");
         // S-019: the data rows under the buttons on the skin's data module (Apollo's charcoal module, as ORBIT DATA);
@@ -1987,15 +2009,38 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
                 y += 2.9 * u;
                 line.clear();
             };
-            for (size_t i = 0; i < cl.members.size(); ++i) {
+            // The last line that fits says how many are left ("+3 MORE") instead of ending on a comma (visual QA
+            // 2026-12-05: the list was cut at the panel's foot mid-sentence).
+            bool cut = false;
+            for (size_t i = 0; i < cl.members.size() && !cut; ++i) {
                 const std::string word = cl.members[i].first + (i + 1 < cl.members.size() ? "," : "");
                 const std::string next = line.empty() ? word : line + " " + word;
-                if (!line.empty() && c.text_width(f, next) > room) flush(), line = word;
-                else line = next;
+                if (!line.empty() && c.text_width(f, next) > room) {
+                    if (y + 2.9 * u + 2.2 * u > limit) {  // no line after this one: close it with the count
+                        size_t left = cl.members.size() - i;
+                        std::string closing = line;
+                        while (true) {
+                            const std::string more = fmt::str(" +%zu MORE", left);
+                            std::string trimmed = closing;
+                            if (!trimmed.empty() && trimmed.back() == ',') trimmed.pop_back();
+                            if (c.text_width(f, trimmed + more) <= room || closing.find(' ') == std::string::npos) {
+                                line = trimmed + more;
+                                break;
+                            }
+                            closing = closing.substr(0, closing.rfind(' ')), ++left;
+                        }
+                        cut = true;
+                    } else {
+                        flush(), line = word;
+                    }
+                } else {
+                    line = next;
+                }
             }
             flush();
+            if (cut) break;
         }
-    if (y + 6.2 * u <= limit) {
+    if (y + 6.2 * u <= limit && !c.main_of_two) {  // D-007: no touch or keyboard hints on the main screen of two
         data.text(c, "DRAG: ROTATE   WHEEL / PINCH: ZOOM", 1.5f, data.dim_ink(), x, limit - 4.2 * u, Anchor::MidLeft, col_w - 3 * u);
         data.text(c, "NUMPAD 6: FOLLOW / FREE   7: FOCUS", 1.5f, data.dim_ink(), x, limit - 1.6 * u, Anchor::MidLeft, col_w - 3 * u);
     }

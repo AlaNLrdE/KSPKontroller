@@ -89,6 +89,12 @@ RibbonLayout ribbon_layout(const Canvas& c) {
     r.ribbon = Rect::f(m, 11.4 * u, W - 2 * m, 4.4 * u);
     // The touch screen of two displays has no ribbon (its control strip navigates): no tabs to draw or press.
     if (c.touch_panel) return r;
+    // Nor the main screen of two displays (the touch screen picks its scene): on its portrait canvas an empty ribbon
+    // 1.6u above INSTRUMENTS' panels (12.4u), so every scene's panels start where INSTRUMENTS' do.
+    if (c.main_of_two) {
+        if (main_portrait(c)) r.ribbon = Rect::f(m, 10.8 * u, W - 2 * m, 0);
+        return r;
+    }
     // A tab per scene this screen shows (Canvas::scene_mask: the main screen of two displays lists its own only).
     int n = 0;
     for (int i = 0; i < FLIGHT_SCENES; ++i) n += shows_scene(c, static_cast<FlightScene>(i));
@@ -147,7 +153,8 @@ std::array<Rect, FLIGHT_SCENES> ribbon_tab_hits(const Canvas& c, const std::stri
 }
 
 void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
-    if (c.touch_panel) return;  // the touch screen of two displays: its control strip is the navigation
+    // The touch screen of two displays: its control strip is the navigation, and it picks the main screen's scene.
+    if (c.touch_panel || c.main_of_two) return;
     const RibbonLayout r = ribbon_layout(c);
     const double u = c.u;
     if (art) {
@@ -564,6 +571,8 @@ void CockpitPainter::readout(Canvas& c, const Rect& r, const std::string&, const
 }
 
 void CockpitPainter::keycap(Canvas& c, const Rect& r, const std::string& key) {
+    if (c.main_of_two) return;  // D-007: nothing on the main screen of two displays is pressed (no key hints)
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
     c.rounded_rect(r, float(.35 * c.u), key_fill());
     text(c, key, float(r.h / c.u * .58), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
 }
@@ -622,6 +631,8 @@ void paint_guarded(Canvas& c, CockpitPainter& p, const Rect& r, const std::strin
     const Rect plate = guard_plate(c, r);
     const double corner = std::min(2.0 * u, std::min(plate.w, plate.h) * .32);
     c.rounded_rect(plate, float(std::min(.5 * u, plate.h * .2)), p.key_fill());
+    c.layout_box({Canvas::LayoutBox::Cover, r, {}, {}, ""});  // the closed cover hides the key's own legend
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, plate, {}, {}, legend});
     // The legend is centred and stays clear of the corner glint: when its half height does not fit below the
     // corner, it is centred in the columns right of the corner instead.
     const float units = float(std::min(2.8, plate.h / u * .5));
@@ -676,11 +687,18 @@ void paint_cockpit(Canvas& c, bool art, const Snapshot& s, const CockpitView& v,
     auto switch_cell = [&](Ctl id, std::optional<bool> on, std::optional<bool> fitted) {
         const bool is_fitted = fitted.value_or(true);
         p.lamp(c, l.lamp[at(id)], ctl_legend(id), on.value_or(false) && is_fitted ? Lamp::Green : Lamp::Off, art);
-        p.lever(c, l.lever[at(id)], on, is_fitted, art);
+        if (art || is_fitted) p.lever(c, l.lever[at(id)], on, is_fitted, art);
         if (!art && !is_fitted) {
+            // Visual QA 2026-12-05: "NOT FITTED" was lettered across the toggle's knob, the words of neighbouring cells
+            // nearly touching. Now a plate covers the toggle and carries NOT / FITTED on two lines inside the cell.
             p.veil(c, face(id));
-            p.text(c, "NOT FITTED", 1.3f, p.veil_ink(), face(id).centerx(), l.lever[at(id)].centery(), Anchor::Center,
-                   face(id).w - .6 * u);
+            const Rect lever = l.lever[at(id)];
+            const Rect plate = Rect::f(face(id).x + .5 * u, lever.y, face(id).w - u, lever.h);
+            c.rounded_rect(plate, float(.5 * u), p.key_fill());
+            c.layout_box({Canvas::LayoutBox::Cover, plate, {}, {}, ""});
+            const double room = plate.w - .8 * u, gap = std::min(1.9 * u, plate.h * .22);
+            p.text(c, "NOT", 1.3f, p.key_ink(), plate.centerx(), plate.centery() - gap / 2 - .1 * u, Anchor::Center, room);
+            p.text(c, "FITTED", 1.3f, p.key_ink(), plate.centerx(), plate.centery() + gap / 2 + .1 * u, Anchor::Center, room);
         }
     };
     switch_cell(Ctl::Sas, nav ? std::optional<bool>(nav->sas) : std::nullopt, true);
@@ -826,6 +844,8 @@ Color ClassicCockpitPainter::dim_ink() const { return theme::LABEL; }
 
 void ClassicCockpitPainter::frame(Canvas& c, const Rect& r, const std::string& title) {
     theme::panel(c, r);
+    const Rect band = title.empty() ? Rect() : Rect::f(r.x, r.y, r.w, 1.0 * c.u + c.font(readable_units(2.0f)).height());
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, band, band, title});
     text(c, title, 2.0f, theme::LABEL, r.x + 1.6 * c.u, r.y + 1.0 * c.u, Anchor::TopLeft, r.w - 3.2 * c.u);
 }
 
@@ -834,13 +854,18 @@ float ClassicCockpitPainter::lamp_units(Canvas& c, const Rect& r, const std::str
 }
 
 void ClassicCockpitPainter::lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) {
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legend});
     const double u = c.u;
     const float rad = float(std::min(.9 * u, r.h * .3));
     float units = std::min(1.7f, float(r.h / u * .5));
     if (legend_units > 0) units = std::min(units, legend_units);
     if (art) {
-        c.rounded_rect(r, rad, Color{38, 50, 68});
-        text(c, legend, units, Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center, r.w - .8 * u);
+        // D-007: on the main screen of two displays (no touch) a control is a status lamp, not a button: unlit, a
+        // recessed well with a dim legend (no raised slate face); lit, the same lamp colour as a button.
+        const bool indicator = c.main_of_two;
+        c.rounded_rect(r, rad, indicator ? theme::BG : Color{38, 50, 68});
+        text(c, legend, units, indicator ? theme::LABEL : Color{196, 208, 222}, r.centerx(), r.centery(), Anchor::Center,
+             r.w - .8 * u);
         return;
     }
     if (lit == Lamp::Off) return;

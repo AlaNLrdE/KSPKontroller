@@ -582,8 +582,12 @@ void Navball::attitude_layer(Canvas& c, const Rect& rect, const Navigation& n) {
     for (int i = 0; i < 10 && !n.eva; ++i) {
         const Rect button = sas_gadget(c, rect, i);
         bool active = n.sas && n.sas_mode == modes[i].first;
-        c.rounded_rect(button, std::max(1.0f, rnd(.3 * u)), active ? Color{62, 91, 63} : Color{37, 46, 54});
-        c.text(modes[i].second, 1.6, active ? GREEN : INK, button.centerx(), button.centery(), Anchor::Center);
+        // D-007: on the main screen of two displays (no touch) an unlit mode is a dark lamp, not a raised button
+        const bool lamp = c.main_of_two;
+        c.rounded_rect(button, std::max(1.0f, rnd(.3 * u)),
+                       active ? Color{62, 91, 63} : lamp ? Color{10, 14, 20} : Color{37, 46, 54});
+        c.text(modes[i].second, 1.6, active ? GREEN : lamp ? Color{122, 140, 164} : INK, button.centerx(), button.centery(),
+               Anchor::Center);
     }
     if (n.node_remaining) {
         double remaining = std::max(*n.node_remaining, 0.0);

@@ -256,7 +256,8 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   review shots of the list, no-core state and RENDEZVOUS sheets: `KSPHMI_SHOTS=DIR ./ksphmi_render_tests
   touch_portrait_mechjeb_review_screenshots_on_request` (the test binary takes one test name as its filter))
   with u = width / 92 (`set_touch_portrait`); main.cpp rebuilds the touch view on flight/non-flight changes (logs
-  `display touch: portrait layout`). Main screen: ribbon + "INSTRUMENTS 1/8" from `Canvas::scene_mask`. Skin art
+  `display touch: portrait layout`). Main screen: no ribbon and no scene indicator (`Canvas::main_of_two`, set from
+  `Screen::Role::Main` in main.cpp; test helpers that build a main canvas by hand must set it too). Skin art
   canvases must copy u and the role (`Canvas::same_screen_as`) or the cached art is laid out with h/100.
   Render: `ksphmi --demo --dual --skin S --flight-scene cockpit|mechjeb [--mechjeb-page P] --screenshot F.png` with an
   empty XDG_CACHE_HOME; tests `touch_portrait_*`, `touch_screen_*`, `main_screen_ribbon_*` in ksphmi_render_tests.
@@ -265,10 +266,17 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   (`set_main_portrait`, `Canvas::main_portrait`, `main_portrait(c)`; log `display main: portrait layout`); facility screens
   too (`has_main_portrait_screen` = every non-flight state, `facility_portrait`, two-row SPACE PROGRAM strip), the editor (panels stacked) and the waiting screens (LINK SEARCH / LOST, NOT IN FLIGHT, SIMULATOR; sentences via `wrap_words`; render `--dual --demo-waiting search|lost|noflight|sim`; test `main_portrait_waiting_*`): nothing on the main screen is letterboxed. `instruments_portrait(c, flight_deck)` holds the panels and `flight_layout` returns its
   ORBIT / VESSEL / NAVBALL, so code keyed on flight_layout follows. A new portrait scene: add it to
-  `has_main_portrait_layout`, branch its layout function on `main_portrait(c)`, keep header + two-row ribbon (12.4u).
+  `has_main_portrait_layout`, branch its layout function on `main_portrait(c)`, start its panels at
+  `ribbon_layout(c).ribbon.bottom() + 1.6u` (the main screen's empty ribbon puts that at 12.4u, as INSTRUMENTS).
   Tests `main_portrait_*` compare every string's height with the landscape draw (strings under 3 characters are
   skipped: Steampunk/Apollo letter one glyph per call). test_screenshots.py's dual check expects
   both screens in portrait from the top, and `dual_main_never_letterboxed` every waiting state, a facility and the editor.
+- Main screen controls are status lamps (D-007, 2026-12-05): on `Canvas::main_of_two` painters draw `lamp()` as a lamp
+  (Classic BG well, KSP `Paint::indicator` / `Paint::control` instead of `button()`), `keycap()` draws nothing, and
+  the Display `*_hit` wrappers answer nothing (map: only the view). A new main-screen control must follow (use
+  `p.control` in gameskin, never a raw `p.button`). KSP scene art is painted on a cached canvas of its own, so
+  `on_text` in render tests never sees KSP's key caps: check KSP with pixels (a button's rail is its outermost column,
+  1 px).
 - Touch sheet + status bar (D-001..D-003, 2026-12-05; `touchsheet.hpp`, `touchstatus.hpp`, docs/hmi.rst "Touch
   sheet and status bar"): the strip's scene name opens the MAIN SCREEN sheet (CONTROLS / SCENES / CLOSE) whose buttons
   carry the main scenes' own hits into the shared `*_action` lambdas in main.cpp (never duplicate a scene's click

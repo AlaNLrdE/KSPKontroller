@@ -239,6 +239,7 @@ FlightLayout flight_layout(const Canvas& c, bool flight_deck) {
 }
 
 SceneIndicator scene_indicator(const Canvas& c, const std::string& skin) {
+    if (c.main_of_two) return {};  // two displays: the touch screen picks the main screen's scene (no arrows, no name)
     const double u = c.u, W = c.w;
     Rect box;
     if (skin == "apollo" && main_portrait(c)) box = Rect::f(1.2 * u, 1.0 * u, 33 * u, 4.4 * u);  // row 1, left
@@ -331,6 +332,7 @@ std::string scene_indicator_label(const Canvas& c) {
 }
 
 void paint_scene_indicator(Canvas& c, const SceneIndicator& si, const SceneIndicatorStyle& st, const std::string& name) {
+    if (si.box.w <= 0) return;  // none on this screen (the main screen of two displays)
     const double u = c.u;
     c.rounded_rect(si.box, float(.6 * u), st.fill);
     for (int side = 0; side < 2; ++side) {
@@ -416,12 +418,14 @@ void Display::vessel(const Rect& rect, const Snapshot& s) {
                         VesselStyle{PANEL, MUTED, GRID, GOOD, BG, LABEL});
         return;
     }
-    // REAL / WIRE / FUEL / HEAT / STATE: a row of buttons under the title, the chosen one lit.
+    // REAL / WIRE / FUEL / HEAT / STATE: a row of buttons under the title, the chosen one lit (status lamps on the
+    // main screen of two displays, D-007).
     const auto cells = vessel_mode_cells(Rect::f(rect.x + 1.2 * u, rect.y + 4.6 * u, rect.w - 2.4 * u, 2.3 * u), .5 * u);
     for (int i = 0; i < VESSEL_MODES; ++i) {
         const bool on = static_cast<int>(vessel_mode_) == i;
         const Rect& r = cells[size_t(i)];
-        c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : Color{36, 44, 58});
+        // D-007: on the main screen of two displays (no touch) the unlit modes are dark lamps, not raised buttons
+        c_.rounded_rect(r, float(.3 * u), on ? Color{34, 60, 44} : c_.main_of_two ? BG : Color{36, 44, 58});
         c_.text(vessel_mode_name(static_cast<VesselMode>(i)), 1.2, on ? GOOD : LABEL, r.centerx(), r.centery(), Anchor::Center);
     }
     vessel_contents(Rect::f(rect.x + 1.2 * u, rect.y + 7.5 * u, rect.w - 2.4 * u, rect.h - 8.7 * u), s,
@@ -611,8 +615,15 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
     const double u = c_.u;
     c_.fill_rect(float(area.x), float(area.y), float(area.w), float(area.h), Color{0, 0, 0});  // Vessel Viewer's black
     const double legend_h = 4.0 * u;
-    const Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
+    Rect plot = Rect::f(area.x + .4 * u, area.y + .4 * u, area.w - .8 * u, area.h - legend_h - .6 * u);
     const bool offer_3d = model_allowed_ && model && model->revision() == wire.revision;
+    // The caption line (3D / WIRE, or why REAL shows the wireframe) gets its own row above the drawing: the craft was
+    // drawn over "NO 3D VIEW HERE: WIREFRAME" (visual QA 2026-12-05).
+    const bool will_3d = vessel_mode_ == VesselMode::Real || (vessel_mode_ != VesselMode::Wire && model_chosen_);
+    const bool caption = (offer_3d && !vessel_mode_plain(vessel_mode_)) ||
+                         (vessel_mode_ == VesselMode::Real && !(offer_3d && will_3d && model_ready(model)));
+    const double caption_y = plot.y + .1 * u;
+    if (caption && plot.h > 12 * u) plot.y += int(2.0 * u), plot.h -= int(2.0 * u);
     model_drawn_ = false;
     if (plot.w > 4 && plot.h > 4) {
         vessel_spinning_ = !spin_hold_;
@@ -647,10 +658,10 @@ void Display::vessel_wire(const Rect& area, const VesselWire& wire, const std::s
         }
         if (offer_3d && !vessel_mode_plain(vessel_mode_)) {  // which view a data mode shows, when there is a choice
             const std::string tag = model_drawn_ ? "3D" : "WIRE";
-            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+            c_.text(tag, 1.4f, Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         } else if (vessel_mode_ == VesselMode::Real && !model_drawn_) {  // REAL without a model: the wireframe, and why
             const std::string note = model_allowed_ ? "NO 3D MODEL YET: WIREFRAME" : "NO 3D VIEW HERE: WIREFRAME";
-            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, plot.y + .5 * u);
+            c_.text(note, fit_units(c_, note, 1.4f, plot.w - 1.2 * u, .8f), Color{150, 156, 162}, plot.x + .6 * u, caption_y);
         }
     }
     // The legend of the chosen mode: Vessel Viewer's own colours, light lettering on the black well.
@@ -1010,10 +1021,16 @@ void Display::source_badge(const std::string& label) {
     const double w = c_.text_width(f, label) + 2 * pad, h = f.height() + 0.6 * u;
     // KSP1 / KSP2 on the main screen's portrait canvas: slot B fills the middle of the first header row, so the badge
     // sits in the second row's free middle (between KSP 1's odometer / the clock and the status button).
-    const bool second_row = main_portrait(c_) && (skin_ == "ksp1" || skin_ == "ksp2");
-    const double x = second_row ? 58 * u : c_.w / 2.0, y = second_row ? 8.9 * u - h / 2 : 0.6 * u;
+    const bool game = skin_ == "ksp1" || skin_ == "ksp2", second_row = main_portrait(c_) && game;
+    double x = second_row ? 58 * u : c_.w / 2.0, y = second_row ? 8.9 * u - h / 2 : 1.0 * u;
+    // Visual QA 2026-12-05: at the top centre the badge sat on KSP1 / KSP2's header bar border and on Steampunk's
+    // UNIVERSAL TIME plate. Landscape: KSP1 / KSP2 centre it in the bar between the scene name and the status
+    // button, Steampunk at the free right end of its name plate.
+    if (!main_portrait(c_) && game) x = c_.w * .62, y = 3.5 * u - h / 2;
+    if (!main_portrait(c_) && skin_ == "steampunk") x = c_.w * .35 - 1.2 * u - w / 2 - u, y = 3.55 * u - h / 2;
     const Rect box = Rect::f(x - w / 2, y, w, h);
     c_.rounded_rect(box.inflate(0.5 * u, 0.5 * u), static_cast<float>(0.9 * u), Color{30, 18, 0, 255});
+    c_.layout_box({Canvas::LayoutBox::Cover, box.inflate(u, u), {}, {}, ""});
     c_.rounded_rect(box, static_cast<float>(0.8 * u), Color{255, 176, 40, 255});
     c_.text(label, 2.6f, Color{20, 14, 0, 255}, x, box.centery(), Anchor::Center);
 }
@@ -1264,14 +1281,15 @@ std::optional<FlightScene> Display::ribbon_tab_hit(int x, int y) const {
 }
 
 std::optional<Ctl> Display::instruments_hit(int x, int y) const {
-    if (!instruments_shown_) return std::nullopt;
+    // D-007: the main screen of two displays shows these rows as status lamps; the touch screen works them.
+    if (!instruments_shown_ || c_.main_of_two) return std::nullopt;
     for (const auto& b : instrument_buttons(c_, skin_, instruments_eva_))
         if (x >= b.hit.x && x < b.hit.right() && y >= b.hit.y && y < b.hit.bottom()) return b.ctl;
     return std::nullopt;
 }
 
 std::optional<OrbitHit> Display::orbit_hit(int x, int y) const {
-    if (!orbit_scene_shown_) return std::nullopt;
+    if (!orbit_scene_shown_ || c_.main_of_two) return std::nullopt;  // D-007: lamps there (the sheet works them)
     return orbit_scene_hit(orbit_scene_layout(c_), x, y);
 }
 
@@ -1288,7 +1306,7 @@ void Display::orbit_scene_classic(const Snapshot& s) {
 }
 
 std::optional<VesselHit> Display::vessel_hit(int x, int y) const {
-    if (!vessel_scene_shown_) return std::nullopt;
+    if (!vessel_scene_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return vessel_scene_hit(vessel_scene_layout(c_), x, y);
 }
 
@@ -1301,7 +1319,10 @@ void Display::vessel_scene_classic(const Snapshot& s) {
 
 std::optional<MapHit> Display::map_hit(int x, int y) const {
     if (!map_shown_) return std::nullopt;
-    return map_scene_hit(map_scene_layout(c_), x, y);
+    const auto hit = map_scene_hit(map_scene_layout(c_), x, y);
+    // D-007: on the main screen of two displays only the view itself (a drag) answers, not its lamps
+    if (hit && c_.main_of_two && hit->kind != MapHit::View) return std::nullopt;
+    return hit;
 }
 
 MapFrameInfo Display::map_view(const Rect& area, const Snapshot& s, double now) {
@@ -1320,7 +1341,7 @@ void Display::map_scene_classic(const Snapshot& s, double now) {
 }
 
 std::optional<CamerasHit> Display::cameras_hit(int x, int y) const {
-    if (!cameras_shown_) return std::nullopt;
+    if (!cameras_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return cameras_scene_hit(cameras_scene_layout(c_), cameras_.get(), x, y);
 }
 
@@ -1360,7 +1381,7 @@ void Display::cameras_classic(const Snapshot& s, double now) {
 }
 
 std::optional<DockingHit> Display::docking_hit(int x, int y) const {
-    if (!docking_shown_) return std::nullopt;
+    if (!docking_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return docking_scene_hit(docking_scene_layout(c_), x, y);
 }
 
@@ -1371,12 +1392,12 @@ void Display::docking_classic(const Snapshot& s) {
 }
 
 std::optional<ContractsHit> Display::contracts_hit(int x, int y) const {
-    if (!contracts_shown_) return std::nullopt;
+    if (!contracts_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return contracts_scene_hit(contracts_scene_layout(c_), x, y);
 }
 
 std::optional<GlanceHit> Display::glance_hit(int x, int y) const {
-    if (!glance_shown_) return std::nullopt;
+    if (!glance_shown_ || c_.main_of_two) return std::nullopt;  // D-007
     return glance_scene_hit(glance_scene_layout(c_), x, y);
 }
 
@@ -1407,16 +1428,17 @@ void Display::header(const Snapshot& snap, double now) {
     const int w = c_.w;
     if (snap.state == State::Flight) {
         const std::string name = snap.vessel.empty() ? "Unnamed vessel" : snap.vessel;
-        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it.
-        const double room = flight_scene_ == FlightScene::Instruments ? scene_indicator(c_, "classic").box.x - 4.0 * u
-                                                                      : w - 30 * u;
+        // On INSTRUMENTS the scene indicator takes the header's centre: the name shrinks before reaching it (none on
+        // the main screen of two displays: the name takes the room it has on the other scenes).
+        const SceneIndicator si = scene_indicator(c_, "classic");
+        const double room = flight_scene_ == FlightScene::Instruments && si.box.w > 0 ? si.box.x - 4.0 * u : w - 30 * u;
         c_.text(name, fit_units(c_, name, 5.2f, room, 3.0f), VALUE, 2.5 * u, top);
         c_.text(snap.body + "  \xC2\xB7  " + fmt::situation(snap.situation), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
         c_.text(fmt::clock(snap.ut, day_hours_), 3.4, LABEL, w - 2.5 * u, top + 5.0 * u, Anchor::TopRight);
     } else if (snap.state == State::NoVessel && snap.scene == "vab" && snap.ship) {
         const std::string name = snap.ship->name.empty() ? "Untitled ship" : snap.ship->name;
         c_.text(clip_utf8(name, 60), 5.2, VALUE, 2.5 * u, top);
-        c_.text("VEHICLE ASSEMBLY  \xC2\xB7  " + editor_mode_label(snap.ship->editor_mode), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
+        c_.text(std::string(snap.scene == "sph" ? "SPACEPLANE HANGAR" : "VEHICLE ASSEMBLY") + "  \xC2\xB7  " + editor_mode_label(snap.ship->editor_mode), 3.0, LABEL, 2.5 * u, top + 5.4 * u);
     } else if (snap.state == State::NoVessel && find_view(snap.scene)) {
         c_.text("KSP KONTROLLER", 5.2, VALUE, 2.5 * u, top);
         c_.text(find_view(snap.scene)->subtitle, 3.0, LABEL, 2.5 * u, top + 5.4 * u);
@@ -2183,6 +2205,16 @@ Rect Display::orbit_pin(Pt p, const std::string& legend, Color fill, int dir, bo
     Rect box;
     std::vector<Pt> shape;
     auto P = [](double x, double y) { return Pt{static_cast<float>(x), static_cast<float>(y)}; };
+    // An upward pin on top of an earlier one (IMPACT and Ap a few pixels apart on a descent, visual QA 2026-12-05)
+    // turns to the side that is free: its tip stays on the point.
+    // The side covering the least (a planet's disc weighs little next to a pin or the vessel icon).
+    if (dir == 0 && !orbit_labels_.free(Rect::f(p.x - w / 2, p.y - tip - h, w, h))) {
+        const Rect sides[] = {Rect::f(p.x - w / 2, p.y - tip - h, w, h), Rect::f(p.x + tip, p.y - h / 2, w, h),
+                              Rect::f(p.x - tip - w, p.y - h / 2, w, h)};
+        long best = orbit_labels_.overlap(sides[0]);
+        for (int i = 1; i < 3; ++i)
+            if (const long o = orbit_labels_.overlap(sides[i]); o < best) best = o, dir = i;
+    }
     if (dir == 0) {
         box = Rect::f(p.x - w / 2, p.y - tip - h, w, h);
         shape = {P(box.x, box.y), P(box.right(), box.y), P(box.right(), box.bottom()), P(p.x + tip, box.bottom()),

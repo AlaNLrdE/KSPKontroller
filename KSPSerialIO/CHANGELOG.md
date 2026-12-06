@@ -8,6 +8,20 @@
   `KSPHMIFlight.RemoteKeys` reports every count as 0 (format unchanged). The decision is `KSPSerialIO.HmiNumpadRemote`
   (plain C#, tested in tools/plugin-shipreport-tests with the shipped config.xml). The HMI's own Ctrl shortcuts are
   off by default too (`[input] hmi_shortcuts = false` in hmi-cpp/config.toml, always off with two displays).
+* **0.19.36.0**: 20261205
+  LAUNCH from the HMI's touch screen (user, 2026-12-05: a big LAUNCH! key on the VAB / SPH editor panel does exactly
+  what the editor's own Launch button does; the HMI arms it on the first press and sends on the second). New target
+  `launch` for the facility command on UDP 50002: `KSPHMI/1 GO <nonce> launch confirm`. `HmiSceneCommand.Plan` gives
+  `Launch` only in the VAB / SPH (else `refused not_in_editor`, never from flight); `HmiSceneCommand.LaunchCheck`
+  answers `refused empty_craft` (no parts: KSP's root-part mode keeps the button locked), `busy dialog` (a popup is
+  open), `busy locked` (the button is not interactable or EDITOR_LAUNCH is locked, e.g. during the launch sequence),
+  `refused confirm_required` (no confirm), else `ok`. Then `HmiFacilityCommands` invokes `EditorLogic.launchBtn`'s
+  onClick, the scene-wired `EditorLogic.launchVessel()` read from Assembly-CSharp: ship name, the craft's auto-save,
+  crew manifest, the stock `PreFlightCheck` (part count / size / mass limits, experimental parts, funds, facility
+  operational, no control source, launch site clear with its recover dialog) with its own dialogs on the PC, and the
+  editor's launch site (VAB: launch pad, SPH: runway). Still off unless `HmiSceneCommands` is 1 in config.xml.
+  Plugin tests (tools/plugin-shipreport-tests/launch_command_v1.txt, shared with kspsim), kspsim (`launch` from
+  vab / sph moves the simulated ship to the pad in flight) and docs updated. Needs a game check.
 * **0.19.35.0**: 20261205
   MechJeb RENDEZVOUS shows what MechJeb's Rendezvous Autopilot and Rendezvous Planner windows show (user,
   2026-12-05, with an in-game screenshot of both). Report v1 keys (read by the bridge, no MechJeb reference):

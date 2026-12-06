@@ -3094,7 +3094,7 @@ TEST(touch_panel_outside_flight_has_no_strip_and_places_every_key_finger_sized) 
     const Rect screen(0, 0, c.w, c.h);
     for (const TouchPanel kind : {TouchPanel::Ksc, TouchPanel::Editor, TouchPanel::Status}) {
         const TouchPanelLayout l = touch_panel_layout(c, kind);
-        CHECK(screen.contains(l.title) && screen.contains(l.notice) && l.notice.contains(l.notice_lamp));
+        CHECK(screen.contains(l.title) && screen.contains(l.notice) && l.notice.contains(l.notice_text));
         for (size_t i = 0; i < l.buttons.size(); ++i) {
             const Rect& r = l.buttons[i].r;
             const std::string name = touch_key_legend(l.buttons[i].key);
@@ -3103,7 +3103,7 @@ TEST(touch_panel_outside_flight_has_no_strip_and_places_every_key_finger_sized) 
             CHECK(!r.collides(l.notice) && !r.collides(l.title));
             for (size_t j = i + 1; j < l.buttons.size(); ++j)
                 if (r.collides(l.buttons[j].r)) check::fail(__FILE__, __LINE__, "keys overlap: " + name);
-            bool grouped = l.buttons[i].key == TouchKey::SpaceCenter;
+            bool grouped = l.buttons[i].key == TouchKey::SpaceCenter || l.buttons[i].key == TouchKey::Launch;
             for (const TouchGroup& g : l.groups) grouped = grouped || g.r.contains(r);
             if (!grouped) check::fail(__FILE__, __LINE__, "key outside its group: " + name);
         }
@@ -3111,7 +3111,7 @@ TEST(touch_panel_outside_flight_has_no_strip_and_places_every_key_finger_sized) 
     }
     // Every KSC building plus SPACE CENTER; the editor's three pages plus SPACE CENTER; none while waiting.
     CHECK(touch_panel_layout(c, TouchPanel::Ksc).buttons.size() == 10);
-    CHECK(touch_panel_layout(c, TouchPanel::Editor).buttons.size() == 4);
+    CHECK(touch_panel_layout(c, TouchPanel::Editor).buttons.size() == 6);  // + LAUNCH! and MORE CONTRACTS
     CHECK(touch_panel_layout(c, TouchPanel::Status).buttons.empty());
     // Which panel: the Space Center, its dialogs and the Tracking Station; the VAB / SPH; anything else a status.
     for (const char* scene : {"space_center", "mission_control", "astronaut_complex", "research", "administration",
@@ -6283,6 +6283,7 @@ struct PortraitMain {
     explicit PortraitMain(const std::string& skin, int rotation = 90)
         : layout(screen_layout(2520, 1680, rotation, 1.0, false, true)), screen(layout.scene_px_w, layout.scene_px_h, skin) {
         set_main_portrait(*screen.canvas);
+        screen.canvas->main_of_two = true;  // main.cpp: the main screen's role (no scene indicator, no ribbon)
         uint32_t mask = 0;
         for (FlightScene f : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) mask |= 1u << static_cast<int>(f);
         screen.canvas->scene_mask = mask;
@@ -6453,7 +6454,9 @@ TEST(main_portrait_instruments_and_glance_render_inside_the_canvas_in_every_skin
     }
 }
 
-TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_every_skin) {
+TEST(main_portrait_buttons_are_lamps_and_no_indicator_or_ribbon_in_every_skin) {
+    // User, 2026-12-05: the touch screen picks the main screen's scene, so the main screen draws no scene indicator
+    // (arrows, "INSTRUMENTS 1/8") and no ribbon, and a click where they were (on one screen) changes nothing.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6468,21 +6471,44 @@ TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_ever
             CHECK(nav.contains(buttons[i].face));
             for (size_t j = i + 1; j < buttons.size(); ++j) CHECK(!buttons[i].hit.collides(buttons[j].hit));
         }
+        CHECK(scene_indicator(*s.canvas, sk).box.w == 0);
+        s.canvas->main_of_two = false;  // where one screen's indicator and ribbon tabs would be
         const SceneIndicator si = scene_indicator(*s.canvas, sk);
-        CHECK(Rect(0, 0, s.canvas->w, s.canvas->h).contains(si.box));
+        const auto one_screen_tabs = ribbon_tab_hits(*s.canvas, sk);
+        s.canvas->main_of_two = true;
         CHECK(si.box.w >= 30 * s.canvas->u);
+        // the vessel name is lettered in the header's first row, from its left, where the indicator was
+        {
+            Rect name;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                std::string flat;
+                for (char ch : t) if (ch != ' ') flat += char(std::toupper(static_cast<unsigned char>(ch)));
+                // Steampunk letters tracked capitals one glyph per call: its name starts with a lone "D"
+                if ((flat.find("DEMOORBITER") != std::string::npos || flat == "D") && name.w == 0) name = r;
+                if (flat.find("INSTRUMENTS") != std::string::npos && r.bottom() <= 12 * s.canvas->u)
+                    check::fail(__FILE__, __LINE__, sk + ": scene name in the main screen's header: " + t);
+            };
+            d.draw(demo(30), 2);
+            s.canvas->on_text = nullptr;
+            if (!(name.w > 0 && name.x < 6 * s.canvas->u && name.y < 4 * s.canvas->u))
+                check::fail(__FILE__, __LINE__, sk + ": the vessel name is not at the header's left: " + std::to_string(name.x) +
+                                                    "," + std::to_string(name.y) + " " + std::to_string(name.w));
+        }
         for (const int rotation : {90, 270}) {
             for (const auto& b : buttons)
                 for (const auto& [px, py] : {std::pair<double, double>{b.face.centerx(), b.face.centery()},
                                              {b.face.x + 2.0, b.face.y + 2.0}, {b.face.right() - 3.0, b.face.bottom() - 3.0}}) {
+                    // D-007: the rows are status lamps on the main screen; a click there reaches its face through
+                    // the rotation but sends nothing (the touch screen works them)
                     const auto [x, y] = m.tap(px, py, rotation);
-                    const auto hit = d.instruments_hit(x, y);
-                    if (!hit || *hit != b.ctl) check::fail(__FILE__, __LINE__, sk + ": a click missed " + ctl_legend(b.ctl));
+                    if (!b.hit.contains(Rect(x, y, 1, 1)))
+                        check::fail(__FILE__, __LINE__, sk + ": a click missed the face of " + ctl_legend(b.ctl));
+                    if (d.instruments_hit(x, y))
+                        check::fail(__FILE__, __LINE__, sk + ": a click on the main screen acted: " + ctl_legend(b.ctl));
                 }
-            for (const auto& [arrow, step] : {std::pair<Rect, int>{si.prev, -1}, {si.next, 1}}) {
+            for (const Rect& arrow : {si.prev, si.next}) {
                 const auto [x, y] = m.tap(arrow.centerx(), arrow.centery(), rotation);
-                const auto hit = d.scene_step_hit(x, y);
-                CHECK(hit && *hit == step);
+                CHECK(!d.scene_step_hit(x, y));
             }
         }
         d.set_flight_scene(FlightScene::Glance);
@@ -6490,24 +6516,17 @@ TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_ever
         CHECK(d.glance_shown());
         const RibbonLayout r = ribbon_layout(*s.canvas);
         const auto hits = ribbon_tab_hits(*s.canvas, sk);
-        int tabs = 0;
+        CHECK(r.ribbon.h == 0 && std::abs(r.ribbon.bottom() + 1.6 * s.canvas->u - 12.4 * s.canvas->u) <= 1);
         for (int i = 0; i < FLIGHT_SCENES; ++i) {
-            const FlightScene f = static_cast<FlightScene>(i);
-            const bool listed = f != FlightScene::Cockpit && f != FlightScene::MechJeb;
-            CHECK_EQ(r.tabs[size_t(i)].w > 0, listed);
-            if (!listed) continue;
-            ++tabs;
-            CHECK(r.ribbon.contains(r.tabs[size_t(i)]));
-            CHECK(hits[size_t(i)].y >= 11.5 * s.canvas->u);  // below the two-row headers
-            for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!hits[size_t(i)].collides(hits[size_t(j)]));
+            CHECK(r.tabs[size_t(i)].w == 0 && hits[size_t(i)].w == 0);
+            const Rect& t = one_screen_tabs[size_t(i)];
+            if (t.w <= 0) continue;
             for (const int rotation : {90, 270}) {
-                const Rect& t = r.tabs[size_t(i)];
                 const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-                const auto tab = d.ribbon_tab_hit(x, y);
-                if (!tab || *tab != f) check::fail(__FILE__, __LINE__, sk + ": a click missed the tab " + flight_scene_name(f));
+                if (d.ribbon_tab_hit(x, y))
+                    check::fail(__FILE__, __LINE__, sk + ": a ribbon tab click on the main screen: " + flight_scene_name(static_cast<FlightScene>(i)));
             }
         }
-        CHECK_EQ(tabs, 8);
         // GLANCE's modules sit below the ribbon, inside the canvas, without overlaps
         const GlanceSceneLayout g = glance_scene_layout(*s.canvas);
         const Rect mods[] = {g.caution, g.event, g.height, g.apsis[0], g.apsis[1], g.apsis[2], g.throttle, g.resource, g.sas};
@@ -6519,7 +6538,63 @@ TEST(main_portrait_buttons_indicator_and_ribbon_hit_through_the_rotation_in_ever
     }
 }
 
-TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin) {
+    // D-007 (dual-display review 2026-12-05): the main screen has no touch and the Pi no keyboard, so its scenes letter
+    // no key caps (Ctrl+...) or touch / numpad hints, and draw their controls as lamps: unlit Classic faces are the
+    // dark well (theme::BG), not the raised slate; KSP1 / KSP2's unlit faces have no rail rim. One screen keeps both.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Screen flat(2520, 1680, skin);
+        auto hints = [](Screen& screen, FlightScene scene) {
+            std::vector<std::string> found;
+            screen.canvas->on_text = [&](const std::string& t, const Rect&) {
+                std::string compact;
+                for (char ch : t) if (ch != ' ') compact += char(std::toupper(static_cast<unsigned char>(ch)));
+                if (compact.find("CTRL+") != std::string::npos || compact.find("NUMPAD") != std::string::npos ||
+                    compact.find("DRAG:") != std::string::npos)
+                    found.push_back(t);
+            };
+            screen.display->set_flight_scene(scene);
+            screen.display->draw(demo(30), 2);
+            screen.canvas->on_text = nullptr;
+            return found;
+        };
+        for (const FlightScene scene : MAIN_PORTRAIT_SCENES)
+            for (const std::string& t : hints(s, scene))
+                check::fail(__FILE__, __LINE__, sk + " " + flight_scene_name(scene) + ": a key hint on the main screen: " + t);
+        // one screen keeps its key caps (Classic letters them on the live canvas; Apollo / Steampunk letter one glyph
+        // per call and KSP1 / KSP2 paint their scene art on a cached canvas of their own, unseen by on_text)
+        if (sk == "classic" && (hints(flat, FlightScene::Orbit).empty() || hints(flat, FlightScene::Map).empty()))
+            check::fail(__FILE__, __LINE__, sk + ": no key caps on one screen");
+        // INSTRUMENTS' SAS mode row: RET is unlit in demo(30) (PRO is the mode)
+        s.display->set_flight_scene(FlightScene::Instruments);
+        s.display->draw(demo(30), 2);
+        s.canvas->flush();
+        const Rect ret = instrument_face(instrument_buttons(*s.canvas, sk, false), ctl_at(Ctl::Mode0, 2));
+        CHECK(ret.w > 0);
+        auto sum_at = [](const Screen& screen, int x, int y) {
+            const uint32_t p = screen.pixel(x, y);
+            return int((p >> 16) & 255) + int((p >> 8) & 255) + int(p & 255);
+        };
+        const uint32_t rim = s.pixel(ret.x, ret.centery());  // a button's rail is its outermost pixel column
+        const int sum = sum_at(s, ret.x, ret.centery());
+        if (sk == "classic") CHECK_EQ(s.pixel(ret.x + 2, ret.centery()), 0x0a0e14u);
+        if ((sk == "ksp1" || sk == "ksp2") && sum >= 200)
+            check::fail(__FILE__, __LINE__, sk + ": an unlit SAS mode keeps a button's rail rim: " + std::to_string(rim));
+        // the same face on one screen is still a button (Classic's raised slate, KSP's rail rim)
+        flat.display->set_flight_scene(FlightScene::Instruments);
+        flat.display->draw(demo(30), 2);
+        flat.canvas->flush();
+        const Rect one = instrument_face(instrument_buttons(*flat.canvas, sk, false), ctl_at(Ctl::Mode0, 2));
+        if (sk == "classic") CHECK_EQ(flat.pixel(one.x + 2, one.centery()), 0x252e36u);
+        if ((sk == "ksp1" || sk == "ksp2") && sum_at(flat, one.x, one.centery()) < 200)
+            check::fail(__FILE__, __LINE__, sk + ": one screen's SAS mode lost its rail rim");
+    }
+}
+
+TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6541,18 +6616,16 @@ TEST(main_portrait_orbit_scene_fills_the_canvas_and_its_buttons_hit_through_the_
         for (const int rotation : {90, 270}) {
             for (const auto& [r, kind] : {std::pair<Rect, OrbitHit::Kind>{l.side, OrbitHit::Side}, {l.system, OrbitHit::System}}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.orbit_hit(x, y);
-                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed an ORBIT button");
+                const auto hit = orbit_scene_hit(l, x, y);  // the layout's lamp, through the rotation
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed an ORBIT lamp");
+                if (d.orbit_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": an ORBIT lamp acted on the main screen");  // D-007
             }
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
 
-TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_map_scene_fills_the_canvas_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6560,7 +6633,9 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_ro
         Display& d = *s.display;
         const MapSceneLayout l = map_scene_layout(*s.canvas);
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
-        const Rect buttons[] = {l.follow, l.free, l.focus, l.reset, l.zoom_in, l.zoom_out};
+        // No touch on the main screen: FOCUS / RESET VIEW / ZOOM (actions) are not drawn; the mode lamps stay.
+        CHECK(l.focus.w == 0 && l.reset.w == 0 && l.zoom_in.w == 0 && l.zoom_out.w == 0);
+        const Rect buttons[] = {l.follow, l.free};
         for (const Rect& r : buttons) CHECK(screen.contains(r) && l.data.contains(r));
         for (size_t i = 0; i < std::size(buttons); ++i)
             for (size_t j = i + 1; j < std::size(buttons); ++j) CHECK(!buttons[i].collides(buttons[j]));
@@ -6575,24 +6650,23 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_buttons_hit_through_the_ro
         d.draw(demo(30), 2);
         CHECK(d.map_shown());
         using K = MapHit::Kind;
-        const std::pair<Rect, K> hits[] = {{l.follow, K::Follow}, {l.free, K::Free},       {l.focus, K::Focus},
-                                           {l.reset, K::Reset},   {l.zoom_in, K::ZoomIn}, {l.zoom_out, K::ZoomOut},
-                                           {l.viewport, K::View}};
+        const std::pair<Rect, K> hits[] = {{l.follow, K::Follow}, {l.free, K::Free}, {l.viewport, K::View}};
         for (const int rotation : {90, 270}) {
             for (const auto& [r, kind] : hits) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.map_hit(x, y);
-                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a MAP VIEW button");
+                const auto hit = map_scene_hit(l, x, y);  // the layout's lamp, through the rotation
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a MAP VIEW lamp");
+                // D-007: only the view itself answers on the main screen, its lamps do not act
+                const auto acted = d.map_hit(x, y);
+                if (kind == K::View ? !acted || acted->kind != K::View : bool(acted))
+                    check::fail(__FILE__, __LINE__, sk + ": a MAP VIEW lamp acted on the main screen");
             }
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
 
-TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6617,22 +6691,21 @@ TEST(main_portrait_vessel_scene_fills_the_canvas_and_its_buttons_hit_through_the
             for (int i = 0; i < VESSEL_MODES; ++i) {
                 const Rect& r = l.modes[size_t(i)];
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.vessel_hit(x, y);
+                const auto hit = vessel_scene_hit(l, x, y);  // the layout's lamp, through the rotation
                 if (!hit || hit->kind != VesselHit::Mode || hit->index != i)
-                    check::fail(__FILE__, __LINE__, sk + ": a click missed a VESSEL mode button");
+                    check::fail(__FILE__, __LINE__, sk + ": a click missed a VESSEL mode lamp");
+                if (d.vessel_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": a VESSEL lamp acted on the main screen");
             }
             const auto [vx, vy] = m.tap(l.view3d.centerx(), l.view3d.centery(), rotation);
-            const auto view = d.vessel_hit(vx, vy);
+            const auto view = vessel_scene_hit(l, vx, vy);
             CHECK(view && view->kind == VesselHit::View);
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(!d.vessel_hit(vx, vy));  // D-007
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
     }
 }
 
-TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_buttons_hit_through_the_rotation) {
+TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_lamps_do_not_act) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6641,9 +6714,11 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
         const double u = s.canvas->u;
         const CamerasSceneLayout l = cameras_scene_layout(*s.canvas);
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
-        for (const Rect& r : {l.view, l.side, l.prev, l.next, l.prev_key, l.next_key, l.list, l.info}) CHECK(screen.contains(r));
+        for (const Rect& r : {l.view, l.side, l.list, l.info}) CHECK(screen.contains(r));
+        // No touch on the main screen: no PREV / NEXT and no key hints; the list starts under the title.
+        CHECK(l.prev.w == 0 && l.next.w == 0 && l.prev_key.w == 0 && l.next_key.w == 0);
         CHECK(l.view.y > l.ribbon.ribbon.bottom() && !l.view.collides(l.side) && l.side.contains(l.list));
-        CHECK(!l.list.collides(l.info) && !l.prev.collides(l.list) && !l.next.collides(l.info) && l.rows.size() >= 6);
+        CHECK(!l.list.collides(l.info) && l.rows.size() >= 6);
         for (const Rect& r : l.rows) CHECK(l.list.contains(r));
         CHECK(s.canvas->h - l.side.bottom() <= 2 * u + 1);
         // KSP's 16:9 picture fills the viewport's width (the canvas's), about as large as the landscape scene's
@@ -6653,7 +6728,6 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
         flat.canvas->scene_mask = s.canvas->scene_mask;
         const CamerasSceneLayout w = cameras_scene_layout(*flat.canvas);
         CHECK(shown.w / u > letterbox(w.viewport, 16.0 / 9).w / flat.canvas->u * .98);
-        CHECK(l.prev.w / u >= w.prev.w / flat.canvas->u - .1);
         // with a feed: nothing lettered smaller than in landscape, the facts inside the panel
         const Snapshot snap = demo(0);
         auto feed = camera_state(3, 0x20c040u);
@@ -6677,18 +6751,17 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
         }
         for (const int rotation : {90, 270}) {
             using K = CamerasHit::Kind;
-            for (const auto& [r, kind] : {std::pair<Rect, K>{l.prev, K::Prev}, {l.next, K::Next}, {l.viewport, K::Next}}) {
+            for (const auto& [r, kind] : {std::pair<Rect, K>{l.viewport, K::Next}}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.cameras_hit(x, y);
-                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a CAMERAS button");
+                const auto hit = cameras_scene_hit(l, d.cameras(), x, y);  // the layout's lamp, through the rotation
+                if (!hit || hit->kind != kind) check::fail(__FILE__, __LINE__, sk + ": a click missed a CAMERAS lamp");
+                if (d.cameras_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": a CAMERAS lamp acted on the main screen");
             }
             const auto [px, py] = m.tap(l.rows[1].centerx(), l.rows[1].centery(), rotation);
-            const auto pick = d.cameras_hit(px, py);
+            const auto pick = cameras_scene_hit(l, d.cameras(), px, py);
             CHECK(pick && pick->kind == CamerasHit::Pick && pick->index == 1);
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(!d.cameras_hit(px, py));  // D-007: the list picks nothing on the main screen
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
         if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
             s.canvas->flush();
@@ -6697,7 +6770,7 @@ TEST(main_portrait_cameras_scene_shows_the_picture_across_the_width_and_its_butt
     }
 }
 
-TEST(main_portrait_docking_scene_fills_the_canvas_and_its_tabs_hit_through_the_rotation) {
+TEST(main_portrait_docking_scene_fills_the_canvas_without_a_ribbon) {
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
@@ -6726,19 +6799,12 @@ TEST(main_portrait_docking_scene_fills_the_canvas_and_its_tabs_hit_through_the_r
         d.set_flight_scene(FlightScene::Docking);
         d.draw(demo(30), 2);
         CHECK(d.docking_shown());
-        for (const int rotation : {90, 270})
-            for (const FlightScene f : {FlightScene::Glance, FlightScene::Instruments}) {
-                const Rect& t = l.ribbon.tabs[size_t(f)];
-                const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-                const auto tab = d.ribbon_tab_hit(x, y);
-                CHECK(tab && *tab == f);
-                const auto hit = d.docking_hit(x, y);
-                CHECK(hit && hit->index == int(f));
-            }
+        // no ribbon on the main screen (the touch screen picks its scene): no tab, nothing to click
+        for (int i = 0; i < FLIGHT_SCENES; ++i) CHECK(l.ribbon.tabs[size_t(i)].w == 0);
     }
 }
 
-TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotation) {
+TEST(main_portrait_contracts_scene_fills_the_canvas_and_next_page_does_not_act) {
     ContractsReport many = *demo_contracts_report(0);
     for (int i = 0; i < 4; ++i)
         for (size_t k = 0; k < 6; ++k) many.contracts.push_back(many.contracts[k]);
@@ -6752,7 +6818,7 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotati
         const Rect screen(0, 0, s.canvas->w, s.canvas->h);
         CHECK(screen.contains(l.summary) && screen.contains(l.list) && !l.summary.collides(l.list));
         CHECK(l.summary.y > l.ribbon.ribbon.bottom() && s.canvas->h - l.list.bottom() <= 2 * u + 1);
-        CHECK(l.summary.contains(l.next) && l.summary.contains(l.page) && l.cells.size() == 5);
+        CHECK(l.next.w == 0 && l.summary.contains(l.page) && l.cells.size() == 5);  // no NEXT PAGE key there
         // the readouts are wider than the landscape strip's, and never under NEXT PAGE
         Screen flat(2520, 1680, skin);
         const ContractsSceneLayout w = contracts_scene_layout(*flat.canvas);
@@ -6783,15 +6849,13 @@ TEST(main_portrait_contracts_scene_fills_the_canvas_and_pages_through_the_rotati
         d.draw(snap, 2);
         CHECK(d.contracts_shown());
         for (const int rotation : {90, 270}) {
-            for (const Rect& r : {l.next, l.page, l.list}) {
+            for (const Rect& r : {l.page, l.list}) {
                 const auto [x, y] = m.tap(r.centerx(), r.centery(), rotation);
-                const auto hit = d.contracts_hit(x, y);
+                const auto hit = contracts_scene_hit(l, x, y);  // the layout's lamp, through the rotation
                 if (!hit || hit->kind != ContractsHit::NextPage) check::fail(__FILE__, __LINE__, sk + ": a click missed NEXT PAGE");
+                if (d.contracts_hit(x, y)) check::fail(__FILE__, __LINE__, sk + ": NEXT PAGE acted on the main screen");  // D-007
             }
-            const Rect& t = l.ribbon.tabs[size_t(FlightScene::Glance)];
-            const auto [x, y] = m.tap(t.centerx(), t.centery(), rotation);
-            const auto tab = d.ribbon_tab_hit(x, y);
-            CHECK(tab && *tab == FlightScene::Glance);
+            CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
         if (const char* dir = std::getenv("KSPHMI_SHOTS")) {
             s.canvas->flush();
@@ -6962,4 +7026,528 @@ TEST(main_portrait_editor_fills_the_canvas_in_every_skin) {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------------------------------------------------------
+// Layout audit (visual QA, 2026-12-05; docs/design-reviews/visual-qa-20261205.md): every scene, skin and screen
+// shape is drawn with Canvas::on_box / on_layout_text and the reported texts, frames and keys must keep the layout
+// rules: a key's legend and a frame's title stay inside their own box, nothing crosses a frame's border or sits on
+// its title band, keys do not overlap each other, texts do not overlap each other and nothing leaves the canvas.
+// KSPHMI_LAYOUT_CASE=substring runs only the matching cases; KSPHMI_LAYOUT_REPORT=FILE writes every defect.
+namespace {
+
+struct LayoutAudit {
+    struct Item {
+        enum What { Text, Box } what = Text;
+        std::string s;
+        Rect r;                   ///< a text's ink box, a box's rect
+        Canvas::LayoutBox box;    ///< Box: itself
+        bool owned = false;
+        Canvas::LayoutBox owner;  ///< Text: the frame / key lettering it
+        Rect clip;
+        int order = 0;
+    };
+    std::vector<Item> items;
+    int tol = 2, w = 0, h = 0;
+    const Canvas* canvas = nullptr;
+
+    /// The capitals' ink of a text box (line box minus ascender room and descender).
+    static Rect ink(const Rect& r) {
+        const int top = r.y + int(r.h * .2), bottom = r.y + int(std::ceil(r.h * .8));
+        return Rect(r.x + 1, top, std::max(1, r.w - 2), std::max(1, bottom - top));
+    }
+    void attach(Canvas& c) {
+        canvas = &c, w = c.w, h = c.h;
+        tol = std::max(2, int(.25 * c.u));
+        c.on_box = [this](const Canvas::LayoutBox& b) {
+            for (const Item& i : items)  // a box drawn again (art then live, a second frame)
+                if (i.what == Item::Box && i.box.kind == b.kind && i.r == b.r && i.box.band == b.band && i.s == b.title) return;
+            Item i;
+            i.what = Item::Box, i.box = b, i.r = b.r, i.s = b.title, i.order = int(items.size());
+            items.push_back(i);
+        };
+        c.on_layout_text = [this](const std::string& s, const Rect& r, const Canvas::LayoutBox* o) {
+            if (s.find_first_not_of(' ') == std::string::npos || r.w <= 0 || r.h <= 0) return;
+            const Rect k = ink(r);
+            for (const Item& i : items)  // the same text again, or its shadow a pixel or two away
+                if (i.what == Item::Text && i.s == s && std::abs(i.r.x - k.x) <= 3 && std::abs(i.r.y - k.y) <= 3) return;
+            Item i;
+            i.what = Item::Text, i.s = s, i.r = k, i.order = int(items.size());
+            if (o) i.owned = true, i.owner = *o;
+            const Rect cl = canvas->clip();
+            i.clip = cl.w > 0 && cl.h > 0 ? cl : Rect(0, 0, w, h);
+            items.push_back(i);
+        };
+    }
+    static void detach(Canvas& c) { c.on_box = nullptr, c.on_layout_text = nullptr; }
+
+    static std::string at(const Rect& r) {
+        return std::to_string(r.x) + "," + std::to_string(r.y) + " " + std::to_string(r.w) + "x" + std::to_string(r.h);
+    }
+    bool hidden(const Item& x) const {
+        for (const Item& c : items)
+            if (c.what == Item::Box && c.box.kind == Canvas::LayoutBox::Cover && c.order > x.order &&
+                c.r.contains(Rect(x.r.centerx(), x.r.centery(), 1, 1)))
+                return true;
+        // Text drawn outside the clip is not on screen (ORBIT and MAP clip their markers to the panel).
+        return x.what == Item::Text && !x.clip.collides(x.r);
+    }
+    /// `a` crosses `b` by more than the tolerance in both directions.
+    bool overlaps(const Rect& a, const Rect& b) const {
+        const Rect i = a.clip(b);
+        return i.w > tol && i.h > tol;
+    }
+    bool within(const Rect& outer, const Rect& inner) const { return outer.inflate(2 * tol, 2 * tol).contains(inner); }
+
+    std::vector<std::string> defects() const {
+        std::vector<std::string> out;
+        std::vector<const Item*> texts, frames, keys;
+        for (const Item& i : items) {
+            if (hidden(i)) continue;
+            if (i.what == Item::Text) texts.push_back(&i);
+            else if (i.box.kind == Canvas::LayoutBox::Frame) frames.push_back(&i);
+            else if (i.box.kind == Canvas::LayoutBox::Key && i.r.w > 0) keys.push_back(&i);
+        }
+        const Rect screen(0, 0, w, h);
+        auto q = [](const std::string& s) { return "'" + s + "'"; };
+        for (const Item* t : texts) {
+            if (!within(screen, t->r)) out.push_back("off screen: " + q(t->s) + " at " + at(t->r));
+            else if (!within(t->clip, t->r)) out.push_back("cut by its clip: " + q(t->s) + " at " + at(t->r));
+            if (t->owned) {
+                const Rect area = t->owner.label.w > 0 ? t->owner.label : t->owner.r;
+                if (area.w > 0 && !within(area, t->r))
+                    out.push_back(std::string(t->owner.kind == Canvas::LayoutBox::Key ? "legend outside its key " : "title outside its band ") +
+                                  q(t->owner.title) + ": " + q(t->s) + " at " + at(t->r) + " in " + at(area));
+            }
+        }
+        // Frames: their contents inside the border and off the title band.
+        for (const Item* f : frames) {
+            auto check_item = [&](const Rect& x, const std::string& what) {
+                if (f->r.w > 0 && (x.contains(f->r) || f->r.contains(x) && x == f->r)) return;
+                if (f->r.w > 0 && overlaps(x, f->r) && !within(f->r, x))
+                    out.push_back(what + " crosses the border of frame " + q(f->s) + " " + at(f->r) + " at " + at(x));
+                // On the band: straddling its edge (an item wholly inside the band is a header-row chip by design; it
+                // must still keep off the title, which the overlap checks below see).
+                if (f->box.band.w > 0 && overlaps(x, f->box.band) && !(f->r.w > 0 && x.contains(f->r)) &&
+                    !x.contains(f->box.band) && !within(f->box.band, x))
+                    out.push_back(what + " across the title band of " + q(f->s) + " " + at(f->box.band) + " at " + at(x));
+            };
+            for (const Item* t : texts) {
+                if (t->owned && t->owner.kind == Canvas::LayoutBox::Frame) continue;  // a title: checked above
+                if (t->owned) continue;  // a legend: its key is checked
+                if (t->s == f->s) continue;  // the title lettered again (a caution tab)
+                check_item(t->r, "text " + q(t->s));
+            }
+            for (const Item* k : keys) check_item(k->r, "key " + q(k->s));
+            for (const Item* g : frames) {
+                if (g == f || g->r.w <= 0 || g->r == f->r || g->s == f->s) continue;
+                // Steampunk's name plate sits on its own group's top rail (a plate drawn apart from the frame).
+                const Rect& b = f->box.band;
+                if (f->r.w == 0 && g->r.x <= b.x && g->r.right() >= b.right() && b.y <= g->r.y && b.bottom() >= g->r.y)
+                    continue;
+                check_item(g->r, "frame " + q(g->s));
+            }
+        }
+        // Keys do not overlap; free text does not straddle a key's edge.
+        for (size_t i = 0; i < keys.size(); ++i) {
+            for (size_t j = i + 1; j < keys.size(); ++j) {
+                const Rect &a = keys[i]->r, &b = keys[j]->r;
+                if (a == b || a.contains(b) || b.contains(a)) continue;
+                if (overlaps(a, b)) out.push_back("keys overlap: " + q(keys[i]->s) + " " + at(a) + " / " + q(keys[j]->s) + " " + at(b));
+            }
+            for (const Item* t : texts)
+                if (!t->owned && overlaps(t->r, keys[i]->r) && !within(keys[i]->r, t->r))
+                    out.push_back("text " + q(t->s) + " over the edge of key " + q(keys[i]->s) + " " + at(keys[i]->r) + " at " + at(t->r));
+        }
+        // Texts do not overlap each other (a shadow under its own text is one text).
+        for (size_t i = 0; i < texts.size(); ++i)
+            for (size_t j = i + 1; j < texts.size(); ++j) {
+                const Item &a = *texts[i], &b = *texts[j];
+                if (a.s == b.s && std::abs(a.r.x - b.r.x) <= 3 && std::abs(a.r.y - b.r.y) <= 3) continue;
+                // One key's legend in the art and again on its lit face (which covers the art) is one legend.
+                if (a.owned && b.owned && a.owner.kind == b.owner.kind && a.owner.r == b.owner.r) continue;
+                if (overlaps(a.r, b.r)) out.push_back("texts overlap: " + q(a.s) + " " + at(a.r) + " / " + q(b.s) + " " + at(b.r));
+            }
+        return out;
+    }
+};
+
+/// Collects defects per case; fails once at the end with every defect listed (and in KSPHMI_LAYOUT_REPORT).
+struct AuditRun {
+    std::map<std::string, std::vector<std::string>> found;  // case -> defects
+    int cases = 0;
+    const char* only = std::getenv("KSPHMI_LAYOUT_CASE");
+    bool wanted(const std::string& who) const { return !only || who.find(only) != std::string::npos; }
+    void take(const std::string& who, const LayoutAudit& a) {
+        ++cases;
+        std::vector<std::string> d = a.defects();
+        std::sort(d.begin(), d.end());
+        d.erase(std::unique(d.begin(), d.end()), d.end());
+        if (!d.empty()) found[who] = d;
+    }
+    void finish(const char* file, int line) {
+        size_t n = 0;
+        std::string all;
+        for (const auto& [who, list] : found)
+            for (const auto& d : list) all += who + ": " + d + "\n", ++n;
+        if (const char* path = std::getenv("KSPHMI_LAYOUT_REPORT")) {
+            std::ofstream f(path);
+            f << all;
+        }
+        std::printf("layout audit: %d cases, %zu with defects, %zu defects\n", cases, found.size(), n);
+        if (n) {
+            size_t shown = 0;
+            for (const auto& [who, list] : found)
+                for (const auto& d : list)
+                    if (shown++ < 60) check::fail(file, line, who + ": " + d);
+            if (shown > 60) check::fail(file, line, std::to_string(shown - 60) + " more layout defects (KSPHMI_LAYOUT_REPORT=FILE)");
+        }
+    }
+};
+
+const char* const AUDIT_SKINS[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2"};
+
+/// Draws `snap` twice on `s` (the art pass, then live frames) with the audit attached.
+void audit_draw(AuditRun& run, const std::string& who, Screen& s, const Snapshot& snap, double now = 100.0) {
+    LayoutAudit a;
+    a.attach(*s.canvas);
+    s.display->draw(snap, now);
+    s.display->draw(snap, now + .1);
+    LayoutAudit::detach(*s.canvas);
+    run.take(who, a);
+}
+
+Snapshot audit_waiting(const std::string& kind) { return demo_waiting(kind); }
+
+}  // namespace
+
+TEST(layout_audit_every_scene_keeps_texts_and_keys_inside_their_frames) {
+    AuditRun run;
+    const std::pair<int, int> sizes[] = {{1920, 1080}, {2520, 1680}, {1600, 1200}};
+    const char* waits[] = {"search", "lost", "noflight", "sim"};
+    // Single screen, landscape.
+    for (const char* skin : AUDIT_SKINS)
+        for (const auto& size : sizes) {
+            const std::string base = std::string(skin) + " " + std::to_string(size.first) + "x" + std::to_string(size.second) + " ";
+            for (int f = 0; f < FLIGHT_SCENES; ++f) {
+                const FlightScene scene = static_cast<FlightScene>(f);
+                const std::string who = base + flight_scene_name(scene);
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                MechJebInput mj;
+                CockpitInput ci;
+                s.display->set_mechjeb_input(&mj);
+                s.display->set_cockpit_input(&ci);
+                s.display->set_flight_scene(scene);
+                audit_draw(run, who, s, demo(600));
+            }
+            for (int p = 1; p < MJ_PAGE_COUNT; ++p) {
+                const std::string who = base + "mechjeb " + mj_page_name(static_cast<MjPage>(p));
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                MechJebInput mj;
+                mj.set_page(static_cast<MjPage>(p));
+                s.display->set_mechjeb_input(&mj);
+                s.display->set_flight_scene(FlightScene::MechJeb);
+                audit_draw(run, who, s, demo(600));
+            }
+            const std::vector<std::pair<std::string, Snapshot>> others = {
+                {"eva", demo_eva(30)}, {"descent", demo_descent(30)}, {"tracking demo", demo_tracking(30)}};
+            for (const auto& [name, snap] : others) {
+                for (const FlightScene scene : {FlightScene::Instruments, FlightScene::Cockpit, FlightScene::Map}) {
+                    const std::string who = base + name + " " + flight_scene_name(scene);
+                    if (!run.wanted(who)) continue;
+                    Screen s(size.first, size.second, skin);
+                    CockpitInput ci;
+                    s.display->set_cockpit_input(&ci);
+                    s.display->set_flight_scene(scene);
+                    audit_draw(run, who, s, snap);
+                }
+            }
+            for (const auto& view : views()) {
+                const std::string who = base + "facility " + view.key;
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                audit_draw(run, who, s, demo_facility(view.key));
+            }
+            for (const char* scene : {"vab", "sph"})
+                for (const char* mode : {"actions", "crew"}) {
+                    const std::string who = base + "editor " + scene + " " + mode;
+                    if (!run.wanted(who)) continue;
+                    Screen s(size.first, size.second, skin);
+                    audit_draw(run, who, s, demo_facility(scene, mode));
+                }
+            for (const char* wait : waits) {
+                const std::string who = base + "waiting " + wait;
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                audit_draw(run, who, s, audit_waiting(wait));
+            }
+        }
+    // Two screens: the main screen in portrait.
+    for (const char* skin : AUDIT_SKINS) {
+        const std::string base = std::string(skin) + " main portrait ";
+        for (const FlightScene scene : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) {
+            const std::string who = base + flight_scene_name(scene);
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            m.screen.display->set_flight_scene(scene);
+            audit_draw(run, who, m.screen, demo(600));
+        }
+        for (const auto& view : views()) {
+            const std::string who = base + "facility " + view.key;
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            audit_draw(run, who, m.screen, demo_facility(view.key));
+        }
+        for (const char* mode : {"construction", "actions", "crew"}) {
+            const std::string who = base + "editor vab " + mode;
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            audit_draw(run, who, m.screen, demo_facility("vab", mode));
+        }
+        for (const char* wait : waits) {
+            const std::string who = base + "waiting " + wait;
+            if (!run.wanted(who)) continue;
+            PortraitMain m(skin);
+            audit_draw(run, who, m.screen, audit_waiting(wait));
+        }
+        {
+            const std::string who = base + "descent";
+            if (run.wanted(who)) {
+                PortraitMain m(skin);
+                m.screen.display->set_flight_scene(FlightScene::Instruments);
+                audit_draw(run, who, m.screen, demo_descent(30));
+            }
+        }
+    }
+    // Two screens: the touch screen's portrait COCKPIT / MECHJEB and its facility panel.
+    for (const char* skin : AUDIT_SKINS) {
+        const std::string base = std::string(skin) + " touch ";
+        for (const auto& [name, snap] : std::vector<std::pair<std::string, Snapshot>>{{"", demo(600)}, {"eva ", demo_eva(30)}, {"descent ", demo_descent(30)}}) {
+            const std::string who = base + name + "cockpit";
+            if (!run.wanted(who)) continue;
+            PortraitTouch t(skin);
+            CockpitInput ci;
+            t.screen.display->set_cockpit_input(&ci);
+            t.screen.display->set_flight_scene(FlightScene::Cockpit);
+            audit_draw(run, who, t.screen, snap);
+        }
+        for (int p = 0; p < MJ_PAGE_COUNT; ++p) {
+            const std::string who = base + "mechjeb " + mj_page_name(static_cast<MjPage>(p));
+            if (!run.wanted(who)) continue;
+            PortraitTouch t(skin);
+            MechJebInput mj;
+            mj.set_page(static_cast<MjPage>(p));
+            t.screen.display->set_mechjeb_input(&mj);
+            t.screen.display->set_flight_scene(FlightScene::MechJeb);
+            audit_draw(run, who, t.screen, demo(600));
+        }
+        for (const char* scene : {"space_center", "mission_control", "tracking_station", "vab", "sph", "", "mainmenu"})
+            for (const char* state : {"idle", "pending", "reply"}) {
+                const std::string who = base + "panel " + (*scene ? scene : "waiting") + " " + state;
+                if (!run.wanted(who)) continue;
+                TouchPanelScreen t(skin);
+                FacilityInput input;
+                t.screen.display->set_facility_input(&input);
+                Snapshot snap = std::string(scene).empty() ? Snapshot{} : demo_facility(scene);
+                if (std::string(scene) == "mainmenu") snap = Snapshot{}, snap.state = State::NoVessel, snap.scene = "mainmenu";
+                snap.server = "kRPC 192.168.1.20:50000";
+                const TouchPanelLayout l = touch_panel_layout(*t.screen.canvas, touch_panel_kind(snap));
+                input.update(snap, 0);
+                if (std::string(state) != "idle" && !l.buttons.empty()) input.press(l.buttons.front().key, snap, 99.5);
+                if (std::string(state) == "reply" && !l.buttons.empty()) {
+                    snap.facility_reply = FacilityReply{7, touch_key_target(l.buttons.front().key), "disabled", ""};
+                    input.update(snap, 99.6);
+                }
+                audit_draw(run, who, t.screen, snap);
+            }
+    }
+    // Contract popups over a flight scene.
+    {
+        ContractEvent done;
+        done.seq = 1, done.kind = ContractEvent::Kind::Completed;
+        done.contract = "Position satellite in a specific highly elliptical, polar orbit of the Mun with a long title.";
+        done.funds = 73002, done.reputation = 18, done.science = 4.5;
+        const auto events = std::make_shared<const std::vector<ContractEvent>>(std::vector<ContractEvent>{done});
+        for (const char* skin : AUDIT_SKINS)
+            for (const auto& size : sizes) {
+                const std::string who = std::string(skin) + " " + std::to_string(size.first) + "x" + std::to_string(size.second) + " contract popup";
+                if (!run.wanted(who)) continue;
+                Screen s(size.first, size.second, skin);
+                Snapshot snap = demo(0);
+                snap.contract_events = events;
+                s.display->draw(snap, 99);
+                audit_draw(run, who, s, snap, 100);
+            }
+    }
+    // The touch screen's control strip, its scene picker and the MAIN SCREEN sheet (overlay canvas, theme colours).
+    {
+        const ScreenLayout l = screen_layout(1920, 1080, 90, 1.0, true, true);
+        SDL_Surface* surface = SDL_CreateRGBSurfaceWithFormat(0, l.w, l.h, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer* r = SDL_CreateSoftwareRenderer(surface);
+        {
+            Canvas c(r, l.w, l.h, false);
+            ControlStrip strip;
+            const auto main_scenes = scenes_except({FlightScene::Cockpit, FlightScene::MechJeb});
+            strip.layout(l.strip, l.picker, main_scenes);
+            for (const FlightScene scene : main_scenes)
+                for (const char* what : {"strip", "picker", "controls", "scenes"}) {
+                    const std::string who = std::string("overlay ") + what + " " + flight_scene_name(scene);
+                    if (!run.wanted(who)) continue;
+                    LayoutAudit a;
+                    a.attach(c);
+                    strip.set_picker_open(std::string(what) == "picker");
+                    paint_control_strip(c, strip, StripView{scene, FlightScene::Cockpit});
+                    if (std::string(what) == "controls" || std::string(what) == "scenes") {
+                        SheetView v;
+                        v.main_scene = scene, v.scenes = main_scenes, v.cameras = {"Dock cam", "Hull cam"}, v.camera = 0;
+                        TouchSheet sheet;
+                        sheet.open(scene, 0);
+                        if (std::string(what) == "scenes") sheet.set_tab(TouchSheet::Tab::Scenes);
+                        sheet.layout(sheet_area_of(l), v);
+                        paint_touch_sheet(c, sheet);
+                    }
+                    c.flush();
+                    LayoutAudit::detach(c);
+                    run.take(who, a);
+                }
+            strip.set_picker_open(false);
+        }
+        SDL_DestroyRenderer(r);
+        SDL_FreeSurface(surface);
+    }
+    run.finish(__FILE__, __LINE__);
+}
+
+TEST(main_portrait_editor_has_no_page_strip_the_touch_screen_has_the_keys) {
+    // User, 2026-12-05: the main screen's portrait editor drops the BUILD / ACTIONS / CREW & CARGO strip (the touch
+    // screen's editor panel has those keys); the single landscape screen keeps it.
+    for (const char* skin : {"ksp1", "ksp2"})
+        for (const char* mode : {"construction", "actions", "crew"}) {
+            auto strip_drawn = [&](Screen& s) {
+                std::set<std::string> texts;
+                s.canvas->on_text = [&](const std::string& t, const Rect&) { texts.insert(t); };
+                s.display->draw(demo_facility("vab", mode), 100);
+                s.display->draw(demo_facility("vab", mode), 100.1);
+                s.canvas->on_text = nullptr;
+                return texts.count("CREW & CARGO") > 0;
+            };
+            PortraitMain m(skin);
+            Screen flat(2520, 1680, skin);
+            if (strip_drawn(m.screen)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + mode + ": strip in portrait");
+            if (!strip_drawn(flat)) check::fail(__FILE__, __LINE__, std::string(skin) + " " + mode + ": no strip in landscape");
+        }
+}
+
+TEST(touch_editor_panel_lists_contracts_and_launch_takes_two_presses) {
+    // User, 2026-12-05: the VAB / SPH touch panel lists the active contracts (title, next requirement, deadline and
+    // rewards, only what the game told), pages them with MORE CONTRACTS, keeps the page keys and SPACE CENTER, and has
+    // a LAUNCH! key: the first press arms it (red, countdown), the second sends "launch" with confirm.
+    TouchPanelScreen t("ksp1");
+    Screen& s = t.screen;
+    const TouchPanelLayout l = touch_panel_layout(*s.canvas, TouchPanel::Editor);
+    std::map<TouchKey, Rect> key;
+    for (const TouchButton& b : l.buttons) key[b.key] = b.r;
+    for (TouchKey k : {TouchKey::Launch, TouchKey::SpaceCenter, TouchKey::PageBuild, TouchKey::PageActions,
+                       TouchKey::PageCrew, TouchKey::ContractsNext})
+        CHECK(key.count(k) && key[k].w >= 90 && key[k].h >= 90);
+    CHECK(touch_contracts_per_page(l) >= 3);
+    Snapshot vab = demo_facility("vab");
+    CHECK(vab.fleet && touch_contracts(vab).size() == 3);
+    FacilityInput input;
+    s.display->set_facility_input(&input);
+    input.update(vab, 0);
+    std::set<std::string> texts;
+    s.canvas->on_text = [&](const std::string& x, const Rect&) { texts.insert(x); };
+    s.display->draw(vab, 1);
+    CHECK(texts.count("RESCUE BILL KERMAN FROM ORBIT OF KERBIN") && texts.count("NEXT: RENDEZVOUS WITH BILL KERMAN"));
+    bool due = false;
+    for (const auto& x : texts) due = due || x.rfind("DUE IN 9D 3H", 0) == 0;
+    CHECK(due);
+    int dues = 0;  // "Explore the Mun" has no deadline: only two contracts say DUE IN
+    for (const auto& x : texts) dues += x.rfind("DUE IN", 0) == 0;
+    CHECK_EQ(dues, 2);
+    // LAUNCH!: first press arms, nothing sent; the second within ARM s sends launch confirm.
+    CHECK(touch_key_enabled(TouchKey::Launch, vab) && !touch_key_enabled(TouchKey::Launch, demo_facility("space_center")));
+    CHECK(input.press(TouchKey::Launch, vab, 10).empty() && input.launch_armed(10.5));
+    texts.clear();
+    s.display->draw(vab, 10.5);
+    bool armed_drawn = false;
+    for (const auto& x : texts) armed_drawn = armed_drawn || x.find("ARMED") != std::string::npos;
+    CHECK(armed_drawn);
+    auto cmds = input.press(TouchKey::Launch, vab, 12);
+    CHECK(cmds.size() == 1 && cmds[0].kind == Command::GoFacility && cmds[0].key == "launch" && cmds[0].value == 1);
+    CHECK(!input.launch_armed(12.1));
+    // Too late: the arming lapses and the next press arms again.
+    FacilityInput late;
+    CHECK(late.press(TouchKey::Launch, vab, 20).empty() && late.press(TouchKey::Launch, vab, 20 + FacilityInput::ARM + .1).empty());
+    CHECK(facility_reply_text(FacilityReply{1, "launch", "ok", ""}).find("LAUNCH") == 0);
+    CHECK(facility_reply_text(FacilityReply{1, "launch", "refused", "empty_craft"}).find("EMPTY") != std::string::npos);
+    // Paging: more contracts than a page holds.
+    auto many = std::make_shared<Fleet>(*vab.fleet);
+    for (int i = 0; i < 9; ++i) many->contract_list.push_back({"Contract " + std::to_string(i), std::nullopt, 100, std::nullopt, std::nullopt, ""});
+    Snapshot paged = vab;
+    paged.fleet = many;
+    CHECK(touch_key_enabled(TouchKey::ContractsNext, paged));
+    texts.clear();
+    s.display->draw(paged, 30);
+    CHECK(texts.count("PAGE 1 / " + std::to_string((12 + touch_contracts_per_page(l) - 1) / touch_contracts_per_page(l))));
+    input.press(TouchKey::ContractsNext, paged, 31);
+    texts.clear();
+    s.display->draw(paged, 31.1);
+    CHECK(texts.count("PAGE 2 / " + std::to_string((12 + touch_contracts_per_page(l) - 1) / touch_contracts_per_page(l))));
+    s.canvas->on_text = nullptr;
+    // Sandbox (no contracts) and the game not answering say so instead of an empty list.
+    Snapshot sandbox = vab;
+    auto none = std::make_shared<Fleet>();
+    sandbox.fleet = none;
+    texts.clear();
+    s.canvas->on_text = [&](const std::string& x, const Rect&) { texts.insert(x); };
+    s.display->draw(sandbox, 40);
+    s.canvas->on_text = nullptr;
+    CHECK(texts.count("NO CONTRACTS IN THIS GAME MODE"));
+    if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/touch_editor_contracts.png"));
+}
+
+TEST(main_screen_of_two_draws_no_action_keys_and_no_key_hints) {
+    // User, 2026-12-05: the main screen of two displays has no touch and no keyboard: action keys without a state
+    // (CAMERAS PREV / NEXT, CONTRACTS NEXT PAGE, MAP VIEW FOCUS / RESET VIEW / ZOOM) and every key hint chip (Ctrl+6,
+    // CTRL -, Alt+n) are gone on every main scene in every skin; mode lamps (FOLLOW GAME / FREE) stay. One landscape
+    // screen keeps them all.
+    const std::set<std::string> actions = {"PREV", "NEXT", "NEXTPAGE", "FOCUS", "RESETVIEW", "ZOOMIN", "ZOOMOUT"};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const FlightScene scene : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) {
+            const std::string who = std::string(skin) + " " + flight_scene_name(scene);
+            auto drawn = [&](Screen& s) {
+                std::string all;
+                std::set<std::string> texts;
+                s.canvas->on_layout_text = [&](const std::string& t, const Rect&, const Canvas::LayoutBox* o) {
+                    // keys by their legend ("K:"), free text as drawn (a FOCUS data row is no key)
+                    std::string k = o && o->kind == Canvas::LayoutBox::Key ? "K:" + o->title : t;
+                    k.erase(std::remove(k.begin(), k.end(), ' '), k.end());
+                    texts.insert(k);
+                };
+                s.display->set_flight_scene(scene);
+                s.display->draw(demo(600), 100);
+                s.display->draw(demo(600), 100.1);
+                s.canvas->on_layout_text = nullptr;
+                return texts;
+            };
+            PortraitMain m(skin);
+            const auto main = drawn(m.screen);
+            for (const auto& t : main) {
+                if (t.rfind("K:", 0) == 0 && actions.count(t.substr(2)))
+                    check::fail(__FILE__, __LINE__, who + ": action key on the main screen: " + t);
+                const bool hint = t.rfind("Ctrl", 0) == 0 || t.rfind("CTRL", 0) == 0 || t.rfind("Alt+", 0) == 0 ||
+                                  t.find("CTRL") != std::string::npos;
+                if (hint) check::fail(__FILE__, __LINE__, who + ": key hint on the main screen: " + t);
+            }
+            if (scene == FlightScene::Map)  // the mode lamps stay (a lamp or an indicator, as the skin draws it)
+                CHECK((main.count("K:FOLLOWGAME") || main.count("FOLLOWGAME")) && (main.count("K:FREE") || main.count("FREE")));
+            if (scene == FlightScene::Cameras) {
+                Screen flat(1920, 1080, skin);
+                CHECK(drawn(flat).count("K:PREV"));
+            }
+        }
 }

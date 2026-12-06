@@ -51,8 +51,11 @@ Settings (``config.xml``)
    * - ``HmiSceneCommands``
      - int
      - ``1`` lets the Pi HMI's touch screen open Space Center buildings and go back to the Space Center
-       (``KSPHMI/1 GO`` on UDP 50002, :doc:`hmi` "Facility commands", 0.19.34.0). Default 0 (the shipped file and a
-       missing key): the HMI's facility keys answer "off" and the game is not touched.
+       (``KSPHMI/1 GO`` on UDP 50002, :doc:`hmi` "Facility commands", 0.19.34.0) and, from 0.19.36.0, launch the
+       editor's craft with target ``launch`` (only in the VAB / SPH and only with ``confirm``, which the HMI sends on
+       the second press of its armed LAUNCH! key; the plugin presses the editor's own Launch button, so KSP's
+       pre-flight checks and dialogs run as for a mouse click; :doc:`hmi` "Launch from the editor"). Default 0 (the
+       shipped file and a missing key): the HMI's facility keys answer "off" and the game is not touched.
    * - ``HmiNumpadRemote``
      - int
      - ``1`` turns on the numpad scene remote (``NumpadRemoteKeys``, :doc:`hmi` "Numpad scene remote"): in flight

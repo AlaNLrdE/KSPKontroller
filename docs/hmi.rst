@@ -2390,9 +2390,33 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   test_screenshots.py checks each waiting state, a facility and the editor). The boot splash and intro are not
   ksphmi's dual screens (``ksphmi-splash.service`` on the framebuffer, mpv on DRM, before ksphmi starts) and are
   unchanged. ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
-  ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: indicator
-  and names, then clock or odometer and status; Steampunk: plates, then its lamps beside the indicator), and the
-  scene ribbon has two rows of tabs at the landscape legend size (``ribbon_layout``), below 12.4u.
+  ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: vessel name
+  and body / situation, then clock or odometer and status; Classic: name, then body / situation and clock;
+  Steampunk: plates, then its lamps). **No scene indicator and no scene ribbon** on the main screen (user,
+  2026-12-05: the touch screen's strip and MAIN SCREEN sheet already pick its scene; ``Canvas::main_of_two``):
+  INSTRUMENTS' header has no arrows and no "INSTRUMENTS 1/8" (``scene_indicator`` is empty, so its arrows take no
+  click), the vessel name takes the freed room from the left (KSP1 / KSP2 at the 3.4u of slot A as on their other
+  scenes, Apollo's vessel window from the left edge, Classic up to the clock), and ``ribbon_layout`` has no tabs
+  (no tab click either) with an empty ribbon at 10.8u, so every scene's panels start at 12.4u as INSTRUMENTS' do.
+  One screen keeps both.
+  **Controls are status lamps on the main screen** (D-007 of the dual-display review, 2026-12-05): nothing there can
+  be touched (the MAIN SCREEN sheet works the scenes' controls), so the main screen keeps showing which mode is
+  active but draws no button affordance and no key hint. INSTRUMENTS' NavBall rows (KSP1 / KSP2's SAS RCS ORBIT
+  SURFACE TARGET and HOLD ... NODE, Classic's SAS mode gadgets) and the VESSEL panel's REAL / WIRE / FUEL / HEAT /
+  STATE, and the scenes' lamps (ORBIT's SIDE VIEW / SYSTEM, MAP VIEW's FOLLOW GAME / FREE / FOCUS / RESET VIEW /
+  ZOOM, VESSEL's 3D and modes, CAMERAS' PREV / NEXT, CONTRACTS' NEXT PAGE, DOCKING's lamps, KSP's VAB page row) are
+  drawn as lamps: unlit, a recessed dark well with a dim legend (Classic ``theme::BG``; KSP1 / KSP2 a faint rim
+  instead of the raised rail, face and highlight line, ``Paint::indicator``); lit, a flat face in the mode's colour.
+  Controls without a state are not drawn at all (user, 2026-12-05): CAMERAS' PREV / NEXT (the camera list starts
+  under the title instead), CONTRACTS' NEXT PAGE (the page number stays where it was; pages turn by themselves) and
+  MAP VIEW's FOCUS / RESET VIEW / ZOOM IN / ZOOM OUT (the data rows start under FOLLOW GAME / FREE). Test
+  ``main_screen_of_two_draws_no_action_keys_and_no_key_hints`` checks every main scene in every skin for action keys and
+  key hints (Ctrl+n, CTRL -, Alt+n). Apollo's annunciators and
+  Steampunk's jewels already are lamps and keep their look. No key caps (``CockpitPainter::keycap`` draws nothing
+  there) and no MAP VIEW "DRAG / NUMPAD" hints. Their clicks do not act (``Display::instruments_hit``,
+  ``orbit_hit``, ``vessel_hit``, ``cameras_hit``, ``contracts_hit``, ``docking_hit``, ``glance_hit`` answer nothing;
+  ``map_hit`` keeps only the view itself). One screen keeps its buttons and key caps. Test:
+  ``main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin``.
   INSTRUMENTS (``instruments_portrait``, also behind ``flight_layout`` so the SAS buttons, STALE tags and the
   contract popup follow): the telemetry tiles across the width (Classic in four columns), the NavBall across the
   width with a larger globe (``Navball::globe_geometry``; about 15-28 % larger radius than in landscape), then
@@ -2403,9 +2427,10 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   (``orbit_scene_layout``): the view across the width (taller than the landscape scene's), ORBIT DATA below it in
   two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one), then PORTS across the width, APPROACH (as wide as the landscape column) beside ALIGNMENT ERRORS, and the five lamps along the foot. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
   ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
-  never smaller than in landscape, SAS buttons, scene indicator and ribbon tabs clicked through rotation 90 and 270).
-  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|contracts|docking|cameras|vessel|map --screenshot F.png``. Its ribbon, INSTRUMENTS' counter (``INSTRUMENTS 1/8``), its arrows and the strip's
-  ``<`` / ``>`` / picker list only the main screen's own scenes (``Canvas::scene_mask``); one screen keeps all ten.
+  never smaller than in landscape, SAS lamps and scene lamps reached through rotation 90 and 270 without acting, no
+  scene indicator, ribbon or tab click on the main screen).
+  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|contracts|docking|cameras|vessel|map --screenshot F.png``. The strip's ``<`` / ``>`` / picker list only the main screen's own scenes
+  (``Canvas::scene_mask``); one screen keeps all ten in its ribbon and INSTRUMENTS' counter.
   A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
 
 **Touch sheet and status bar** (D-001, D-002, D-003 of the dual-display review, 2026-12-05; ``touchsheet.hpp``,
@@ -2535,22 +2560,34 @@ skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin thro
   **Tracking Station**: KERBAL SPACE CENTER with VAB, SPH (BUILD), LAUNCH PAD, RUNWAY (LAUNCH), TRACKING STATION,
   MISSION CONTROL (OPERATIONS), ASTRONAUT COMPLEX, R&D, ADMINISTRATION (PROGRAM) and a full-width SPACE CENTER key.
   The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled.
-* **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report), EDITOR PAGES BUILD / ACTIONS /
-  CREW & CARGO (the current page lit; a press sends the board's SAS / RCS editor step through ``KSPHMI.Press``,
-  one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the board) and SPACE CENTER.
+* **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report, two columns), ACTIVE CONTRACTS (user,
+  2026-12-05: what to build for; each contract's title, its first open required parameter as NEXT:, the time to its
+  deadline and its rewards, from the facility screens' 5 s ``FleetPoller`` read, which now runs in the VAB too:
+  ``Contract.DateDeadline``, ``FundsCompletion``, ``ReputationCompletion``, ``ScienceCompletion``, ``Parameters`` /
+  ``ContractParameter.Title``; whatever the game refuses is left out, never guessed; the target body has no kRPC
+  call and shows only where the title names it; MORE CONTRACTS pages a longer list), EDITOR PAGES BUILD / ACTIONS /
+  CREW & CARGO in one row (the current page lit; a press sends the board's SAS / RCS editor step through
+  ``KSPHMI.Press``, one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the
+  board), and at the bottom **LAUNCH!** beside SPACE CENTER. LAUNCH! takes two presses: the first arms it (red,
+  ARMED: PRESS AGAIN with a 5 s countdown, nothing sent), the second within those 5 s sends ``launch confirm``
+  (`Launch from the editor`_); a late second press arms it again.
 * Anywhere else (LINK SEARCH, LINK LOST, NOT IN FLIGHT): a readable status with a LINK lamp, the server and the
   reason, never a letterboxed copy of the main screen.
 
-Every key is at least 90 px both ways. The bottom line answers each press with a lamp and a text: amber ASKING KSP
-until the reply, then OPENING VAB / BACK TO THE SPACE CENTER (green), KSP IS BUSY or UNSAVED CRAFT (amber), FACILITY
-KEYS ARE OFF, CLOSE THE FACILITY FIRST, NO ANSWER FROM KSPSerialIO (red). The main screen keeps its facility screens.
+Every key is at least 90 px both ways. The GAME REPLY group at the bottom answers each press with one line below its
+title band: ASKING KSP: VAB until the reply (the key itself lit amber), then OPENING VAB / BACK TO THE SPACE CENTER,
+KSP IS BUSY or UNSAVED CRAFT (led by the amber caution triangle), FACILITY KEYS ARE OFF, CLOSE THE FACILITY FIRST,
+NO ANSWER FROM KSPSerialIO (led by the red square). It has no key of its own (visual QA 2026-12-05: a lamp-shaped
+"KSP" key there sat on the title band and read as a button). The main screen keeps its facility screens.
 
 **Protocol** (KSPSerialIO 0.19.34.0, scene context port UDP 50002): request ``KSPHMI/1 GO <nonce> <target>[
 confirm]``, one reply ``KSPHMI/1 GO <nonce> <status>[ <reason>]`` echoing the nonce. Targets: ``space_center vab
-sph launchpad runway tracking_station mission_control astronaut_complex research administration``. Statuses: ``ok``
-(reason ``here`` when already there), ``disabled``, ``invalid``, ``refused`` (``scene``, ``facility_open``,
-``launch_dialog``, ``leave_the_editor_first``, ``leave_the_tracking_station_first``, ``scenario``), ``busy``
-(``locked``, ``dialog``, ``search_text``), ``unsaved``, ``failed``. The HMI sends each press once from the telemetry
+sph launchpad runway tracking_station mission_control astronaut_complex research administration``, and ``launch``
+(0.19.36.0, see `Launch from the editor`_). Statuses: ``ok`` (reason ``here`` when already there), ``disabled``,
+``invalid``, ``refused`` (``scene``, ``facility_open``, ``launch_dialog``, ``leave_the_editor_first``,
+``leave_the_tracking_station_first``, ``scenario``, ``not_in_editor``, ``empty_craft``, ``confirm_required``),
+``busy`` (``locked``, ``dialog``, ``search_text``), ``unsaved``, ``failed`` (``no_hmi_dll``, ``no_building``,
+``no_facility``, ``exception``). The HMI sends each press once from the telemetry
 thread (``KrpcSource::go_one`` / ``send_go``: 0.6 s for the reply to its own nonce, a random first nonce per run) and
 publishes the answer in ``Snapshot::facility_reply`` (``no_reply`` when none came). The plugin answers a repeated nonce
 with its last reply without acting again. Text, parsing and the decision table: ``HmiSceneCommand`` (KSPSerialIO.dll,
@@ -2579,7 +2616,43 @@ VAB / SPH            SPACE CENTER: the editor's own exit button (``EditorLogic.e
                      for 8 s; the confirming press clicks the button, and KSP's own exit dialog (save / exit / cancel)
                      then asks on the PC, so a craft is never dropped silently
 Tracking Station     SPACE CENTER: its own leave button (save, then the Space Center)
+VAB / SPH            ``launch`` (confirmed): the editor's own Launch button, see `Launch from the editor`_
 ==================== ==========================================================================================
+
+Launch from the editor
+^^^^^^^^^^^^^^^^^^^^^^
+
+User decision 2026-12-05: on the VAB / SPH touch panel a big LAUNCH! key does exactly what the editor's own Launch
+button does (the VAB launches to the launch pad, the SPH to the runway, as the game picks the editor's launch site).
+The HMI arms the key on the first press (ARMED) and sends ``KSPHMI/1 GO <nonce> launch confirm`` only on the second;
+the plugin acts only on a request that carries ``confirm`` and only with ``HmiSceneCommands`` = 1.
+
+The plugin (``HmiFacilityCommands``, KSPSerialIO 0.19.36.0) invokes ``EditorLogic.launchBtn``'s click, whose
+scene-wired listener is ``EditorLogic.launchVessel()`` (read from Assembly-CSharp): it takes the ship name from the
+editor's name field, auto-saves the craft, builds the crew manifest and runs the stock ``PreFlightCheck`` (part count,
+size and mass limits of the launch facility, experimental parts, funds, facility operational, no control source,
+launch site clear). Every warning and the "launch site occupied" recover dialog therefore appear on the PC, exactly as
+for a mouse click; nothing is bypassed. The decision before the click (``HmiSceneCommand.Plan`` / ``LaunchCheck``,
+shared fixture ``tools/plugin-shipreport-tests/launch_command_v1.txt``, also read by kspsim):
+
+============================ ===================================================================================
+Reply                        When
+============================ ===================================================================================
+``refused not_in_editor``    the game is not in the VAB / SPH (Space Center, a dialog, flight, ...)
+``refused empty_craft``      the editor's ship has no parts (KSP's root-part mode keeps its Launch button locked)
+``busy dialog``              a popup is open (a pre-flight warning, the recover dialog, the exit dialog, ...)
+``busy locked``              the Launch button is not interactable or ``EDITOR_LAUNCH`` is locked (``EditorLogic``'s
+                             own gate, e.g. while the launch sequence runs or a part is held)
+``refused confirm_required`` the request had no ``confirm``
+``refused scenario``         a non-resumable scenario (as every facility command)
+``ok``                       the button was pressed; the game's own checks may still stop the launch with a dialog
+============================ ===================================================================================
+
+``ok`` means the click happened, not that the craft is on the pad: the HMI learns the outcome from the scene (the
+context reply turns ``flight``), or a later ``busy dialog`` while KSP's warning is up. ``./ci sim`` answers ``launch``
+from ``vab`` / ``sph`` the same way and moves the simulated ship to the pad in flight (``Simulator.editor_dialog``
+models a popup; the ``empty`` sample ship answers ``empty_craft``). To check in the game: VAB to the pad, SPH to the
+runway, an occupied site's dialog, an over-limit craft's pre-flight warning, and the new vessel's name and crew.
 
 KSP.log: ``KSPSerialIO[HMI] facility command <target> from <peer> in <scene>: <status>[ <reason>]``; the Pi's journal:
 ``facility: go vab -> ok (queued N ms, UDP N ms)`` and ``click: touch VAB``. Without the game: ``ksphmi --demo --dual
@@ -2731,7 +2804,9 @@ the zenith and compass bearings between columns on broken meridians.
 The full scene families use their own chrome: flight metrics/resources/next events/staging,
 link search and no-vessel state, all eight facility checklists, VAB construction, actions,
 crew and cargo. Flight-only instruments are absent outside flight. Editor mode strips
-show the game-selected mode; the existing keyboard and report service remain unchanged.
+show the game-selected mode (the single screen only: with two displays the main screen's portrait editor has no
+BUILD / ACTIONS / CREW & CARGO strip, the touch screen's editor panel has those keys, and the tables and VEHICLE
+take its room; user, 2026-12-05); the existing keyboard and report service remain unchanged.
 The construction report preserves the actual app and mission delta-v, destination
 selection, TWR warning thresholds, named stage events and capacity/cost figures.
 

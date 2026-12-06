@@ -111,17 +111,26 @@ struct Paint {
     }
     void group(const Rect& r, const std::string& title) {
         box(r);
+        if (title.empty()) {  // no title, no bar: GLANCE's caution read across an empty bar (visual QA 2026-12-05)
+            c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, ""});
+            return;
+        }
         const Rect bar = Rect::f(r.x + .7 * u, r.y + .7 * u, r.w - 1.4 * u, 3.4 * u);
         gradient(bar, redux ? Color{68, 76, 164} : Color{91, 96, 104}, redux ? Color{44, 49, 116} : Color{67, 72, 79});
+        // The accent tab holds the title as text() letters it (3.0u, tracked capitals) clear of its 1.5u slant: it
+        // was sized for 2.25u, so OPERATIONS / SPACE PROGRAM ran past the slant onto the grey bar (visual QA 2026-12-05).
+        const double tab = std::min(r.w * .82, std::max(12 * u, double(c.text_width(c.font(3.0f), title)) + 2.9 * u));
+        // KSP1: the title must stay on its slanted accent tab (its lower edge, 1.5u shorter, minus a margin).
+        Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, bar, redux ? bar : Rect::f(bar.x, bar.y, tab - 1.0 * u, bar.h), title});
         if (!redux) {
-            const double w = std::min(r.w * .82, std::max(12 * u, double(c.text_width(c.font(2.25f), title)) + 3 * u));
+            const double w = tab;
             c.polygon({{float(bar.x), float(bar.y)},
                        {float(bar.x + w), float(bar.y)},
                        {float(bar.x + w - 1.5 * u), float(bar.bottom())},
                        {float(bar.x), float(bar.bottom())}},
                       accent);
         }
-        text(title, 3.0f, WHITE, r.x + 1.15 * u, r.y + 2.0 * u, Anchor::MidLeft, r.w - 2.3 * u);
+        text(title, 3.0f, WHITE, r.x + 1.15 * u, r.y + 2.0 * u, Anchor::MidLeft, redux ? r.w - 2.3 * u : tab - 2.6 * u);
     }
     /// The size button() letters `label` at in `r` (S-009), as text() fits it.
     float button_units(const Rect& r, const std::string& label) {
@@ -133,6 +142,7 @@ struct Paint {
     }
     void button(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false,
                 float cap = 0) {
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, label});
         c.rounded_rect(r, float(.5 * u), active ? on : rail);
         const Rect inside = r.inflate(-.22 * u, -.22 * u);
         if (redux)
@@ -147,12 +157,30 @@ struct Paint {
         text(label, cap > 0 ? std::min(size, cap) : size, active ? (redux && !filled ? on : Color{12, 25, 11}) : muted,
              r.centerx(), r.centery(), Anchor::Center, r.w - .7 * u);
     }
+    /// D-007: a control on the main screen of two displays (no touch) as a status lamp, not a button: no raised rail,
+    /// face or highlight line; unlit a recessed well in a faint rim with the muted legend, lit a flat face in `on`.
+    void indicator(const Rect& r, const std::string& label, bool active, Color on = GREEN, float cap = 0) {
+        if (active) c.rounded_rect(r, float(.5 * u), on);
+        else {
+            c.rounded_rect(r, float(.5 * u), blend(well, rail, .25));
+            c.rounded_rect(r.inflate(-.15 * u, -.15 * u), float(.4 * u), blend(well, Color{0, 0, 0}, .35));
+        }
+        const float size = std::min(3.0f, float(r.h / u * .68));
+        text(label, cap > 0 ? std::min(size, cap) : size, active ? Color{12, 25, 11} : muted, r.centerx(), r.centery(),
+             Anchor::Center, r.w - .7 * u);
+    }
+    /// button() on one screen, indicator() on the main screen of two displays (D-007).
+    void control(const Rect& r, const std::string& label, bool active, Color on = GREEN, bool filled = false) {
+        if (c.main_of_two) indicator(r, label, active, on);
+        else button(r, label, active, on, filled);
+    }
     /// `unit_split`: KSP2 draws a short last word ("120 km") as a small cyan unit; off for words ("LINK LOST").
     void metric(const Rect& r, const std::string& label, const std::string& value, Color ink, bool art,
                 bool unit_split = true) {
         if (art) {
             box(r, true);
             Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
+            Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, title, title, label});
             gradient(title, redux ? Color{68, 76, 164} : Color{84, 89, 96},
                      redux ? Color{45, 51, 119} : Color{60, 65, 70});
             text(label, 2.7f, WHITE, r.centerx(), r.y + 1.85 * u, Anchor::Center, r.w - 1.0 * u);
@@ -160,6 +188,7 @@ struct Paint {
             if (ink == AMBER || ink == RED) {  // S-004: the title tab fills with the state colour, plus its mark
                 const Rect title = Rect::f(r.x + .3 * u, r.y + .3 * u, r.w - .6 * u, 2.7 * u);
                 c.fill_rect(float(title.x), float(title.y), float(title.w), float(title.h), ink);
+                c.layout_box({Canvas::LayoutBox::Cover, title, {}, {}, ""});  // over the art's own title
                 theme::caution_mark(c, title.x + .5 * u, title.centery(), 1.4 * u, ink == RED, theme::BAND_INK);
                 text(label, 2.7f, theme::BAND_INK, r.centerx() + .9 * u, r.y + 1.85 * u, Anchor::Center, r.w - 3.8 * u);
             }
@@ -301,7 +330,7 @@ void bezel(Canvas& c, bool redux, double cx, double cy, double outer, double inn
 Rect ball_rect(const Canvas& c, const Rect& r) { return Rect(r.x, r.y, r.w, r.h - int(5 * c.u)); }
 std::string context(const Snapshot& s) {
     if (s.state == State::Flight) return upper(s.body) + " / " + upper(fmt::situation(s.situation));
-    if (s.state == State::NoVessel && s.ship) return "VAB / " + editor_mode_label(s.ship->editor_mode);
+    if (s.state == State::NoVessel && s.ship) return (s.scene == "sph" ? "SPH / " : "VAB / ") + editor_mode_label(s.ship->editor_mode);
     if (s.state == State::NoVessel)
         if (const auto* v = find_view(s.scene)) return upper(v->title);
     return s.state == State::Connecting ? "LINK SEARCH" : "NOT IN FLIGHT";
@@ -311,7 +340,7 @@ void mode_strip(Paint& p, const Rect& r, const std::string& mode) {
     static const char* labels[] = {"BUILD", "ACTIONS", "CREW & CARGO"};
     const int shown = mode == "actions" ? 1 : mode == "crew" || mode == "cargo" ? 2 : 0;
     for (int i = 0; i < 3; ++i)
-        p.button(Rect::f(r.x + i * r.w / 3.0, r.y, r.w / 3.0 - .6 * p.u, r.h), labels[i], i == shown, p.green);
+        p.control(Rect::f(r.x + i * r.w / 3.0, r.y, r.w / 3.0 - .6 * p.u, r.h), labels[i], i == shown, p.green);  // D-007
 }
 struct OrbitScope {
     Display& d;
@@ -361,7 +390,12 @@ public:
     void text(Canvas&, const std::string& s, float units, Color color, double x, double y, Anchor a, double room) override {
         p_.text(s, readable_units(units), color, x, y, a, room > 0 ? room : 1e9);
     }
-    void lamp(Canvas&, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
+    void lamp(Canvas& c, const Rect& r, const std::string& legend, Lamp lit, bool art) override {
+        if (c.main_of_two) {  // D-007: a status lamp on the main screen of two displays
+            if (art) p_.indicator(r, legend, false, GREEN, legend_units);
+            else if (lit != Lamp::Off) p_.indicator(r, legend, true, lamp_color(lit), legend_units);
+            return;
+        }
         if (art) p_.button(r, legend, false, GREEN, false, legend_units);
         else if (lit != Lamp::Off) p_.button(r, legend, true, lamp_color(lit), true, legend_units);
     }
@@ -529,7 +563,9 @@ void GameSkin::header(Canvas& c, bool art, const Snapshot& s, double now) {
     // building) name 3.4u; B: body / situation 2.6u (on INSTRUMENTS the vessel name leads it); C: KSP 1's altitude
     // odometer in flight, else the game clock 2.6u; D: the status button. The product label only while waiting.
     const bool flight = s.state == State::Flight;
-    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments;
+    // The main screen of two displays has no scene indicator (the touch screen picks its scene): INSTRUMENTS letters
+    // the vessel name in slot A as the other scenes do.
+    const bool instruments = flight && d_.flight_scene() == FlightScene::Instruments && !c.main_of_two;
     const bool waiting = !flight && !s.ship && !find_view(s.scene);
     const Color name_ink = redux_ ? WHITE : AMBER;
     const std::string title = flight ? s.vessel : s.ship ? s.ship->name : find_view(s.scene) ? find_view(s.scene)->title : "";
@@ -716,8 +752,8 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
         const auto cells = Display::vessel_mode_cells(
             Rect::f(layout.vessel.x + u, layout.vessel.y + 4.5 * u, layout.vessel.w - 2 * u, 2.7 * u), .6 * u);
         for (int i = 0; i < VESSEL_MODES && !s.eva(); ++i)  // a kerbal has no drawing to switch
-            p.button(cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)),
-                     static_cast<int>(d_.vessel_mode()) == i, p.green);
+            p.control(cells[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)),
+                      static_cast<int>(d_.vessel_mode()) == i, p.green);
     }
     const Rect ball = ball_rect(c, layout.navball);
     const auto globe = Navball::globe_geometry(c, ball, false, redux_);
@@ -783,11 +819,11 @@ void GameSkin::flight(Canvas& c, bool art, const Snapshot& s, double) {
                                          : s.nav->speed_mode == (i == 2   ? "orbit"
                                                                  : i == 3 ? "surface"
                                                                           : "target"));
-            p.button(instrument_face(buttons, ctl[i]), modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
+            p.control(instrument_face(buttons, ctl[i]), modes[i], on, i >= 2 && !redux_ ? CYAN : p.green, i < 2);
         }
         const auto& modes = Navball::sas_modes();
         for (int i = 0; i < int(modes.size()) && !s.eva(); ++i)
-            p.button(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second,
+            p.control(instrument_face(buttons, ctl_at(Ctl::Mode0, i)), modes[i].second,
                      s.nav && s.nav->sas && s.nav->sas_mode == modes[i].first, p.green);
         auto& n = d_.navball();
         const bool chrome = n.chrome;
@@ -1038,7 +1074,9 @@ void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {
     for (int i = 0; i < 4 && i < int(page.metrics.size()); ++i)
         p.metric(Rect::f(2 * u + i * (width + gap * .333), my, width, 9 * u), page.metrics[i].first,
                  page.metrics[i].second, p.green, art);
-    const double pw = tall ? c.w - 4 * u : (c.w - 5 * u) / 2, ph = tall ? (c.h - 32.5 * u - u) / 2 : 69 * u;
+    // No BUILD / ACTIONS / CREW & CARGO strip in portrait: the touch screen's editor panel has those keys (user,
+    // 2026-12-05); the tables take its room.
+    const double pw = tall ? c.w - 4 * u : (c.w - 5 * u) / 2, ph = tall ? (c.h - 25.5 * u - u) / 2 : 69 * u;
     auto table = [&](const std::vector<EditorRow>& rows, const std::string& title, int col) {
         const Rect r = tall ? Rect::f(2 * u, 23.5 * u + col * (ph + u), pw, ph) : Rect::f(2 * u + col * (pw + u), 20 * u, pw, 69 * u);
         if (art) {
@@ -1071,7 +1109,7 @@ void GameSkin::editor(Canvas& c, bool art, const Snapshot& s) {
     };
     table(page.left, page.left_title, 0);
     table(page.right, page.right_title, 1);
-    if (!art) mode_strip(p, Rect::f(2 * u, tall ? c.h - 7.5 * u : 92 * u, c.w - 4 * u, 5 * u), s.ship->editor_mode);
+    if (!art && !tall) mode_strip(p, Rect::f(2 * u, 92 * u, c.w - 4 * u, 5 * u), s.ship->editor_mode);
 }
 void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
     if (!s.ship) return;
@@ -1097,7 +1135,8 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
         p.metric(r, labels[i], values[i], pending ? AMBER : i == 3 && margin < 0 ? RED : p.green, art);
         if (!art && d_.on_vab_panel) d_.on_vab_panel(labels[i], r);
     }
-    const double split = c.w * .53, foot = tall ? c.h - 10.5 * u : 89 * u;  // where the panels end
+    // Portrait: no mode strip along the foot (the touch screen has the page keys), only the basis line.
+    const double split = c.w * .53, foot = tall ? c.h - 5 * u : 89 * u;  // where the panels end
     const Rect vehicle = tall ? Rect::f(2 * u, foot - 33 * u, c.w - 4 * u, 33 * u) : Rect::f(split, 53 * u, c.w - split - 2 * u, 36 * u);
     const Rect destinations = tall ? Rect::f(2 * u, vehicle.y - 2 * u - 27 * u, c.w - 4 * u, 27 * u)
                                    : Rect::f(split, 20 * u, c.w - split - 2 * u, 31 * u);
@@ -1198,7 +1237,7 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             p.text(fields[i].second, 3.1f, p.green, x, y + 2.8 * u, Anchor::TopLeft, vehicle.w * .45);
         }
         p.text(mission_basis(report, mission), 1.35f, p.muted, 2 * u, foot + u, Anchor::TopLeft, c.w - 4 * u);
-        mode_strip(p, Rect::f(2 * u, foot + 4 * u, c.w - 4 * u, 4.5 * u), "construction");
+        if (!tall) mode_strip(p, Rect::f(2 * u, foot + 4 * u, c.w - 4 * u, 4.5 * u), "construction");
     }
 }
 }  // namespace ksphmi

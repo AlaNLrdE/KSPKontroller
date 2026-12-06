@@ -175,7 +175,11 @@ foreach (var spec in args.Skip(1))
                     case OperandType.InlineSig:
                         il.ReadInt32(); break;
                     case OperandType.InlineI8:
-                        il.ReadInt64(); break;
+                    {
+                        var v = il.ReadInt64();  // ControlTypes masks (InputLockManager) are ldc.i8
+                        if (all) text = v.ToString();
+                        break;
+                    }
                     case OperandType.InlineSwitch:
                     {
                         var n = il.ReadInt32();

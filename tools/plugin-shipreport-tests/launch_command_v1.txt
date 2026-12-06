@@ -1,0 +1,28 @@
+# The facility command's launch target (plugin 0.19.36.0, docs/hmi.rst "Facility commands"), shared by the plugin
+# (tools/plugin-shipreport-tests, HmiSceneCommand.Parse / Plan / LaunchCheck) and kspsim (tools/kspsim/test_kspsim.py).
+# parse|<request>|<nonce> <target> <confirm 0/1> <known 0/1>, or "-" for no reply at all
+parse|KSPHMI/1 GO 21 launch confirm|21 launch 1 1
+parse|KSPHMI/1 GO 21 launch|21 launch 0 1
+parse|KSPHMI/1 GO 21 launch now|21 launch 0 0
+parse|KSPHMI/1 GO 21 LAUNCH confirm|21 LAUNCH 1 0
+# plan|<place> <launch dialog 0/1> launch|<action> [<reason>]
+plan|vab 0 launch|Launch
+plan|sph 0 launch|Launch
+plan|space_center 0 launch|Refuse not_in_editor
+plan|space_center 1 launch|Refuse not_in_editor
+plan|mission_control 0 launch|Refuse not_in_editor
+plan|tracking_station 0 launch|Refuse not_in_editor
+plan|flight 0 launch|Refuse not_in_editor
+plan|mainmenu 0 launch|Refuse not_in_editor
+# check|<has parts 0/1> <popup open 0/1> <button usable 0/1> <confirm 0/1>|<status> [<reason>]
+check|1 0 1 1|ok
+check|1 0 1 0|refused confirm_required
+check|0 0 1 1|refused empty_craft
+check|0 1 0 1|refused empty_craft
+check|1 1 1 1|busy dialog
+check|1 1 0 1|busy dialog
+check|1 0 0 1|busy locked
+check|1 0 0 0|busy locked
+# reply|<nonce> <status> [<reason>]|<text>
+reply|21 refused empty_craft|KSPHMI/1 GO 21 refused empty_craft
+reply|21 ok|KSPHMI/1 GO 21 ok

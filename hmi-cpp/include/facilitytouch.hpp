@@ -29,10 +29,11 @@ inline bool touch_panel_shown(const Canvas& c, const Snapshot& s) { return c.tou
 
 enum class TouchKey {
     SpaceCenter, Vab, Sph, LaunchPad, Runway, TrackingStation, MissionControl, AstronautComplex, Research,
-    Administration, PageBuild, PageActions, PageCrew
+    Administration, PageBuild, PageActions, PageCrew, Launch, ContractsNext
 };
-constexpr int TOUCH_KEYS = 13;
-/// The facility command's target ("space_center", "vab", ...), "" for the editor pages.
+constexpr int TOUCH_KEYS = 15;
+/// The facility command's target ("space_center", "vab", ..., "launch"), "" for the editor pages and the contracts
+/// page key.
 const char* touch_key_target(TouchKey k);
 /// The engraved legend ("TRACKING STATION", "R&D", "CREW & CARGO").
 const char* touch_key_legend(TouchKey k);
@@ -52,9 +53,11 @@ struct TouchPanelLayout {
     TouchPanel kind = TouchPanel::Status;
     Rect title;    ///< the title band at the top (building name, KSP KONTROLLER)
     Rect info;     ///< the editor's CRAFT data or the status panel's text (empty on the KSC panel)
-    Rect notice;   ///< the reply line at the bottom (what KSPSerialIO answered)
-    Rect notice_lamp;  ///< its lamp: green done, amber asking / busy / unsaved, red refused
+    Rect notice;       ///< the GAME REPLY group at the bottom (what KSPSerialIO answered)
+    Rect notice_text;  ///< its line, below the group's title band (a caution mark leads a refusal)
     Rect state_lamp;   ///< the status panel's LINK lamp (amber searching, red lost, green game answering)
+    Rect contracts;    ///< the editor's ACTIVE CONTRACTS list (inside its group, above MORE CONTRACTS)
+    double contract_h = 0;  ///< one contract's rows there
     std::vector<TouchGroup> groups;
     std::vector<TouchButton> buttons;
 };
@@ -69,12 +72,19 @@ bool touch_key_current(TouchKey k, const Snapshot& s);
 /// The enabled key under (x, y), if any.
 std::optional<TouchKey> touch_panel_hit(const TouchPanelLayout& l, const Snapshot& s, int x, int y);
 
+/// How many contracts one page of the editor's list holds.
+int touch_contracts_per_page(const TouchPanelLayout& l);
+/// The active contracts the editor panel lists for `s` (the fleet report's), empty when none or unknown.
+const std::vector<FleetContract>& touch_contracts(const Snapshot& s);
+
 /// The touch panel's presses (display thread): the commands to send, the pending key (amber until KSPSerialIO
 /// answers, at most PENDING s) and the last answer as a line of text. An editor craft with unsaved changes answers
 /// "unsaved": a second SPACE CENTER within CONFIRM s sends the confirmation (KSP's own exit dialog then asks on the PC).
+/// LAUNCH! takes two presses (user, 2026-12-05): the first arms it for ARM s (hazard state and countdown on the key),
+/// the second sends the confirmed launch; nothing is sent by the first.
 class FacilityInput {
 public:
-    static constexpr double PENDING = 2.5, NOTICE = 8.0, CONFIRM = 8.0;
+    static constexpr double PENDING = 2.5, NOTICE = 8.0, CONFIRM = 8.0, ARM = 5.0;
     std::vector<Command> press(TouchKey k, const Snapshot& s, double now);
     /// Take a new reply from the snapshot (Snapshot::facility_reply); the first snapshot only sets the baseline.
     void update(const Snapshot& s, double now);
@@ -84,6 +94,10 @@ public:
         Lamp lamp = Lamp::White;
     };
     std::optional<Notice> notice(double now) const;
+    /// LAUNCH! armed: the seconds left to press it again.
+    std::optional<double> launch_armed(double now) const;
+    /// MORE CONTRACTS presses so far: the panel shows page contracts_page() modulo its page count.
+    int contracts_page() const { return contracts_page_; }
     /// Something on the panel changes with time (pending key, a notice still shown): redraw every tick.
     bool busy(double now) const;
     void reset();
@@ -99,6 +113,8 @@ private:
     Lamp notice_lamp_ = Lamp::White;
     double notice_until_ = -1e9;
     double unsaved_until_ = -1e9;  ///< "unsaved" answered: SPACE CENTER until then sends confirm
+    double armed_until_ = -1e9;    ///< LAUNCH! armed until then
+    int contracts_page_ = 0;
 };
 
 /// What KSPSerialIO's reply means, for the notice line ("FACILITY COMMANDS ARE OFF: ...").

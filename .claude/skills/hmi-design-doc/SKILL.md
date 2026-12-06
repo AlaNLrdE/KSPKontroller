@@ -65,6 +65,16 @@ Never commit renders to the repo: they are large, and some states may carry game
   SDL_AUDIODRIVER=dummy`, a fresh `XDG_CACHE_HOME` per run and an absolute `--screenshot` path; 240 frames (5 skins x
   16 scenes x 3 sizes) take about 40 s with `xargs -P 12`. The same env runs `ksphmi_render_tests` directly (one
   substring filter) in about a minute. `montage -tile 4x -geometry 480x` makes per-skin contact sheets to review.
+* Layout audit (visual QA 2026-12-05, docs/design-reviews/visual-qa-20261205.md): `ksphmi_render_tests layout_audit`
+  draws ~1000 cases (5 skins x 3 landscape sizes, main / touch portrait, touch panel, strip / sheet, popups) and fails
+  on text off screen or cut, a legend outside its key, a title off its band / tab, anything crossing a frame border or
+  straddling a title band, overlapping keys or texts (~50 s). `KSPHMI_LAYOUT_CASE=substring` and
+  `KSPHMI_LAYOUT_REPORT=FILE`. A new painter primitive must report itself: `Canvas::Owned own(c, {LayoutBox::Frame
+  | Key, rect, band, label_area, title})` around its lettering, `c.layout_box({LayoutBox::Cover, r})` for anything
+  opaque drawn over earlier content (popup, plate, lit face), or the audit reads art-then-live legends as overlaps.
+  It cannot see bars, needles or pictures: keep reading contact sheets (one reviewer agent per skin family found 60+
+  items the audit cannot see). Split a mixed diff into commits with `git apply --cached` of selected `git diff -U1`
+  hunks (no patchutils in WSL).
 * Text fitters that scale the size linearly (`size * room / width`) can overflow by a few pixels now that
   upper-case text is tracked (S-008, Canvas::tracking): step down until `text_width` really fits, and let tracking
   go (Canvas::NoTracking) before a label is shortened with "...".

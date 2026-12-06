@@ -39,6 +39,9 @@ inline void caution_mark(Canvas& c, double x, double cy, double size, bool warni
     c.polygon({{fx + s / 2, fy - s * .5f}, {fx + s, fy + s * .42f}, {fx, fy + s * .42f}}, ink);
 }
 
-inline void panel(Canvas& c, const Rect& r) { c.rounded_rect(r, static_cast<float>(static_cast<int>(1.2 * c.u)), PANEL); }
+inline void panel(Canvas& c, const Rect& r) {
+    c.rounded_rect(r, static_cast<float>(static_cast<int>(1.2 * c.u)), PANEL);
+    c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, ""});
+}
 
 }  // namespace ksphmi::theme

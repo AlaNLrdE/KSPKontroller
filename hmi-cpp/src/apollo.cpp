@@ -253,6 +253,8 @@ void steam_title(Canvas& c, const Rect& r, const std::string& title, float size 
     const float units = fit(c, {title}, size, r.w - 2.5 * u);
     const double width = spaced_width(c, title, units) + 2.2 * u, x = r.centerx() - width / 2, y = r.y - .25 * u,
                  h = (2.1 + (size - 1.7) * 1.2) * u;
+    const Rect plate_box = Rect::f(x, y, width, h);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, Rect(), plate_box, plate_box.inflate(.4 * u, .4 * u), title});
     auto plate = [&](double inset, Color color) {
         const double xx = x + inset, yy = y + inset, ww = width - 2 * inset, hh = h - 2 * inset, cut = .65 * u;
         c.polygon({{float(xx + cut), float(yy)},
@@ -307,17 +309,26 @@ void frame(Canvas& c, const Rect& r, const std::string& title) {
     const double u = c.u;
     if (steam_art) {
         steam_art->panel(r, 2.0 * u);
-        if (brass)
+        if (brass) {
+            c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, title});
             steam_title(c, r, title);
-        else if (!title.empty())  // S-017: one Apollo title size, 2.6u INK with +0.06 em, as INSTRUMENTS' panels
-            label(c, title, fit(c, {title}, 2.6f, r.w - 5 * u), r.x + 2.5 * u, r.y + 1.7 * u, Anchor::MidLeft,
-                  palette.INK, true, .06f);
+        } else {  // S-017: one Apollo title size, 2.6u INK with +0.06 em, as INSTRUMENTS' panels
+            const float units = title.empty() ? 2.6f : fit(c, {title}, 2.6f, r.w - 5 * u);
+            const Rect band = title.empty() ? Rect()
+                                            : Rect::f(r.x + 1.5 * u, r.y + .2 * u, spaced_width(c, title, units, .06f) + 2 * u, 3 * u);
+            Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, band, band.inflate(0, 1.0 * u), title});
+            if (!title.empty())
+                label(c, title, units, r.x + 2.5 * u, r.y + 1.7 * u, Anchor::MidLeft, palette.INK, true, .06f);
+        }
         return;
     }
     const float t = std::max(2.0f, rnd(.17 * u));
     const float units = 1.7f;
     int tw = title.empty() ? 0 : spaced_width(c, title, units);
     float gap_l = float(r.x + 1.4 * u), gap_r = title.empty() ? gap_l : float(gap_l + tw + 1.2 * u);
+    const double title_h = c.font(units).height();
+    const Rect band = title.empty() ? Rect() : Rect::f(gap_l, r.y - title_h / 2, gap_r - gap_l, title_h);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, band, band.inflate(.6 * u, .4 * u), title});
     auto line = [&](float x, float y, float w, float h) {
         c.fill_rect(x + 1, y + 1, w, h, palette.SHADOW);
         c.fill_rect(x, y, w, h, palette.INK);
@@ -337,6 +348,8 @@ Rect bezel(Canvas& c, const Rect& r, const std::string& title, bool art) {
     const double top = title.empty() ? 1.1 * u : 2.6 * u, side = 1.1 * u;
     Rect well = Rect::f(r.x + side, r.y + top, r.w - 2 * side, r.h - top - side);
     if (!art) return well;
+    const Rect band = title.empty() ? Rect() : Rect::f(r.x, r.y, r.w, top);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, brass ? Rect() : band, brass ? Rect() : band, title});
     if (steam_art) {
         steam_art->panel(r, 2 * u);
         if (brass)
@@ -366,11 +379,23 @@ double lamp_check_room(Canvas& c, float units) {
     return Canvas::check_mark_width(float(lamp_check_height(c, units))) + .5 * c.u;
 }
 
+// A Steampunk bulb lamp's bulb: its radius and centre x. The bulb's brass rim (1.18 radius) stays inside the lamp
+// with 0.3u to spare, and a thumb-sized touch key does not grow a dinner plate (visual QA 2026-12-05: the rim crossed
+// the touch panel's group border).
+struct Bulb {
+    double radius, cx;
+};
+Bulb brass_bulb(const Canvas& c, const Rect& r) {
+    const double radius = std::min({r.h * .34, r.w * .16, 3.2 * c.u});
+    return {radius, r.x + radius * 1.18 + .3 * c.u};
+}
+
 // Square backlit annunciator. Art: housing and the unlit legend; live: the lit face over it. `check`: a check mark
 // follows the legend in the legend's ink (a reachable VAB destination, R-005).
 void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, const Color* lit,
           bool check = false) {
     const double u = c.u;
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legend});
     const float rad = rnd(.35 * u);
     Rect face = r.inflate(-.5 * u, -.5 * u);
     if (brass && r.w <= r.h * 1.2 && legend.size() == 1) {
@@ -387,7 +412,8 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
         return;
     }
     if (brass) {
-        const double radius = std::min(r.h * .34, r.w * .16), cx = r.x + radius + .3 * u, cy = r.centery();
+        const Bulb bulb = brass_bulb(c, r);
+        const double radius = bulb.radius, cx = bulb.cx, cy = r.centery();
         if (art || lit) {
             const Color glow = lit ? *lit : Color{53, 36, 15};
             c.circle(float(cx), float(cy), float(radius * 1.18), Color{31, 20, 10});
@@ -433,6 +459,7 @@ void lamp(Canvas& c, const Rect& r, const std::string& legend, float units, bool
         return;
     }
     if (!lit) return;
+    c.layout_box({Canvas::LayoutBox::Cover, face, {}, {}, ""});  // the lit face over the art's unlit legend
     c.rounded_rect(face, rad * .6f, mix(*lit, Color{0, 0, 0}, .18));
     c.rounded_rect(face.inflate(-.35 * u, -.35 * u), rad * .5f, *lit);
     c.rounded_rect(face.inflate(-.35 * u, -1.1 * u), rad * .5f, mix(*lit, Color{255, 255, 255}, .25));
@@ -689,7 +716,9 @@ std::vector<std::pair<float, float>> groups(const seg::Layout& l) {
 void panel_frame(Canvas& c, const Rect& r, const std::string& title) { frame(c, r, title); }
 // The size a steampunk bulb lamp letters `legend` at: beside its bulb, inside `r` (lamp() below).
 float brass_lamp_units(Canvas& c, const Rect& r, const std::string& legend, float units) {
-    const double u = c.u, radius = std::min(r.h * .34, r.w * .16), x = r.x + radius + .3 * u + radius + .45 * u;
+    const double u = c.u;
+    const Bulb bulb = brass_bulb(c, r);
+    const double x = bulb.cx + bulb.radius + .45 * u;
     return fit(c, {legend}, units, r.right() - x - .2 * u);
 }
 
@@ -697,6 +726,7 @@ float brass_lamp_units(Canvas& c, const Rect& r, const std::string& legend, floa
 // whole tab; the shown tab is a cream plate with a dark legend #1A1208. Art draws the unlit tab, live the shown one.
 double steam_tab_room(Canvas& c, const Rect& r) { return r.w - 1.2 * c.u; }
 void steam_tab(Canvas& c, const Rect& r, const std::string& legend, float units, bool art, bool shown) {
+    Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, legend});
     if (!art && !shown) return;
     if (shown) c.rounded_rect(r, float(.5 * c.u), Color{240, 226, 190});
     label(c, legend, units, r.centerx(), r.centery(), Anchor::Center, shown ? Color{26, 18, 8} : Color{244, 227, 188},
@@ -741,6 +771,7 @@ public:
             return;
         }
         steam_art->panel(r.inflate(2 * out, 2 * out), 2.0 * c.u);
+        c.layout_box({Canvas::LayoutBox::Frame, r, {}, {}, title});
         steam_title(c, Rect(r.x, r.y - out / 2, r.w, r.h), title);  // the cartouche stays on the rail, inside the group
     }
     int measure(Canvas& c, const std::string& s, float units) override {
@@ -804,6 +835,8 @@ public:
         c.circle(float(cx), float(tip), float(std::max(3.0, .75 * u)), metal);
     }
     void keycap(Canvas& c, const Rect& r, const std::string& key) override {
+        if (c.main_of_two) return;  // D-007: no key hints on the main screen of two displays
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, key});
         c.rounded_rect(r, rnd(.35 * c.u), key_fill());
         text(c, key, float(r.h / c.u * .55), key_ink(), r.centerx(), r.centery(), Anchor::Center, r.w - .6 * c.u);
     }
@@ -1105,7 +1138,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     const double u = c.u;
     if (brass) {
         // The main screen's portrait canvas (two displays): name and clock plates across the first row, the four
-        // status lamps in the band below, two either side of INSTRUMENTS' scene indicator.
+        // status lamps in the band below, two at either end (no scene indicator there: the touch screen picks the scene).
         const bool tall = main_portrait(c);
         const Rect nameplate = Rect::f(1.2 * u, .8 * u, tall ? 54.8 * u : c.w * .35 - 1.2 * u, 5.5 * u);
         const Rect clockplate = tall ? Rect::f(57.2 * u, .8 * u, c.w - 58.4 * u, 5.5 * u) : Rect::f(c.w * .36, .8 * u, c.w * .23, 5.5 * u);
@@ -1133,7 +1166,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             subtitle = upper(s.body) + " / " + upper(fmt::situation(s.situation));
         } else if (screen == VAB && s.ship) {
             title = upper(s.ship->name);
-            subtitle = "VAB / " + editor_mode_label(s.ship->editor_mode);
+            subtitle = (s.scene == "sph" ? "SPH / " : "VAB / ") + editor_mode_label(s.ship->editor_mode);
         } else if (screen == FACILITY)
             subtitle = upper(find_view(s.scene)->subtitle);
         // S-015: title 3.0u and situation 2.2u on one baseline, centred in the plate (the situation sat on its rail).
@@ -1241,7 +1274,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         line2 = upper(s.body) + "   \xC2\xB7   " + upper(fmt::situation(s.situation));
     } else if (screen == VAB && s.ship) {
         title = upper(s.ship->name.empty() ? "Untitled ship" : s.ship->name);
-        line2 = "VAB   \xC2\xB7   " + editor_mode_label(s.ship->editor_mode);
+        line2 = std::string(s.scene == "sph" ? "SPH" : "VAB") + "   \xC2\xB7   " + editor_mode_label(s.ship->editor_mode);
     } else if (screen == FACILITY) {
         title = "KSP KONTROLLER", line2 = upper(find_view(s.scene)->subtitle);
     } else {
@@ -1431,7 +1464,9 @@ void ApolloSkin::flight(Canvas& c, bool art, const Snapshot& s) {
     }
     // 2.6u here, starting right of the centred ORBIT plate and shrinking to the room left (it read "OI" under the
     // chips at 2520x1680 and vanished at 1024x768, 2026-12-05).
-    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - 2.2 * u, 2.0 * u), 2.6f,
+    // The chips end left of the art's INERTIAL tag (visual QA 2026-12-05: IMPACT ran over it in Steampunk).
+    const double inertial = spaced_width(c, "INERTIAL", 1.3f, .08f) + 3.6 * u;
+    const DescentTitleScope title(d_, Rect::f(orbit.x, orbit.y + .3 * u, orbit.w - inertial, 2.0 * u), 2.6f,
                                   bezel_title_extent(c, orbit, "ORBIT"));
     orbit_view(c, orbit_well, s);
 }
@@ -2129,8 +2164,8 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
             const Rect lr = lamp_rect(i);
             if (target && dests[i].key == target->key) {
                 if (brass) {
-                    const double radius = std::min(lr.h * .34, lr.w * .16);
-                    c.ring(float(lr.x + radius + .3 * u), float(lr.centery()), float(radius * 1.4),
+                    const Bulb bulb = brass_bulb(c, lr);
+                    c.ring(float(bulb.cx), float(lr.centery()), float(bulb.radius * 1.4),
                            std::max(1.0f, float(.15 * u)), palette.INK);
                 } else
                     c.rounded_rect(lr.inflate(.75 * u, .75 * u), rnd(.6 * u), palette.INK);

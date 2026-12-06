@@ -177,6 +177,9 @@ ContractsSceneLayout contracts_scene_layout(const Canvas& c) {
             l.cells.push_back(Rect::f(x0 + (i % 3) * cw, l.summary.y + (3.6 + (i / 3) * 6.6) * u, cw - u, 5.6 * u));
         l.next = Rect::f(l.summary.right() - 1.4 * u - 15 * u, l.cells[3].y + .5 * u, 15 * u, 4.6 * u);
         l.page = Rect::f(l.next.x - 9 * u, l.next.y, 8 * u, l.next.h);
+        // The main screen of two displays has no touch: no NEXT PAGE key (the pages turn by themselves), the page
+        // number where it was (user, 2026-12-05).
+        if (c.main_of_two) l.page = Rect::f(l.summary.right() - 1.4 * u - 15 * u, l.next.y, 15 * u, l.next.h), l.next = Rect();
         return l;
     }
     l.summary = Rect::f(m, top, W - 2 * m, 10.0 * u);
@@ -231,7 +234,7 @@ void paint_contracts_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainte
         p.frame(c, l.list, "CONTRACTS");
         for (size_t i = 0; i < l.cells.size(); ++i)
             p.text(c, labels[i], 1.5f, p.dim_ink(), l.cells[i].x, l.cells[i].y + 1.0 * u, Anchor::MidLeft, l.cells[i].w);
-        p.lamp(c, l.next, "NEXT PAGE", Lamp::Off, true);
+        if (l.next.w > 0) p.lamp(c, l.next, "NEXT PAGE", Lamp::Off, true);
         return;
     }
     const Inks k(p);
@@ -260,7 +263,8 @@ void paint_contracts_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainte
     const auto pages = contract_pages(l.list, u, order);
     const int count = int(pages.size());
     const int page = count ? ((int(std::floor(now / PAGE_SECONDS)) + page_offset) % count + count) % count : 0;
-    p.lamp(c, l.next, "NEXT PAGE", count > 1 ? Lamp::White : Lamp::Off, false);
+    // D-007: NEXT PAGE holds no state: unlit on the main screen of two displays (status lamps only)
+    if (l.next.w > 0) p.lamp(c, l.next, "NEXT PAGE", count > 1 ? Lamp::White : Lamp::Off, false);
     if (count > 1)
         p.text(c, fmt::str("PAGE %d/%d", page + 1, count), 1.6f, k.text, l.page.right(), l.page.centery(), Anchor::MidRight, l.page.w);
     if (count) {

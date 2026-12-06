@@ -84,6 +84,8 @@ void text(Canvas& c, const std::string& s, float units, Color ink, double x, dou
 }
 void group(Canvas& c, Art& a, const Rect& r, const char* title, bool dark = false) {
     sliced(c, dark ? a.module : a.panel, r, 2.4 * c.u);
+    const Rect band = Rect::f(r.x, r.y, r.w, 3.6 * c.u);
+    Canvas::Owned own(c, {Canvas::LayoutBox::Frame, r, *title ? band : Rect(), band, title});
     text(c, title, 3.2f, dark ? WHITE : INK, r.x + 2 * c.u, r.y + 1.8 * c.u, Anchor::MidLeft, r.w - 4 * c.u);
 }
 void glass(Canvas& c, const Rect& r) {
@@ -164,7 +166,9 @@ void annunciator(Canvas& c, const Rect& r, const char* label, bool art, bool on,
     if (art) glass(c, r);
     if (art || on) {
         const Rect face = r.inflate(-.5 * c.u, -.5 * c.u);
+        Canvas::Owned own(c, {Canvas::LayoutBox::Key, r, {}, {}, label});
         if (on) {
+            c.layout_box({Canvas::LayoutBox::Cover, face, {}, {}, ""});  // the lit face over the art's legend
             c.rounded_rect(face, float(.25 * c.u), lit);
             c.fill_rect(float(face.x + .2 * c.u), float(face.y + .2 * c.u), float(face.w - .4 * c.u), float(.25 * c.u),
                         WHITE);
@@ -184,12 +188,17 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         sliced(c, assets->panel, Rect(0, 0, c.w, c.h), 2 * u);
     }
     // Slim continuous flight-deck header. On the main screen's portrait canvas (two displays) it takes two rows: the
-    // scene indicator, vessel and body / situation windows, then the clock window and the four lamps.
+    // vessel and body / situation windows (no scene indicator there), then the clock window and the four lamps.
     const bool tall = main_portrait(c);
     const InstrumentsPortrait P = instruments_portrait(c, true);
     const Rect header = Rect::f(.5 * u, .5 * u, w - u, tall ? 11.0 * u : 5.4 * u);
-    const Rect vessel_glass = tall ? Rect::f(35 * u, 1.3 * u, 36 * u, 3.5 * u) : Rect::f(w * .20, 1.3 * u, w * .23, 3.5 * u);
-    const Rect body_glass = tall ? Rect::f(72 * u, 1.3 * u, w - 73.2 * u, 3.5 * u) : Rect::f(w * .44, 1.3 * u, w * .17, 3.5 * u);
+    // The main screen of two displays has no scene indicator (the touch screen picks its scene): the vessel window
+    // starts at the left edge and takes most of the room it leaves, its name lettered from the left.
+    const bool no_indicator = tall && c.main_of_two;
+    const double vessel_x = no_indicator ? 1.2 : 35, vessel_w = no_indicator ? 52 : 36;
+    const Rect vessel_glass = tall ? Rect::f(vessel_x * u, 1.3 * u, vessel_w * u, 3.5 * u) : Rect::f(w * .20, 1.3 * u, w * .23, 3.5 * u);
+    const Rect body_glass = tall ? Rect::f((vessel_x + vessel_w + 1) * u, 1.3 * u, w - (vessel_x + vessel_w + 2.2) * u, 3.5 * u)
+                                 : Rect::f(w * .44, 1.3 * u, w * .17, 3.5 * u);
     const Rect clock_glass = tall ? Rect::f(1.2 * u, 6.8 * u, 33 * u, 3.5 * u) : Rect::f(w * .62, 1.3 * u, w * .16, 3.5 * u);
     if (art) {
         sliced(c, assets->panel, header, 1.5 * u);
@@ -201,8 +210,12 @@ void FlightDeck::draw(Canvas& c, bool art, const Snapshot& s, double now) {
         glass(c, body_glass);
         glass(c, clock_glass);
     } else {
-        text(c, capitals(s.vessel), 2.6f, GREEN, vessel_glass.centerx(), vessel_glass.centery() + .05 * u, Anchor::Center,
-             vessel_glass.w - 2 * u);
+        if (no_indicator)
+            text(c, capitals(s.vessel), 2.6f, GREEN, vessel_glass.x + u, vessel_glass.centery() + .05 * u, Anchor::MidLeft,
+                 vessel_glass.w - 2 * u);
+        else
+            text(c, capitals(s.vessel), 2.6f, GREEN, vessel_glass.centerx(), vessel_glass.centery() + .05 * u,
+                 Anchor::Center, vessel_glass.w - 2 * u);
         text(c, capitals(s.body + " / " + fmt::situation(s.situation)), 2.4f, GREEN, body_glass.centerx(),
              body_glass.centery() + .05 * u, Anchor::Center, body_glass.w - 2 * u);
         text(c, fmt::clock(s.ut, d_.config().format.day_hours), 2.4f, GREEN, clock_glass.centerx(),
