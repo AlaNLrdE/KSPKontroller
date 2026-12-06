@@ -770,6 +770,14 @@ MapSceneLayout map_scene_layout(const Canvas& c) {
     y = l.focus_key.bottom() + 1.2 * u;
     l.zoom_in = Rect::f(x0, y, bw, bh);
     l.zoom_out = Rect::f(x1, y, bw, bh);
+    if (c.main_of_two) {
+        // The main screen of two displays has no touch (user, 2026-12-05): FOLLOW GAME / FREE stay as the camera
+        // mode's lamps; FOCUS, RESET VIEW and the zoom keys (actions, no state) and the key hints go, and the data
+        // rows start under the lamps. Zero-width rects keep the columns' edges.
+        l.follow_key = l.focus_key = l.focus = l.reset = Rect();
+        l.zoom_in = Rect(int(x0), l.follow.y, 0, l.follow.h);
+        l.zoom_out = Rect(int(x1 + bw), l.follow.y, 0, l.follow.h);
+    }
     return l;
 }
 
@@ -1904,10 +1912,9 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         p.frame(c, l.data, "MAP CAMERA");
         p.lamp(c, l.follow, "FOLLOW GAME", Lamp::Off, true);
         p.lamp(c, l.free, "FREE", Lamp::Off, true);
-        p.lamp(c, l.focus, "FOCUS", Lamp::Off, true);
-        p.lamp(c, l.reset, "RESET VIEW", Lamp::Off, true);
-        p.lamp(c, l.zoom_in, "ZOOM IN", Lamp::Off, true);
-        p.lamp(c, l.zoom_out, "ZOOM OUT", Lamp::Off, true);
+        for (const auto& [r, legend] : {std::pair<Rect, const char*>{l.focus, "FOCUS"}, {l.reset, "RESET VIEW"},
+                                        {l.zoom_in, "ZOOM IN"}, {l.zoom_out, "ZOOM OUT"}})
+            if (r.w > 0) p.lamp(c, r, legend, Lamp::Off, true);
         p.keycap(c, l.follow_key, "Ctrl+6");
         p.keycap(c, l.focus_key, "Ctrl+7");
         // S-019: the data rows under the buttons on the skin's data module (Apollo's charcoal module, as ORBIT DATA);

@@ -7508,3 +7508,45 @@ TEST(touch_editor_panel_lists_contracts_and_launch_takes_two_presses) {
     CHECK(texts.count("NO CONTRACTS IN THIS GAME MODE"));
     if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/touch_editor_contracts.png"));
 }
+
+TEST(main_screen_of_two_draws_no_action_keys_and_no_key_hints) {
+    // User, 2026-12-05: the main screen of two displays has no touch and no keyboard: action keys without a state
+    // (CAMERAS PREV / NEXT, CONTRACTS NEXT PAGE, MAP VIEW FOCUS / RESET VIEW / ZOOM) and every key hint chip (Ctrl+6,
+    // CTRL -, Alt+n) are gone on every main scene in every skin; mode lamps (FOLLOW GAME / FREE) stay. One landscape
+    // screen keeps them all.
+    const std::set<std::string> actions = {"PREV", "NEXT", "NEXTPAGE", "FOCUS", "RESETVIEW", "ZOOMIN", "ZOOMOUT"};
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2"})
+        for (const FlightScene scene : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) {
+            const std::string who = std::string(skin) + " " + flight_scene_name(scene);
+            auto drawn = [&](Screen& s) {
+                std::string all;
+                std::set<std::string> texts;
+                s.canvas->on_layout_text = [&](const std::string& t, const Rect&, const Canvas::LayoutBox* o) {
+                    // keys by their legend ("K:"), free text as drawn (a FOCUS data row is no key)
+                    std::string k = o && o->kind == Canvas::LayoutBox::Key ? "K:" + o->title : t;
+                    k.erase(std::remove(k.begin(), k.end(), ' '), k.end());
+                    texts.insert(k);
+                };
+                s.display->set_flight_scene(scene);
+                s.display->draw(demo(600), 100);
+                s.display->draw(demo(600), 100.1);
+                s.canvas->on_layout_text = nullptr;
+                return texts;
+            };
+            PortraitMain m(skin);
+            const auto main = drawn(m.screen);
+            for (const auto& t : main) {
+                if (t.rfind("K:", 0) == 0 && actions.count(t.substr(2)))
+                    check::fail(__FILE__, __LINE__, who + ": action key on the main screen: " + t);
+                const bool hint = t.rfind("Ctrl", 0) == 0 || t.rfind("CTRL", 0) == 0 || t.rfind("Alt+", 0) == 0 ||
+                                  t.find("CTRL") != std::string::npos;
+                if (hint) check::fail(__FILE__, __LINE__, who + ": key hint on the main screen: " + t);
+            }
+            if (scene == FlightScene::Map)  // the mode lamps stay (a lamp or an indicator, as the skin draws it)
+                CHECK((main.count("K:FOLLOWGAME") || main.count("FOLLOWGAME")) && (main.count("K:FREE") || main.count("FREE")));
+            if (scene == FlightScene::Cameras) {
+                Screen flat(1920, 1080, skin);
+                CHECK(drawn(flat).count("K:PREV"));
+            }
+        }
+}

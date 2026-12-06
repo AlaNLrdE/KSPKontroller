@@ -2391,7 +2391,11 @@ With exactly one monitor connected nothing changes: one screen, every scene, the
   ZOOM, VESSEL's 3D and modes, CAMERAS' PREV / NEXT, CONTRACTS' NEXT PAGE, DOCKING's lamps, KSP's VAB page row) are
   drawn as lamps: unlit, a recessed dark well with a dim legend (Classic ``theme::BG``; KSP1 / KSP2 a faint rim
   instead of the raised rail, face and highlight line, ``Paint::indicator``); lit, a flat face in the mode's colour.
-  Controls without a state (PREV / NEXT, NEXT PAGE, FOCUS, RESET VIEW, ZOOM) stay unlit. Apollo's annunciators and
+  Controls without a state are not drawn at all (user, 2026-12-05): CAMERAS' PREV / NEXT (the camera list starts
+  under the title instead), CONTRACTS' NEXT PAGE (the page number stays where it was; pages turn by themselves) and
+  MAP VIEW's FOCUS / RESET VIEW / ZOOM IN / ZOOM OUT (the data rows start under FOLLOW GAME / FREE). Test
+  ``main_screen_of_two_draws_no_action_keys_and_no_key_hints`` checks every main scene in every skin for action keys and
+  key hints (Ctrl+n, CTRL -, Alt+n). Apollo's annunciators and
   Steampunk's jewels already are lamps and keep their look. No key caps (``CockpitPainter::keycap`` draws nothing
   there) and no MAP VIEW "DRAG / NUMPAD" hints. Their clicks do not act (``Display::instruments_hit``,
   ``orbit_hit``, ``vessel_hit``, ``cameras_hit``, ``contracts_hit``, ``docking_hit``, ``glance_hit`` answer nothing;

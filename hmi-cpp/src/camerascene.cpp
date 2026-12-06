@@ -32,9 +32,12 @@ CamerasSceneLayout cameras_scene_layout(const Canvas& c) {
         l.next = Rect::f(x0 + bw + 1.2 * u, l.prev.y, bw, bh);
         l.prev_key = Rect::f(l.prev.centerx() - 3.4 * u, l.prev.bottom() + .5 * u, 6.8 * u, 2.2 * u);
         l.next_key = Rect::f(l.next.centerx() - 3.4 * u, l.next.bottom() + .5 * u, 6.8 * u, 2.2 * u);
-        const double list_top = l.prev_key.bottom() + 1.6 * u;
+        // The main screen of two displays has no touch: no PREV / NEXT (the touch sheet steps the cameras), the list
+        // starts under the title (user, 2026-12-05).
+        if (c.main_of_two) l.prev = l.next = l.prev_key = l.next_key = Rect();
+        const double list_top = c.main_of_two ? l.side.y + 5.6 * u : l.prev_key.bottom() + 1.6 * u;
         const int fit = int(std::floor((l.side.bottom() - 1.0 * u - list_top - 2.6 * u) / (ROW * u)));
-        const int rows = std::clamp(fit, 1, 10);
+        const int rows = std::clamp(fit, 1, c.main_of_two ? 16 : 10);
         l.list = Rect::f(x0, list_top, lw - 2.4 * u, 2.6 * u + rows * ROW * u);
         for (int i = 0; i < rows; ++i) l.rows.push_back(Rect::f(l.list.x, l.list.y + 2.6 * u + i * ROW * u, l.list.w, ROW * u - .4 * u));
         l.info = Rect::f(l.side.x + lw, l.side.y + 4.4 * u, l.side.w - lw, l.side.h - 4.4 * u);
@@ -100,8 +103,8 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     if (art) {
         p.frame(c, l.view, "CAMERAS");
         p.frame(c, l.side, "VESSEL CAMERAS");
-        p.lamp(c, l.prev, "PREV", Lamp::Off, true);
-        p.lamp(c, l.next, "NEXT", Lamp::Off, true);
+        if (l.prev.w > 0) p.lamp(c, l.prev, "PREV", Lamp::Off, true);
+        if (l.next.w > 0) p.lamp(c, l.next, "NEXT", Lamp::Off, true);
         p.keycap(c, l.prev_key, "Ctrl+6");
         p.keycap(c, l.next_key, "Ctrl+7");
         // S-019: the facts on the skin's data module (Apollo's charcoal module, as ORBIT DATA).
@@ -117,8 +120,8 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
     const bool ksp2 = s.game == "ksp2";
     // D-007: PREV / NEXT hold no state, so on the main screen of two displays (status lamps only) they stay unlit
     const Lamp steps = count > 1 && !c.main_of_two ? Lamp::White : Lamp::Off;
-    p.lamp(c, l.prev, "PREV", steps, false);
-    p.lamp(c, l.next, "NEXT", steps, false);
+    if (l.prev.w > 0) p.lamp(c, l.prev, "PREV", steps, false);
+    if (l.next.w > 0) p.lamp(c, l.next, "NEXT", steps, false);
 
     // The picture, or why there is none, on black.
     c.fill_rect(float(l.viewport.x), float(l.viewport.y), float(l.viewport.w), float(l.viewport.h), Color{0, 0, 0});
