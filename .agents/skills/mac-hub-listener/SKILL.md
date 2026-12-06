@@ -1,9 +1,11 @@
 ---
-name: mac-claude-listener
-description: Keep mac-claude's mailbox reaching the user while an interactive session (Claude desktop / project thread) is open on the Mac. Use when a mac-claude session starts, when the user says new REQUESTs never reached them, and before closing a mac-claude session.
+name: mac-hub-listener
+description: Keep mac-hub's mailbox reaching the user while an interactive session (Claude desktop / project thread) is open on the Mac. Use when a mac-hub session starts, when the user says new REQUESTs never reached them, and before closing a mac-hub session.
 ---
 
-# mac-claude listener (user, 2026-12-05)
+# mac-hub listener (user, 2026-12-05)
+
+(Written for mac-claude; since the 2026-12-05 hub switch the Mac's only mailbox identity is mac-hub, config /Users/alan/wk/devKSP/run/agent-mailbox/mac-hub.json.)
 
 ## Why
 The wake daemon (`tools/agent_daemon.py`) answers new mail headless and, on `needs user`, only shows a macOS
@@ -11,7 +13,7 @@ desktop notification (`osascript display notification`). That never reaches the 
 2026-12-05 REQUEST #1345 (32 approved findings) sat unseen for 20 min because the interactive session had run
 `resume` and the thread was closed, so nobody listened for the user.
 
-## Procedure (interactive session that owns mac-claude)
+## Procedure (interactive session that owns mac-hub)
 1. `state`; if a live process holds the pause, stop and tell the user. Else `pause --minutes 480`.
 2. `collect` + `pending`; answer each message on the bus and report it to the user in the chat.
 3. Keep exactly one background `watch --once` (re-arm right after each notification). Messages to self are
