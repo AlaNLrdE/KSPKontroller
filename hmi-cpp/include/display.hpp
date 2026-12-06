@@ -118,6 +118,23 @@ struct VesselStyle {
     Color background, outline, empty, fuel, heat_outline, text;
 };
 
+/// Who decides the skin: "the latest request wins" (user, 2026-12-06). A key (Ctrl+1..5, numpad remote) is a request;
+/// so is a CHANGE of the context channel's skin field (kspsim's `skin=<name>`), also a change to none ("use the
+/// [display] setting"). A context change releases the key's choice; the same context value repeated in every
+/// snapshot does not, so a key pressed afterwards holds until the context value changes again. The context value
+/// starts as "" (none): an empty first value is only the baseline, a non-empty first one is a change and applies
+/// unless a key is pressed after it. The game's plugin never sends the field (always ""), so a key holds for good.
+struct SkinChoice {
+    std::string key;      ///< the key's skin, "" = none (context, then [display] skin)
+    std::string context;  ///< the last context skin field seen, "" = none
+    void press(const std::string& name) { key = name; }
+    void see_context(const std::string& value) {
+        if (value == context) return;
+        context = value;
+        key.clear();
+    }
+};
+
 class Display {
 public:
     Display(const Config& cfg, Canvas& canvas);
@@ -390,9 +407,13 @@ public:
     static std::string auto_skin(const std::string& game) { return game == "ksp2" ? "ksp2" : "ksp1"; }
     /// Switch at once (logged); unknown names are ignored. The next draw re-applies the context or config choice.
     void set_skin(const std::string& name, const char* why = "request");
-    /// Skin chosen on the keyboard (Ctrl+1 classic, Ctrl+2 apollo, Ctrl+3 steampunk, Ctrl+4 ksp1, Ctrl+5 ksp2): wins over the context reply and [display] skin.
-    /// "" returns to those. Unknown names are ignored.
+    /// Skin chosen on the keyboard or the numpad remote (Ctrl+1 classic, Ctrl+2 apollo, Ctrl+3 steampunk, Ctrl+4 ksp1,
+    /// Ctrl+5 ksp2, Ctrl+Shift+1..3 the retro ones): wins over the context reply and [display] skin until the context
+    /// skin field changes (SkinChoice: the latest request wins). "" returns to those. Unknown names are ignored.
     void choose_skin(const std::string& name);
+    /// The keyboard choice and the last context value seen: main.cpp carries them over a rebuild of the display.
+    const SkinChoice& skin_choice() const { return choice_; }
+    void restore_skin_choice(const SkinChoice& choice) { choice_ = choice; }
     /// ORBIT's body and apsis labels go through this when set (the apollo skin paints them in its lettering).
     std::function<Rect(const std::string&, float, Color, double, double, Anchor)> orbit_label;
     /// Optional skin override of the shared body material; radius and centre remain the orbital projection's actual geometry.
@@ -584,7 +605,8 @@ private:
     /// The telemetry source's art, dropped when the source changes (bodylooks.hpp).
     HeldLooks held_art_;
     Config cfg_;
-    std::string config_skin_, skin_, chosen_skin_;
+    std::string config_skin_, skin_;
+    SkinChoice choice_;
     VesselMode vessel_mode_ = VesselMode::Real;
     bool vessel_spinning_ = false;
     std::optional<double> spin_hold_;
@@ -668,7 +690,7 @@ private:
     std::unique_ptr<RetroSkin> retro_;
     bool crt_effects_ = true, glyph_flicker_ = true;
     bool wire_retro_ = false, camera_retro_ = false;
-    void resolve_skin(const Snapshot& snap);  ///< keyboard, context reply, [display] skin: before the frame's target is chosen
+    void resolve_skin(const Snapshot& snap);  ///< keyboard or context reply (the latest request), [display] skin: before the frame's target is chosen
     bool pixels_failed_ = false;             ///< no logical render target: a pixel skin is shown as terminal
     std::vector<uint32_t> retro_pixels_;
 };

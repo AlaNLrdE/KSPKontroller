@@ -147,6 +147,10 @@ want COM5 and port 50000 (it checks).
   `./ci deploy_sim_web [--install]` -> `kspsim-web.service` (8090, kRPC 50010/50011, context 50012), browser HMI via
   `https://<pi>:8443/?game=sim` (ksphmi_web.py `/ws/sim/`, no PIN for the simulator). Test the deploy locally with a
   fake home: `script -qec "HOME=DIR HMI_HOST=local ./ci deploy_sim_web" /dev/null` (the target needs a tty).
+- Skin buttons of the control page (2026-12-06): all eight skins and `config` go through the `skin` action (context
+  field `skin=<name>`), never the numpad remote's skin key, and the one sent is lit. A remote skin key (`remote`,
+  key `skin`, value 1-5: API only) holds on the HMI until the context value CHANGES, so re-sending the same context
+  skin after it does nothing: send another value first (or `""`) when a test mixes both paths.
 - Pi screen switch (2026-12-04): `--pi-source-file F` gives the control page a "Pi screen: GAME / SIMULATOR" pair of
   buttons (`pi_screen` action writes `source = "game"|"sim"` atomically into F; `/api/state` `pi_screen` reads back
   F and ksphmi's `source.applied`). kspsim-web.service passes `~/dev/run/ksphmi/source.toml`. Tested by

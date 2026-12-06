@@ -475,13 +475,12 @@ function render() {
   $('events').textContent = s.events.length ? 'Coming: ' + s.events.map(function (e) {
     return e.label + ' in ' + e.seconds.toFixed(0) + ' s'; }).join('; ') : '';
   var sk = $('skins'); sk.innerHTML = '';
-  ['classic', 'apollo', 'steampunk', 'ksp1', 'ksp2'].forEach(function (n, i) {
-    sk.appendChild(el('button', { 'data-remote': 'skin', 'data-value': i + 1 }, n));
-  });
-  // The retro skins have no numpad key: asked for by name on the context channel ('' = the HMI's own config).
-  s.choices.skins.slice(6).concat(['']).forEach(function (n) {
+  // Every skin goes by name on the context channel ('' = no field: the HMI's own config), and the one sent is lit.
+  // Never the numpad remote's skin key here (action 'remote', key 'skin', still in the API): the HMI lets the
+  // latest request win, a key holding until the context value CHANGES, so a mix of both made buttons do nothing.
+  s.choices.skins.slice(1).concat(['']).forEach(function (n) {
     var b = el('button', { 'data-skin': n }, n || 'config');
-    if (n && s.skin === n) b.className = 'on';
+    if (s.skin === n) b.className = 'on';
     sk.appendChild(b);
   });
   options($('ship'), s.choices.ships, s.ship);

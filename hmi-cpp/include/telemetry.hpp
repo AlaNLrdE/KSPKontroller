@@ -447,6 +447,8 @@ private:
 /// "unknown key", "read only", "invalid value", "unavailable"). Errors propagate.
 std::string send_mechjeb(krpc::Client& c, const Command& cmd);
 
+struct Context;  // scenes.hpp
+
 class KrpcSource : public Source {
 public:
     struct Options {
@@ -519,6 +521,8 @@ private:
     krpc::Client* active_ = nullptr;
     /// Skin field of the last context reply, refreshed about once a second in every state (telemetry thread).
     std::string context_skin_;
+    int context_misses_ = 0;  ///< context requests without a reply in a row (note_context_skin)
+    void note_context_skin(const Context& ctx);
     double context_at_ = -1e9;
     ShipReportPoller ship_;
     FleetPoller fleet_;

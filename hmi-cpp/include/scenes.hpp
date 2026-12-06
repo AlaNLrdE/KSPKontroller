@@ -33,13 +33,14 @@ const View* find_view(const std::string& scene);
 struct Context {
     std::string scene;  ///< a known facility view, or "" (flight, main menu, unknown)
     std::string skin;   ///< "" when the reply has no skin field
+    bool answered = false;  ///< read_context_reply: a datagram came back (false: timeout, no route, nothing listening)
 };
 /// Parse a reply: "" fields for anything but "KSPHMI/1 <scene>[ skin=<name>]" in ASCII (unknown scenes give "").
 Context parse_context_reply(const std::string& reply);
 /// Scene name from a reply, or "" for anything but "KSPHMI/1 <known scene>[ fields]" in ASCII.
 std::string parse_context(const std::string& reply);
 
-/// One bounded request (0.15 s). An older plugin or a blocked UDP port leaves the generic waiting view.
+/// One bounded request (0.15 s). An older plugin or a blocked UDP port leaves the generic waiting view (answered false).
 Context read_context_reply(const std::string& address, int port = 50002);
 std::string read_context(const std::string& address, int port = 50002);
 

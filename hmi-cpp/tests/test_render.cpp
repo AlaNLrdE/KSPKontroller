@@ -1111,7 +1111,7 @@ TEST(apollo_full_frame_software_render_time) {
 }
 
 // [display] skin = "auto" (the default): the KSP1 Stock look for KSP 1 and before any game, KSP2 Redux for Redux;
-// the keyboard and the simulator's context reply still win (user, 2026-11-16).
+// the keyboard and the simulator's context reply still win (user, 2026-11-16), the later of the two requests.
 TEST(auto_skin_follows_the_game) {
     Screen s(1280, 800, "auto");
     CHECK_EQ(s.display->skin(), std::string("ksp1"));
@@ -1130,9 +1130,58 @@ TEST(auto_skin_follows_the_game) {
     s.display->draw(ksp1, monotonic());
     CHECK_EQ(s.display->skin(), std::string("steampunk"));
     s.display->choose_skin("classic");  // Ctrl+1
+    redux.skin = "steampunk";  // the context field repeats its value: the key holds (a change would release it)
     s.display->draw(redux, monotonic());
     CHECK_EQ(s.display->skin(), std::string("classic"));
     CHECK_EQ(Config().display.skin, std::string("auto"));
+}
+
+// The latest request wins (user, 2026-12-06; SkinChoice): a key holds while the context skin field repeats its
+// value, a change of the field (also to none) releases the key. On the Pi a numpad skin key had made kspsim's
+// terminal / bit8 / bit16 / config buttons do nothing ("context skin: terminal" logged, apollo "keyboard" shown).
+TEST(skin_latest_request_wins_between_key_and_context) {
+    Screen s(1280, 800, "steampunk");
+    Snapshot snap = demo(0);
+    auto shown = [&](const std::string& context) {
+        snap.skin = context;
+        s.display->draw(snap, monotonic());
+        return s.display->skin();
+    };
+    CHECK_EQ(shown(""), std::string("steampunk"));  // no field (the game's plugin): the [display] setting
+    s.display->choose_skin("apollo");  // a key, no context field at all: holds, as before
+    CHECK_EQ(shown(""), std::string("apollo"));
+    CHECK_EQ(shown(""), std::string("apollo"));
+    CHECK_EQ(shown("terminal"), std::string("terminal"));  // the field changes: the context wins
+    CHECK_EQ(shown("terminal"), std::string("terminal"));
+    s.display->choose_skin("ksp1");  // a later key wins again...
+    CHECK_EQ(shown("terminal"), std::string("ksp1"));
+    CHECK_EQ(shown("terminal"), std::string("ksp1"));  // ...while the field only repeats its value
+    CHECK_EQ(shown("classic"), std::string("classic"));  // until it changes again
+    s.display->choose_skin("apollo");
+    CHECK_EQ(shown("classic"), std::string("apollo"));
+    CHECK_EQ(shown(""), std::string("steampunk"));  // the field goes away ("config"): the [display] setting
+    CHECK_EQ(shown(""), std::string("steampunk"));
+    CHECK_EQ(shown("chrome"), std::string("steampunk"));  // an unknown name is no skin, the setting stays
+
+    // A display built later (new screen size) keeps the choice and what it was weighed against (main.cpp build_view).
+    s.display->choose_skin("ksp2");
+    CHECK_EQ(shown("classic"), std::string("classic"));
+    s.display->choose_skin("apollo");
+    Screen later(1280, 800, "steampunk");
+    later.display->restore_skin_choice(s.display->skin_choice());
+    snap.skin = "classic";
+    later.display->draw(snap, monotonic());
+    CHECK_EQ(later.display->skin(), std::string("apollo"));
+
+    // A non-empty first value applies even after an earlier key; a key pressed after it wins.
+    Screen first(1280, 800, "steampunk");
+    first.display->choose_skin("apollo");
+    snap.skin = "bit8";
+    first.display->draw(snap, monotonic());
+    CHECK_EQ(first.display->skin(), std::string("bit8"));
+    first.display->choose_skin("apollo");
+    first.display->draw(snap, monotonic());
+    CHECK_EQ(first.display->skin(), std::string("apollo"));
 }
 
 // KSPHMI_SHOTS=DIR saves the apollo screens that --demo --screenshot cannot reach (facility, no vessel, stale).
