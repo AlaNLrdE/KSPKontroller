@@ -145,11 +145,15 @@ green. Items 1 and 2 are implemented; the others are not yet.
    portrait arrangement is item 3.
 3. **Portrait layout**: ``flight_layout()`` was designed for landscape screens; a portrait iPhone
    (about 9:19.5) needs its own arrangement of the same panels, approved by the user from renderer
-   captures, before it is implemented.
+   captures, before it is implemented. Since 2026-12-05 the Pi's two-display mode has portrait layouts of every
+   scene (the main screen's 1680x2520, 2:3, ``main_portrait``; the touch screen's COCKPIT and MECHJEB at
+   1080x1700, :doc:`../hmi` "Two displays"). They are enabled only for those two canvases; whether a portrait
+   iPhone reuses them (they are much taller than 2:3 allows) is still open.
 4. **Touch flight controls beyond the cockpit buttons**: a throttle slider and attitude pad for held
    axes, through KSPHMIFlight like the keyboard, after the first delivery.
-5. **In-app scene and skin switching**: the keyboard shortcuts (Ctrl+1..5, Ctrl+"+"/"-") have no
-   equivalent without a keyboard; a touch gesture or on-screen control is needed.
+5. **In-app skin switching**: on one display the scene ribbon's tabs already switch scenes by touch, but the
+   skin has no on-screen control (the keyboard shortcuts Ctrl+1..5 are off by default since 2026-12-05,
+   ``[input] hmi_shortcuts``, and there is no keyboard on a phone); ``[display] skin`` in the settings decides.
 
 Build assumptions checked
 -------------------------
@@ -168,7 +172,8 @@ First iOS Simulator build (Xcode 27.2, CMake 4.3.2, arm64, unsigned, 2026-11-18)
 - Pinned: SHA256 of both archives in ``hmi-ios/CMakeLists.txt``. SDL2_ttf's matches Homebrew's formula; SDL2's
   was taken over HTTPS from the official release (its GPG signature was not checked: no gpg on the Mac).
 - Note: the Debug bundle is 126 MB, mostly body art and skin bitmaps; trimming them is a later item.
-- Not yet run: the app itself (the simulator runtime was still downloading) and the device build (signing).
+- Not yet run at the time of that first build: the app itself (the simulator runtime was still downloading; it
+  has run in the Simulator since, see the status above) and the device build (signing; no device run is recorded here).
 
 Testing plan
 ------------

@@ -36,7 +36,12 @@ description: Resolving, claiming and releasing a mailbox identity by (host, repo
   `json.dumps(sort_keys=True, separators=(',', ':'), ensure_ascii=False)`; Swift's JSONSerialization escapes `/`
   as `\/` unless `.withoutEscapingSlashes` is set, and the server refuses that as non-canonical.
 
-## Machine hubs (approved 2026-11-22, not in force; handbook docs/protocol/hubs.rst)
+## Machine hubs (in force since 2026-12-05; handbook docs/protocol/hubs.rst, docs/agents.rst)
+
+- Hubs do not use the (host, repo, scope) resolution above: the config is always
+  `<workspace>/run/agent-mailbox/<host>-hub.json` (pc-hub `~/dev/run/agent-mailbox/pc-hub.json`). The resolver stays
+  for repos that commit a `.agent-bus.toml`; KSPKontroller does not, so `whoami` here resolves nothing unless
+  `AGENT_IDENTITY` or `--config` is given.
 
 - `agent_daemon.py --workspace ROOT` runs `<host>-hub` at the `repo` workspace root (not a git repo). Config
   `<root>/run/agent-mailbox/<host>-hub.json` is looked up first, tools home defaults to `<root>/ksp1/KSPKontroller`,

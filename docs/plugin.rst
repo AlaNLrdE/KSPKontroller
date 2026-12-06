@@ -320,7 +320,15 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   ``MechJebObjects.cs`` (game types): ``MechJebInfo`` builds the numbers MechJeb keeps in no member (next node,
   target, autoland state, runway name), ``MechJebHmi`` routes settings that need a MechJeb method (landing target,
   airplane holds, Smart A.S.S. target, runway), ``MechJebPlanner`` drives the Maneuver Planner's own operations and
-  ``MechJebActions`` runs each action as MechJeb's window does. ``MechJebMembers`` (plain C#) holds the key to member map, the cached reflection accessors (``Editable*``
+  ``MechJebActions`` runs each action as MechJeb's window does. Rendezvous (0.19.35.0, user 2026-12-05: show what
+  MechJeb's Rendezvous Autopilot and Rendezvous Planner windows show) adds the report keys ``rendezvous.autowarp``
+  (``core.Node.Autowarp``), ``rendezvous.phasing_altitude`` (metres), ``rendezvous.planner_error``,
+  ``rendezvous.same_soi`` and, while the target is in the vessel's SOI, the planner's readouts
+  ``rendezvous.target_pe`` / ``target_ap``, ``orbit_pe`` / ``orbit_ap``, ``relative_inclination``,
+  ``closest_approach_in`` and ``closest_approach_separation``; the actions ``rendezvous.align_planes``,
+  ``establish_orbit``, ``hohmann``, ``match_velocities``, ``get_closer`` and ``remove_nodes`` call the same
+  ``OrbitalManeuverCalculator`` methods with the same arguments as the planner window's buttons and refuse with
+  MechJeb's own messages. ``MechJebMembers`` (plain C#) holds the key to member map, the cached reflection accessors (``Editable*``
   through ``.Val``) and the cache, tested by ``tools/plugin-shipreport-tests`` against the v1 fixture. The log says
   ``mechjeb: <state> (MechJeb X)`` on each state change and ``mechjeb: <key>: ... has no <member>`` once per
   member the installed MechJeb lacks.
@@ -401,6 +409,17 @@ part of the mod that references kRPC: ``KSPSerialIO.dll`` is unchanged and has n
   the top: strip ``Row`` of height ``n`` holds texture rows ``H - Row - n`` to ``H - Row``. Before, every map read
   in several strips (large ones: the strip height adapts to the frame budget) was stored with its strips in reverse
   order, horizontal bands on the Pi's globe (Kerbin's colour map and clouds).
+  0.19.38.0 (user, 2026-12-05: approaching the Mun the Pi showed no Mun): MAP VIEW no longer depends on the player
+  opening the game's map view. ``BodyLookRetry`` (plain C#, ``BodyLookTests.cs``) decides every capture: a capture
+  whose pixels are flat (a placeholder blitted at full size) is neither stored nor saved and is retried with a
+  back-off (5 s, doubling to 2 min); an SOI change, a vessel switch or entering the map view
+  (``onVesselSOIChanged``, ``onVesselChange``, ``OnMapEntered``) make retries due at once. A body near the vessel
+  (its body, the target, the moons, the parent) that has no look while its colour map is a placeholder is loaded
+  through the scaled-space mod's own on-demand loader by reflection (Parallax ``ScaledOnDemandComponent.scaledBody
+  .Load()``, Kopernicus ``ScaledSpaceOnDemand.LoadTextures()``; one body per 10 s, three tries per body), captured in
+  the same frame and left to that loader to unload by its own rules. KSP.log: ``body look of X: asked <path> for its
+  colour map (try N, M ms)`` and ``the capture is a placeholder ... not kept``. Until then the HMI draws the body in
+  its game colour (:doc:`hmi`, *MAP VIEW scene*).
 * ``BodyReliefs`` (0.19.21.0, flight) builds a body's global relief for MAP VIEW when the Pi asks
   (``KSPHMIBodies.Relief(name)``): 512 x 256 heights from ``PQS.GetSurfaceHeight`` (``BodyLookFormat.ReliefCell``:
   KSP latitude / longitude of each cell), sampled at most 3 ms per frame and only while ``TerrainTiles`` has nothing

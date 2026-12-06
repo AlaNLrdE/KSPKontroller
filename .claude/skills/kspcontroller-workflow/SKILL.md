@@ -9,6 +9,17 @@ description: Step by step workflow for changing the KSPSerialIO plugin or the Ar
 2. `./ci build_all` (plugin + sketch + HMI compile). `./ci verify` must show no new FAIL.
 3. Commit locally. Push only when the user says so.
 
+## HMI switches in config.xml (2026-12-05)
+
+`KSPSerialIO/config.xml` ships both HMI-facing switches off; an install's `PluginData/KSPSerialIO/config.xml`
+missing a key reads it as 0 (docs/plugin.rst):
+- `HmiSceneCommands` (0.19.34.0 / 0.19.36.0): 1 lets the HMI's touch screen send facility commands on UDP 50002
+  (`KSPHMI/1 GO <nonce> <target>[ confirm]`: space_center, vab, sph, launchpad, runway, tracking_station, ...,
+  and `launch` in the VAB / SPH). 0 = the HMI stays read-only toward the KSC.
+- `HmiNumpadRemote` (0.19.37.0): 1 makes the game PC's numpad step the HMI's scenes in flight; 0 = the plugin never
+  reads those keys (`numpad remote off` once in KSP.log, every `KSPHMIFlight.RemoteKeys` count 0).
+Turning either on is a change in the user's install: KSP closed, the user's OK, `ksp-gamedata` lock.
+
 ## Mailbox session: pause + notifier (rules 7a/7b, 2026-12-05)
 
 Every identity reports alive every 10 s and always has exactly one notifier (agent-bus-handbook rules 7a/7b).
@@ -22,9 +33,11 @@ Every identity reports alive every 10 s and always has exactly one notifier (age
 
 ## Deploy and flash (KSP closed, other session informed)
 
-1. `tasklist | grep -ci KSP_x64` is 0. SendMessage `ksp-workbench-*` and wait for "OK deploy".
-2. `KSPDIR="C:/Users/alanl/wk/wk-rea/Kerbal Space Program" ./ci deploy` then `./ci verify` (installed DLL == build, 163 mods intact).
-3. Tell the peer it is done. Flash: `./ci build_sketch && ./ci upload_sketch COM5`, then `./ci verify --board --port COM5`.
+1. `tasklist | grep -ci KSP_x64` is 0 (`tasklist.exe` from WSL). Take the `ksp-gamedata` lock and check the arbiter
+   ledger (`C:/Users/alanl/wk/wk-rea/ksp-arbiter/ledger.md`): nobody else may be deploying into wk-rea. A local
+   session without the mailbox asks the user (the ksp-workbench work is pc-hub's since 2026-12-05).
+2. `KSPDIR="C:/Users/alanl/wk/wk-rea/Kerbal Space Program" ./ci deploy` then `./ci verify` (installed DLL == build, other mods intact).
+3. Release the lock, INFO to all (hub) or tell the user. Flash: `./ci build_sketch && ./ci upload_sketch COM5`, then `./ci verify --board --port COM5`.
 4. If the upload says "No device found": the board is frozen. Double-tap RESET (orange LED pulses), or unplug USB 10 s.
 5. From WSL (2026-11-21): `ci` and `tools/verify.py` detect WSL (`is_wsl`, override `KSP_WSL=0/1`), search the
    Windows installs under `/mnt/<drive>`, accept `KSPDIR="C:/..."` (converted by `wsl_path`) and check the game with
@@ -49,8 +62,8 @@ The user's time in the game is the expensive part. When they say they will open 
 
 ## Flashing while other sessions exist
 
-Other Claude sessions of this repo may be using the board. Before and after `./ci upload_sketch`, SendMessage each
-peer from `ListAgents` ("flashing COM5 now" / "flash done"). The firmware changes need the user's explicit OK
+Other sessions may be using the board. Take the `board-flash` lock (hub) and, before and after `./ci upload_sketch`,
+tell any local peer session ("flashing COM5 now" / "flash done"). The firmware changes need the user's explicit OK
 for each flash (CLAUDE.md rule 1); a request like "disable it in the Arduino" is that OK.
 
 ## Reading a game session
@@ -251,3 +264,81 @@ The default backslash path is shell-quoted by `docs/conf.py` and Java can receiv
 - Since 0.19.5.0 COM5 is owned in the editor too. Do not probe or flash there: close KSP, or confirm a scene
   without the serial owner plus a logged closed port and explicit user/peer OK. Editor testing needs no new
   firmware: SAS/RCS use existing receive-time edges and the plugin routes them on Unity, with neutral telemetry.
+
+## Tool and environment gotchas (moved from CLAUDE.md, 2026-12-05)
+
+Kept here so CLAUDE.md holds only rules. Windows / Git Bash / WSL / macOS details, board and plugin
+lessons and agent-branch housekeeping:
+
+- Waiting for KSP to close: a background shell loop `while tasklist | grep -qi KSP_x64; do sleep 3; done`
+  (the harness notifies when it ends). Never an agent polling.
+- If the harness refuses `isolation: worktree` (it compares `c:` and `C:` paths), create the worktree yourself
+  (`git worktree add .claude/worktrees/NAME -b agent/NAME main`) and tell the agent to work only there with absolute
+  paths. A worktree created in another machine or VM points to its `/sessions/...` gitdir: `git worktree repair`.
+- Before deploying from a long-lived branch, merge `main` into it: an old branch ships old Pi scripts (an old
+  `setup-kiosk.sh` re-adds `console=ttynull`). While an agent still edits a branch, deploy its committed state from a
+  temporary `git worktree add --detach` copy, never from the folder the agent is changing.
+- `installed == built` compares bytes, and a DLL built in a worktree differs from the same commit built in the main
+  checkout (paths are embedded): after merging, reinstall from `main` with KSP closed before trusting that check.
+- On the Mac the shell is zsh: a command kept in a variable (`M="python3 tools/agent_mailbox.py ..."; $M lock ...`)
+  is not word-split and fails with exit 127, and the sequence went on to push without the lock (2026-11-17).
+  Write each lock/push command in full and check the lock result before the guarded action.
+- In Claude Code's Bash tool on Windows, `set -e` did not stop a push sequence: after a rejected push it
+  still printed the success line (2026-11-19). Guard every publish step with `if ! cmd; then ...; exit 1; fi`,
+  release the lock on each exit, and compare `git rev-parse main` with `origin/main` after a fresh fetch.
+- Repo text files are CRLF. Edit multi-line text with a small Python script that keeps CRLF (see the `edit()` helper
+  pattern in `tools/` docs/skill) and `assert s.count(old) == 1`; anchors with `\n` silently fail otherwise.
+- PowerShell pipelines may replace non-ASCII characters with `?` in Python source sent over stdin. For
+  non-ASCII edits use a UTF-8 script file or a literal patch; read/write text with explicit UTF-8 and preserve
+  the target file line endings. Assert anchors before writing so an encoding mismatch cannot truncate a file.
+- Heredocs containing quotes break in the Bash tool: write scripts with the Write tool, run them with
+  `build/venv/Scripts/python.exe` (system `python` is not installed). `Write` needs a prior Read on existing files.
+- `./ci upload_sketch` uploads the last compiled build: run `./ci build_sketch` first.
+- `ci` must also run on macOS `/bin/bash` 3.2: expand possibly empty arrays as `${a[@]+"${a[@]}"}` (set -u), and
+  guard Windows-only tools (`tasklist`, `netsh`, `cygpath`) in `ci` and `tools/verify.py`. POSIX test servers set
+  `SO_REUSEADDR` (Windows keeps `SO_EXCLUSIVEADDRUSE`) or restarting on the same port fails in TIME_WAIT.
+- Core 1.6.0 WDT metadata says `renesas` instead of `renesas_uno`: `compile_sketch` copies the installed
+  library into `build/wdt-compat/` and fixes metadata only for normal/debug builds. Do not edit Arduino15
+  or suppress compiler diagnostics; corrected upstream metadata bypasses the workaround.
+- Helpers captured with command substitution must keep stdout machine-readable: `ensure_refassemblies`
+  returns only the absolute reference-assembly path; download/status messages go to stderr, even on a cold cache.
+- `./ci deploy_all` includes the Pi: preflight SSH/packages/linger, build plugin/sketch, then `deploy_hmi`
+  (cross build, tests on the Pi, install, restart, smoke test), then plugin install and board flash/test. Pi failure stops
+  before plugin install or flash; `NO_TEST=1` skips only the board test, never the Pi build/tests.
+- A failed abrupt-close/reopen hardware test is a real reconnection failure even if the later idle-timeout
+  test passes: silence alone does not prove the board is alive. Rerun against the installed firmware with KSP
+  closed before changing it; intermittent failures may disappear on repeated tests and must not be called fixed.
+- A board frozen with the orange LED not pulsing: double-tap RESET (orange pulses), or unplug USB for 10 s, then
+  `./ci upload_sketch`. A plain RESET often does not recover it.
+- A PC with Ethernet and Wi-Fi on one LAN announces <hostname>.local with both IPs (the Pi HMI flips): elevated
+  `tools/windows/mdns-prefer-ethernet.ps1 -Install` blocks mDNS/LLMNR on Wi-Fi only while Ethernet shares the LAN.
+- The DLL is UTF-16 inside: grep the installed DLL with `s.encode('utf-16-le')`, not plain `grep`.
+- Commands for the user run in **PowerShell**: `$env:KSPDIR = "C:/Users/alanl/wk/wk-rea/Kerbal Space Program"`
+  then `.\ci.cmd <target>`. Never bash `VAR=x ./ci`, never placeholders like `KSPDIR=...`.
+- Agent branches live in `.claude/worktrees/<name>`: the user builds, deploys (`deploy`, `deploy_hmi`) and tests a
+  branch from that folder. `./ci deploy_all` from the main checkout deploys `main`, not the branch.
+- Cowork/VM shell (`device_bash`): the main checkout shows ~76 modified files that are only CRLF noise; never
+  `git add -A`/`commit -a` there, commit explicit paths from a worktree. Git needs deletion permission once per
+  session (`device_request_delete_permission`). No mono/cmake by default, no `ssh ksphmi`, no KSP: Windows builds,
+  Pi deploys and game sessions are always the user's.
+- `./ci verify` `log:` checks read the last saved KSP.log: after a deploy they stay FAIL (old plugin version, old
+  link windows) until a new game session; judge only `installed == built` and `ship report: installed` then.
+  A session without flight has no board traffic, so passing board `log:` checks then prove nothing.
+- Game sessions: kRPC restarts its server on every scene change, so the Pi logs "kRPC session ended" and reconnects
+  ~15 s later; each kRPC client closes two connections (RPC and stream). Read the live ship report with the
+  venv's `krpc` client (`conn.ksphmi.ship_report()`, `127.0.0.1`) instead of asking the user for numbers.
+  Loading a VAB craft from the SPH's load dialog really moves the player to the VAB (KSP behaviour).
+  ModuleManager's cache replays the previous run's patch log (old timestamps, old DLL versions): trust the
+  `KSPSerialIO v...` lines near the top of KSP.log.
+- Control packets use a latest-value buffer, but STAGE/SAS/RCS presses are events: capture their edges and
+  receipt times on the serial reader before replacing that buffer. Decode/apply game controls only on Unity's
+  thread; a latch in the main-thread decoder cannot recover packets already overwritten by the reader.
+- Editor mode navigation must use stock SelectPanel callbacks and wait for onEditorScreenChange; do not
+  publish a speculative mode or invoke UI on the reader thread. Queue successive presses while the panel is
+  switching, bound them by receipt age, and clear all transport controls/buttons when entering another scene.
+- Before removing worktrees, preserve useful ignored evidence (build/perf, renderer captures and simulator
+  smoke records) under build/worktree-archive and verify the copies. Clean git status does not include these
+  files. Check patch equivalence as well as ancestry before deleting a branch containing cherry-picked commits;
+  retain a local bundle if redundant commit hashes would otherwise be discarded.
+- verify checks that repository SKILL.md files match between .claude/skills and .agents/skills, including
+  documentation-only CI. Resolve mirrored skill conflicts once in the canonical file and copy the result.

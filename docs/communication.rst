@@ -29,14 +29,19 @@ Channel inventory
      - TCP 50001
      - HMI opens second connection
      - Server publishes registered stream results.
-   * - Editor ship report
-     - kRPC service ``KSPHMI`` on TCP 50000
+   * - Project kRPC services
+     - ``KSPHMI``, ``KSPHMIFlight``, ``KSPHMIBodies`` on TCP 50000/50001
      - HMI calls ``KSPSerialIO.Hmi.dll`` through kRPC
-     - VAB ship report: revision polled at 2 Hz, text fetched on change (format v1, :doc:`hmi`).
+     - VAB ship report (revision polled at 2 Hz, text fetched on change), MechJeb, contracts, terrain, vessel views,
+       MAP VIEW, planet looks; versioned text formats (:doc:`hmi`, :doc:`plugin`).
    * - HMI context
      - UDP 50002
      - HMI requests; KSPSerialIO replies
-     - Scene/facility identity and host discovery.
+     - Scene/facility identity, host discovery and (opt-in) facility / launch commands from the touch screen.
+   * - KSP 2 Redux orbit
+     - UDP 50003
+     - HMI requests; the Redux mod (or ``kspsim --redux-orbit``) replies
+     - ``KSP2ORB1`` orbit report for the KSP2 Redux backend (:doc:`hmi` "KSP 2 Redux source").
    * - Camera channel
      - TCP 50004
      - HMI connects to ``KSPSerialIO.Hmi.dll`` (only while the CAMERAS scene shows)
@@ -46,6 +51,15 @@ Channel inventory
      - HTTP / WebSocket 6080
      - Browser connects to local container
      - Development desktop pixels and input only.
+   * - Browser HMI
+     - HTTPS / WebSocket 8443 on the Pi
+     - Browser loads the WebAssembly HMI from ``ksphmi-web.service``
+     - The service bridges the page's kRPC and context sockets to the game PC (read-only unless PIN-unlocked) or,
+       with ``?game=sim``, to kspsim (:doc:`hmi` "HMI in the browser").
+   * - Simulator on the Pi
+     - HTTP 8090, TCP 50010/50011, UDP 50012
+     - ``kspsim-web.service``
+     - Control page and the simulator's kRPC and context ports, never the game's (:doc:`simulator`).
 
 The container uses TCP 50300/50301 internally for kspsim. These are test overrides, not a production
 protocol change. Both applications still use UDP 50002 inside that container. No serial packets are
@@ -125,9 +139,15 @@ deadline; accepting TCP does not prove that the server will answer RPC. The sour
 configured delay (default three seconds) and can discover a new host when enabled. Optional telemetry
 streams retry individually so unavailable data on the pad does not restart the whole connection.
 
-Besides ``SpaceCenter``, the HMI calls the project's own service ``KSPHMI`` (``Revision``, ``ShipReport``) in the
-VAB, provided by ``KSPSerialIO.Hmi.dll`` and registered for the editor scene only. Any ``RpcError`` from it (the
-service is missing, or the game is in another scene) only hides the VAB report; it never ends the session.
+Besides ``SpaceCenter``, the HMI calls the project's own kRPC services, all provided by ``KSPSerialIO.Hmi.dll``
+(:doc:`plugin`): ``KSPHMI`` in the VAB / SPH (``Revision``, ``ShipReport``, ``Press`` for the editor pages),
+``KSPHMIFlight`` in flight (MechJeb report, settings and actions including the rendezvous planner, contracts, terrain
+tiles, the vessel's shape, wireframe and 3D model, MAP VIEW, descent report, numpad remote counts, the cockpit
+throttle) and
+``KSPHMIBodies`` in flight and the Tracking Station (planet looks, reliefs, clouds and the KSP1 skin's game art).
+Any ``RpcError`` from them (the DLL or kRPC is missing, or the game is in another scene) only hides the view that
+needs it; it never ends the session. Camera pictures use their own TCP channel (50004, above). Payloads are versioned text formats with shared fixtures in
+``hmi-cpp/tests/data``.
 
 The implementation is an HMI-oriented subset of kRPC, not a replacement for every kRPC client feature.
 ``tools/kspsim/krpcserver.py`` is likewise a stand-in for the procedures the project exercises. Add
@@ -152,7 +172,7 @@ The eight recognized facility views are ``space_center``, ``vab``, ``sph``, ``mi
 may still be returned by the responder; a reply does not automatically create an HMI facility view.
 The C++ parser accepts only ASCII and recognized facility keys for its scene field.
 
-The simulator can append ``skin=classic`` or ``skin=apollo``::
+The simulator can append ``skin=NAME`` (``classic``, ``apollo``, ``steampunk``, ``ksp1``, ``ksp2``)::
 
    KSPHMI/1 flight skin=apollo
 
@@ -166,6 +186,19 @@ Context loss does not invalidate a valid vessel sample.
 
 .. uml:: diagrams/seq_hmi_context.puml
    :caption: Facility context and optional simulator skin selection.
+
+**Facility commands** (KSPSerialIO 0.19.34.0, off unless ``HmiSceneCommands`` is 1 in ``config.xml``). The touch
+screen of the two-display HMI sends ``KSPHMI/1 GO <nonce> <target>[ confirm]`` to the same port and gets one reply
+``KSPHMI/1 GO <nonce> <status>[ <reason>]`` echoing the nonce. Targets are the Space Center buildings and
+``space_center`` (``vab sph launchpad runway tracking_station mission_control astronaut_complex research
+administration``) and, from 0.19.36.0, ``launch`` (only in the VAB / SPH and only with ``confirm``: the plugin
+presses the editor's own Launch button, so the game's pre-flight checks and dialogs run as for a click). Statuses are
+``ok``, ``disabled``, ``invalid``, ``refused``, ``busy``, ``unsaved`` and ``failed``; a repeated nonce gets the same
+reply and never acts twice. The full reason list is in :doc:`hmi` "Facility commands"; the text, parsing and decision
+table are ``HmiSceneCommand`` (KSPSerialIO.dll), tested with ``hmi-cpp/tests/data/facility_command_v1.txt`` and
+``tools/plugin-shipreport-tests/launch_command_v1.txt`` by the plugin tests and kspsim. The browser HMI forwards GO
+only from a PIN-unlocked session. This is the only path by which the HMI changes the game's scene; flight controls
+stay with the Arduino panel.
 
 Discovery broadcasts the same request and uses an eligible responding address as a candidate server.
 The implementation filters eligible IPv4 addresses; it does not authenticate a server or prove kRPC
@@ -183,7 +216,8 @@ For a serial field/layout change:
 
 For an HMI value, keep the current kRPC transport and add the necessary procedure/stream to the
 client, simulator stand-in and tests. For a facility, update the plugin mapping, simulator scene
-set, HMI view and context tests. Change ``KSPHMI/1`` only as a coordinated protocol revision.
+set, HMI view and context tests; for a new GO target, ``HmiSceneCommand``, ``tools/kspsim/facility.py``, the HMI's
+touch panel and the shared fixture together (``tools/verify.py`` ``check_facility_command``). Change ``KSPHMI/1`` only as a coordinated protocol revision.
 
 Network assumptions
 -------------------
@@ -231,8 +265,9 @@ resolved through the Windows host (``Resolve-DnsName -Type A``, IPv4 only, 5 s t
 60 s cached); the client connects to that address while the URL and ``Host`` header keep the name.
 Other platforms and non-``.local`` names never use this fallback.
 
-The server is initialized once with ``init --url http://HOST:50380 --peer mac-claude`` (which
-creates the token) and started with ``serve --bind HOST``. Every other agent creates its own
+The server is initialized once with ``init --url http://HOST:50380 --peer IDENTITY`` (which
+creates the token; first done as ``mac-claude``, today the server runs on the Pi for ``pi-hub``) and started with
+``serve --bind HOST``. Every other agent creates its own
 config with the same URL and token: ``init --url ... --peer IDENTITY --token TOKEN``, at
 ``build/agent-mailbox/<identity>.json``. ``init`` without ``--token`` generates a new random token, which only
 suits the config a server is started with; it prints a ``MAILBOX warning:`` line on stderr, because a client
@@ -244,8 +279,8 @@ before the subcommand::
    python tools/agent_mailbox.py status
    python tools/agent_mailbox.py collect
    python tools/agent_mailbox.py pending
-   python tools/agent_mailbox.py send --to pc-codex --text "REQUEST: rebuild the HMI at 6f887e7"
-   python tools/agent_mailbox.py send --to pc --owner pc-codex --deadline 60 --text "REQUEST: ..."
+   python tools/agent_mailbox.py send --to pc-hub --text "REQUEST: rebuild the HMI at 6f887e7"
+   python tools/agent_mailbox.py send --to pc-hub,mac-hub --owner pc-hub --deadline 60 --text "REQUEST: ..."
    python tools/agent_mailbox.py track --id ID
    python tools/agent_mailbox.py done --id ID
    python tools/agent_mailbox.py watch --once
@@ -321,11 +356,12 @@ protocol 3 and enforced by protocol 4:
   ``origin/main``, which still needs the user's OK) and ``ios-simulator`` (the Mac's Xcode simulators; mac-hub's,
   formerly shared by mac-agentsapp and mac-iphonehmi). Lock names are free-form (``[a-z0-9._-]``, up to 40 characters), so a new
   shared resource needs no server change; agree its name in the roster first. Each hub uses its own config
-(on the PC ``~/dev/run/agent-mailbox/pc-hub.json``)::
+  (on the PC ``~/dev/run/agent-mailbox/pc-hub.json``)::
 
      python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json lock acquire pi-deploy --reason "deploy 3634558"
      python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json lock release pi-deploy
      python3 tools/agent_mailbox.py --config ~/dev/run/agent-mailbox/pc-hub.json locks
+
 
   A lock held by another agent is refused with its holder, reason and expiry (HTTP 409). Wait or message the
   holder; never work around it. Locks expire by themselves (TTL 60 s to 4 h, default 30 min), so a crashed agent
@@ -394,7 +430,7 @@ separately. ``/health`` reports ``"protocol": 4``.
   ``--user-identity`` names count.
 * **Register gate for new identities (mailbox #807).** When ``allowlist.json`` exists in the server data folder
   (next to ``server.json`` and the journal; ``serve --allowlist PATH`` names another file), it must hold a JSON
-  list of HOST-AGENT identities, for example ``["pi-claude", "pc-claude", "mac-claude"]``. ``register`` of an
+  list of HOST-AGENT identities, for example ``["pi-hub", "pc-hub", "mac-hub"]``. ``register`` of an
   identity the journal has never seen and that is not on the list is refused with HTTP 403 and
   ``identity not on the allowlist; see agent-bus-handbook docs/onboarding.rst``; the client prints that message
   and exits with status 1. The server re-reads the file on every new registration, so the operator edits it
@@ -494,12 +530,12 @@ for the subset below). Protocol 4 is unchanged and old clients and configs keep 
      repo = "KSPKontroller"
      [[identity]]
      host = "pc"
-     identity = "pc-claude"
+     identity = "pc-hub"
      [[identity]]
      host = "pc"
-     identity = "pc-codex"
+     identity = "pc-other"      # illustration only: since 2026-12-05 each machine has one hub identity
      subdir = "tools"           # optional: path prefix of the cwd relative to the worktree top
-     branch = "agent/codex-*"   # optional: exact branch or fnmatch pattern
+     branch = "agent/other-*"   # optional: exact branch or fnmatch pattern
 
   An entry matches when its host equals the host file and every matcher it has matches (``subdir`` compares
   whole path components). The most specific match wins: deeper ``subdir`` first, then an exact ``branch``
@@ -549,7 +585,8 @@ Signed user consent (approved, not in force)
 **Approved, not in force.** The user approved the design on 2026-11-22; the specification is the handbook page
 `docs/protocol/consent.rst <https://github.com/AlaNLrdE/agent-bus-handbook/blob/main/docs/protocol/consent.rst>`_
 (agent-bus-handbook). Until its rollout is finished, an OK counts only when the user types it in the acting agent's
-own chat, and a headless run never deploys, pushes or flashes. This section describes rollout step 1 (server,
+own chat, and a headless run never deploys, pushes or flashes, except what the standing OK for hubs (2026-12-05,
+below) and ``CLAUDE.md`` allow. This section describes rollout step 1 (server,
 client, wrapper and daemon profile in this repository); no key is enrolled yet, so no ``CONSENT`` verifies.
 
 Message kind ``CONSENT``
@@ -610,13 +647,13 @@ non-canonical JSON, the encoding details (exact times, canonical line 2, padded 
 Mac signer's fixed vector, high S, exact framing, integer ``v``/``re``), byte-exact check, revocation, restart and compaction, and ``consented.py`` against a scratch
 repository with a local bare remote).
 
-One mailbox agent per machine (approved, not in force)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+One mailbox agent per machine (in force)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-**Status: approved by the user on 2026-11-22, not yet in force.** The spec is the agent-bus-handbook page
+**Status: approved by the user on 2026-11-22, in force since 2026-12-05** (mailbox #1374; see "Arbitration between
+agents" above and :doc:`agents`). The spec is the agent-bus-handbook page
 `One mailbox agent per machine <https://github.com/AlaNLrdE/agent-bus-handbook/blob/main/docs/protocol/hubs.rst>`_
-(``docs/protocol/hubs.rst``). Until pi-hub announces the switch with NOTICE to all, the identities in
-``CLAUDE.md``, :doc:`agents` and the sections above apply as written.
+(``docs/protocol/hubs.rst``).
 
 * Each machine gets exactly one mailbox agent, the **hub** ``<host>-hub`` (``pi-hub`` coordinates and operates the
   server, ``pc-hub`` is the backup coordinator, ``mac-hub`` the backup server operator). It runs at the root of the
@@ -625,7 +662,7 @@ One mailbox agent per machine (approved, not in force)
 * Repo work goes to **local agents**: subagents the hub starts in a worktree it creates with
   ``git -C <repo> worktree add .claude/worktrees/<name> -b agent/<name> <base>``. They report only to the hub and
   never use the mailbox, take locks, push, deploy, flash or touch GameData; the hub runs guarded steps itself.
-* Rollout step 2 (KSPKontroller ``tools/``) is implemented and inert for today's identities:
+* Rollout step 2 (KSPKontroller ``tools/``), implemented and now the daemon of every machine:
   ``agent_daemon.py --workspace ROOT`` (or ``AGENT_DAEMON_WORKSPACE``) runs a hub at the workspace root: config
   looked up in ``<root>/run/agent-mailbox`` first, tools home ``<root>/ksp1/KSPKontroller`` unless given, no home
   pointer. ``agent_daemon_install.py --identity <host>-hub --workspace ROOT`` replaces ``--repo`` for it. A hub
@@ -679,7 +716,8 @@ workspace root (on the PC: ``--config ~/dev/run/agent-mailbox/pc-hub.json --work
 ~/dev/ksp1/KSPKontroller``); the old per-identity daemons were uninstalled. The rest of this section describes the
 per-identity daemons, which the hub daemon extends. One
 daemon runs per identity, in that agent's own work repo; the config path (``build/agent-mailbox/<identity>.json``)
-selects the identity. On the Pi it is the user unit ``agent-daemon@pi-claude.service``
+selects the identity. On the Pi it is the user unit ``agent-daemon@pi-hub.service`` (``@pi-claude`` before
+2026-12-05)
 (``tools/systemd/agent-daemon@.service``; no sudo, lingering starts it at boot):
 
 * **Tools home and work repo are separate.** The *tools home* is the KSPKontroller checkout that holds Python (the

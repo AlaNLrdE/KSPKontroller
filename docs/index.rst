@@ -3,8 +3,11 @@ KSPKontroller
 
 KSPKontroller connects a physical Arduino control panel and a Raspberry Pi flight-data display to
 Kerbal Space Program. Three production projects share this repository: UNO R4 firmware, the
-KSPSerialIO C# mod, and a C++17/SDL2 HMI. The mod exchanges binary telemetry/controls with the board;
-the HMI reads the separate kRPC mod and KSPSerialIO's UDP scene context.
+KSPSerialIO C# mod (with its kRPC services, ``KSPSerialIO.Hmi.dll``), and a C++17/SDL2 HMI. The mod
+exchanges binary telemetry/controls with the board. The HMI reads the separate kRPC mod and KSPSerialIO's UDP
+scene context; on the Pi it drives two portrait screens from one process, a touch screen that sends cockpit,
+MechJeb and facility commands and a main screen for the other scenes (or one landscape screen with every scene).
+It also runs in a browser and on iOS; ``tools/kspsim`` stands in for the game.
 
 Start with :doc:`overview` and :doc:`architecture`. Use :doc:`communication` to understand the
 channel boundaries before changing a packet, stream or scene. The development guides describe

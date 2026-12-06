@@ -1,9 +1,13 @@
 System architecture
 ===================
 
-KSPKontroller has three production projects: the Arduino panel firmware, the KSPSerialIO game mod,
-and the C++ Raspberry Pi HMI. The game is the authority for vessel state. The panel supplies physical
-control input; the HMI presents telemetry and does not issue flight-control commands.
+KSPKontroller has three production projects: the Arduino panel firmware, the KSPSerialIO game mod
+(with its kRPC extension ``KSPSerialIO.Hmi.dll``), and the C++ HMI that runs on a Raspberry Pi with one
+landscape monitor or two portrait monitors (a touch screen and a main screen). The game is the authority for
+vessel state. The panel supplies physical control input over serial. The HMI presents telemetry and, through
+its touch screen, sends commands of its own: cockpit-panel controls through kRPC, MechJeb settings and
+actions through the ``KSPHMIFlight`` service, and Space Center facility commands (including LAUNCH) on the
+scene context port. Every HMI command path is confirmed by the game's next reply, never assumed.
 
 System boundary
 ---------------
@@ -14,7 +18,12 @@ System boundary
 There are two independent telemetry paths. KSPSerialIO samples KSP into a fixed-size serial packet for
 the Arduino. The HMI obtains richer data directly from the separate kRPC mod. It does not decode the
 Arduino packet or depend on the Arduino being plugged in. KSPSerialIO also supplies a small UDP scene
-context service, because kRPC's active vessel alone cannot identify Space Center building dialogs.
+context service, because kRPC's active vessel alone cannot identify Space Center building dialogs. The same
+port accepts facility ``GO`` commands from the touch screen, but only when ``HmiSceneCommands`` is 1 in the
+plugin's ``config.xml`` (off by default). ``KSPSerialIO.Hmi.dll`` adds three kRPC services that serve what
+stock kRPC lacks: ``KSPHMI`` (VAB/SPH ship report, editor scene), ``KSPHMIFlight`` (MAP VIEW, vessel
+model and wireframe, cameras, contracts, descent terrain, MechJeb) and ``KSPHMIBodies`` (planet looks for
+MAP VIEW and the waiting screens).
 
 .. list-table:: Runtime ownership
    :header-rows: 1
@@ -29,11 +38,16 @@ context service, because kRPC's active vessel alone cannot identify Space Center
    * - ``KSPSerialIO``
      - Serial transport, Unity-side telemetry and control application, scene context.
      - The kRPC server, which is a separate mod.
+   * - ``KSPSerialIO.Hmi.dll``
+     - The ``KSPHMI``, ``KSPHMIFlight`` and ``KSPHMIBodies`` kRPC services; facility and launch commands.
+     - The kRPC server itself, or the serial link.
    * - ``hmi-cpp``
-     - kRPC client, immutable display snapshots, instrument geometry, skins and output.
-     - Arduino switches or writes to the vessel's controls.
+     - kRPC client, immutable display snapshots, instrument geometry, skins, one or two screens, touch
+       input and the commands the touch screen sends. Also built for WebAssembly (browser HMI) and iOS.
+     - Arduino switches, or any vessel state it has not read back from the game.
    * - ``tools/kspsim`` (development support)
-     - Simulated vessel state, test GUI and stand-ins for both host protocols.
+     - Simulated vessel state, Tk test GUI, web control page and stand-ins for both host protocols,
+       the HMI's kRPC services and the facility commands. Also runs on the Pi (``kspsim-web.service``).
      - Unity, real flight physics, the Pi's drivers or hardware timing.
 
 Deployment views
@@ -45,7 +59,12 @@ Deployment views
 The mod is a .NET Framework 3.5 assembly loaded by Unity/Mono. Its serial library is
 ``PsimaxSerial.dll``. The firmware is built for the UNO R4 WiFi's Renesas RA4M1. The Pi runs the
 ``ksphmi`` C++17 executable under a systemd user service; its output can use SDL kmsdrm/OpenGL or
-fall back to Linux fbdev. Configuration and deployment commands are in :doc:`building` and :doc:`hmi`.
+fall back to Linux fbdev. With both HDMI connectors connected, one ``ksphmi`` process opens two
+full-screen windows: the 15.6in touch panel on ``HDMI-A-1`` (a 1080x1920 portrait canvas) and the 16in
+main panel on ``HDMI-A-2`` (1680x2520 portrait), each with its own renderer, ``Canvas`` and ``Display``.
+With one monitor it draws one landscape screen. The Pi also serves the browser HMI
+(``ksphmi-web.service``, HTTPS 8443) and can run the simulator (``kspsim-web.service``, control page on
+8090). Configuration and deployment commands are in :doc:`building` and :doc:`hmi`.
 
 .. uml:: diagrams/deployment_desktop.puml
    :caption: Development deployment when KSP, the panel and the Pi are unavailable.
@@ -77,7 +96,8 @@ Vessel to HMI
 #. A vessel session registers streams and reads navigation, systems and orbit data.
 #. The source publishes a ``shared_ptr<const Snapshot>`` through its synchronized latest-value slot.
 #. The display thread reads that snapshot without waiting for network I/O, selects the screen and skin,
-   and draws through ``Canvas``.
+   and draws through ``Canvas`` (once per screen when there are two: the touch screen's scene, control
+   strip and status bar, and the main screen's scene).
 #. ``Output`` presents through SDL, copies software pixels to fbdev, or saves an off-screen PNG.
 
 The HMI has its own model; ``Snapshot`` is not a wire struct. Optional values distinguish unavailable
@@ -94,6 +114,20 @@ Editor ship to HMI
    the same RPC connection, fetches ``KSPHMI.ShipReport`` when the revision changes and publishes the parsed
    report in ``Snapshot.ship``.
 #. The display draws it instead of the VAB cards; without it (no DLL, no kRPC, parse error) the cards stay.
+
+Touch screen to game
+~~~~~~~~~~~~~~~~~~~~
+
+#. A finger on the touch panel arrives in panel coordinates; ``finger_to_canvas`` turns it back into the
+   portrait canvas (``rotation`` 90 or 270).
+#. COCKPIT keys become ``Command`` entries on the source worker's queue, which calls
+   ``SpaceCenter.Control`` (SAS, stage, action groups, throttle ...); a lamp lights only when the game's
+   stream reports the new value (sequence diagram in :doc:`hmi`, "Cockpit panel").
+#. MECHJEB keys call ``KSPHMIFlight.MechJebSet`` / ``MechJebAction``; the next MechJeb report shows the result.
+#. At the Space Center, the facility panel's keys send ``KSPHMI/1 GO <nonce> <target>`` on UDP 50002;
+   the plugin plans, checks and acts on Unity's main thread and answers once per nonce.
+
+These paths are independent of the panel's serial input; both show the game's resulting state.
 
 Execution and synchronization
 -----------------------------
@@ -160,8 +194,11 @@ Compatibility and design constraints
   encodes protobuf directly and uses the subset needed by the HMI.
 * The ship report text has its own version (``v=1``); the Pi rejects other versions and ignores unknown line
   kinds, so fields can be added without breaking an older display. Only ``KSPSerialIO.Hmi.dll`` depends on kRPC.
-* The serial transport can control the game. The HMI's UDP service is read-only context/discovery.
-  The kRPC server is a wider external API; the HMI's read-only behavior does not restrict other clients.
+* The serial transport can control the game. The UDP context service answers scene/discovery queries; its
+  facility ``GO`` commands act only with ``HmiSceneCommands = 1``, refuse anything outside the right scene and
+  never repeat a nonce. The kRPC server is a wider external API: the HMI's own discipline (commands confirmed
+  by the game's reply) does not restrict other clients. The browser HMI's service forwards only read-only
+  kRPC calls unless a session is unlocked with the Pi's PIN.
 * Rendering must fit the target hardware budget. Static art and glyphs are cached; target measurements
   decide whether full-frame or layer-cache rendering is faster.
 * Simulation proves logic and protocol behavior. It cannot prove electrical wiring, USB-driver behavior,

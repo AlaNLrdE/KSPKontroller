@@ -19,7 +19,8 @@ Never commit renders to the repo: they are large, and some states may carry game
 
 ## Rendering without the game
 
-* Target the Pi screen: `--size 2520x1680` with `--screenshot` (off-screen = SDL software renderer, as on the Pi).
+* Target the Pi's screens: `--dual` (two portrait canvases, below) since the Pi drives two monitors; one landscape
+  screen (a Pi with one monitor, desktops): `--size 2520x1680` with `--screenshot` (off-screen = SDL software renderer, as on the Pi).
   `--screenshot` never shows GPU-renderer differences; for those use the live SIGUSR1 shot (raspberry-pi-hmi skill).
 * Always `XDG_CACHE_HOME=<empty dir>` and `--no-audio`: both binaries read the cache first, and a cache filled by a
   real session puts game art (planet colour maps, icons, meshes) into the renders.
@@ -78,6 +79,42 @@ Never commit renders to the repo: they are large, and some states may carry game
 * Text fitters that scale the size linearly (`size * room / width`) can overflow by a few pixels now that
   upper-case text is tracked (S-008, Canvas::tracking): step down until `text_width` really fits, and let tracking
   go (Canvas::NoTracking) before a label is shortened with "...".
+
+* Two screens (the Pi's dual setup): `ksphmi --demo --dual --screenshot /abs/F.png` writes `F-touch.png`
+  (1080x1920) and `F-main.png` (1680x2520), portrait canvases as the viewer sees them; `--size` is ignored there.
+  `--flight-scene X` picks the main screen's scene, except `cockpit` / `mechjeb`, which pick the touch screen's
+  (the main screen then shows INSTRUMENTS). `--touch-sheet controls|scenes` opens the MAIN SCREEN sheet;
+  `--dual --demo-scene space_center|vab|...` gives the touch facility panel (VAB: LAUNCH!) beside the main
+  screen's portrait facility / editor screen; `--dual --demo-waiting search|lost|noflight|sim` both waiting
+  screens. MechJeb pages beyond the first sheet (RENDEZVOUS planner) only come from `KSPHMI_SHOTS=DIR
+  ksphmi_render_tests touch_portrait_mechjeb_review` (`<skin>_touch_mechjeb_*.png`, 1080x1700 scene area without
+  status bar and strip, every skin).
+
+## README screenshots (2026-12-05)
+
+The curated set in `docs/images/readme-*.png` and its provenance table live in `docs/images/README.md`; that
+file has the exact command behind each image. Rules and lessons:
+
+* No Pillow in WSL: compose and shrink with ImageMagick (`convert A -resize x1000 a.png; convert a.png
+  -background '#0b0d10' -gravity east -splice 24x0 a2.png; convert a2.png b.png +append out.png`). Plain
+  `-strip -define png:compression-level=9` is enough for flat skins (KSP1/KSP2/Classic ~100-280 KB at 1000 px
+  high); Apollo's brushed metal and Steampunk's brass need `+dither -colors 160..192` to stay under ~400 KB.
+  A resized PNG gains anti-aliasing colours and can grow: quantise after resizing, never before.
+* The normal build prints this PC's real LAN address and host name on the main waiting screen: render waiting
+  states from a `-DKSPHMI_HIDE_ADDRESSES=ON` build (configure `build/hmi-cpp-hidden` with the env of `ci`'s
+  `hmi_env`: `PKG_CONFIG_PATH`, `PKG_CONFIG_SYSROOT_DIR`, `CXXFLAGS=-I<deps>/root/usr/include/x86_64-linux-gnu`,
+  `LDFLAGS=-Wl,-rpath-link,...`; build only `--target ksphmi`, ~2 min) and run that binary from `build/hmi-cpp`
+  so `./assets` resolves. The touch screen's waiting panel shows only the demo's fixed sample `192.168.1.20`.
+* Set `HOME` to the empty cache dir as well as `XDG_CACHE_HOME` (body looks, terrain and game-art caches also
+  fall back to `$HOME/.cache`), and leave `KSPHMI_GAME_ART` unset.
+* kspsim's web control page: `python -m kspsim --headless --no-board` on spare ports (`--rpc-port 51000
+  --stream-port 51001 --context-port 51002 --camera-port 51004 --web-port 18090`), then Windows Chrome from WSL
+  `chrome.exe --headless=new --hide-scrollbars --user-data-dir='C:\Temp\X' --screenshot='C:\Temp\x.png'
+  --window-size=1280,1000 --virtual-time-budget=4000 http://localhost:18090/` (WSL's localhost is reachable from
+  Windows; the page follows Windows' dark mode). Stop kspsim by PID: `pkill -f` with a pattern that also appears
+  in your own shell command kills that shell (exit 144).
+* Docker (for the old `./ci hmi_desktop` desktop capture) is not installed in WSL: no current capture of the Tk
+  desktop exists.
 
 ## Privacy
 

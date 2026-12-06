@@ -1,12 +1,124 @@
 Raspberry Pi HMI
 ================
 
-The Arduino panel keeps KSPSerialIO and its serial port for buttons, LEDs and potentiometers. A Raspberry Pi 4
-with a monitor shows the flight data next to it: apoapsis, periapsis, altitude, speeds, orbital elements and a
-drawing of the orbit. The code lives in ``hmi-cpp/`` (C++17, SDL2); the Pi builds it from source.
+The Arduino panel keeps KSPSerialIO and its serial port for buttons, LEDs and potentiometers. Next to it a
+Raspberry Pi 4 runs ``ksphmi``, the flight display: telemetry tiles, a NavBall, the orbit, resources and staging,
+the vessel's cameras, a clickable cockpit panel, MechJeb, the real 3D vessel, contracts, KSP's map view and the
+Space Center's facilities, in five skins (KSP1 Stock, KSP2 Redux, Apollo, Classic, Steampunk). On the Pi it drives
+**two portrait monitors** from one process: a touch screen that is the only control surface while playing, and a
+large main screen. The code lives in ``hmi-cpp/`` (C++17, SDL2); it is cross-compiled on the PC and deployed to
+the Pi over SSH (``./ci deploy_hmi``). The same program also runs on one landscape monitor (a PC, a Mac, a TV), in
+a web browser and on an iPhone.
 
 For module boundaries, threads, telemetry models and extension guidance, see
 :doc:`development/raspberry-pi`. The complete TCP/UDP contracts are in :doc:`communication`.
+
+.. _hmi-setups:
+
+Display setups
+--------------
+
+The layout follows the screens ``ksphmi`` finds at start (``[display] dual``, see `Two displays`_):
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 78
+
+   * - Setup
+     - What it shows
+   * - **Two displays** (the Pi)
+     - One ``ksphmi`` drives both monitors, both mounted portrait. The **touch screen** (15.6in 1920x1080 panel on
+       board HDMI0 = ``HDMI-A-1``, turned to a 1080x1920 canvas) shows in flight COCKPIT and MECHJEB with a
+       **status bar** on top (link, top caution, vessel) and a **control strip** at the bottom (``<`` / ``>`` step
+       the main screen's scene; its name opens the **MAIN SCREEN sheet** with that scene's controls and a scene
+       picker). Outside flight it becomes a **touch panel**: the KSC facility keys at the Space Center, the craft,
+       its contracts, the editor pages and **LAUNCH!** in the VAB / SPH (`Facility commands`_), or a readable link
+       status while waiting. The **main screen** (BOE 16in 2520x1680 on board HDMI1 = ``HDMI-A-2``, turned to a
+       1680x2520 canvas, no touch) shows every other flight scene, the facility and editor screens and the waiting
+       screens in portrait layouts; it has no scene ribbon and no scene indicator, and its mode buttons are drawn
+       as status lamps, never as buttons (they are worked from the touch screen's sheet).
+   * - **One display**
+     - Any single monitor (the Pi with one screen, ``./ci hmi`` on the PC or Mac, the Docker desktop): every scene
+       in its landscape layout at the monitor's native resolution, a scene ribbon below the header and clickable
+       controls on the same screen.
+   * - **Browser**
+     - The same C++ HMI compiled to WebAssembly, served by the Pi over HTTPS (read-only unless unlocked with a
+       PIN; `HMI in the browser`_).
+   * - **iPhone**
+     - The same HMI built for iOS (:doc:`development/ios`).
+
+.. figure:: images/readme-dual-apollo.png
+   :alt: The touch screen with COCKPIT, status bar and control strip beside the main screen with INSTRUMENTS
+   :width: 100%
+
+   Two displays in flight (Apollo skin, ``ksphmi --demo --dual``): the touch screen with COCKPIT, the status bar
+   and the control strip, and the main screen with INSTRUMENTS in its portrait layout (status lamps, no ribbon).
+
+.. figure:: images/readme-instruments-classic.png
+   :alt: INSTRUMENTS in the Classic skin on one landscape display
+   :width: 100%
+
+   One display (Classic skin, 1680x1120): the same scene in its landscape layout with the scene ribbon.
+
+Scenes. In flight there are ten scenes; the order is the ribbon's on one display:
+
+.. list-table::
+   :header-rows: 1
+   :widths: 18 18 64
+
+   * - Scene
+     - Two displays
+     - Content
+   * - INSTRUMENTS
+     - main
+     - telemetry tiles, NavBall, resources, NEXT EVENTS, staging, ORBIT and VESSEL thumbnails
+       (:ref:`INSTRUMENTS <hmi-instruments>`)
+   * - CAMERAS
+     - main
+     - the vessel's cameras streamed from the game (:ref:`CAMERAS <hmi-cameras>`)
+   * - COCKPIT
+     - touch
+     - a clickable switch panel: SAS modes, staging and abort, systems, action groups, throttle, warp, view
+       (:ref:`cockpit panel <hmi-cockpit>`)
+   * - MECHJEB
+     - touch
+     - MechJeb's modules as a list, each with its own page; ascent, maneuvers, rendezvous autopilot and planner,
+       docking, landing and more (:ref:`MechJeb scene <hmi-mechjeb>`)
+   * - ORBIT
+     - main
+     - the orbit in an inertial view, a side view and the system zoom, with nodes, target and encounters
+   * - DOCKING
+     - main
+     - port alignment and approach (:ref:`DOCKING <hmi-docking-scene>`)
+   * - VESSEL
+     - main
+     - the real 3D vessel or a wireframe, with fuel, heat and state colours (:ref:`VESSEL <hmi-vessel-scene>`)
+   * - CONTRACTS
+     - main
+     - active contracts, their requirements and completion pop-ups (:ref:`CONTRACTS <hmi-contracts>`)
+   * - MAP VIEW
+     - main
+     - KSP's map view: planets with the game's own colours, relief and clouds, patched conics, nodes, vessels;
+       it can follow the game's camera (:ref:`MAP VIEW <hmi-map-view>`)
+   * - GLANCE
+     - main
+     - the few values read in a glance at hero sizes (`GLANCE scene`_)
+
+DESCENT (a ground map of the real terrain inside INSTRUMENTS and ORBIT, :ref:`hmi-descent`) and a kerbal on EVA
+(:ref:`hmi-eva`) are states of those scenes, not scenes of their own. Outside flight the HMI shows the Space
+Center and each facility, the VAB / SPH ship report and editor pages, the Tracking Station's fleet, and the
+waiting screens (LINK SEARCH, LINK LOST, NOT IN FLIGHT; `Facility and waiting screens`_).
+
+**Input.** On the Pi the touch screen is the only control surface; there is no keyboard. The HMI's own Ctrl
+shortcuts and the plugin's numpad scene remote are **off by default** (``[input] hmi_shortcuts``,
+``HmiNumpadRemote``; `Remote keyboard`_), so neither interferes with the game. Changing the game (SAS, staging,
+facility doors, LAUNCH!, MechJeb) from the HMI also needs the plugin's opt-in settings (:doc:`plugin`).
+
+**Without the game.** ``ksphmi --demo`` flies a demo vessel, ``--dual`` opens both portrait screens as two
+windows, ``--screenshot F --size WxH`` renders off-screen (``--dual --screenshot F.png`` writes ``F-touch.png`` and
+``F-main.png``), and ``./ci sim`` serves the real protocols from the simulator (:doc:`simulator`).
+
+
 
 Why kRPC and not KSPSerialIO
 ----------------------------
@@ -14,12 +126,17 @@ Why kRPC and not KSPSerialIO
 KSPSerialIO serves exactly one serial port (the first board that answers the handshake), and the Pi would have
 to pretend to be a USB serial device. Instead the Pi talks over the LAN to the `kRPC <https://krpc.github.io/krpc/>`_
 mod running inside KSP. kRPC gives far more than ``VesselData`` (any vessel, orbit, body or part value) and can
-also send commands, so touch controls can be added later without touching the plugin or the firmware.
+also send commands. What stock kRPC lacks (the VAB report, MechJeb, the vessel model, body looks, map camera,
+flight keys) the plugin's own ``KSPSerialIO.Hmi.dll`` adds as kRPC services; the scene context and the touch
+screen's facility commands use the plugin's UDP port 50002 and the camera pictures their own TCP port 50004.
 
 .. code-block:: text
 
    KSP (PC) --- KSPSerialIO --- USB serial (COM5) --- Arduino UNO R4: buttons, LEDs, LED matrix
-            \-- kRPC server --- TCP 50000/50001 over the LAN --- Raspberry Pi 4: HDMI monitor
+            |-- kRPC server (+ KSPHMI services) --- TCP 50000/50001 --\
+            |-- scene context / facility commands --- UDP 50002 -------+-- LAN -- Raspberry Pi 4: ksphmi
+            \-- camera channel --- TCP 50004 -------------------------/          HDMI-A-1 touch, HDMI-A-2 main
+
 
 How it works
 ------------
@@ -41,8 +158,12 @@ The two application roles are:
   runs, the canvas and every size-dependent cache are rebuilt for the new size. ``--size`` only sizes
   off-screen frames (``--screenshot``, ``--bench``, ``--offscreen``) and ``--windowed`` exists only for the
   virtual-desktop test harnesses (``tools/hmi-container``).
-* **keyboard** (``src/keyboard.cpp``): the HMI's keyboard is a remote KSP keyboard with the game's default
-  flight bindings, on any platform (Pi, PC, Mac, Linux). See :ref:`hmi-keyboard`.
+* **input**: touches and mouse clicks on the scenes, the control strip and the touch panel (``src/touchinput.cpp``,
+  ``controlstrip.hpp``, ``touchsheet.hpp``, ``facilitytouch.hpp``); actions that change the game are queued for the
+  telemetry thread, which sends them over kRPC or UDP. A keyboard on the HMI's own computer is a remote KSP
+  keyboard with the game's default flight bindings (``src/keyboard.cpp``, :ref:`hmi-keyboard`); the Pi has none.
+* **screens**: one ``Display`` per screen. With two displays each screen has its own SDL window, renderer,
+  ``Canvas`` and skin caches (`Two displays`_).
 
 **Text sizes** (style review S-001, owner 2026-12-05). A text size in the code is a nominal size in layout units
 (1u = 1 % of the screen height): ``Canvas::font`` opens the face at ``int(0.6875 * int(size * u))`` points. It is
@@ -66,184 +187,374 @@ The render test ``type_ramp_cap_heights_meet_their_targets`` checks every shared
 The approved 3.2u STALE tag and scene indicator have a cap of 1.55u, so they subtend 11 arcmin (not 16): their
 size stays, only the rationale changed. Crimson Pro needs about 21 % larger sizes for the same caps.
 
-.. _hmi-keyboard:
 
-Remote keyboard
----------------
+Two displays
+------------
 
-This is the keyboard of the computer the HMI itself runs on (SDL key events of the HMI's own window: a desktop
-HMI on the Mac, Linux or the PC, or a USB keyboard on the Pi), never the game PC's keyboard while KSP has the
-focus: KSP's window gets those keys and the HMI never sees them. The only path from the game PC's keyboard to the
-HMI is the plugin's numpad scene remote below, off by default since plugin 0.19.37.0.
+The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portrait (user decisions and the
+dual-display review of 2026-12-05, ``docs/design-reviews/dual-display-review-20261205.md``). COCKPIT and MECHJEB
+have portrait layouts on the touch screen; on the main screen all eight of its flight scenes, the facility and
+editor screens and the waiting screens have portrait layouts:
 
-Keys follow KSP's default flight bindings (read from ``GameSettings`` in ``Assembly-CSharp.dll``), letters and
-digits by the character on the user's layout, ``, . /`` also by physical position.
+* **Touch screen**, board HDMI0 = DRM connector ``HDMI-A-1``: the 15.6in 1920x1080 touch panel (wch.cn
+  27c0:0859, hid-multitouch), turned 90 degrees to a 1080x1920 canvas. In flight it shows COCKPIT and MECHJEB plus a
+  **control strip** along the bottom: ``<`` / ``>`` step the main screen's scene, its name opens a picker of
+  every main-screen scene (one row each, just above the strip), and COCKPIT / MECHJEB pick the touch screen's own
+  scene. Buttons are at least 90 px (about 12 mm); while the picker is open any press outside a row closes it.
+  While playing this panel is the only way to operate the Pi. The strip and its picker exist **only in flight**
+  (user, 2026-12-05): outside flight the touch screen shows that scene's own controls (see `Facility commands`_). In
+  flight the scene name opens the **MAIN SCREEN sheet** (D-001) and a **status bar** runs along the top (D-002); see
+  *Touch sheet and status bar* below.
+* **Main screen**, board HDMI1 = ``HDMI-A-2``: the BOE 2520x1680 (3:2, no touch), turned 90 degrees to a
+  1680x2520 canvas. Every other flight scene (INSTRUMENTS, CAMERAS, ORBIT, DOCKING, VESSEL, CONTRACTS, MAP VIEW,
+  GLANCE, with DESCENT and EVA inside them) and the facility / editor screens. The numpad remote, when turned on
+  in the plugin (``HmiNumpadRemote``), acts on it; the HMI's Ctrl shortcuts are always off with two displays.
 
-**HMI shortcuts off by default** (user, 2026-12-05: the touch screen runs the scenes and the HMI, and the
-shortcuts interfered with the game). The Ctrl rows of the table (Ctrl+1 ... Ctrl+0, Ctrl+".", Ctrl+M,
-Ctrl+"+" / Ctrl+"-") work only with ``[input] hmi_shortcuts = true`` in ``config.toml`` / ``config.local.toml``
-and one display; with two displays (``[display] dual``) they are always off. Off, such a chord does nothing: no
-HMI action, nothing sent to KSP, and that Ctrl press never ramps the throttle. The log says which at start:
-``keyboard: HMI Ctrl shortcuts on`` / ``off ([input] hmi_shortcuts)`` / ``off (two displays)``. Every other key
-in the table (KSP's flight keys) keeps working in the HMI window, as does the MechJeb keypad's typing:
+With exactly one monitor connected nothing changes: one screen, every scene, the landscape layouts.
+
+* **Touch screen**: scene content only. Its flight scenes draw no header (vessel, status, LIVE) and no scene
+  ribbon (``Canvas::touch_panel``): the control strip is the navigation, so no tab there can switch a scene the
+  touch screen does not own. In flight COCKPIT and MECHJEB use **portrait layouts** that fill the 1080x1760
+  canvas above the strip (``cockpit_layout`` / ``mechjeb_layout`` when ``touch_panel`` and taller than wide), with
+  their own unit (since D-002 the canvas is 1080x1700, between the 60 px status bar and the strip): the canvas is 92u wide (1u = 11.7 px, about 2.1 mm on the 15.6in panel, as on the main screen),
+  so the type ramp and the census floor read the same. COCKPIT: ATTITUDE CONTROL across the width, STAGING &
+  ABORT beside RECOVERY, SYSTEMS beside ACTION GROUPS, then THROTTLE · TIME WARP · VIEW in two rows; vertical
+  sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB (redesign approved
+  by the user, 2026-12-05): a 7.8u page bar, then either the **module list** or one module's page at full height.
+  The list (``MechJebInput::home``, ``--mechjeb-page menu``) is nine full-width rows, title and one-line description,
+  in flight-phase order (``MJ_HOME_ORDER``: ASCENT, MANEUVER PLANNER, NODE EXECUTOR, RENDEZVOUS, DOCKING, LANDING,
+  TRANSLATRON, SPACEPLANE, SMART A.S.S.); a green bar, dot and FLYING / RUNNING while that module's autopilot runs;
+  dimmed with the reason when it cannot act now (``mj_module_unavailable``: RENDEZVOUS / DOCKING without a target,
+  LANDING on the ground, NODE EXECUTOR without a node). A row opens its page; every page has **< MODULES** at the
+  bar's left (``MjControl::Back``). The bar's right end holds a red **DISENGAGE** (``all.disengage``) drawn and
+  answering only while an autopilot runs (``mj_any_engaged``), else MechJeb's state. Leaving the scene and coming
+  back reopens the last module (``MechJebInput::reset``). Without MechJeb data one sentence covers the page
+  ("MECHJEB NOT ON THIS VESSEL", "MECHJEB IS NOT INSTALLED", "NO MECHJEB DATA"). The module page is one column with
+  1.7 times taller rows (7.8u; readouts keep 1u) and, when it needs several sheets, a full-width PAGE n/m key naming
+  the next sheet's first group. RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
+  DISENGAGE, final distance, max phasing orbits, max closing speed, auto-warp, status) and PLANNER (target and
+  current orbit Pe x Ap, relative inclination, time to and separation at closest approach, MechJeb's message, ALIGN
+  PLANES, ESTABLISH NEW ORBIT AT [km], INTERCEPT WITH HOHMANN TRANSFER, MATCH VELOCITIES AT CLOSEST APPROACH, GET
+  CLOSER, REMOVE ALL NODES, auto-warp), one sheet each on the touch screen and side by side on one landscape screen.
+  Planner buttons need no ARM (they only place nodes, like CREATE NODE). Every button is at least 90 px both ways.
+  Outside flight the touch screen has no strip and draws its own portrait **touch panel** over the
+  whole 1080x1920 canvas (`Facility commands`_); ``main.cpp`` rebuilds the touch view on each change (log
+  ``display touch: portrait layout`` / ``landscape layout`` / ``touch panel``), carrying the contract popup queue over.
+* **Main screen**: in flight all eight of its flight scenes (INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL, CAMERAS, DOCKING, CONTRACTS) use **portrait layouts** filling the 1680x2520 canvas
+  (``set_main_portrait``: the canvas is 107u wide, 1u = 15.7 px = 2.11 mm on the 16in BOE panel, the unit of the
+  text-size census, so the type ramp keeps its physical sizes; ``main_portrait(c)``). Outside flight the facility screens (Space
+  Center, each building, the Tracking Station; ``has_main_portrait_screen``) are portrait too: the title, then the
+  SPACE PROGRAM strip in two rows (``PROGRAM_STRIP_PORTRAIT_U``), the building's data and the checklist's three cards
+  each across the width (``facility_portrait``); the Tracking Station's radar across the width (as large as in
+  landscape) above the fleet list. Render: ``ksphmi --dual --demo-scene space_center|tracking_station|... --screenshot
+  F.png``. The editor (VAB / SPH with a ship report) too:
+  construction stacks the delta-v group (or KSP1 / KSP2's STAGES) across the width above DESTINATIONS and VEHICLE,
+  the actions / crew / cargo pages stack their two tables (``--demo-scene vab [--demo-editor actions|crew]``).
+  The waiting screens too (2026-12-05: closing the game left LINK SEARCH letterboxed on the main screen): LINK
+  SEARCH, LINK LOST, NOT IN FLIGHT and the SIMULATOR's LINK SEARCH, in every skin, keep their type sizes and wrap
+  their sentences to the width (``wrap_words``). Classic: a 1.8 times larger illustration under the header, the
+  headline and sentences below it; Apollo / Steampunk: the TELEMETRY LINK frame down to the build line, the dial 1.75
+  times larger, the annunciator under it; KSP1 / KSP2: LINK SEARCH across the width, LINK STATUS and CONNECTION side
+  by side below it, detail, network and build lines at the foot (their SIMULATOR badge moves into the header's
+  second row, clear of slot B). Render: ``ksphmi --dual --demo-waiting search|lost|noflight|sim --screenshot F.png``.
+  No main-screen state is letterboxed now (``has_main_portrait_screen`` is every state outside flight;
+  test_screenshots.py checks each waiting state, a facility and the editor). The boot splash and intro are not
+  ksphmi's dual screens (``ksphmi-splash.service`` on the framebuffer, mpv on DRM, before ksphmi starts) and are
+  unchanged. ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
+  ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: vessel name
+  and body / situation, then clock or odometer and status; Classic: name, then body / situation and clock;
+  Steampunk: plates, then its lamps). **No scene indicator and no scene ribbon** on the main screen (user,
+  2026-12-05: the touch screen's strip and MAIN SCREEN sheet already pick its scene; ``Canvas::main_of_two``):
+  INSTRUMENTS' header has no arrows and no "INSTRUMENTS 1/8" (``scene_indicator`` is empty, so its arrows take no
+  click), the vessel name takes the freed room from the left (KSP1 / KSP2 at the 3.4u of slot A as on their other
+  scenes, Apollo's vessel window from the left edge, Classic up to the clock), and ``ribbon_layout`` has no tabs
+  (no tab click either) with an empty ribbon at 10.8u, so every scene's panels start at 12.4u as INSTRUMENTS' do.
+  One screen keeps both.
+  **Controls are status lamps on the main screen** (D-007 of the dual-display review, 2026-12-05): nothing there can
+  be touched (the MAIN SCREEN sheet works the scenes' controls), so the main screen keeps showing which mode is
+  active but draws no button affordance and no key hint. INSTRUMENTS' NavBall rows (KSP1 / KSP2's SAS RCS ORBIT
+  SURFACE TARGET and HOLD ... NODE, Classic's SAS mode gadgets) and the VESSEL panel's REAL / WIRE / FUEL / HEAT /
+  STATE, and the scenes' lamps (ORBIT's SIDE VIEW / SYSTEM, MAP VIEW's FOLLOW GAME / FREE / FOCUS / RESET VIEW /
+  ZOOM, VESSEL's 3D and modes, CAMERAS' PREV / NEXT, CONTRACTS' NEXT PAGE, DOCKING's lamps, KSP's VAB page row) are
+  drawn as lamps: unlit, a recessed dark well with a dim legend (Classic ``theme::BG``; KSP1 / KSP2 a faint rim
+  instead of the raised rail, face and highlight line, ``Paint::indicator``); lit, a flat face in the mode's colour.
+  Controls without a state are not drawn at all (user, 2026-12-05): CAMERAS' PREV / NEXT (the camera list starts
+  under the title instead), CONTRACTS' NEXT PAGE (the page number stays where it was; pages turn by themselves) and
+  MAP VIEW's FOCUS / RESET VIEW / ZOOM IN / ZOOM OUT (the data rows start under FOLLOW GAME / FREE). Test
+  ``main_screen_of_two_draws_no_action_keys_and_no_key_hints`` checks every main scene in every skin for action keys and
+  key hints (Ctrl+n, CTRL -, Alt+n). Apollo's annunciators and
+  Steampunk's jewels already are lamps and keep their look. No key caps (``CockpitPainter::keycap`` draws nothing
+  there) and no MAP VIEW "DRAG / NUMPAD" hints. Their clicks do not act (``Display::instruments_hit``,
+  ``orbit_hit``, ``vessel_hit``, ``cameras_hit``, ``contracts_hit``, ``docking_hit``, ``glance_hit`` answer nothing;
+  ``map_hit`` keeps only the view itself). One screen keeps its buttons and key caps. Test:
+  ``main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin``.
+  INSTRUMENTS (``instruments_portrait``, also behind ``flight_layout`` so the SAS buttons, STALE tags and the
+  contract popup follow): the telemetry tiles across the width (Classic in four columns), the NavBall across the
+  width with a larger globe (``Navball::globe_geometry``; about 15-28 % larger radius than in landscape), then
+  RESOURCES / NEXT EVENTS / STAGING down the left column and ORBIT (taller than in landscape) above VESSEL on the
+  right. A kerbal on EVA, KSP 2 (no STAGING) and S-022's KERBAL card reflow inside the same columns. GLANCE
+  (``glance_scene_layout``): the caution band, NEXT EVENT and ALTITUDE / VERTICAL across the width, then the apsis
+  row and the THROTTLE / LOWEST RESOURCE / SAS row; its big values are 1.3x their landscape size. ORBIT
+  (``orbit_scene_layout``): the view across the width (taller than the landscape scene's), ORBIT DATA below it in
+  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one), then PORTS across the width, APPROACH (as wide as the landscape column) beside ALIGNMENT ERRORS, and the five lamps along the foot. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
+  ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
+  never smaller than in landscape, SAS lamps and scene lamps reached through rotation 90 and 270 without acting, no
+  scene indicator, ribbon or tab click on the main screen).
+  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|contracts|docking|cameras|vessel|map --screenshot F.png``. The strip's ``<`` / ``>`` / picker list only the main screen's own scenes
+  (``Canvas::scene_mask``); one screen keeps all ten in its ribbon and INSTRUMENTS' counter.
+  A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
+
+**Touch sheet and status bar** (D-001, D-002, D-003 of the dual-display review, 2026-12-05; ``touchsheet.hpp``,
+``touchstatus.hpp``). Both are painted on the strip's overlay and only on the touch screen of two displays; one
+screen is unchanged.
+
+* **MAIN SCREEN sheet** (D-001). The main screen has no touch, so the controls its scenes draw are offered here.
+  Tapping the scene name on the strip opens (or closes) a sheet sitting on the strip: a title
+  (``MAIN SCREEN · MAP VIEW``), the tabs **CONTROLS** / **SCENES** and **CLOSE**, then large buttons (>= 100 px
+  tall) for the main screen's current scene. The SCENES tab is the picker (one row per main-screen scene; a pick
+  closes the sheet). CONTROLS per scene: VESSEL and INSTRUMENTS: REAL / WIRE / FUEL / HEAT / STATE and 3D MODEL /
+  WIREFRAME (dimmed in REAL / WIRE or without a 3D view); ORBIT: SIDE VIEW / SYSTEM; MAP VIEW: FOLLOW GAME / FREE,
+  FOCUS (vessel, body, target), RESET VIEW, ZOOM OUT / ZOOM IN and an arrow pad that replaces the drag (each press
+  turns the camera as a drag of a twelfth of the view, 15 degrees, through ``MapControl::drag``); CAMERAS: PREV /
+  NEXT and one row per camera (``n/N name``, up to six around the selected one; "NO CAMERAS ON THIS VESSEL"
+  without); CONTRACTS: PREV PAGE / NEXT PAGE. DOCKING and GLANCE have no controls: the sheet opens on SCENES.
+  Lit buttons repeat the state (mode, view, camera). Every button carries the main scene's own hit (``MapHit``,
+  ``OrbitHit``, ``VesselHit``, ``CamerasHit``, ``ContractsHit``; ``ContractsHit::PrevPage`` is the sheet's only
+  addition) and ``main.cpp`` hands it to the same handler a click on the main screen uses (``orbit_action``,
+  ``vessel_action``, ``map_action``, ``cameras_action``, ``contracts_action``), which go on through ``apply_keys``
+  like Ctrl+0..9. The sheet is modal but brief: the cockpit above it is dimmed and a press there only closes it
+  (never a cockpit command), COCKPIT / MECHJEB on the strip close it, ``<`` / ``>`` keep it open for the new scene,
+  and it closes by itself after 10 s untouched or when flight ends. Log: ``click: strip sheet open``,
+  ``click: sheet map``, ``touch sheet closed (idle or out of flight)``. ``--touch-sheet controls|scenes`` starts
+  with it open (screenshots).
+* **Status bar** (D-002). The touch screen's flight scenes draw no skin header, so a 60 px bar
+  (``status_bar_height``: h / 32) across the top of the portrait canvas carries its state; COCKPIT and MECHJEB
+  fill the 1080x1700 between bar and strip (every button still >= 90 px). Left to right: the link lamp (LIVE
+  green, ``STALE 12s`` amber, SEARCHING / LINK LOST) with the SIMULATOR badge (moved here from the scene's centre
+  badge), the top caution of the shared order in long words (``PE SURFACE`` on a red band with a square, the others
+  amber with a triangle, ``+N`` for the hidden ones, ``NO CAUTION`` dark) computed from the same inputs as the main
+  header in the current skin (``caution_fuel``: KSP1 / KSP2 judge the lowest native propellant), then the vessel
+  and its situation. The overlay is repainted only when the bar's text changes. Out of flight (landscape
+  letterbox) there is no bar.
+* **Popups** (D-003). In dual mode the touch screen's Display neither queues nor draws contract popups
+  (``Display::contract_popup`` returns on a ``touch_panel`` canvas), so no press on a control is taken as a
+  dismiss; the main screen shows them as before (held during burns, R-013). While the main screen shows one, the
+  status bar's right slot shows it as one line (``CONTRACT COMPLETED · Rescue ...``,
+  ``ContractPopups::shown``); a tap on that line dismisses it on both screens; a tap elsewhere on the bar does
+  nothing. The SIMULATOR badge is the only other overlay and lives in the bar.
+
+Tests (``ksphmi_render_tests``): ``touch_layout_keeps_a_status_bar_above_the_portrait_scene``,
+``touch_sheet_hits_every_button_through_both_rotations`` (every main scene, both tabs, rotation 90 and 270, each
+button >= 90 px, its action from a finger on its centre), ``touch_sheet_paints_in_every_skin_overlay``,
+``touch_status_bar_shows_the_header_caution_and_link`` (LIVE, PE SURFACE +1, PE ATMO, STALE / NO DATA, SIMULATOR,
+the skin's fuel input, the notice and its tap) and ``contract_popups_go_to_the_main_screen_only_in_dual_mode``
+(five skins). ``KSPHMI_SHOTS`` saves ``dual_touch_sheet_*.png`` and ``dual_touch_status_*.png``.
+
+Settings (``hmi-cpp/config.toml``; override in ``~/dev/run/ksphmi/config.local.toml``)::
+
+   [display]
+   dual = "auto"            # auto: two screens on the Pi console when both connectors are connected
+                            # on: always (desktop: two windows); off: one screen whatever is connected
+   [display.touch]
+   connector = "HDMI-A-1"   # DRM connector name, or an SDL display index "0", "1"
+   rotation = 90            # 90 | 270 (0 = not turned): clockwise turn of the picture on the panel
+   scale = 1.0              # render scale 0.25-1 of the scene (the GPU stretches it)
+   idle_fps = 10            # full redraws per second while untouched (0 = [display] fps)
+   scenes = "cockpit,mechjeb"
+   size = "1920x1080"       # panel size for off-screen frames and desktop windows only
+   [display.main]
+   connector = "HDMI-A-2"
+   rotation = 90
+   scale = 1.0              # e.g. 0.75 if the GPU runs short
+   idle_fps = 0
+   scenes = ""              # "" = every flight scene the touch screen does not list
+   size = "2520x1680"
+
+If a monitor is mounted the other way round, set that screen's ``rotation = 270``.
+
+**How it works** (``hmi-cpp/src/main.cpp`` ``Screen`` / ``open_screens``, ``dualscreen.hpp``,
+``controlstrip.hpp``). ``dual = "auto"`` takes two screens only on a console (no ``DISPLAY`` /
+``WAYLAND_DISPLAY``), with an SDL output, when both connectors read ``connected`` in ``/sys/class/drm``. SDL 2.32's
+KMSDRM driver (checked in its source) opens the first DRM card with a connected connector and adds one SDL display per
+connected connector in ``drmModeGetResources`` order (connector id: ``HDMI-A-1`` 35, ``HDMI-A-2`` 44 on the Pi);
+displays have no names, so ``pick_display`` takes the connector's position and checks it against that display's
+size, falling back to the one display whose size is the connector's preferred mode (the first line of its sysfs
+``modes``). KMSDRM keeps one GBM/EGL surface and CRTC per window and page-flips each window on its own, so each
+screen is a full-screen SDL window with its own GL renderer (its own Canvas, Display, skin caches and textures). The
+log names the choice: ``display touch: connector HDMI-A-1 -> SDL display 0 (connector order, size matches)``. Any
+failure (fewer displays, no GPU renderer, a window that does not open) falls back to one screen as before.
+
+Each screen's Display draws into a render-target texture of the scene's size times ``scale``
+(``Canvas::set_screen``: ``set_target(nullptr)`` inside the painters returns to that texture, not to the window).
+Before present, ``Screen::compose`` clears the window and copies the scene texture, and on the touch screen the
+strip overlay (a transparent canvas-sized texture repainted only when the strip changes), with
+``SDL_RenderCopyExF`` turned by ``rotation`` degrees about the destination centre (``panel_dest``). Fingers arrive
+in panel (landscape) coordinates, normalised 0..1; ``finger_to_canvas(nx, ny, pw, ph, rotation)``
+(``touchinput.hpp``) turns them back: with 90 the canvas's top-left corner is the panel's top-right corner. A press
+on the strip acts there; elsewhere it is scaled into the scene's own pixels and handled as on one screen. Each
+start logs ``display <name>: <w>x<h> rot <deg> scale <s>`` and the scene rectangle; the per-minute ``perf`` line
+is per screen (``perf (touch): ...``). ``SIGUSR1`` saves both portrait canvases as the viewer sees them (not
+turned): the main screen's as ``ksphmi-shot.png`` (the name single-screen diagnostics already read) and the touch
+screen's as ``ksphmi-shot-touch.png``. Each full-screen window asks for its connector's native mode (the first in
+``/sys/class/drm/*/modes``) when KMSDRM's desktop mode differs: with two monitors the console left the 2520x1680
+panel at 1920x1080. Sizes are always measured on the window, never on the selected render target (SDL2's
+``SDL_GetRendererOutputSize`` answers the target's size).
+
+**Testing without the Pi.** ``ksphmi --demo --dual`` opens two portrait desktop windows side by side (mouse clicks
+on the strip work); ``--dual-rotated`` opens windows shaped like the panels with the pictures turned as on the
+Pi. ``ksphmi --demo --dual --screenshot out.png`` writes ``out-touch.png`` (1080x1920) and ``out-main.png``
+(1680x2520) off-screen; ``--flight-scene mechjeb`` (or ``cockpit``) starts the touch screen there. ``SDL_VIDEODRIVER=dummy`` runs the window path headless. Tests: ``touch_finger_on_a_panel_turned_*``
+and ``dual_screen_*`` in ``ksphmi_tests``; in ``ksphmi_render_tests`` ``dual_screen_*`` (the turned copy on the
+software renderer, the strip painter, the screen texture; ``KSPHMI_SHOTS`` saves the strip and picker),
+``touch_screen_*`` and ``main_screen_ribbon_*`` (no header or tab on the touch screen, the main screen's own scenes)
+and ``touch_portrait_*`` (every control placed, at least 90 px, taps through both rotations, text inside its group and
+above the census floor, every MechJeb page and sheet, five skins); and
+``tests/test_screenshots.py`` (both portrait frames from the CLI with an empty ``XDG_CACHE_HOME``).
+
+**Cost and open points.** The main screen's portrait scene is as many pixels as one 2520x1680 screen, and the
+touch screen's portrait scenes add 1080x1700 below the 60 px status bar, plus one full-panel textured copy per
+screen and frame and one strip overlay copy; each window waits for its own page flip, so two windows at 60 Hz still
+allow the 30 fps loop. The touch screen redraws at ``idle_fps`` while nobody touches it (an interaction, a held
+cockpit control, a popup or MechJeb activity draws every tick). Every skin's static art exists once per screen (GPU
+memory roughly doubles for it). The first Pi run with both monitors (build 176879a) found the native-mode and
+re-layout problems described above, fixed since; the post-deploy smoke test passes on the dual-display Pi. Still to
+confirm on the Pi: the touch orientation on the mounted panel (``rotation = 270`` if it is reversed) and GPU time
+with both screens (the per-screen ``perf (touch)`` / ``perf (main)`` lines). Rollback without a deploy:
+``dual = "off"`` in ``config.local.toml``.
 
 
-.. list-table::
-   :header-rows: 1
-   :widths: 30 70
+Facility commands
+-----------------
 
-   * - Key
-     - Action (flight unless noted)
-   * - ``T`` / ``R``
-     - SAS / RCS toggle (kRPC ``Control``). In the VAB: ``KSPHMI.Press``, the board's editor navigation (SAS next
-       screen, RCS previous)
-   * - ``F`` (held)
-     - SAS inverted while held (toggle on press and release)
-   * - ``Z`` / ``X``
-     - throttle full / cut (``KSPHMIFlight.SetThrottle``)
-   * - Left Shift / Left Ctrl (held)
-     - throttle up / down at KSP's rate, 50 % per second (``KSPHMIFlight.NudgeThrottle``); Ctrl starts after
-       0.25 s and never for a Ctrl+digit chord
-   * - ``W S`` / ``A D`` / ``Q E`` (held)
-     - pitch / yaw / roll
-   * - ``H N`` / ``I K`` / ``J L`` (held)
-     - translate forward-back / down-up / left-right
-   * - Space, Backspace
-     - stage (``Control.ActivateNextStage``), abort
-   * - ``G`` / ``U`` / ``B`` (held)
-     - gear toggle / lights toggle / brakes while held
-   * - ``1`` ... ``0``
-     - custom action groups 1 ... 10
-   * - Alt (Option) + ``1`` ... ``0``
-     - SAS mode in the HMI's SAS MODE order: HOLD, PRO, RET, N+, N-, R+, R-, TGT, ANTI, NODE
-   * - ``,`` / ``.`` / ``/``
-     - time warp down / up / to 1x: physics warp while it is active or rails warp is not allowed, rails
-       otherwise (kRPC's rails setter also cuts the throttle, so physics warp is stopped through its own factor)
-   * - ``M``
-     - map view toggle (kRPC ``Camera.Mode``: ``Map`` enters it, any other mode only leaves it, keeping the
-       flight camera)
-   * - F5 / F9 (held 1 s)
-     - quicksave / quickload
-   * - Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5
-     - classic / apollo / steampunk / ksp1 / ksp2 skin until the HMI exits, over the context reply and ``[display] skin``
-   * - Ctrl+M
-     - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
-       KSP's map view) and never ramps the throttle
-   * - Ctrl+6 / Ctrl+7
-     - :ref:`MAP VIEW <hmi-map-view>`: FOLLOW GAME / FREE camera, next focus (vessel, its body, the target); Ctrl+7
-       steps the focus only on MAP VIEW and is the VESSEL 3D / wire switch on every other scene; on
-       :ref:`CAMERAS <hmi-cameras>` Ctrl+6 / Ctrl+7 are the previous / next camera
-   * - Ctrl+0
-     - VESSEL drawing: next mode, REAL, WIRE, FUEL, HEAT, STATE (``--vessel-mode M`` picks the first one;
-       ``--vessel-heat`` = ``--vessel-mode heat``)
-   * - Ctrl+"."
-     - VESSEL drawing: REAL; pressed again, back to the mode before (numpad ``.`` on the game PC does the same; the
-       HMI never sends it to KSP, plain ``.`` stays warp up)
-   * - Ctrl+7 (outside MAP VIEW and CAMERAS)
-     - VESSEL drawing's 3D switch: the :ref:`3D model <hmi-vessel-model>` or the wireframe for FUEL / HEAT / STATE
-       (``--vessel-view 3d|wire`` picks the first one; only when the 3D view is available). REAL is always 3D and
-       WIRE always the wireframe: there the switch is ignored (logged) and its lamp dark. Numpad Enter on the game
-       PC does the same (plugin 0.19.17.0)
-   * - Ctrl+"+" / Ctrl+"-"
-     - next / previous flight scene: instruments, :ref:`CAMERAS <hmi-cameras>`, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
-       :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>`,
-       :ref:`CONTRACTS <hmi-contracts>`, :ref:`MAP VIEW <hmi-map-view>` or GLANCE (the 10th, last: from INSTRUMENTS
-       Ctrl+"-" wraps to it; the top caution, the next event with its m:ss countdown, altitude, vertical speed,
-       apoapsis, periapsis, stage delta-v, throttle, lowest resource and SAS mode at hero sizes; style review S-031).
-       The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
-       the chord never ramps the throttle
-   * - 0-9, ``.``, ``-``, Backspace, Enter, Esc
-     - while the MechJeb scene's numeric keypad is open: type into it, delete, SET, CANCEL (Esc then only closes the
-       keypad and never quits the HMI)
-   * - Esc
-     - quit the HMI (``q`` is roll left; on macOS Cmd+Q also quits)
+.. figure:: images/readme-dual-vab-ksp2.png
+   :alt: The VAB touch panel with LAUNCH! beside the main screen's ship report
+   :width: 100%
 
-Auto-repeat is never a new press. Losing window focus releases every held key. The display thread only queues
-commands (at most 16) and publishes the held-key state; the telemetry thread sends them on its own kRPC
-connection and logs ``key: ...`` or why a key was not applied. Held axes are repeated with
-``KSPHMIFlight.SetAxes`` every telemetry tick and once with zeros on release; the plugin drops values older
-than 0.5 s and applies them only where the board's joystick is neutral, so the joystick always wins (see
-:doc:`plugin`). kRPC's own ``Control`` axes and throttle are not used: kRPC applies them in its fly-by-wire
-callback, where that priority cannot be enforced, and its throttle stays latched while the client is
-connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``KSPSerialIO.Hmi.dll`` lacks
-``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
+   The VAB on two displays (KSP2 Redux skin, ``ksphmi --dual --demo-scene vab``): the editor touch panel with
+   LAUNCH! and SPACE CENTER, and the main screen's ship report.
 
-**Numpad scene remote.** Off by default since plugin 0.19.37.0 (``<int name="HmiNumpadRemote">1</int>`` in
-the plugin's ``config.xml`` turns it back on, see :doc:`plugin`; off, the plugin never reads these keys and every
-count stays 0, so the HMI does nothing). When on: on the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
-(unbound in KSP 1, except numpad ``.``, KSP's default NAVBALL_TOGGLE, which the remote leaves alone; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
-ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
-Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
-(plugin 0.19.14.0: ``map=N focus=N`` in the report; on CAMERAS they step the camera back / on, one per press, no
-plugin change: every other numpad key already has a job in ``settings.cfg`` or the remote), numpad Enter flips the VESSEL 3D switch like Ctrl+7 outside MAP VIEW
-(plugin 0.19.17.0: ``view=N``; KSP 1 binds nothing to ``KeypadEnter``, checked in the install's ``settings.cfg``;
-on MAP VIEW it is logged and ignored, as Ctrl+7 is the focus there), and
-numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
-flight; user, 2026-12-03: "Ctrl+1 / Ctrl+2 do not change the skin as with a keyboard on the Pi"). Not
-Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.GetKeyDown`` checks the key code
-only), so those would also fire action groups 8-10. Num Lock must be on (off, Windows reports arrow keys).
-``KSPSerialIO.Hmi`` (``NumpadRemoteKeys``) counts the presses while KSP has the focus and
-``KSPHMIFlight.RemoteKeys`` hands the counts out as one stream, format v1 ``v1 steps=N side=N system=N vessel=N
-skin=K skins=N map=N focus=N real=N view=N`` (``skin``: the last numpad 1-5 pressed, ``skins``: how many; the HMI picks skin K when ``skins``
-changes)
-(``SceneSteps``, the scene count alone, for 0.19.8.2). The HMI acts on the change of each count between samples
-(``SceneRemote``; an even number of toggle presses cancels out), so presses between two samples are all applied
-and nothing is acknowledged. A sample without the counts keeps the baseline for 10 s, so a failed sample loses no
-press; the first sample after connecting is only a baseline. Every remote action is logged
-(``numpad remote: ...``). The counts are their own stream, never part of the navigation sample. An older plugin
-has neither procedure and nothing changes.
+Outside flight the touch screen of two displays shows a portrait **touch panel** (user decisions 2026-12-05) in the
+skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin through ``paint_touch_panel`` with its
+``CockpitPainter``), without header, ribbon, control strip or contract popup:
 
-The kRPC wire protocol (protocol version 1, the same as the krpc 0.7 clients) is encoded by hand in
-``src/pb.cpp`` / ``src/krpc.cpp`` instead of libprotobuf: a few hundred lines, no ``protoc`` step, no library
-version coupling. Shapes are batched into ``SDL_RenderGeometry`` calls, text comes from per-size glyph atlases
-(FreeSansBold), the NavBall labels are pre-rendered once into a sprite atlas and drawn as foreshortened, rotated
-quads with limb fading, and the NavBall lighting is one texture per size. A frame is redrawn only when a new
-snapshot arrives (or the screen animates: waiting view, stale counter). The HMI replaced a Python/pygame version
-in November 2026: on the Pi 4 it uses about 43 % of one core against 91 % for the Python one.
+* **Space Center**, its four facility dialogs (Mission Control, Astronaut Complex, R&D, Administration) and the
+  **Tracking Station**: KERBAL SPACE CENTER with VAB, SPH (BUILD), LAUNCH PAD, RUNWAY (LAUNCH), TRACKING STATION,
+  MISSION CONTROL (OPERATIONS), ASTRONAUT COMPLEX, R&D, ADMINISTRATION (PROGRAM) and a full-width SPACE CENTER key.
+  The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled.
+* **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report, two columns), ACTIVE CONTRACTS (user,
+  2026-12-05: what to build for; each contract's title, its first open required parameter as NEXT:, the time to its
+  deadline and its rewards, from the facility screens' 5 s ``FleetPoller`` read, which now runs in the VAB too:
+  ``Contract.DateDeadline``, ``FundsCompletion``, ``ReputationCompletion``, ``ScienceCompletion``, ``Parameters`` /
+  ``ContractParameter.Title``; whatever the game refuses is left out, never guessed; the target body has no kRPC
+  call and shows only where the title names it; MORE CONTRACTS pages a longer list), EDITOR PAGES BUILD / ACTIONS /
+  CREW & CARGO in one row (the current page lit; a press sends the board's SAS / RCS editor step through
+  ``KSPHMI.Press``, one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the
+  board), and at the bottom **LAUNCH!** beside SPACE CENTER. LAUNCH! takes two presses: the first arms it (red,
+  ARMED: PRESS AGAIN with a 5 s countdown, nothing sent), the second within those 5 s sends ``launch confirm``
+  (`Launch from the editor`_); a late second press arms it again.
+* Anywhere else (LINK SEARCH, LINK LOST, NOT IN FLIGHT): a readable status with a LINK lamp, the server and the
+  reason, never a letterboxed copy of the main screen.
 
-Between two 10 Hz samples only the NavBall moves (its attitude is smoothed at ``fps``). With the **layer cache**
-(``[display] layer_cache``: ``auto`` = on with a GPU renderer, ``on``, ``off``; ``--layer-cache``) every new
-snapshot, skin or screen is drawn into a full-screen render target, and the pixels under the globe square are
-kept just before the globe is drawn. An in-between frame copies that layer, puts those pixels back and redraws,
-clipped to the globe square, only what depends on the smoothed attitude: globe, lighting, labels, markers and
-whatever is drawn over them (rim, boresight, the classic speed box). Readouts and lamps stay in the layer. Render
-tests require the composed frame to equal a full redraw pixel for pixel in both skins. Without render targets
-(``fbdev``, software) every frame is a full redraw, as before. The ``perf:`` log line (every 60 s) splits the
-frames: ``full N at X ms, navball-only M at Y ms``, and gives the CPU time spent inside ``present`` next to its
-wall time (a long present with little CPU is the wait for the page flip, not work).
-The shipped ``config.toml`` sets ``layer_cache = "off"``: on the Pi GPU, copying the cached layer
-cost more than a full redraw. ``auto`` describes an available selection mode, not the shipped setting.
+Every key is at least 90 px both ways. The GAME REPLY group at the bottom answers each press with one line below its
+title band: ASKING KSP: VAB until the reply (the key itself lit amber), then OPENING VAB / BACK TO THE SPACE CENTER,
+KSP IS BUSY or UNSAVED CRAFT (led by the amber caution triangle), FACILITY KEYS ARE OFF, CLOSE THE FACILITY FIRST,
+NO ANSWER FROM KSPSerialIO (led by the red square). It has no key of its own (visual QA 2026-12-05: a lamp-shaped
+"KSP" key there sat on the title band and read as a button). The main screen keeps its facility screens.
 
-**GPU texture memory.** Every texture goes through ``gpu::create`` / ``gpu::from_surface`` / ``gpu::destroy``
-(``src/gputextures.cpp``), which count them: the ``perf:`` line ends with ``textures N, MB M (peak P, target
-sizes T, failed F)`` and ``--bench`` prints ``textures= texture_mb= texture_peak_mb=``. On the Pi watch the
-driver's own figure too: ``for f in /proc/$(pgrep -x ksphmi)/fdinfo/*; do grep -h drm-total-memory $f; done``.
-What the HMI keeps at 2520x1680 (4 bytes per pixel):
+**Protocol** (KSPSerialIO 0.19.34.0, scene context port UDP 50002): request ``KSPHMI/1 GO <nonce> <target>[
+confirm]``, one reply ``KSPHMI/1 GO <nonce> <status>[ <reason>]`` echoing the nonce. Targets: ``space_center vab
+sph launchpad runway tracking_station mission_control astronaut_complex research administration``, and ``launch``
+(0.19.36.0, see `Launch from the editor`_). Statuses: ``ok`` (reason ``here`` when already there), ``disabled``,
+``invalid``, ``refused`` (``scene``, ``facility_open``, ``launch_dialog``, ``leave_the_editor_first``,
+``leave_the_tracking_station_first``, ``scenario``, ``not_in_editor``, ``empty_craft``, ``confirm_required``),
+``busy`` (``locked``, ``dialog``, ``search_text``), ``unsaved``, ``failed`` (``no_hmi_dll``, ``no_building``,
+``no_facility``, ``exception``). The HMI sends each press once from the telemetry
+thread (``KrpcSource::go_one`` / ``send_go``: 0.6 s for the reply to its own nonce, a random first nonce per run) and
+publishes the answer in ``Snapshot::facility_reply`` (``no_reply`` when none came). The plugin answers a repeated nonce
+with its last reply without acting again. Text, parsing and the decision table: ``HmiSceneCommand`` (KSPSerialIO.dll,
+no game types), tested with the shared fixture ``hmi-cpp/tests/data/facility_command_v1.txt`` by
+tools/plugin-shipreport-tests and tools/kspsim; ``tools/verify.py`` ``check_facility_command`` checks that plugin, HMI
+and kspsim agree.
 
-* the active skin's full-screen panel art, 16.9 MB (KSP1, KSP2, Apollo and Steampunk each keep their own once
-  shown, so switching back costs nothing); the layer cache target, 16.9 MB, when it is on;
-* MAP VIEW: one view-sized render target per cached sphere (about 8.5 MB), at most three, plus a ray-cast
-  streaming texture per close body (under 1 MB) and the bodies' colour maps; all freed when another scene is shown;
-* VESSEL 3D: the model atlas (square, 1024 px = 4 MB typical, at most 4096 px) and the plot-sized render target (freed
-  when the model is not drawn); the wireframe's streaming texture, plot sized;
-* small ones: glyph atlases (one per font size), gauge faces (at most 41), NavBall labels and lighting, ORBIT art,
-  the descent map. Measured totals (``--bench`` off-screen, without the layer): 6 to 12 MB classic, 22 to 32 MB
-  Apollo / KSP1 on any scene.
+**Safety.** Read-only by default: only with ``<int name="HmiSceneCommands">1</int>`` in
+``GameData/KSPSerialIO/PluginData/KSPSerialIO/config.xml`` (:doc:`plugin`) does the plugin act; otherwise every
+request answers ``disabled``. The web HMI's proxy forwards no datagram but the plain context request unless the page
+was unlocked with the PIN (``?game=sim`` excepted), so a read-only browser gets no answer. Commands act only in the
+SPACECENTER, EDITOR and TRACKSTATION scenes, never in flight, and only where the stock UI would take the same click:
 
-Two failure modes seen on the Pi (2026-12-04, SDL 2.32 ``opengl`` renderer on Mesa v3d): (1) SDL's GL renderers
-keep one framebuffer object per render-target *size* and never detach a texture from it, and ``glDeleteTextures``
-only detaches from the bound framebuffer, so a destroyed target stays allocated until another target of the same
-size is drawn into. MAP VIEW's sphere caches were sized to the sphere's square, so every zoom or camera step
-pinned one more dead texture: the HMI held 4 GB of GPU buffers after 50 minutes (``drm-total-memory``; v3d buffers
-are shmem, counted as "shared" RAM), then Mesa logged ``Failed to allocate device memory for BO``.
-``gpu::destroy`` now detaches a GL target from its framebuffer before deleting it (on llvmpipe 200 sizes went from
-+970 MB to +36 MB), and the sphere caches use one view-sized texture each. (2) When Mesa cannot allocate a
-texture, SDL still returns one (its GL error checks run only with a debug context): the KSP1 art drawn from it did
-nothing and the previous screen's art (MAP VIEW) stayed under the "waiting for game" screen. ``gpu::create``
-reads ``glGetError`` after the upload and returns null; GameSkin and the Apollo/Steampunk skins then draw a plain
-background (never the previous art) and retry the build every second; a failed gauge face is not cached.
-The Pi test binaries draw with SDL's software renderer (``ksphmi_render_tests``, ``--screenshot`` off-screen) and
-use no GPU memory while the live HMI runs.
+==================== ==========================================================================================
+From                 What the plugin does (``HmiFacilityCommands``, KSPSerialIO.Hmi.dll, read from Assembly-CSharp)
+==================== ==========================================================================================
+Space Center         a building key: ``SpaceCenterBuilding.OnLeftClick()`` on the building of that type (VAB / SPH /
+                     Tracking Station save ``persistent`` and load their scene, LAUNCH PAD / RUNWAY open the vessel
+                     selection dialog, the dialogs open; a damaged or locked building gets the stock repair menu or
+                     popup); ``busy`` while ``KSC_FACILITIES`` is locked or a popup is open, as the mouse click is
+facility dialog      SPACE CENTER: the despawn event the Space Center's Escape key fires; other keys ``refused``
+launch dialog        SPACE CENTER: ``onGUILaunchScreenDespawn`` (Escape's path; ``busy`` while its search has text)
+VAB / SPH            SPACE CENTER: the editor's own exit button (``EditorLogic.exitBtn``: save, then the Space Center);
+                     with unsaved changes (EditorLogic's undo level since the last save, read by reflection;
+                     unreadable counts as unsaved) the first press answers ``unsaved`` and the HMI arms SPACE CENTER
+                     for 8 s; the confirming press clicks the button, and KSP's own exit dialog (save / exit / cancel)
+                     then asks on the PC, so a craft is never dropped silently
+Tracking Station     SPACE CENTER: its own leave button (save, then the Space Center)
+VAB / SPH            ``launch`` (confirmed): the editor's own Launch button, see `Launch from the editor`_
+==================== ==========================================================================================
+
+Launch from the editor
+^^^^^^^^^^^^^^^^^^^^^^
+
+User decision 2026-12-05: on the VAB / SPH touch panel a big LAUNCH! key does exactly what the editor's own Launch
+button does (the VAB launches to the launch pad, the SPH to the runway, as the game picks the editor's launch site).
+The HMI arms the key on the first press (ARMED) and sends ``KSPHMI/1 GO <nonce> launch confirm`` only on the second;
+the plugin acts only on a request that carries ``confirm`` and only with ``HmiSceneCommands`` = 1.
+
+The plugin (``HmiFacilityCommands``, KSPSerialIO 0.19.36.0) invokes ``EditorLogic.launchBtn``'s click, whose
+scene-wired listener is ``EditorLogic.launchVessel()`` (read from Assembly-CSharp): it takes the ship name from the
+editor's name field, auto-saves the craft, builds the crew manifest and runs the stock ``PreFlightCheck`` (part count,
+size and mass limits of the launch facility, experimental parts, funds, facility operational, no control source,
+launch site clear). Every warning and the "launch site occupied" recover dialog therefore appear on the PC, exactly as
+for a mouse click; nothing is bypassed. The decision before the click (``HmiSceneCommand.Plan`` / ``LaunchCheck``,
+shared fixture ``tools/plugin-shipreport-tests/launch_command_v1.txt``, also read by kspsim):
+
+============================ ===================================================================================
+Reply                        When
+============================ ===================================================================================
+``refused not_in_editor``    the game is not in the VAB / SPH (Space Center, a dialog, flight, ...)
+``refused empty_craft``      the editor's ship has no parts (KSP's root-part mode keeps its Launch button locked)
+``busy dialog``              a popup is open (a pre-flight warning, the recover dialog, the exit dialog, ...)
+``busy locked``              the Launch button is not interactable or ``EDITOR_LAUNCH`` is locked (``EditorLogic``'s
+                             own gate, e.g. while the launch sequence runs or a part is held)
+``refused confirm_required`` the request had no ``confirm``
+``refused scenario``         a non-resumable scenario (as every facility command)
+``ok``                       the button was pressed; the game's own checks may still stop the launch with a dialog
+============================ ===================================================================================
+
+``ok`` means the click happened, not that the craft is on the pad: the HMI learns the outcome from the scene (the
+context reply turns ``flight``), or a later ``busy dialog`` while KSP's warning is up. ``./ci sim`` answers ``launch``
+from ``vab`` / ``sph`` the same way and moves the simulated ship to the pad in flight (``Simulator.editor_dialog``
+models a popup; the ``empty`` sample ship answers ``empty_craft``). To check in the game: VAB to the pad, SPH to the
+runway, an occupied site's dialog, an over-limit craft's pre-flight warning, and the new vessel's name and crew.
+
+KSP.log: ``KSPSerialIO[HMI] facility command <target> from <peer> in <scene>: <status>[ <reason>]``; the Pi's journal:
+``facility: go vab -> ok (queued N ms, UDP N ms)`` and ``click: touch VAB``. Without the game: ``ksphmi --demo --dual
+--demo-scene space_center|vab|sph|tracking_station|mission_control|...`` (``--demo-editor actions|crew``) answers the
+keys as the plugin would (the demo VAB craft counts as unsaved), and ``./ci sim`` answers ``KSPHMI/1 GO`` on its
+context port and moves the simulated scene (``tools/kspsim/facility.py``). Renders: ``--dual --screenshot F.png`` with
+an empty ``XDG_CACHE_HOME``; tests ``touch_panel_*`` (ksphmi_render_tests, ``KSPHMI_SHOTS`` saves
+``touch_<skin>_<scene>.png``) and ``facility_command_*`` (ksphmi_tests). To check in the game: each building's click
+(facility names, damaged buildings, the launch dialog), the editor's unsaved-craft dialog and the exits' saves.
+
+
+.. _hmi-instruments:
+
+INSTRUMENTS scene
+-----------------
+
+The first flight scene and the HMI's classic view: the header (vessel, body / situation, clock, link and caution),
+the telemetry tiles, the NavBall with SAS mode lamps, resources, NEXT EVENTS, the staging queue, a small ORBIT
+diagram and the VESSEL drawing. Each skin draws its own arrangement of the same data (`Settings`_ describes the
+skins); on the main screen of two displays it is a portrait layout (`Two displays`_). The paragraphs below describe
+the shared parts.
 
 The ten flight metrics occupy a compact two-column block in the upper left (less than 40% of screen height),
 leaving resource gauges and a read-only staging queue below them. Each resource is a classic car fuel gauge:
@@ -276,41 +587,6 @@ usable. On the launch pad kRPC refuses some values (the surface speed frame is s
 delta-v): each optional value fails on its own and is retried, the attitude and the session stay up.
 The simulator's manual fields include attitude, speed mode (0 orbit, 1 surface, 2 target), target vectors and
 node/engine parameters.
-
-Outside flight, dedicated preparation checklists are shown for Space Center, VAB, SPH, Mission Control,
-Astronaut Complex, Research & Development, Administration and Tracking Station. These are contextual guides,
-not live contract or crew lists; in the VAB a live ship report replaces them when the game serves one
-(`VAB ship report`_). Flight data resumes automatically after launching or switching to a vessel.
-
-KSPSerialIO 0.19.3.15 adds a read-only UDP context responder on port 50002. The Pi sends ``KSPHMI/1`` once per
-non-flight sample; the response is ``KSPHMI/1 <scene>``. Facility spawn/despawn events distinguish buildings
-that all use KSP's Space Center scene. Deploy both the plugin and HMI to enable these views, and allow UDP
-50002 from the Pi through the PC firewall. No serial port is used. A missing responder, unknown scene or
-blocked port falls back to the generic waiting screen; flight telemetry still uses kRPC unchanged.
-The simulator serves the same context protocol and offers all buildings in its scene selector.
-
-Every skin uses one link vocabulary (R-007, ``link_status()`` in ``include/cautions.hpp``): ``SEARCHING`` in amber
-before the first link, ``LINK LOST`` in red only after a link dropped (``Snapshot::link_lost``, set by
-``Source::publish``; the link-lost sound plays then), ``NO DATA 10s`` in amber (connected, but no new sample for
-3 s: the game froze or the link stalled), ``LIVE`` in green in flight and ``CONNECTED`` in green outside flight.
-Apollo's engraved ``NO LINK`` lamp lights amber while searching and red only for a lost link. A periapsis inside the atmosphere is
-orange and one below the surface red (plain on the ground).
-
-Every skin has one caution window (owner, 2026-12-05): Apollo's fourth header lamp (unlit it reads ``CAUTION``),
-Steampunk's CAUTION jewel, the KSP1/KSP2 status button and, in Classic, the header word, which shows the top
-caution in place of ``LIVE``. All follow one order (``include/cautions.hpp``): NO LINK > NO DATA > PE SURF >
-PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK reads SEARCHING (amber) or LINK LOST (red), PE SURF is red, the
-rest amber; the periapsis cautions are off
-on the ground. The legend carries the count of the other active cautions (``NO DATA +3``), shrunk to fit its
-window. Each skin keeps its own words (KSP1/KSP2: PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
-the lowest native propellant, the others LiquidFuel). PERIAPSIS readouts are amber inside the atmosphere and red
-below the surface in every skin; Apollo and Steampunk resource readouts take their threshold colour; Steampunk's
-lit UPLINK/SAS/RCS jewels are green, amber and red belong to the caution jewel.
-
-kRPC updates streams from ``FixedUpdate``, which stops while the game is paused (Esc menu), so a paused game
-leaves the stream channel silent. After 3 s of silence the client asks ``KRPC.Paused`` over the RPC socket: a
-paused game keeps the session (asked again every 3 s), otherwise the channel counts as dead and the session
-reconnects. Before this check every pause reconnected the Pi every ~6 s (2026-12-01: 265 drops in 30 min of pause).
 
 Apoapsis markers are omitted when the conic cannot supply a finite position near the parabolic limit,
 for both the current orbit and the maneuver preview.
@@ -377,138 +653,59 @@ rescale ORBIT abruptly: the held extent grows at once to contain new content and
 has filled less than 60% of it for 2 s (snapshot time). A new body, vessel axes or panel size refits at once.
 The scale stays quantised in 0.5% steps; the geometry itself is never smoothed.
 
-On the Pi there is no desktop. The current service sets ``KSPHMI_OUTPUT=auto`` and
-``SDL_VIDEODRIVER=kmsdrm``: it first tries an accelerated SDL renderer and falls back to Linux fbdev when
-that path cannot open. The GPU path needs the working Mesa EGL/GLES stack and DRM access. The old
-pygame attempt left the screen black; that historical result does not describe the current C++ GPU path.
 
-With fbdev selected, SDL draws into an ARGB8888 software surface and only changed rows are copied to
-``/dev/fb0`` (RGB565 or XRGB8888). This fallback needs neither EGL nor DRM master. Explicit
-``KSPHMI_OUTPUT=fbdev`` forces it; ``KSPHMI_OUTPUT=sdl SDL_VIDEODRIVER=kmsdrm`` selects SDL output.
-The framebuffer can be left *blanked* (``/sys/class/graphics/fb0/blank`` = 4, powered down; it happened after
-the kmsdrm attempts): frames are then written but nothing shows, while the HMI log looks healthy. The HMI
-unblanks it (``FBIOBLANK`` ioctl, no root needed) at start and every 30 s. ``./ci verify`` (``hmi: screen``)
-reads the output from the HMI's latest ``screen WxH (...)`` journal line: for fbdev it checks that value;
-for SDL KMSDRM ``fb0/blank`` stays 4 by design, so it checks that an HDMI connector
-(``/sys/class/drm/card*-HDMI-*``) is ``connected`` with ``dpms`` ``On``; an unknown output is a warning.
-The console underneath (fbcon, tty1) still blinks its cursor into the framebuffer between frames; only
-root can turn that off, hence the tmpfiles rule below. With blinking off the cursor is never redrawn and the
-next frame covers it. The waiting screens show this display's own address (the one it uses to reach the
-kRPC server first) and the server it looks for, to find the Pi without a keyboard. Each network identity
-cache refreshes on a background worker every 15 seconds. Drawing reads only the cached text, initially
-showing a lookup message, so slow DNS cannot stall waiting-screen animation or SDL events. Destruction
-signals the worker without waiting for a system DNS lookup; its shared state survives until the lookup ends.
+.. _hmi-cautions:
 
-A build configured with ``-DKSPHMI_HIDE_ADDRESSES=ON`` (default ``OFF``) draws no IP address or host name on
-any screen: the waiting / LINK SEARCH screens of every skin, their kRPC server line and connection detail, and
-the boot splash read "(address hidden)" instead, so screenshots, streams and photos of the display can be
-shared. Logs keep the addresses. ``shown_address()`` in ``netinfo.hpp`` is the one place that decides.
+Link status and cautions
+------------------------
 
-``kill -USR1 <pid>`` makes a running HMI save its next frame, read back from the screen's own renderer
-(GPU included), to ``$XDG_RUNTIME_DIR/ksphmi-shot.png`` (``/tmp`` without it) and log ``live screenshot:``.
-``--screenshot`` renders off-screen in software, which can differ from what the Pi's GPU shows.
+Every skin uses one link vocabulary (R-007, ``link_status()`` in ``include/cautions.hpp``): ``SEARCHING`` in amber
+before the first link, ``LINK LOST`` in red only after a link dropped (``Snapshot::link_lost``, set by
+``Source::publish``; the link-lost sound plays then), ``NO DATA 10s`` in amber (connected, but no new sample for
+3 s: the game froze or the link stalled), ``LIVE`` in green in flight and ``CONNECTED`` in green outside flight.
+Apollo's engraved ``NO LINK`` lamp lights amber while searching and red only for a lost link. A periapsis inside the atmosphere is
+orange and one below the surface red (plain on the ground).
 
-The service log is read with ``journalctl _SYSTEMD_USER_UNIT=ksphmi.service`` (``./ci hmi_logs``): Raspberry
-Pi OS keeps no per-user journal, so ``journalctl --user`` finds nothing.
+Every skin has one caution window (owner, 2026-12-05): Apollo's fourth header lamp (unlit it reads ``CAUTION``),
+Steampunk's CAUTION jewel, the KSP1/KSP2 status button and, in Classic, the header word, which shows the top
+caution in place of ``LIVE``. All follow one order (``include/cautions.hpp``): NO LINK > NO DATA > PE SURF >
+PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK reads SEARCHING (amber) or LINK LOST (red), PE SURF is red, the
+rest amber; the periapsis cautions are off
+on the ground. The legend carries the count of the other active cautions (``NO DATA +3``), shrunk to fit its
+window. Each skin keeps its own words (KSP1/KSP2: PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
+the lowest native propellant, the others LiquidFuel). PERIAPSIS readouts are amber inside the atmosphere and red
+below the surface in every skin; Apollo and Steampunk resource readouts take their threshold colour; Steampunk's
+lit UPLINK/SAS/RCS jewels are green, amber and red belong to the caution jewel.
 
-.. _hmi-audio:
+kRPC updates streams from ``FixedUpdate``, which stops while the game is paused (Esc menu), so a paused game
+leaves the stream channel silent. After 3 s of silence the client asks ``KRPC.Paused`` over the RPC socket: a
+paused game keeps the session (asked again every 3 s), otherwise the channel counts as dead and the session
+reconnects. Before this check every pause reconnected the Pi every ~6 s (2026-12-01: 265 drops in 30 min of pause).
 
-Audio
------
 
-The HMI plays its own cockpit sounds (phase 1, user-approved 2026-11-21, mailbox #978/#980), synthesized in
-code at startup; no sound files and no SDL2_mixer, so the Pi sysroot needs no new package. ``src/audio.cpp``
-(``ksphmi_core``, no SDL) holds the logic and ``src/audioout.cpp`` (``ksphmi_ui``) the device.
+GLANCE scene
+------------
 
-**Genre.** Every skin sounds like an Apollo-era spacecraft and Mission Control (user, 2026-11-21: the first
-version's blips sounded like a cheap video game). Skins may vary materials, never the genre, and no cue is a
-plain sine or square blip. All sounds are physically inspired synthesis rather than recordings: seeded noise,
-resonant band-pass filters, envelopes, an S-band voice-loop channel (300-3400 Hz after a soft ``tanh``
-saturation) and a small Schroeder cabin reverb (four damped combs, two all-passes). Synthesis was chosen over
-NASA archive clips because the Quindar tones are pure sines by definition (the texture comes from the loop
-static around them), archive recordings carry voices and lossy-codec artefacts, and code is deterministic,
-unit-testable, a few kilobytes and free of licence questions. Everything is computed once at startup (about
-3 MB of float samples, mostly the 16 s ambient loop); the audio callback only adds samples.
+The tenth and last flight scene (style review S-031, ``docs/design-reviews/approved-20261205-3.md``; ``src/glancescene.cpp``):
+the few numbers needed at a distance during ascent, burns and landings, at the type ramp's HERO and CRITICAL sizes,
+from the same data as INSTRUMENTS. Rows: a caution band (the top caution and ``+N`` on its colour, 6.4u), NEXT EVENT
+(name, an m:ss countdown, delta-v and burn time) beside ALTITUDE and VERTICAL speed (6.4u), APOAPSIS / PERIAPSIS /
+STAGE delta-v with their countdowns, then a THROTTLE bar, the LOWEST RESOURCE with its LOW / CRIT word and the SAS
+mode. On one display it follows MAP VIEW in the ribbon (``<`` from INSTRUMENTS wraps to it); on the main screen of
+two displays the rows stack across the portrait canvas (``glance_portrait``) and the big values are 1.3 times their
+landscape size. It has no controls (the MAIN SCREEN sheet opens on SCENES). ``--flight-scene glance``.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 22 18 60
-
-   * - Cue
-     - Category
-     - When
-   * - radar ping: a soft 1.18 kHz sonar return (noise-excited resonance plus a slightly falling, jittered
-       carrier), two darker echoes at 0.31 and 0.62 s, a faint receiver-hiss bed
-     - feedback
-     - the waiting screen's LINK SEARCH scan dot completes a turn; softer (0.45) in NoVessel than while
-       connecting
-   * - lamp click: an annunciator relay tick (strike and bounce through 0.9 / 2.9 / 5.2 kHz resonances),
-       very low level
-     - feedback
-     - each time the 1 Hz waiting annunciator lights, only while connecting (State::Connecting)
-   * - link acquired: squelch opening on band-limited loop static that rises and settles, the 2525 Hz Quindar
-       intro tone (250 ms) over it
-     - events
-     - once on the edge Connecting/NoVessel to Flight
-   * - link lost: the 2475 Hz Quindar release tone (250 ms), then static decaying into a squelch tail
-     - alerts
-     - once on the edge into Connecting from Flight or NoVessel (the link is really gone); leaving flight for
-       the Space Center or an editor keeps the link and plays no link cue
-   * - cabin ambience: ECS fans (filtered pink noise with a noisy blade-pass band), coolant pumps (brown noise
-       with ~4.3 Hz strokes), a faint 400 Hz AC hum with harmonics and slow modulation; a seamless 16 s loop
-     - ambient
-     - always while audio is on (the category is on by default)
-
-``AudioDirector`` gets each frame's state, skin, whether the waiting screen is shown and the time the painters
-drew with, and returns the cues. The scan dot angle and the lamp blink come from the same functions the skins
-draw with (``waiting_sweep_angle``, ``waiting_lamp_lit``), so a ping lands within one frame of the dot's
-crossing and cannot drift from the picture. There is no cue on the first frame (startup), none when the skin
-changes mid-sweep, and identical cues closer than 150 ms are dropped. The frame loop only queues cues into a
-lock-free single-producer/single-consumer ring; the SDL audio callback (48 kHz, 16-bit stereo, 512-sample
-buffer, 8 voices) mixes them. A missing device or audio subsystem is one log line and silence, never a
-startup failure; an opened one is logged as ``audio: device "NAME" (driver D), 48000 Hz, 2 ch, 512 samples``.
-Screenshots, ``--bench`` and ``--offscreen`` never open a device.
-
-``[audio]`` settings (gains are finite and within 0..1, otherwise the configuration is rejected):
-
-=============  =========  ======================================================================
-Key            Default    Meaning
-=============  =========  ======================================================================
-``enabled``    ``true``   ``false`` (or ``--no-audio``) opens no device
-``volume``     ``0.6``    master gain
-``alerts``     ``1.0``    link lost
-``feedback``   ``0.8``    radar ping, lamp click
-``events``     ``0.7``    link acquired
-``ambient``    ``0.5``    the cabin ambience
-``device``     ``""``     SDL output device name; ``""`` = the system default
-``dump_dir``   ``""``     a directory: each run records its whole session as
-                          ``ksphmi-audio-YYYYmmdd-HHMMSS.wav`` there
-=============  =========  ======================================================================
-
-**Dumps.** The device keeps a ring buffer of the last 60 s of the exact mixed samples it played (about 11 MB).
-``kill -USR2 <pid>`` sets a flag; the frame loop then writes them to ``$XDG_RUNTIME_DIR/ksphmi-audio.wav``
-(``/tmp`` without it) and logs ``audio dump: PATH``. ``./ci hmi_audio_dump`` does that on the Pi over SSH and
-copies the file to ``build/audio-dumps/``. With ``dump_dir`` a background thread appends what is new every
-0.25 s and rewrites the WAV header each time, so the file stays valid if the HMI is killed. Reads copy the ring
-in 16384-sample chunks, so the audio callback never waits for a whole 60 s copy.
-
-**Previews.** ``./ci hmi_audio_previews`` builds the HMI and runs ``ksphmi_audio_preview``, which writes 48 kHz
-mono 16-bit WAV files to ``build/audio-previews/`` without a device or KSP: ``radar-ping``, ``lamp-click``,
-``link-acquired`` and ``link-lost`` (dry, as synthesized), ``ambient-loop`` (one 16 s loop) and
-``telemetry-link-scene`` (30 s through the real ``AudioDirector`` and ``Mixer`` at the default gains: link
-search on the ksp1 waiting screen, link acquired at 13 s, lost at 21 s). It prints peak, RMS and loudest-400 ms
-RMS per file, and fails (also as the ``audio_preview`` ctest) when a file reaches -1 dBFS or clips.
 
 .. _hmi-cockpit:
 
 Cockpit panel
 -------------
 
-A second flight scene turns the screen into a clickable switch panel (approved 2026-11-16; design proposal with
-mockups, in Spanish: `Tablero de cabina <https://claude.ai/artifact/EE5hSyVGXevZa6o73wNuYS>`_). ``Ctrl+"+"`` /
-``Ctrl+"-"`` cycle Instruments and Cockpit panel, as do the two tabs of the ribbon below the header. The scene is
-kept while the HMI runs (also across screen-size rebuilds); ``[display] flight_scene`` or ``--flight-scene
-cockpit`` choose the first one. Outside flight every skin shows its usual facility, VAB or waiting screens.
+COCKPIT turns a screen into a clickable switch panel (approved 2026-11-16; design proposal with mockups, in
+Spanish: `Tablero de cabina <https://claude.ai/artifact/EE5hSyVGXevZa6o73wNuYS>`_). With two displays it is the
+touch screen's main scene, in a portrait layout between the status bar and the control strip (`Two displays`_); on
+one display it is a tab of the scene ribbon. The scene is kept while the HMI runs (also across screen-size
+rebuilds); ``[display] flight_scene`` or ``--flight-scene cockpit`` choose the first one. Outside flight every skin shows its usual facility, VAB or waiting screens.
 
 Every skin draws the same layout (``cockpit_layout`` in ``src/cockpit.cpp``, five groups and a bottom strip) with
 its own materials through a ``CockpitPainter``: Apollo's lamp tiles, white group lines, segment windows and a bat
@@ -621,19 +818,34 @@ and the Mac's 2940x1846; every control placed, no overlaps, hit test) and
 
 .. _hmi-mechjeb:
 
-MechJeb scene (approved; phase 2 implemented 2026-12-02)
---------------------------------------------------------
+MechJeb scene
+-------------
 
-Approved 2026-11-16 (design with mockups, in Spanish: `Escena MechJeb
-<https://claude.ai/artifact/Bz6w131YJtZfeRaCCtNcKG>`_): a third flight scene in the ``Ctrl+"+"`` / ``Ctrl+"-"``
-cycle (Instruments, Cockpit panel, MechJeb). It opens on a menu of MechJeb modules; a click on **Ascent Guidance**
-opens its page, which mirrors that module's options and has a **< MECHJEB** button back to the menu. The page shown
-is kept when the scene is left. Decisions: our own kRPC service (no KRPC.MechJeb), ENGAGE needs ARM first (the
-cockpit panel's 5 s window), values are edited with an on-screen numeric keypad (the physical keyboard types into
-it too) or − / + steps. Phase 2 modules, in order: Maneuver Planner + Node Executor, Landing Guidance, Rendezvous,
-Docking, Translatron, Spaceplane, Smart A.S.S. last. Phase 2 was implemented on 2026-12-02 (user: "finish phase 2 of
-the MechJeb screen"; plugin 0.19.8.6): every menu tile opens its page, described under *Phase 2 pages* below. It has
-not been tried in the game yet.
+.. figure:: images/readme-touch-ksp1.png
+   :alt: Touch screen: MechJeb module list, rendezvous planner and the Space Center facility panel
+   :width: 100%
+
+   Touch screen pages (KSP1 Stock skin): MechJeb's module list, the RENDEZVOUS planner sheet (scene area
+   only) and the KERBAL SPACE CENTER facility panel.
+
+MechJeb's autopilots from the HMI, through the plugin's own kRPC service (no KRPC.MechJeb). Nine modules in
+flight-phase order: ASCENT, MANEUVER PLANNER, NODE EXECUTOR, RENDEZVOUS, DOCKING, LANDING, TRANSLATRON, SPACEPLANE
+and SMART A.S.S. Each module page mirrors that MechJeb window's options; ENGAGE needs ARM first (the cockpit
+panel's 5 s window), values are edited with an on-screen numeric keypad or − / + steps. Two layouts:
+
+* **Touch screen of two displays** (portrait, the usual way to fly it): a **module list** of nine full-width rows,
+  then one module's page at full height with **< MODULES** to go back and a red **DISENGAGE** while an autopilot
+  runs (details under `Two displays`_). RENDEZVOUS shows MechJeb's Rendezvous Autopilot and Rendezvous Planner
+  windows as two sheets (plugin 0.19.35.0).
+* **One display** (landscape): the MODULES menu on the left third beside the chosen module's page (*Menu beside
+  the module* below); the RENDEZVOUS windows side by side.
+
+History: designed and approved 2026-11-16 (mockups, in Spanish: `Escena MechJeb
+<https://claude.ai/artifact/Bz6w131YJtZfeRaCCtNcKG>`_; Ascent Guidance first), phase 2 with every other module on
+2026-12-02 (plugin 0.19.8.6), the menu beside the module on 2026-12-03, the touch module list and the rendezvous
+planner on 2026-12-05. Not yet tried in the game for every module: the plugin's CHANGELOG marks what needs a game
+check. ``--flight-scene mechjeb --mechjeb-page P`` (``menu`` is the module list on the touch screen) renders a page
+without the game.
 
 **Engaged autopilot** (R-031, owner 2026-12-05). While a module flies the ship (``mj_module_flying``: engaged,
 MANEUVER PLANNER's planned nodes never count) a white lit chip ``AUTOPILOT ENGAGED  ·  ASCENT`` (3u, several modules
@@ -935,6 +1147,7 @@ Tests: ``mechjeb_report_*``, ``mechjeb_fields_format_step_and_validate``, ``mech
 ``SKIN_mechjeb_PAGE.png`` for every phase 2 page;
 ``--demo --flight-scene mechjeb`` shows the fixture's values. ``tools/kspsim`` simulates MechJeb
 (``KrpcTest.test_mechjeb_procedures``, :doc:`simulator`).
+
 
 VESSEL panel
 ------------
@@ -1325,14 +1538,15 @@ at least 1.95u and at most 2.8u. Each painter's ``text()`` and ``measure()`` app
 lamp legends), so layouts keep their order of sizes and text with a room still shrinks to fit it. The scene
 ribbon is 4.4u tall with 3.6u tabs, as wide as the ribbon allows (at most 17u).
 
+
 .. _hmi-docking-scene:
 
 DOCKING scene
 -------------
 
 A docking port alignment indicator (user, 2026-12-04), the concept of NavyFish's Docking Port Alignment Indicator
-mod (DPAI; not installed, none of its code or art) drawn in our own skins. The fifth flight scene, between ORBIT and
-VESSEL: one numpad ``*`` from ORBIT, Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene docking``. Read only, KSP 1
+mod (DPAI; not installed, none of its code or art) drawn in our own skins. The sixth flight scene, between ORBIT and
+VESSEL (reached as every scene: the ribbon on one display, the touch screen's strip with two); ``--flight-scene docking``. Read only, KSP 1
 only (kRPC); KSP 2 shows "NO DOCKING DATA IN KSP 2".
 
 **Which ports.** The own port is KSP's "Control From Here" part when that part is a docking port, else the first
@@ -1384,14 +1598,14 @@ under several rotations), ``docking_scale_and_speed_limit``, ``docking_demo_appr
 ``SKIN_docking_approach.png``, ``_close`` and ``_no_target``), kspsim ``test_docking_procedures``. Not yet checked
 against the live game: the signs of pitch, yaw and roll against KSP's own view of a real approach.
 
+
 .. _hmi-vessel-scene:
 
 VESSEL scene
 ------------
 
 A flight scene of its own for the VESSEL panel (user, 2026-12-03: "does VESSEL have a dedicated screen with *
-and /? if not, add it"), between DOCKING and CONTRACTS: three numpad ``/`` from INSTRUMENTS, one ``*`` from DOCKING,
-Ctrl+"+"/"-" or its ribbon tab; ``--flight-scene vessel``. The spinning wireframe (``Display::vessel_contents``;
+and /? if not, add it"), between DOCKING and CONTRACTS; ``--flight-scene vessel``. The spinning wireframe (``Display::vessel_contents``;
 the shaded side view with an older plugin) fills a VESSEL VIEW frame, with REAL / WIRE / FUEL / HEAT / STATE buttons
 (a click picks a mode, Ctrl+0 or numpad 0 step through them; the same setting as the panel's). The VESSEL DATA
 column lists the part and tank counts, the hottest part (% of its maximum: amber from 65 %, red from 85 %), the
@@ -1406,14 +1620,15 @@ and WIRE, or when there is no 3D view to offer); a click on it, Ctrl+7 or numpad
 the wireframe and back. Test ``vessel_3d_view_draws_the_model_and_falls_back_to_the_wireframe`` (``KSPHMI_SHOTS``:
 ``SKIN_vessel_scene_3d_MODE.png`` and ``SKIN_vessel_panel_3d.png``).
 
+
 .. _hmi-cameras:
 
 CAMERAS scene
 -------------
 
-What the vessel's cameras see (user, 2026-12-04; scene order INSTRUMENTS, CAMERAS, COCKPIT PANEL, ...): the second
-flight scene, one numpad ``*`` (or Ctrl+"+", or its ribbon tab) from INSTRUMENTS; ``--flight-scene cameras`` /
-``[display] flight_scene``. Plugin 0.19.26.0 (``CameraStreamer``, :doc:`plugin` "Camera channel").
+What the vessel's cameras see (user, 2026-12-04): the second flight scene, after INSTRUMENTS; ``--flight-scene
+cameras`` / ``[display] flight_scene``. With two displays it is a main-screen scene and PREV / NEXT and the camera
+list are on the touch screen's MAIN SCREEN sheet. Plugin 0.19.26.0 (``CameraStreamer``, :doc:`plugin` "Camera channel").
 
 * **Which cameras.** Every camera of the active vessel the plugin knows: RasterPropMonitor's
   ``JSIExternalCameraSelector`` parts (``ExtCam1`` ..., the camera object RPM puts under ``cameraContainer``),
@@ -1428,6 +1643,12 @@ flight scene, one numpad ``*`` (or Ctrl+"+", or its ribbon tab) from INSTRUMENTS
   16 / 20 hidden) draw into a RenderTexture at the asked size, ``AsyncGPUReadback`` brings it back without stalling
   Unity (``ReadPixels`` where the GPU cannot), and a pool thread turns it into RGB565 + zlib. Scatterer / TUFX /
   EVE effects attached to the main camera as command buffers are not copied (as in RPM's monitors).
+  **Scatterer seam** (plugin 0.19.33.0; user, 2026-12-05: a straight seam across the planet, clouds and tint on one
+  side, plain planet on the other, moving with the flight camera): scatterer's scaled-mode atmosphere is a
+  screen-space pass set up from the game's ``Camera ScaledSpace``, so the copy drew it with the game camera's rays.
+  The plugin's ``CameraSeamFix`` re-aims that pass at each copy around its render (``follow``), or switches it off
+  for the copy only (``exclude``); ``CameraCloudSeamFix`` in the Hmi assembly's config.xml forces either or
+  ``off`` (:ref:`camera channel <plugin-camera-channel>`).
 * **Transport.** Its own TCP connection to the game PC (the kRPC address, ``[cameras] port``, default 50004), not
   kRPC: a frame never waits behind telemetry, telemetry never behind frames, and the plugin's rate limit gives
   backpressure (a frame waits in one slot until the last one is written; no queue, so a slow link lowers the frame
@@ -1468,15 +1689,14 @@ flight scene, one numpad ``*`` (or Ctrl+"+", or its ribbon tab) from INSTRUMENTS
   (core), ``cameras_scene_shows_the_picture_in_every_skin_and_reuses_its_texture`` (render; ``KSPHMI_SHOTS=DIR``
   writes ``SKIN_cameras.png``), kspsim ``CameraChannelTest`` and the plugin's ``Cameras`` format test.
 
+
 .. _hmi-contracts:
 
 CONTRACTS scene
 ---------------
 
-The seventh flight scene (user, 2026-12-03: "another screen for flight that shows the current contracts, reached
-with * or /"): after VESSEL and before MAP VIEW (the last since 2026-12-04), so from INSTRUMENTS two numpad ``/``
-on the game PC (or Ctrl+"-", or its ribbon tab) reach it, and ``*`` / Ctrl+"+" from VESSEL. ``--flight-scene contracts`` / ``[display]
-flight_scene`` start on it. It is read only.
+A flight scene for the current contracts (user, 2026-12-03), after VESSEL and before MAP VIEW.
+``--flight-scene contracts`` / ``[display] flight_scene`` start on it. It is read only.
 
 * **SPACE PROGRAM** strip: funds, reputation, science (``--`` where the game keeps none), the number of active
   contracts and the soonest deadline's countdown. A NEXT PAGE button and ``PAGE n/m`` when there are pages.
@@ -1569,14 +1789,23 @@ contracts, every empty-list reason; ``KSPHMI_SHOTS=DIR`` writes ``SKIN_contracts
 ``contract_popups_show_over_every_flight_scene_and_go`` (render: INSTRUMENTS, COCKPIT PANEL and CONTRACTS in every
 skin and size; ``SKIN_contract_popup.png``).
 
+
 .. _hmi-map-view:
 
 MAP VIEW scene
 --------------
 
-The eighth flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
-map view shows"): last in the cycle, after CONTRACTS, so one numpad ``/`` from INSTRUMENTS (or Ctrl+"-", or its
-ribbon tab); ``--flight-scene map``. A perspective 3D view like KSP's map, drawn with the same colours and markers
+.. figure:: images/readme-dual-map-ksp1.png
+   :alt: The MAIN SCREEN sheet on the touch screen beside MAP VIEW on the main screen
+   :width: 100%
+
+   MAP VIEW on the main screen, worked from the touch screen's MAIN SCREEN sheet (KSP1 Stock skin, demo data
+   with the bundled body illustrations; ``--dual --flight-scene map --touch-sheet controls``).
+
+The ninth flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
+map view shows"), after CONTRACTS and before GLANCE; ``--flight-scene map``. With two displays its camera keys
+(FOLLOW GAME / FREE, FOCUS, RESET VIEW, ZOOM and an arrow pad instead of the drag) are on the touch screen's MAIN
+SCREEN sheet. A perspective 3D view like KSP's map, drawn with the same colours and markers
 in every skin (the skin only frames it and letters the MAP CAMERA column):
 
 * **Bodies** as spheres lit by the Sun (``MapRenderer``: a UV sphere through ``SDL_RenderGeometry``, back faces
@@ -1700,7 +1929,13 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   (0.19.16.0, ``framing=map``) sends the pose the map opens with (the heading, pitch, distance and focus KSP saved
   when the map was left; 200 scaled units, 1,200 km, after a launch); with an older plugin, which sends the
   flight camera there (79 m behind the rocket on the pad, black space), the HMI uses KSP's map distance
-  (``distance`` x 6000 m, ``MapControl::STOCK_SCALED_SPACE``) and pitch from above the vessel's longitude. FREE orbits the focus (VESSEL, its BODY or the TARGET: FOCUS / Ctrl+7 / numpad 7)
+  (``distance`` x 6000 m, ``MapControl::STOCK_SCALED_SPACE``) and pitch from above the vessel's longitude.
+  Since 0.19.38.0 (user, 2026-12-05: approaching the Mun the Pi showed the Mun as a speck under the vessel's markers)
+  the flight-view framing keeps the plugin's direction but takes its distance from the active vessel's body and orbit
+  (``map_fit_distance``), so that body fills the view; in the game's map view FOLLOW GAME stays exact. Cluster pins
+  leave the focused body's centre clear (``pin_clear_of_disc``), markers over a small focused disc are drawn at
+  55 %, and a body without any colour map yet is drawn in its game colour lifted to stay visible on the black sky
+  (``visible_body_color``). FREE orbits the focus (VESSEL, its BODY or the TARGET: FOCUS / Ctrl+7 / numpad 7)
   from 35 degrees above the equator at a distance that fits its orbit: drag (mouse or finger; half the view's
   height turns 90 degrees), wheel or pinch (``SDL_MULTIGESTURE``) to zoom, ZOOM IN / ZOOM OUT, RESET VIEW.
   Dragging or zooming in FOLLOW GAME takes over from the game's view; FOLLOW GAME (Ctrl+6 / numpad 6) goes back.
@@ -1793,6 +2028,7 @@ faded behind a body like every map icon. ksp1 uses the game's own icons; the oth
 roofed block, or a pin in the waypoint's colour. ``MapFrameInfo::sites`` counts them. Flags and landed vessels are
 vessels of the report. Anomalies are not shown (KSP's map does not show them either).
 
+
 .. _hmi-game-icons:
 
 The game's own icons (KSP1 Stock skin)
@@ -1835,6 +2071,7 @@ or ``KSPHMI_SHOTS=DIR ksphmi_render_tests ksp1_draws_the_games_own_icons`` (``ga
 Tests: ``game_art_fixture_parses_and_decodes_the_synthetic_atlases``,
 ``game_art_poller_downloads_once_then_reads_the_disk_cache``, ``map_report_reads_the_launch_sites_and_waypoints``
 (core), ``ksp1_draws_the_games_own_icons_and_other_skins_keep_theirs`` (render).
+
 
 .. _hmi-descent:
 
@@ -1943,6 +2180,7 @@ kspsim's ``test_descent_map_terrain_tiles``; fixtures ``descent_report_v1.txt`` 
 kspsim serves ``TerrainTile`` with synthetic ground and ``Descent`` only when ``KrpcServer.descent_report`` is set
 (``descent_fixture()``); otherwise it answers like an older plugin.
 
+
 .. _hmi-eva:
 
 Kerbal on EVA
@@ -1977,6 +2215,54 @@ render tests draw it in every skin and size (``eva_flight_screen_shows_the_kerba
 and ``KSPHMI_SHOTS`` saves ``<skin>_eva.png``. A fake kRPC server checks the telemetry side (attitude re-base,
 resources, nothing asked of a kerbal that it does not have). The re-based heading was checked against kRPC's
 axis convention, not yet against a live kerbal in the game.
+
+
+Facility and waiting screens
+----------------------------
+
+Outside flight the main screen (or the one display) follows the game's scene: the Space Center, each facility
+(VAB, SPH, Tracking Station, Mission Control, Astronaut Complex, Research & Development, Administration), the
+editor and the waiting screens. Each facility screen has the SPACE PROGRAM strip (date, funds, science, reputation,
+contracts, vessels, kerbals in flight) on top, the building's own data from the fleet poll and a preparation
+checklist (`Tracking Station screen`_ describes both); in the VAB / SPH the live ship report and its editor pages
+replace them (`VAB ship report`_, `Editor mode screens`_). Flight data resumes automatically after launching or
+switching to a vessel. With two displays the touch screen shows the matching touch panel (`Facility commands`_).
+
+.. figure:: images/readme-waiting-ksp1.png
+   :alt: LINK SEARCH on the touch panel and the main screen, without a cached planet
+   :width: 70%
+
+   Waiting for the game on two displays (KSP1 Stock skin, ``--dual --demo-waiting search``, a build with
+   ``KSPHMI_HIDE_ADDRESSES``). No planet is drawn: the waiting screens show Kerbin only from the game's cached
+   look, never a bundled stand-in.
+
+**Scene context.** KSPSerialIO 0.19.3.15 adds a read-only UDP context responder on port 50002. The Pi sends ``KSPHMI/1`` once per
+non-flight sample; the response is ``KSPHMI/1 <scene>``. Facility spawn/despawn events distinguish buildings
+that all use KSP's Space Center scene. Deploy both the plugin and HMI to enable these views, and allow UDP
+50002 from the Pi through the PC firewall. No serial port is used. A missing responder, unknown scene or
+blocked port falls back to the generic waiting screen; flight telemetry still uses kRPC unchanged.
+The simulator serves the same context protocol and offers all buildings in its scene selector. The same port carries
+the touch screen's facility commands (`Facility commands`_).
+
+**Waiting screens.** Waiting and generic no-vessel screens (LINK SEARCH, LINK LOST, NOT IN FLIGHT) draw a planet only from the game's
+own look of Kerbin that an earlier game session left in the look cache (user, 2026-12-05: the built-in stock Kerbin
+looked wrong next to the game with its graphics mods). ``src/waitglobe.cpp`` reads the newest ``Kerbin-HASH.png``,
+``Kerbin%23normal-HASH.png`` and ``Kerbin%23clouds%3A*-HASH.png`` from ``~/.cache/ksphmi/looks`` (``$KSPHMI_LOOK_CACHE``;
+each file checked against its hash, the directory rescanned when it changes, at most every 2 s) and draws it with
+MAP VIEW's ray-cast sphere (``render_globe`` in ``mapscene.cpp``: normal-map light, ocean glint, terminator,
+atmosphere glow, EVE cloud textures as untinted shells, the clouds' report not being cached), 2x supersampled and
+cached as one texture per size. Apollo turns it into green CRT phosphor; Steampunk keeps the colours and bronze bezel.
+With no cached look (fresh install) or the simulator as the source, no planet is drawn, never the stock illustration:
+Classic centres a small scan ring, the headline, the hint and the wrapped connection details; Apollo / Steampunk drop
+the dial and centre the annunciator and sentences in the TELEMETRY LINK frame; KSP1 / KSP2 put the scan ring, the hint
+and the details in LINK SEARCH. The boot splash's flat "BOOT" disc is not Kerbin art and is unchanged.
+Tests: ``waiting_screens_draw_the_planet_only_from_the_games_cached_look`` (synthetic look in a temp cache; render tests
+point ``KSPHMI_LOOK_CACHE`` at an empty dir) and ``waiting_globe_is_map_views_sphere_with_clouds_and_a_terminator``.
+Renders without the game: ``ksphmi --demo-waiting search|lost|noflight|sim --screenshot F.png`` (``--dual`` for the
+portrait pair) with an empty ``XDG_CACHE_HOME``. With the planet, the animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` (Classic too since R-035: 2.2u in
+LABEL #7A8CA4, its top 2u below the orbit ring) and does
+not imply live orbital telemetry.
+
 
 VAB ship report
 ---------------
@@ -2116,6 +2402,7 @@ Without the game: ``./ci sim --scene vab --ship kerbal_x`` (or ``pending``, ``he
 ``hmi-cpp/tests/data/ship_report_kerbal_x*.txt`` (app on Kerbin sea level and on Duna vacuum; the latter with the
 values KSP's app showed), plus the empty-craft and calculating states.
 
+
 Editor mode screens
 -------------------
 
@@ -2179,6 +2466,7 @@ sends the same neutral heartbeat in the editor and routes SAS/RCS to mode change
 renderers with simulator fixture data. The native Windows build (MSYS2) sees the variable directly; with the
 WSL fallback set it inside WSL (the Windows wrapper does not forward arbitrary environment variables).
 
+
 Tracking Station screen
 -----------------------
 
@@ -2216,8 +2504,15 @@ This is the stock-kRPC base of the roadmap's Tracking Station phase 1 below: the
 service (next events per vessel, CommNet, power and stranded-crew alerts, the selected vessel with its ORBIT
 diagram) is still to come and would extend this screen.
 
-Facility screens roadmap
-------------------------
+
+Facility screens roadmap (history)
+----------------------------------
+
+Status (2026-12-05): VAB phase 1 and the editor-mode screens are done (`VAB ship report`_, `Editor mode screens`_);
+the Tracking Station and the other facilities show the stock-kRPC fleet and program data (`Tracking Station
+screen`_), and the touch screen opens the facilities and launches (`Facility commands`_). Not built: the VAB's live
+pre-launch checklist and limits (``chk=`` / ``lim=`` lines), the SPH variant, the ``FleetReport`` /
+``CrewReport`` services. The original plan follows for reference.
 
 Three facility screens were designed and approved on 2026-11-15 (proposals with mockups of both skins, written
 in Spanish: `VAB <https://claude.ai/artifact/5FMkLW25dQJmWzRf6r291g>`_, `Tracking Station
@@ -2251,417 +2546,6 @@ cards when a procedure is missing. Implement them in this order, each merged bef
    what each stock level unlocks; capacity vs. complex level, next hire cost, applicants; lamps CREW LOST,
    CREW CAP, NO PILOT). Phase 2: kerbals close to the next level, XP pending recovery, suggested mission.
 
-KSP 2 Redux source
-------------------
-
-The same HMI also shows KSP 2 Redux, through the KSPKontroller plugin of the KSP2 Redux workbench (a separate
-repository; its ``docs/HMI-REDUX.md`` is the plugin side of this contract). It is not kRPC: the plugin answers
-UDP requests on port 50003 of the game PC, one datagram per request, each echoing the request's nonce.
-``source = "redux"`` (or ``KSPHMI_SOURCE=redux``, which older Pi drop-ins set) uses only Redux;
-``source = "auto"`` also runs the kRPC source and shows it whenever Redux has not answered for a second, so
-one binary serves both games. The PC address is ``krpc.address`` / ``KSPHMI_KRPC_ADDRESS`` unless
-``KSPHMI_REDUX_ADDRESS`` is set; there is no discovery. Code: ``hmi-cpp/src/redux_source.cpp``, tests
-``hmi-cpp/tests/test_redux.cpp`` (ctest ``redux``, loopback only).
-
-=============================== =====================================================================
-Request                         Reply
-=============================== =====================================================================
-``KSP2HMI1|KSP2HMI2 N``         snapshot; v2 adds NavBall axes/markers, throttle, SAS mode and native
-                                resource totals (names hex-encoded)
-``KSP2SHIP N``                  ``\n`` + the VAB ship report v1 (this page's format), or ``-``
-``KSP2VSHP N`` / ``KSP2VSTA N`` ``\n`` + VESSEL shape / state v1 (``tests/data/vessel_*_v1.txt``), or ``-``
-``KSP2KEY N name value``        ``queued``, ``disabled``, ``invalid`` or ``busy``
-``KSP2HOLD N p y r x y z t``    ``queued``, ``disabled`` or ``invalid``
-``KSP2ORB1 N``                  ``KSP2ORB1 N`` + space + orbit report v1 (ORBIT state vectors), or ``-``;
-                                no reply at all from older plugins or with stale game data
-=============================== =====================================================================
-
-The game answers only while its snapshot is younger than 500 ms, and the HMI drains late datagrams before
-each request, so one delayed reply never shifts later nonces. The VAB report is asked for at 2 Hz in the VAB;
-the VESSEL state at 2 Hz in flight, and the shape only when the state's revision differs from the shape held.
-
-The remote keyboard sends each command once (``sas rcs stage gear lights brakes abort group sasmode
-throttle_full throttle_cut warp_up warp_down warp_stop quicksave quickload map``; ``group`` is 1-10, ``sasmode``
-the kRPC ``SASMode`` number) and never resends a lost one. Held keys go every tick while held, then once with
-zeros: six axes in FlightCtrlState signs and the throttle ramp direction (-1, 0, 1). The plugin applies them
-only with its opt-in ``HmiCommands`` setting (``disabled`` otherwise), on Unity's main thread, drops commands
-older than 1 s and releases held keys 0.5 s after the last one. In the VAB, T / R step the Pi's editor page as
-the board's SAS / RCS do. Redux has no public quickload: F9 is logged as not available. While Redux is silent,
-keys go to the kRPC fallback exactly as without Redux.
-
-**Orbit report (KSP2ORB1 v1).** In flight the HMI asks ``KSP2ORB1 N`` about once a second (the plugin samples
-the report at 2 Hz; ``ReduxOrbitTracker::PERIOD``) and takes only the reply echoing its nonce. The reply is
-one line of at most 4096 bytes, single spaces, no trailing space: ``ut body mu px py pz vx vy vz mask``, then
-the groups the mask bits select, in this order: 1 maneuver (``ut soi px py pz vx vy vz``, the post-burn state
-at the node; ``soi`` <= 0 = unbounded), 2 target (``name isBody radius px py pz vx vy vz``), 4 closest
-approach (``ut planned vessel_xyz target_xyz``, only with a target), then ``n`` (0-4) encounters of
-``body radius mu soi ut planned cx cy cz px py pz vx vy vz`` (``c`` the moon centre at the SOI entry, ``p``/``v``
-the vessel relative to the moon). Names are lowercase hex of UTF-8 (``-`` = empty), flags are ``0``/``1``,
-numbers are C# ``R`` invariant text (an exponent such as ``1E-05`` may appear) and always finite; absent
-groups are omitted, never zero-filled. ``-`` means no orbit data. ``parse_redux_orbit`` rejects anything
-else (token counts, hex, flags, mask or ``n`` out of range, trailing tokens, oversize) and the exchange keeps
-waiting, so a bad datagram never ends the source thread. The tracker fills ``orbit_state``,
-``maneuver_orbit``, ``target_orbit``, ``approach`` and ``encounters`` of each snapshot from the last good
-report while it is younger than 3 s (``STALE``) and for the snapshot's vessel and body; a newer vessel or body,
-``-``, leaving flight or losing the link drops it at once, and ORBIT returns to its scalar view. No reply never
-affects the ``KSP2HMI`` snapshot. The view axes are fixed per vessel/body from ``r x v``, as in the kRPC source.
-
-The vectors are in Redux's ``UniverseModel.Zup`` frame, inertial and centred on the current body (spin axis
-+z by its name; its handedness is not verified at runtime), and the HMI does not convert them: ORBIT only
-projects on view axes derived from ``n = r x v``, and for a reflection ``M`` the cross product gives
-``(Mr) x (Mv) = -M n``, so the axes follow the mirror and the projected picture is unchanged. The render test
-``redux_orbit_report_draws_congruently_in_a_reflected_frame`` proves it: mirroring z or y, or swapping y and z
-(kRPC's y-up), draws identical pixels; mirroring x or swapping x and y turns the view plane in itself and keeps
-every marker distance. The golden body from the KSP2 workbench's spec is ``hmi-cpp/tests/data/redux_orb1_v1.txt``
-(``redux_orb1_maneuver_v1.txt`` the maneuver-only example); kspsim's encoder round-trips both
-(``./ci sim --redux-orbit`` answers KSP2ORB1 from the simulated orbit, :doc:`simulator`).
-``KSPHMI_REDUX_PORT`` moves the UDP port for loopback tests only.
-
-Two displays
-------------
-
-User decisions 2026-12-05 (phases 1 to 3 of the plan implemented: COCKPIT and MECHJEB have portrait layouts on the
-touch screen; on the main screen all eight of its flight scenes (INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL, CAMERAS, DOCKING,
-CONTRACTS) have portrait layouts).
-The Pi 4 drives two monitors from **one** ``ksphmi`` process, both mounted portrait:
-
-* **Touch screen**, board HDMI0 = DRM connector ``HDMI-A-1``: the 15.6in 1920x1080 touch panel (wch.cn
-  27c0:0859, hid-multitouch), turned 90 degrees to a 1080x1920 canvas. In flight it shows COCKPIT and MECHJEB plus a
-  **control strip** along the bottom: ``<`` / ``>`` step the main screen's scene, its name opens a picker of
-  every main-screen scene (one row each, just above the strip), and COCKPIT / MECHJEB pick the touch screen's own
-  scene. Buttons are at least 90 px (about 12 mm); while the picker is open any press outside a row closes it.
-  While playing this panel is the only way to operate the Pi. The strip and its picker exist **only in flight**
-  (user, 2026-12-05): outside flight the touch screen shows that scene's own controls (see `Facility commands`_). In
-  flight the scene name opens the **MAIN SCREEN sheet** (D-001) and a **status bar** runs along the top (D-002); see
-  *Touch sheet and status bar* below.
-* **Main screen**, board HDMI1 = ``HDMI-A-2``: the BOE 2520x1680 (3:2, no touch), turned 90 degrees to a
-  1680x2520 canvas. Every other flight scene (INSTRUMENTS, CAMERAS, ORBIT, DOCKING, VESSEL, CONTRACTS, MAP VIEW,
-  GLANCE, DESCENT, EVA) and the facility / editor screens. The keyboard (Ctrl+"+" / Ctrl+"-") and the numpad
-  remote (``*`` ``/`` and the other remote keys) act on it.
-
-With exactly one monitor connected nothing changes: one screen, every scene, the landscape layouts.
-
-* **Touch screen**: scene content only. Its flight scenes draw no header (vessel, status, LIVE) and no scene
-  ribbon (``Canvas::touch_panel``): the control strip is the navigation, so no tab there can switch a scene the
-  touch screen does not own. In flight COCKPIT and MECHJEB use **portrait layouts** that fill the 1080x1760
-  canvas above the strip (``cockpit_layout`` / ``mechjeb_layout`` when ``touch_panel`` and taller than wide), with
-  their own unit (since D-002 the canvas is 1080x1700, between the 60 px status bar and the strip): the canvas is 92u wide (1u = 11.7 px, about 2.1 mm on the 15.6in panel, as on the main screen),
-  so the type ramp and the census floor read the same. COCKPIT: ATTITUDE CONTROL across the width, STAGING &
-  ABORT beside RECOVERY, SYSTEMS beside ACTION GROUPS, then THROTTLE · TIME WARP · VIEW in two rows; vertical
-  sizes stretch together to the canvas height; no key caps (the panel has no keyboard). MECHJEB (redesign approved
-  by the user, 2026-12-05): a 7.8u page bar, then either the **module list** or one module's page at full height.
-  The list (``MechJebInput::home``, ``--mechjeb-page menu``) is nine full-width rows, title and one-line description,
-  in flight-phase order (``MJ_HOME_ORDER``: ASCENT, MANEUVER PLANNER, NODE EXECUTOR, RENDEZVOUS, DOCKING, LANDING,
-  TRANSLATRON, SPACEPLANE, SMART A.S.S.); a green bar, dot and FLYING / RUNNING while that module's autopilot runs;
-  dimmed with the reason when it cannot act now (``mj_module_unavailable``: RENDEZVOUS / DOCKING without a target,
-  LANDING on the ground, NODE EXECUTOR without a node). A row opens its page; every page has **< MODULES** at the
-  bar's left (``MjControl::Back``). The bar's right end holds a red **DISENGAGE** (``all.disengage``) drawn and
-  answering only while an autopilot runs (``mj_any_engaged``), else MechJeb's state. Leaving the scene and coming
-  back reopens the last module (``MechJebInput::reset``). Without MechJeb data one sentence covers the page
-  ("MECHJEB NOT ON THIS VESSEL", "MECHJEB IS NOT INSTALLED", "NO MECHJEB DATA"). The module page is one column with
-  1.7 times taller rows (7.8u; readouts keep 1u) and, when it needs several sheets, a full-width PAGE n/m key naming
-  the next sheet's first group. RENDEZVOUS holds MechJeb's two windows: AUTOPILOT (target, ARM / ENGAGE /
-  DISENGAGE, final distance, max phasing orbits, max closing speed, auto-warp, status) and PLANNER (target and
-  current orbit Pe x Ap, relative inclination, time to and separation at closest approach, MechJeb's message, ALIGN
-  PLANES, ESTABLISH NEW ORBIT AT [km], INTERCEPT WITH HOHMANN TRANSFER, MATCH VELOCITIES AT CLOSEST APPROACH, GET
-  CLOSER, REMOVE ALL NODES, auto-warp), one sheet each on the touch screen and side by side on one landscape screen.
-  Planner buttons need no ARM (they only place nodes, like CREATE NODE). Every button is at least 90 px both ways.
-  Outside flight the touch screen has no strip and draws its own portrait **touch panel** over the
-  whole 1080x1920 canvas (`Facility commands`_); ``main.cpp`` rebuilds the touch view on each change (log
-  ``display touch: portrait layout`` / ``landscape layout`` / ``touch panel``), carrying the contract popup queue over.
-* **Main screen**: in flight all eight of its flight scenes (INSTRUMENTS, GLANCE, ORBIT, MAP VIEW, VESSEL, CAMERAS, DOCKING, CONTRACTS) use **portrait layouts** filling the 1680x2520 canvas
-  (``set_main_portrait``: the canvas is 107u wide, 1u = 15.7 px = 2.11 mm on the 16in BOE panel, the unit of the
-  text-size census, so the type ramp keeps its physical sizes; ``main_portrait(c)``). Outside flight the facility screens (Space
-  Center, each building, the Tracking Station; ``has_main_portrait_screen``) are portrait too: the title, then the
-  SPACE PROGRAM strip in two rows (``PROGRAM_STRIP_PORTRAIT_U``), the building's data and the checklist's three cards
-  each across the width (``facility_portrait``); the Tracking Station's radar across the width (as large as in
-  landscape) above the fleet list. Render: ``ksphmi --dual --demo-scene space_center|tracking_station|... --screenshot
-  F.png``. The editor (VAB / SPH with a ship report) too:
-  construction stacks the delta-v group (or KSP1 / KSP2's STAGES) across the width above DESTINATIONS and VEHICLE,
-  the actions / crew / cargo pages stack their two tables (``--demo-scene vab [--demo-editor actions|crew]``).
-  The waiting screens too (2026-12-05: closing the game left LINK SEARCH letterboxed on the main screen): LINK
-  SEARCH, LINK LOST, NOT IN FLIGHT and the SIMULATOR's LINK SEARCH, in every skin, keep their type sizes and wrap
-  their sentences to the width (``wrap_words``). Classic: a 1.8 times larger illustration under the header, the
-  headline and sentences below it; Apollo / Steampunk: the TELEMETRY LINK frame down to the build line, the dial 1.75
-  times larger, the annunciator under it; KSP1 / KSP2: LINK SEARCH across the width, LINK STATUS and CONNECTION side
-  by side below it, detail, network and build lines at the foot (their SIMULATOR badge moves into the header's
-  second row, clear of slot B). Render: ``ksphmi --dual --demo-waiting search|lost|noflight|sim --screenshot F.png``.
-  No main-screen state is letterboxed now (``has_main_portrait_screen`` is every state outside flight;
-  test_screenshots.py checks each waiting state, a facility and the editor). The boot splash and intro are not
-  ksphmi's dual screens (``ksphmi-splash.service`` on the framebuffer, mpv on DRM, before ksphmi starts) and are
-  unchanged. ``main.cpp`` rebuilds the main view on each switch (log ``display main: portrait layout`` /
-  ``landscape layout``). The skins' headers take two rows on the narrow canvas (Apollo / KSP1 / KSP2: vessel name
-  and body / situation, then clock or odometer and status; Classic: name, then body / situation and clock;
-  Steampunk: plates, then its lamps). **No scene indicator and no scene ribbon** on the main screen (user,
-  2026-12-05: the touch screen's strip and MAIN SCREEN sheet already pick its scene; ``Canvas::main_of_two``):
-  INSTRUMENTS' header has no arrows and no "INSTRUMENTS 1/8" (``scene_indicator`` is empty, so its arrows take no
-  click), the vessel name takes the freed room from the left (KSP1 / KSP2 at the 3.4u of slot A as on their other
-  scenes, Apollo's vessel window from the left edge, Classic up to the clock), and ``ribbon_layout`` has no tabs
-  (no tab click either) with an empty ribbon at 10.8u, so every scene's panels start at 12.4u as INSTRUMENTS' do.
-  One screen keeps both.
-  **Controls are status lamps on the main screen** (D-007 of the dual-display review, 2026-12-05): nothing there can
-  be touched (the MAIN SCREEN sheet works the scenes' controls), so the main screen keeps showing which mode is
-  active but draws no button affordance and no key hint. INSTRUMENTS' NavBall rows (KSP1 / KSP2's SAS RCS ORBIT
-  SURFACE TARGET and HOLD ... NODE, Classic's SAS mode gadgets) and the VESSEL panel's REAL / WIRE / FUEL / HEAT /
-  STATE, and the scenes' lamps (ORBIT's SIDE VIEW / SYSTEM, MAP VIEW's FOLLOW GAME / FREE / FOCUS / RESET VIEW /
-  ZOOM, VESSEL's 3D and modes, CAMERAS' PREV / NEXT, CONTRACTS' NEXT PAGE, DOCKING's lamps, KSP's VAB page row) are
-  drawn as lamps: unlit, a recessed dark well with a dim legend (Classic ``theme::BG``; KSP1 / KSP2 a faint rim
-  instead of the raised rail, face and highlight line, ``Paint::indicator``); lit, a flat face in the mode's colour.
-  Controls without a state are not drawn at all (user, 2026-12-05): CAMERAS' PREV / NEXT (the camera list starts
-  under the title instead), CONTRACTS' NEXT PAGE (the page number stays where it was; pages turn by themselves) and
-  MAP VIEW's FOCUS / RESET VIEW / ZOOM IN / ZOOM OUT (the data rows start under FOLLOW GAME / FREE). Test
-  ``main_screen_of_two_draws_no_action_keys_and_no_key_hints`` checks every main scene in every skin for action keys and
-  key hints (Ctrl+n, CTRL -, Alt+n). Apollo's annunciators and
-  Steampunk's jewels already are lamps and keep their look. No key caps (``CockpitPainter::keycap`` draws nothing
-  there) and no MAP VIEW "DRAG / NUMPAD" hints. Their clicks do not act (``Display::instruments_hit``,
-  ``orbit_hit``, ``vessel_hit``, ``cameras_hit``, ``contracts_hit``, ``docking_hit``, ``glance_hit`` answer nothing;
-  ``map_hit`` keeps only the view itself). One screen keeps its buttons and key caps. Test:
-  ``main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin``.
-  INSTRUMENTS (``instruments_portrait``, also behind ``flight_layout`` so the SAS buttons, STALE tags and the
-  contract popup follow): the telemetry tiles across the width (Classic in four columns), the NavBall across the
-  width with a larger globe (``Navball::globe_geometry``; about 15-28 % larger radius than in landscape), then
-  RESOURCES / NEXT EVENTS / STAGING down the left column and ORBIT (taller than in landscape) above VESSEL on the
-  right. A kerbal on EVA, KSP 2 (no STAGING) and S-022's KERBAL card reflow inside the same columns. GLANCE
-  (``glance_scene_layout``): the caution band, NEXT EVENT and ALTITUDE / VERTICAL across the width, then the apsis
-  row and the THROTTLE / LOWEST RESOURCE / SAS row; its big values are 1.3x their landscape size. ORBIT
-  (``orbit_scene_layout``): the view across the width (taller than the landscape scene's), ORBIT DATA below it in
-  two columns (the rows continue at the top of the second) with SIDE VIEW / SYSTEM along its foot. MAP VIEW (``map_scene_layout``): the view across the width (larger than in landscape), MAP CAMERA below it with the landscape column's buttons and CAMERA on the left and MAP DATA / NEXT EVENTS / CLUSTERS in a wider second column. VESSEL (``vessel_scene_layout``): the view with its mode buttons across the width (a larger drawing), VESSEL DATA below it in two columns as wide as the landscape one. CAMERAS (``cameras_scene_layout``): KSP's 16:9 picture across the whole width (narrower margins, about the landscape picture's size), VESSEL CAMERAS below it with PREV / NEXT and up to ten list rows on the left and the facts on the right. DOCKING (``docking_scene_layout``): the indicator across the width (its well as large as the landscape one), then PORTS across the width, APPROACH (as wide as the landscape column) beside ALIGNMENT ERRORS, and the five lamps along the foot. CONTRACTS (``contracts_scene_layout``): the PROGRAM strip in two rows (wider readouts; the page and NEXT PAGE beside ACTIVE / NEXT DEADLINE), the cards in one column across the width. Tests:
-  ``main_portrait_*`` in ksphmi_render_tests (panels inside the canvas without overlaps, every text in its panel and
-  never smaller than in landscape, SAS lamps and scene lamps reached through rotation 90 and 270 without acting, no
-  scene indicator, ribbon or tab click on the main screen).
-  Render: ``ksphmi --demo --dual --skin S --flight-scene instruments|glance|orbit|contracts|docking|cameras|vessel|map --screenshot F.png``. The strip's ``<`` / ``>`` / picker list only the main screen's own scenes
-  (``Canvas::scene_mask``); one screen keeps all ten in its ribbon and INSTRUMENTS' counter.
-  A ribbon tab or a COCKPIT / MechJeb button that names a scene switches the screen that lists it.
-
-**Touch sheet and status bar** (D-001, D-002, D-003 of the dual-display review, 2026-12-05; ``touchsheet.hpp``,
-``touchstatus.hpp``). Both are painted on the strip's overlay and only on the touch screen of two displays; one
-screen is unchanged.
-
-* **MAIN SCREEN sheet** (D-001). The main screen has no touch, so the controls its scenes draw are offered here.
-  Tapping the scene name on the strip opens (or closes) a sheet sitting on the strip: a title
-  (``MAIN SCREEN · MAP VIEW``), the tabs **CONTROLS** / **SCENES** and **CLOSE**, then large buttons (>= 100 px
-  tall) for the main screen's current scene. The SCENES tab is the picker (one row per main-screen scene; a pick
-  closes the sheet). CONTROLS per scene: VESSEL and INSTRUMENTS: REAL / WIRE / FUEL / HEAT / STATE and 3D MODEL /
-  WIREFRAME (dimmed in REAL / WIRE or without a 3D view); ORBIT: SIDE VIEW / SYSTEM; MAP VIEW: FOLLOW GAME / FREE,
-  FOCUS (vessel, body, target), RESET VIEW, ZOOM OUT / ZOOM IN and an arrow pad that replaces the drag (each press
-  turns the camera as a drag of a twelfth of the view, 15 degrees, through ``MapControl::drag``); CAMERAS: PREV /
-  NEXT and one row per camera (``n/N name``, up to six around the selected one; "NO CAMERAS ON THIS VESSEL"
-  without); CONTRACTS: PREV PAGE / NEXT PAGE. DOCKING and GLANCE have no controls: the sheet opens on SCENES.
-  Lit buttons repeat the state (mode, view, camera). Every button carries the main scene's own hit (``MapHit``,
-  ``OrbitHit``, ``VesselHit``, ``CamerasHit``, ``ContractsHit``; ``ContractsHit::PrevPage`` is the sheet's only
-  addition) and ``main.cpp`` hands it to the same handler a click on the main screen uses (``orbit_action``,
-  ``vessel_action``, ``map_action``, ``cameras_action``, ``contracts_action``), which go on through ``apply_keys``
-  like Ctrl+0..9. The sheet is modal but brief: the cockpit above it is dimmed and a press there only closes it
-  (never a cockpit command), COCKPIT / MECHJEB on the strip close it, ``<`` / ``>`` keep it open for the new scene,
-  and it closes by itself after 10 s untouched or when flight ends. Log: ``click: strip sheet open``,
-  ``click: sheet map``, ``touch sheet closed (idle or out of flight)``. ``--touch-sheet controls|scenes`` starts
-  with it open (screenshots).
-* **Status bar** (D-002). The touch screen's flight scenes draw no skin header, so a 60 px bar
-  (``status_bar_height``: h / 32) across the top of the portrait canvas carries its state; COCKPIT and MECHJEB
-  fill the 1080x1700 between bar and strip (every button still >= 90 px). Left to right: the link lamp (LIVE
-  green, ``STALE 12s`` amber, SEARCHING / LINK LOST) with the SIMULATOR badge (moved here from the scene's centre
-  badge), the top caution of the shared order in long words (``PE SURFACE`` on a red band with a square, the others
-  amber with a triangle, ``+N`` for the hidden ones, ``NO CAUTION`` dark) computed from the same inputs as the main
-  header in the current skin (``caution_fuel``: KSP1 / KSP2 judge the lowest native propellant), then the vessel
-  and its situation. The overlay is repainted only when the bar's text changes. Out of flight (landscape
-  letterbox) there is no bar.
-* **Popups** (D-003). In dual mode the touch screen's Display neither queues nor draws contract popups
-  (``Display::contract_popup`` returns on a ``touch_panel`` canvas), so no press on a control is taken as a
-  dismiss; the main screen shows them as before (held during burns, R-013). While the main screen shows one, the
-  status bar's right slot shows it as one line (``CONTRACT COMPLETED · Rescue ...``,
-  ``ContractPopups::shown``); a tap on that line dismisses it on both screens; a tap elsewhere on the bar does
-  nothing. The SIMULATOR badge is the only other overlay and lives in the bar.
-
-Tests (``ksphmi_render_tests``): ``touch_layout_keeps_a_status_bar_above_the_portrait_scene``,
-``touch_sheet_hits_every_button_through_both_rotations`` (every main scene, both tabs, rotation 90 and 270, each
-button >= 90 px, its action from a finger on its centre), ``touch_sheet_paints_in_every_skin_overlay``,
-``touch_status_bar_shows_the_header_caution_and_link`` (LIVE, PE SURFACE +1, PE ATMO, STALE / NO DATA, SIMULATOR,
-the skin's fuel input, the notice and its tap) and ``contract_popups_go_to_the_main_screen_only_in_dual_mode``
-(five skins). ``KSPHMI_SHOTS`` saves ``dual_touch_sheet_*.png`` and ``dual_touch_status_*.png``.
-
-Settings (``hmi-cpp/config.toml``; override in ``~/dev/run/ksphmi/config.local.toml``)::
-
-   [display]
-   dual = "auto"            # auto: two screens on the Pi console when both connectors are connected
-                            # on: always (desktop: two windows); off: one screen whatever is connected
-   [display.touch]
-   connector = "HDMI-A-1"   # DRM connector name, or an SDL display index "0", "1"
-   rotation = 90            # 90 | 270 (0 = not turned): clockwise turn of the picture on the panel
-   scale = 1.0              # render scale 0.25-1 of the scene (the GPU stretches it)
-   idle_fps = 10            # full redraws per second while untouched (0 = [display] fps)
-   scenes = "cockpit,mechjeb"
-   size = "1920x1080"       # panel size for off-screen frames and desktop windows only
-   [display.main]
-   connector = "HDMI-A-2"
-   rotation = 90
-   scale = 1.0              # e.g. 0.75 if the GPU runs short
-   idle_fps = 0
-   scenes = ""              # "" = every flight scene the touch screen does not list
-   size = "2520x1680"
-
-If a monitor is mounted the other way round, set that screen's ``rotation = 270``.
-
-**How it works** (``hmi-cpp/src/main.cpp`` ``Screen`` / ``open_screens``, ``dualscreen.hpp``,
-``controlstrip.hpp``). ``dual = "auto"`` takes two screens only on a console (no ``DISPLAY`` /
-``WAYLAND_DISPLAY``), with an SDL output, when both connectors read ``connected`` in ``/sys/class/drm``. SDL 2.32's
-KMSDRM driver (checked in its source) opens the first DRM card with a connected connector and adds one SDL display per
-connected connector in ``drmModeGetResources`` order (connector id: ``HDMI-A-1`` 35, ``HDMI-A-2`` 44 on the Pi);
-displays have no names, so ``pick_display`` takes the connector's position and checks it against that display's
-size, falling back to the one display whose size is the connector's preferred mode (the first line of its sysfs
-``modes``). KMSDRM keeps one GBM/EGL surface and CRTC per window and page-flips each window on its own, so each
-screen is a full-screen SDL window with its own GL renderer (its own Canvas, Display, skin caches and textures). The
-log names the choice: ``display touch: connector HDMI-A-1 -> SDL display 0 (connector order, size matches)``. Any
-failure (fewer displays, no GPU renderer, a window that does not open) falls back to one screen as before.
-
-Each screen's Display draws into a render-target texture of the scene's size times ``scale``
-(``Canvas::set_screen``: ``set_target(nullptr)`` inside the painters returns to that texture, not to the window).
-Before present, ``Screen::compose`` clears the window and copies the scene texture, and on the touch screen the
-strip overlay (a transparent canvas-sized texture repainted only when the strip changes), with
-``SDL_RenderCopyExF`` turned by ``rotation`` degrees about the destination centre (``panel_dest``). Fingers arrive
-in panel (landscape) coordinates, normalised 0..1; ``finger_to_canvas(nx, ny, pw, ph, rotation)``
-(``touchinput.hpp``) turns them back: with 90 the canvas's top-left corner is the panel's top-right corner. A press
-on the strip acts there; elsewhere it is scaled into the scene's own pixels and handled as on one screen. Each
-start logs ``display <name>: <w>x<h> rot <deg> scale <s>`` and the scene rectangle; the per-minute ``perf`` line
-is per screen (``perf (touch): ...``). ``SIGUSR1`` saves both portrait canvases as the viewer sees them (not
-turned): the main screen's as ``ksphmi-shot.png`` (the name single-screen diagnostics already read) and the touch
-screen's as ``ksphmi-shot-touch.png``. Each full-screen window asks for its connector's native mode (the first in
-``/sys/class/drm/*/modes``) when KMSDRM's desktop mode differs: with two monitors the console left the 2520x1680
-panel at 1920x1080. Sizes are always measured on the window, never on the selected render target (SDL2's
-``SDL_GetRendererOutputSize`` answers the target's size).
-
-**Testing without the Pi.** ``ksphmi --demo --dual`` opens two portrait desktop windows side by side (mouse clicks
-on the strip work); ``--dual-rotated`` opens windows shaped like the panels with the pictures turned as on the
-Pi. ``ksphmi --demo --dual --screenshot out.png`` writes ``out-touch.png`` (1080x1920) and ``out-main.png``
-(1680x2520) off-screen; ``--flight-scene mechjeb`` (or ``cockpit``) starts the touch screen there. ``SDL_VIDEODRIVER=dummy`` runs the window path headless. Tests: ``touch_finger_on_a_panel_turned_*``
-and ``dual_screen_*`` in ``ksphmi_tests``; in ``ksphmi_render_tests`` ``dual_screen_*`` (the turned copy on the
-software renderer, the strip painter, the screen texture; ``KSPHMI_SHOTS`` saves the strip and picker),
-``touch_screen_*`` and ``main_screen_ribbon_*`` (no header or tab on the touch screen, the main screen's own scenes)
-and ``touch_portrait_*`` (every control placed, at least 90 px, taps through both rotations, text inside its group and
-above the census floor, every MechJeb page and sheet, five skins); and
-``tests/test_screenshots.py`` (both portrait frames from the CLI with an empty ``XDG_CACHE_HOME``).
-
-**Cost and open points.** Phase 1 draws fewer pixels than one 2520x1680 screen (1680x1120 + 1080x608 scenes; the
-touch screen's portrait scenes draw 1080x1700 below the 60 px status bar),
-plus one full-panel textured copy per screen and frame and one strip overlay copy; each window waits for its own
-page flip, so two windows at 60 Hz still allow the 30 fps loop. The touch screen redraws at ``idle_fps`` while
-nobody touches it (an interaction, a held cockpit control, a popup or MechJeb activity draws every tick). Every
-skin's static art exists once per screen (GPU memory roughly doubles for it). Not verified on the Pi at the time of
-writing: KMSDRM with two windows on the V3D (first modeset of the second CRTC, flip pacing), the real touch
-orientation on the mounted panel (``rotation = 270`` if it is reversed), and GPU time with both screens.
-
-Facility commands
------------------
-
-User decisions 2026-12-05. Outside flight the touch screen of two displays shows a portrait **touch panel** in the
-skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin through ``paint_touch_panel`` with its
-``CockpitPainter``), without header, ribbon, control strip or contract popup:
-
-* **Space Center**, its four facility dialogs (Mission Control, Astronaut Complex, R&D, Administration) and the
-  **Tracking Station**: KERBAL SPACE CENTER with VAB, SPH (BUILD), LAUNCH PAD, RUNWAY (LAUNCH), TRACKING STATION,
-  MISSION CONTROL (OPERATIONS), ASTRONAUT COMPLEX, R&D, ADMINISTRATION (PROGRAM) and a full-width SPACE CENTER key.
-  The place the game is in is lit green; inside a dialog or the Tracking Station every key but SPACE CENTER is veiled.
-* **VAB / SPH**: the craft (parts, mass, delta-v, crew from the ship report, two columns), ACTIVE CONTRACTS (user,
-  2026-12-05: what to build for; each contract's title, its first open required parameter as NEXT:, the time to its
-  deadline and its rewards, from the facility screens' 5 s ``FleetPoller`` read, which now runs in the VAB too:
-  ``Contract.DateDeadline``, ``FundsCompletion``, ``ReputationCompletion``, ``ScienceCompletion``, ``Parameters`` /
-  ``ContractParameter.Title``; whatever the game refuses is left out, never guessed; the target body has no kRPC
-  call and shows only where the title names it; MORE CONTRACTS pages a longer list), EDITOR PAGES BUILD / ACTIONS /
-  CREW & CARGO in one row (the current page lit; a press sends the board's SAS / RCS editor step through
-  ``KSPHMI.Press``, one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the
-  board), and at the bottom **LAUNCH!** beside SPACE CENTER. LAUNCH! takes two presses: the first arms it (red,
-  ARMED: PRESS AGAIN with a 5 s countdown, nothing sent), the second within those 5 s sends ``launch confirm``
-  (`Launch from the editor`_); a late second press arms it again.
-* Anywhere else (LINK SEARCH, LINK LOST, NOT IN FLIGHT): a readable status with a LINK lamp, the server and the
-  reason, never a letterboxed copy of the main screen.
-
-Every key is at least 90 px both ways. The GAME REPLY group at the bottom answers each press with one line below its
-title band: ASKING KSP: VAB until the reply (the key itself lit amber), then OPENING VAB / BACK TO THE SPACE CENTER,
-KSP IS BUSY or UNSAVED CRAFT (led by the amber caution triangle), FACILITY KEYS ARE OFF, CLOSE THE FACILITY FIRST,
-NO ANSWER FROM KSPSerialIO (led by the red square). It has no key of its own (visual QA 2026-12-05: a lamp-shaped
-"KSP" key there sat on the title band and read as a button). The main screen keeps its facility screens.
-
-**Protocol** (KSPSerialIO 0.19.34.0, scene context port UDP 50002): request ``KSPHMI/1 GO <nonce> <target>[
-confirm]``, one reply ``KSPHMI/1 GO <nonce> <status>[ <reason>]`` echoing the nonce. Targets: ``space_center vab
-sph launchpad runway tracking_station mission_control astronaut_complex research administration``, and ``launch``
-(0.19.36.0, see `Launch from the editor`_). Statuses: ``ok`` (reason ``here`` when already there), ``disabled``,
-``invalid``, ``refused`` (``scene``, ``facility_open``, ``launch_dialog``, ``leave_the_editor_first``,
-``leave_the_tracking_station_first``, ``scenario``, ``not_in_editor``, ``empty_craft``, ``confirm_required``),
-``busy`` (``locked``, ``dialog``, ``search_text``), ``unsaved``, ``failed`` (``no_hmi_dll``, ``no_building``,
-``no_facility``, ``exception``). The HMI sends each press once from the telemetry
-thread (``KrpcSource::go_one`` / ``send_go``: 0.6 s for the reply to its own nonce, a random first nonce per run) and
-publishes the answer in ``Snapshot::facility_reply`` (``no_reply`` when none came). The plugin answers a repeated nonce
-with its last reply without acting again. Text, parsing and the decision table: ``HmiSceneCommand`` (KSPSerialIO.dll,
-no game types), tested with the shared fixture ``hmi-cpp/tests/data/facility_command_v1.txt`` by
-tools/plugin-shipreport-tests and tools/kspsim; ``tools/verify.py`` ``check_facility_command`` checks that plugin, HMI
-and kspsim agree.
-
-**Safety.** Read-only by default: only with ``<int name="HmiSceneCommands">1</int>`` in
-``GameData/KSPSerialIO/PluginData/KSPSerialIO/config.xml`` (:doc:`plugin`) does the plugin act; otherwise every
-request answers ``disabled``. The web HMI's proxy forwards no datagram but the plain context request unless the page
-was unlocked with the PIN (``?game=sim`` excepted), so a read-only browser gets no answer. Commands act only in the
-SPACECENTER, EDITOR and TRACKSTATION scenes, never in flight, and only where the stock UI would take the same click:
-
-==================== ==========================================================================================
-From                 What the plugin does (``HmiFacilityCommands``, KSPSerialIO.Hmi.dll, read from Assembly-CSharp)
-==================== ==========================================================================================
-Space Center         a building key: ``SpaceCenterBuilding.OnLeftClick()`` on the building of that type (VAB / SPH /
-                     Tracking Station save ``persistent`` and load their scene, LAUNCH PAD / RUNWAY open the vessel
-                     selection dialog, the dialogs open; a damaged or locked building gets the stock repair menu or
-                     popup); ``busy`` while ``KSC_FACILITIES`` is locked or a popup is open, as the mouse click is
-facility dialog      SPACE CENTER: the despawn event the Space Center's Escape key fires; other keys ``refused``
-launch dialog        SPACE CENTER: ``onGUILaunchScreenDespawn`` (Escape's path; ``busy`` while its search has text)
-VAB / SPH            SPACE CENTER: the editor's own exit button (``EditorLogic.exitBtn``: save, then the Space Center);
-                     with unsaved changes (EditorLogic's undo level since the last save, read by reflection;
-                     unreadable counts as unsaved) the first press answers ``unsaved`` and the HMI arms SPACE CENTER
-                     for 8 s; the confirming press clicks the button, and KSP's own exit dialog (save / exit / cancel)
-                     then asks on the PC, so a craft is never dropped silently
-Tracking Station     SPACE CENTER: its own leave button (save, then the Space Center)
-VAB / SPH            ``launch`` (confirmed): the editor's own Launch button, see `Launch from the editor`_
-==================== ==========================================================================================
-
-Launch from the editor
-^^^^^^^^^^^^^^^^^^^^^^
-
-User decision 2026-12-05: on the VAB / SPH touch panel a big LAUNCH! key does exactly what the editor's own Launch
-button does (the VAB launches to the launch pad, the SPH to the runway, as the game picks the editor's launch site).
-The HMI arms the key on the first press (ARMED) and sends ``KSPHMI/1 GO <nonce> launch confirm`` only on the second;
-the plugin acts only on a request that carries ``confirm`` and only with ``HmiSceneCommands`` = 1.
-
-The plugin (``HmiFacilityCommands``, KSPSerialIO 0.19.36.0) invokes ``EditorLogic.launchBtn``'s click, whose
-scene-wired listener is ``EditorLogic.launchVessel()`` (read from Assembly-CSharp): it takes the ship name from the
-editor's name field, auto-saves the craft, builds the crew manifest and runs the stock ``PreFlightCheck`` (part count,
-size and mass limits of the launch facility, experimental parts, funds, facility operational, no control source,
-launch site clear). Every warning and the "launch site occupied" recover dialog therefore appear on the PC, exactly as
-for a mouse click; nothing is bypassed. The decision before the click (``HmiSceneCommand.Plan`` / ``LaunchCheck``,
-shared fixture ``tools/plugin-shipreport-tests/launch_command_v1.txt``, also read by kspsim):
-
-============================ ===================================================================================
-Reply                        When
-============================ ===================================================================================
-``refused not_in_editor``    the game is not in the VAB / SPH (Space Center, a dialog, flight, ...)
-``refused empty_craft``      the editor's ship has no parts (KSP's root-part mode keeps its Launch button locked)
-``busy dialog``              a popup is open (a pre-flight warning, the recover dialog, the exit dialog, ...)
-``busy locked``              the Launch button is not interactable or ``EDITOR_LAUNCH`` is locked (``EditorLogic``'s
-                             own gate, e.g. while the launch sequence runs or a part is held)
-``refused confirm_required`` the request had no ``confirm``
-``refused scenario``         a non-resumable scenario (as every facility command)
-``ok``                       the button was pressed; the game's own checks may still stop the launch with a dialog
-============================ ===================================================================================
-
-``ok`` means the click happened, not that the craft is on the pad: the HMI learns the outcome from the scene (the
-context reply turns ``flight``), or a later ``busy dialog`` while KSP's warning is up. ``./ci sim`` answers ``launch``
-from ``vab`` / ``sph`` the same way and moves the simulated ship to the pad in flight (``Simulator.editor_dialog``
-models a popup; the ``empty`` sample ship answers ``empty_craft``). To check in the game: VAB to the pad, SPH to the
-runway, an occupied site's dialog, an over-limit craft's pre-flight warning, and the new vessel's name and crew.
-
-KSP.log: ``KSPSerialIO[HMI] facility command <target> from <peer> in <scene>: <status>[ <reason>]``; the Pi's journal:
-``facility: go vab -> ok (queued N ms, UDP N ms)`` and ``click: touch VAB``. Without the game: ``ksphmi --demo --dual
---demo-scene space_center|vab|sph|tracking_station|mission_control|...`` (``--demo-editor actions|crew``) answers the
-keys as the plugin would (the demo VAB craft counts as unsaved), and ``./ci sim`` answers ``KSPHMI/1 GO`` on its
-context port and moves the simulated scene (``tools/kspsim/facility.py``). Renders: ``--dual --screenshot F.png`` with
-an empty ``XDG_CACHE_HOME``; tests ``touch_panel_*`` (ksphmi_render_tests, ``KSPHMI_SHOTS`` saves
-``touch_<skin>_<scene>.png``) and ``facility_command_*`` (ksphmi_tests). To check in the game: each building's click
-(facility names, damaged buildings, the launch dialog), the editor's unsaved-craft dialog and the exits' saves.
 
 Settings
 --------
@@ -2680,9 +2564,14 @@ and is never touched by an install; ``~/dev/run/ksphmi/env`` holds
 ``KSPHMI_KRPC_ADDRESS``, which ``./ci deploy_hmi`` sets to the PC's mDNS name (``<hostname>.local``)
 when the Pi resolves it to the address the SSH session comes from, so a DHCP change needs no
 redeploy; otherwise to the PC's address as the Pi sees it, or to ``HMI_KRPC_ADDRESS`` if set. The HMI resolves
-the name again at every reconnect (user, 2026-11-16: Mac, PC and Pi reach each other by name). Options: ``--demo --demo-eva --address --windowed --desktop --monitor auto|N --size WxH
---screenshot FILE --seconds S --config FILE --fps N --bench N [--bench-anim] --offscreen --skin NAME
---layer-cache auto|on|off --no-audio --dual --dual-rotated`` (``ksphmi --help``). ``--bench N --bench-anim`` keeps one sample and turns only the attitude, so it times
+the name again at every reconnect (user, 2026-11-16: Mac, PC and Pi reach each other by name). Options (``ksphmi --help`` describes each): ``--address --config FILE --desktop --windowed --monitor auto|N --fps N
+--skin NAME --no-audio --layer-cache auto|on|off --dual --dual-rotated``; off-screen and benchmark ``--size WxH
+--screenshot FILE --seconds S --offscreen --bench N [--bench-anim]``; demo states (no game needed) ``--demo
+--demo-eva --demo-descent --demo-tracking --demo-cameras N --demo-scene SCENE --demo-editor PAGE --demo-waiting W
+--flight-scene X --mechjeb-page P --orbit-side --orbit-system --vessel-mode M --vessel-view 3d|wire --vessel-3d
+--vessel-heat --vessel-depth --vessel-spin --map-camera ... --map-report FILE --touch-sheet controls|scenes``; and
+``--splash [--splash-state S]`` for the boot splash. Two displays: ``[display] dual`` with ``[display.touch]`` /
+``[display.main]`` (`Two displays`_). ``--bench N --bench-anim`` keeps one sample and turns only the attitude, so it times
 NavBall-only frames (full frames when the cache is off).
 
 **PC on Ethernet and Wi-Fi (prefer_mac).** A PC connected both ways announces its mDNS name with one address
@@ -2762,25 +2651,9 @@ resource fractions, followed by a live altitude/speed history and read-only stag
 the vessel/body changes or UT goes backwards; before two samples it says it is collecting.
 The shared right-column layout keeps ORBIT and VESSEL above the NavBall. Editor and facility
 screens use the same artwork. Classic keeps its original appearance; Apollo has its own Flight Deck materials.
-Select it with Ctrl+3 or ``--skin steampunk``.
+Select it with ``[display] skin = "steampunk"`` or ``--skin steampunk`` (Ctrl+3 with ``[input] hmi_shortcuts``).
 
-Waiting and generic no-vessel screens (LINK SEARCH, LINK LOST, NOT IN FLIGHT) draw a planet only from the game's
-own look of Kerbin that an earlier game session left in the look cache (user, 2026-12-05: the built-in stock Kerbin
-looked wrong next to the game with its graphics mods). ``src/waitglobe.cpp`` reads the newest ``Kerbin-HASH.png``,
-``Kerbin%23normal-HASH.png`` and ``Kerbin%23clouds%3A*-HASH.png`` from ``~/.cache/ksphmi/looks`` (``$KSPHMI_LOOK_CACHE``;
-each file checked against its hash, the directory rescanned when it changes, at most every 2 s) and draws it with
-MAP VIEW's ray-cast sphere (``render_globe`` in ``mapscene.cpp``: normal-map light, ocean glint, terminator,
-atmosphere glow, EVE cloud textures as untinted shells, the clouds' report not being cached), 2x supersampled and
-cached as one texture per size. Apollo turns it into green CRT phosphor; Steampunk keeps the colours and bronze bezel.
-With no cached look (fresh install) or the simulator as the source, no planet is drawn, never the stock illustration:
-Classic centres a small scan ring, the headline, the hint and the wrapped connection details; Apollo / Steampunk drop
-the dial and centre the annunciator and sentences in the TELEMETRY LINK frame; KSP1 / KSP2 put the scan ring, the hint
-and the details in LINK SEARCH. The boot splash's flat "BOOT" disc is not Kerbin art and is unchanged.
-Tests: ``waiting_screens_draw_the_planet_only_from_the_games_cached_look`` (synthetic look in a temp cache; render tests
-point ``KSPHMI_LOOK_CACHE`` at an empty dir) and ``waiting_globe_is_map_views_sphere_with_clouds_and_a_terminator``.
-With the planet, the animated reticle is explicitly labelled ``LINK SEARCH / ILLUSTRATION`` (Classic too since R-035: 2.2u in
-LABEL #7A8CA4, its top 2u below the orbit ring) and does
-not imply live orbital telemetry. Facility checklist cards use each skin's generated
+Facility checklist cards use each skin's generated
 panel material. Steampunk's changing caution legend is drawn only in the live pass,
 with an unavailable-clock placeholder outside flight. Critical warnings remain red,
 and VAB destination jewels retain green/red reachability and a circular selection ring.
@@ -2804,10 +2677,10 @@ Each source marks its snapshots (``Snapshot::game``); a ``source = "auto"`` HMI 
 KSP1 Stock and KSP2 Redux themes
 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-Approved concepts live in ``docs/design/ksp-stock-themes``. ``ksp1`` (Ctrl+4) uses
+Approved concepts live in ``docs/design/ksp-stock-themes``. ``ksp1`` uses
 moulded grey frames, raised/inset controls, green condensed figures, a live mechanical
 altitude odometer, resource pictograms and a generated silver/graphite NavBall bezel.
-``ksp2`` (Ctrl+5) uses dark navy cards, blue-violet title bands, technical Chakra Petch
+``ksp2`` uses dark navy cards, blue-violet title bands, technical Chakra Petch
 lettering, cyan units, green active states and a segmented dark NavBall ring.
 Both retain the current orbital physics and show the shared body catalog in colour.
 Both use the shared complete stock-style degree grid, with twelve meridians around
@@ -2946,7 +2819,14 @@ placeholder), else ``_MainTex``, a placeholder skipped for the next property, el
 texture whose name is not a normal, height or detail map, after every theme and mod) as a 512 x 256 (256 x 128
 before 0.19.20.0) equirectangular RGB map, saved under ``GameData/KSPSerialIO/PluginData/BodyLooks``: Parallax and
 Kopernicus load a body's scaled colour map only while it is in view (a 4 x 4 placeholder otherwise, logged once),
-so a body gets its look the first time the game's own map view (or the flight camera) shows it, and keeps it. The
+so a body gets its look the first time the game's own map view (or the flight camera) shows it, and keeps it.
+Since 0.19.38.0 MAP VIEW no longer depends on opening the game's map view: ``BodyLookRetry`` never stores a flat
+capture (a placeholder blitted at full size) and retries it with a back-off (5 s doubling to 2 min), an SOI change,
+a vessel switch or entering the map view make the retries due at once, and a body near the vessel (its body, the
+target, the moons, the parent) without any look while its colour map is a placeholder is loaded through the mod's
+own on-demand loader by reflection (Parallax ``ScaledOnDemandComponent.scaledBody.Load()``, Kopernicus
+``ScaledSpaceOnDemand.LoadTextures()``; one body per 10 s, three tries per body), captured in the same frame and
+left to that loader to unload. KSP.log: ``body look of X: asked <path> for its colour map (try N, M ms)``. The
 ``KSPHMIBodies`` service (flight and Tracking Station) serves ``Revision()``, ``List()`` (``v1 W H name=hash ...``)
 and ``Look(name)`` (``v1 W H hash base64``); ``BodyLookPoller`` polls the revision every 2 s and fetches changed
 looks three at a time, the current body first.
@@ -2991,6 +2871,387 @@ with UDP 50002 and kRPC TCP 50000/50001 allowed. With multiple KSP PCs the first
 If broadcast is blocked, the configured address remains the fallback; use a DHCP reservation for that case.
 Set ``krpc.discovery = false`` in the local configuration, or use ``--address``, to pin a specific server.
 The SSH alias is separate: use a DHCP reservation or a resolvable hostname to keep administrative access stable.
+
+
+.. _hmi-keyboard:
+
+Remote keyboard
+---------------
+
+The Pi has no keyboard: there the touch screen is the HMI's input, and this section matters for a desktop HMI
+(``./ci hmi``, the Docker desktop, a Mac) or a USB keyboard plugged into the Pi for diagnosis.
+This is the keyboard of the computer the HMI itself runs on (SDL key events of the HMI's own window: a desktop
+HMI on the Mac, Linux or the PC, or a USB keyboard on the Pi), never the game PC's keyboard while KSP has the
+focus: KSP's window gets those keys and the HMI never sees them. The only path from the game PC's keyboard to the
+HMI is the plugin's numpad scene remote below, off by default since plugin 0.19.37.0.
+
+Keys follow KSP's default flight bindings (read from ``GameSettings`` in ``Assembly-CSharp.dll``), letters and
+digits by the character on the user's layout, ``, . /`` also by physical position.
+
+**HMI shortcuts off by default** (user, 2026-12-05: the touch screen runs the scenes and the HMI, and the
+shortcuts interfered with the game). The Ctrl rows of the table (Ctrl+1 ... Ctrl+0, Ctrl+".", Ctrl+M,
+Ctrl+"+" / Ctrl+"-") work only with ``[input] hmi_shortcuts = true`` in ``config.toml`` / ``config.local.toml``
+and one display; with two displays (``[display] dual``) they are always off. Off, such a chord does nothing: no
+HMI action, nothing sent to KSP, and that Ctrl press never ramps the throttle. The log says which at start:
+``keyboard: HMI Ctrl shortcuts on`` / ``off ([input] hmi_shortcuts)`` / ``off (two displays)``. Every other key
+in the table (KSP's flight keys) keeps working in the HMI window, as does the MechJeb keypad's typing:
+
+
+.. list-table::
+   :header-rows: 1
+   :widths: 30 70
+
+   * - Key
+     - Action (flight unless noted)
+   * - ``T`` / ``R``
+     - SAS / RCS toggle (kRPC ``Control``). In the VAB: ``KSPHMI.Press``, the board's editor navigation (SAS next
+       screen, RCS previous)
+   * - ``F`` (held)
+     - SAS inverted while held (toggle on press and release)
+   * - ``Z`` / ``X``
+     - throttle full / cut (``KSPHMIFlight.SetThrottle``)
+   * - Left Shift / Left Ctrl (held)
+     - throttle up / down at KSP's rate, 50 % per second (``KSPHMIFlight.NudgeThrottle``); Ctrl starts after
+       0.25 s and never for a Ctrl+digit chord
+   * - ``W S`` / ``A D`` / ``Q E`` (held)
+     - pitch / yaw / roll
+   * - ``H N`` / ``I K`` / ``J L`` (held)
+     - translate forward-back / down-up / left-right
+   * - Space, Backspace
+     - stage (``Control.ActivateNextStage``), abort
+   * - ``G`` / ``U`` / ``B`` (held)
+     - gear toggle / lights toggle / brakes while held
+   * - ``1`` ... ``0``
+     - custom action groups 1 ... 10
+   * - Alt (Option) + ``1`` ... ``0``
+     - SAS mode in the HMI's SAS MODE order: HOLD, PRO, RET, N+, N-, R+, R-, TGT, ANTI, NODE
+   * - ``,`` / ``.`` / ``/``
+     - time warp down / up / to 1x: physics warp while it is active or rails warp is not allowed, rails
+       otherwise (kRPC's rails setter also cuts the throttle, so physics warp is stopped through its own factor)
+   * - ``M``
+     - map view toggle (kRPC ``Camera.Mode``: ``Map`` enters it, any other mode only leaves it, keeping the
+       flight camera)
+   * - F5 / F9 (held 1 s)
+     - quicksave / quickload
+   * - Ctrl+1 / Ctrl+2 / Ctrl+3 / Ctrl+4 / Ctrl+5
+     - classic / apollo / steampunk / ksp1 / ksp2 skin until the HMI exits, over the context reply and ``[display] skin``
+   * - Ctrl+M
+     - mute / unmute the HMI's own :ref:`cockpit sounds <hmi-audio>`; consumed by the HMI (plain ``M`` stays
+       KSP's map view) and never ramps the throttle
+   * - Ctrl+6 / Ctrl+7
+     - :ref:`MAP VIEW <hmi-map-view>`: FOLLOW GAME / FREE camera, next focus (vessel, its body, the target); Ctrl+7
+       steps the focus only on MAP VIEW and is the VESSEL 3D / wire switch on every other scene; on
+       :ref:`CAMERAS <hmi-cameras>` Ctrl+6 / Ctrl+7 are the previous / next camera
+   * - Ctrl+0
+     - VESSEL drawing: next mode, REAL, WIRE, FUEL, HEAT, STATE (``--vessel-mode M`` picks the first one;
+       ``--vessel-heat`` = ``--vessel-mode heat``)
+   * - Ctrl+"."
+     - VESSEL drawing: REAL; pressed again, back to the mode before (numpad ``.`` on the game PC does the same; the
+       HMI never sends it to KSP, plain ``.`` stays warp up)
+   * - Ctrl+7 (outside MAP VIEW and CAMERAS)
+     - VESSEL drawing's 3D switch: the :ref:`3D model <hmi-vessel-model>` or the wireframe for FUEL / HEAT / STATE
+       (``--vessel-view 3d|wire`` picks the first one; only when the 3D view is available). REAL is always 3D and
+       WIRE always the wireframe: there the switch is ignored (logged) and its lamp dark. Numpad Enter on the game
+       PC does the same (plugin 0.19.17.0)
+   * - Ctrl+"+" / Ctrl+"-"
+     - next / previous flight scene: instruments, :ref:`CAMERAS <hmi-cameras>`, the clickable :ref:`cockpit panel <hmi-cockpit>`, the
+       :ref:`MechJeb scene <hmi-mechjeb>`, ORBIT, :ref:`VESSEL <hmi-vessel-scene>`,
+       :ref:`CONTRACTS <hmi-contracts>`, :ref:`MAP VIEW <hmi-map-view>` or GLANCE (the 10th, last: from INSTRUMENTS
+       Ctrl+"-" wraps to it; the top caution, the next event with its m:ss countdown, altitude, vertical speed,
+       apoapsis, periapsis, stage delta-v, throttle, lowest resource and SAS mode at hero sizes; style review S-031).
+       The "+" of a Spanish layout, "=" of a US one and the keypad +/- all work;
+       the chord never ramps the throttle
+   * - 0-9, ``.``, ``-``, Backspace, Enter, Esc
+     - while the MechJeb scene's numeric keypad is open: type into it, delete, SET, CANCEL (Esc then only closes the
+       keypad and never quits the HMI)
+   * - Esc
+     - quit the HMI (``q`` is roll left; on macOS Cmd+Q also quits)
+
+Auto-repeat is never a new press. Losing window focus releases every held key. The display thread only queues
+commands (at most 16) and publishes the held-key state; the telemetry thread sends them on its own kRPC
+connection and logs ``key: ...`` or why a key was not applied. Held axes are repeated with
+``KSPHMIFlight.SetAxes`` every telemetry tick and once with zeros on release; the plugin drops values older
+than 0.5 s and applies them only where the board's joystick is neutral, so the joystick always wins (see
+:doc:`plugin`). kRPC's own ``Control`` axes and throttle are not used: kRPC applies them in its fly-by-wire
+callback, where that priority cannot be enforced, and its throttle stays latched while the client is
+connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``KSPSerialIO.Hmi.dll`` lacks
+``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
+
+**Numpad scene remote.** Off by default since plugin 0.19.37.0 (``<int name="HmiNumpadRemote">1</int>`` in
+the plugin's ``config.xml`` turns it back on, see :doc:`plugin`; off, the plugin never reads these keys and every
+count stays 0, so the HMI does nothing). When on: on the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
+(unbound in KSP 1, except numpad ``.``, KSP's default NAVBALL_TOGGLE, which the remote leaves alone; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
+ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
+Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
+(plugin 0.19.14.0: ``map=N focus=N`` in the report; on CAMERAS they step the camera back / on, one per press, no
+plugin change: every other numpad key already has a job in ``settings.cfg`` or the remote), numpad Enter flips the VESSEL 3D switch like Ctrl+7 outside MAP VIEW
+(plugin 0.19.17.0: ``view=N``; KSP 1 binds nothing to ``KeypadEnter``, checked in the install's ``settings.cfg``;
+on MAP VIEW it is logged and ignored, as Ctrl+7 is the focus there), and
+numpad ``1``-``5`` choose the skin like Ctrl+1..5 (Classic, Apollo, Steampunk, KSP1, KSP2; plugin 0.19.9.0, in
+flight; user, 2026-12-03: "Ctrl+1 / Ctrl+2 do not change the skin as with a keyboard on the Pi"). Not
+Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.GetKeyDown`` checks the key code
+only), so those would also fire action groups 8-10. Num Lock must be on (off, Windows reports arrow keys).
+``KSPSerialIO.Hmi`` (``NumpadRemoteKeys``) counts the presses while KSP has the focus and
+``KSPHMIFlight.RemoteKeys`` hands the counts out as one stream, format v1 ``v1 steps=N side=N system=N vessel=N
+skin=K skins=N map=N focus=N real=N view=N`` (``skin``: the last numpad 1-5 pressed, ``skins``: how many; the HMI picks skin K when ``skins``
+changes)
+(``SceneSteps``, the scene count alone, for 0.19.8.2). The HMI acts on the change of each count between samples
+(``SceneRemote``; an even number of toggle presses cancels out), so presses between two samples are all applied
+and nothing is acknowledged. A sample without the counts keeps the baseline for 10 s, so a failed sample loses no
+press; the first sample after connecting is only a baseline. Every remote action is logged
+(``numpad remote: ...``). The counts are their own stream, never part of the navigation sample. An older plugin
+has neither procedure and nothing changes.
+
+
+.. _hmi-audio:
+
+Audio
+-----
+
+The HMI plays its own cockpit sounds (phase 1, user-approved 2026-11-21, mailbox #978/#980), synthesized in
+code at startup; no sound files and no SDL2_mixer, so the Pi sysroot needs no new package. ``src/audio.cpp``
+(``ksphmi_core``, no SDL) holds the logic and ``src/audioout.cpp`` (``ksphmi_ui``) the device.
+
+**Genre.** Every skin sounds like an Apollo-era spacecraft and Mission Control (user, 2026-11-21: the first
+version's blips sounded like a cheap video game). Skins may vary materials, never the genre, and no cue is a
+plain sine or square blip. All sounds are physically inspired synthesis rather than recordings: seeded noise,
+resonant band-pass filters, envelopes, an S-band voice-loop channel (300-3400 Hz after a soft ``tanh``
+saturation) and a small Schroeder cabin reverb (four damped combs, two all-passes). Synthesis was chosen over
+NASA archive clips because the Quindar tones are pure sines by definition (the texture comes from the loop
+static around them), archive recordings carry voices and lossy-codec artefacts, and code is deterministic,
+unit-testable, a few kilobytes and free of licence questions. Everything is computed once at startup (about
+3 MB of float samples, mostly the 16 s ambient loop); the audio callback only adds samples.
+
+.. list-table::
+   :header-rows: 1
+   :widths: 22 18 60
+
+   * - Cue
+     - Category
+     - When
+   * - radar ping: a soft 1.18 kHz sonar return (noise-excited resonance plus a slightly falling, jittered
+       carrier), two darker echoes at 0.31 and 0.62 s, a faint receiver-hiss bed
+     - feedback
+     - the waiting screen's LINK SEARCH scan dot completes a turn; softer (0.45) in NoVessel than while
+       connecting
+   * - lamp click: an annunciator relay tick (strike and bounce through 0.9 / 2.9 / 5.2 kHz resonances),
+       very low level
+     - feedback
+     - each time the 1 Hz waiting annunciator lights, only while connecting (State::Connecting)
+   * - link acquired: squelch opening on band-limited loop static that rises and settles, the 2525 Hz Quindar
+       intro tone (250 ms) over it
+     - events
+     - once on the edge Connecting/NoVessel to Flight
+   * - link lost: the 2475 Hz Quindar release tone (250 ms), then static decaying into a squelch tail
+     - alerts
+     - once on the edge into Connecting from Flight or NoVessel (the link is really gone); leaving flight for
+       the Space Center or an editor keeps the link and plays no link cue
+   * - cabin ambience: ECS fans (filtered pink noise with a noisy blade-pass band), coolant pumps (brown noise
+       with ~4.3 Hz strokes), a faint 400 Hz AC hum with harmonics and slow modulation; a seamless 16 s loop
+     - ambient
+     - always while audio is on (the category is on by default)
+
+``AudioDirector`` gets each frame's state, skin, whether the waiting screen is shown and the time the painters
+drew with, and returns the cues. The scan dot angle and the lamp blink come from the same functions the skins
+draw with (``waiting_sweep_angle``, ``waiting_lamp_lit``), so a ping lands within one frame of the dot's
+crossing and cannot drift from the picture. There is no cue on the first frame (startup), none when the skin
+changes mid-sweep, and identical cues closer than 150 ms are dropped. The frame loop only queues cues into a
+lock-free single-producer/single-consumer ring; the SDL audio callback (48 kHz, 16-bit stereo, 512-sample
+buffer, 8 voices) mixes them. A missing device or audio subsystem is one log line and silence, never a
+startup failure; an opened one is logged as ``audio: device "NAME" (driver D), 48000 Hz, 2 ch, 512 samples``.
+Screenshots, ``--bench`` and ``--offscreen`` never open a device.
+
+``[audio]`` settings (gains are finite and within 0..1, otherwise the configuration is rejected):
+
+=============  =========  ======================================================================
+Key            Default    Meaning
+=============  =========  ======================================================================
+``enabled``    ``true``   ``false`` (or ``--no-audio``) opens no device
+``volume``     ``0.6``    master gain
+``alerts``     ``1.0``    link lost
+``feedback``   ``0.8``    radar ping, lamp click
+``events``     ``0.7``    link acquired
+``ambient``    ``0.5``    the cabin ambience
+``device``     ``""``     SDL output device name; ``""`` = the system default
+``dump_dir``   ``""``     a directory: each run records its whole session as
+                          ``ksphmi-audio-YYYYmmdd-HHMMSS.wav`` there
+=============  =========  ======================================================================
+
+**Dumps.** The device keeps a ring buffer of the last 60 s of the exact mixed samples it played (about 11 MB).
+``kill -USR2 <pid>`` sets a flag; the frame loop then writes them to ``$XDG_RUNTIME_DIR/ksphmi-audio.wav``
+(``/tmp`` without it) and logs ``audio dump: PATH``. ``./ci hmi_audio_dump`` does that on the Pi over SSH and
+copies the file to ``build/audio-dumps/``. With ``dump_dir`` a background thread appends what is new every
+0.25 s and rewrites the WAV header each time, so the file stays valid if the HMI is killed. Reads copy the ring
+in 16384-sample chunks, so the audio callback never waits for a whole 60 s copy.
+
+**Previews.** ``./ci hmi_audio_previews`` builds the HMI and runs ``ksphmi_audio_preview``, which writes 48 kHz
+mono 16-bit WAV files to ``build/audio-previews/`` without a device or KSP: ``radar-ping``, ``lamp-click``,
+``link-acquired`` and ``link-lost`` (dry, as synthesized), ``ambient-loop`` (one 16 s loop) and
+``telemetry-link-scene`` (30 s through the real ``AudioDirector`` and ``Mixer`` at the default gains: link
+search on the ksp1 waiting screen, link acquired at 13 s, lost at 21 s). It prints peak, RMS and loudest-400 ms
+RMS per file, and fails (also as the ``audio_preview`` ctest) when a file reaches -1 dBFS or clips.
+
+
+Rendering and GPU memory
+------------------------
+
+The kRPC wire protocol (protocol version 1, the same as the krpc 0.7 clients) is encoded by hand in
+``src/pb.cpp`` / ``src/krpc.cpp`` instead of libprotobuf: a few hundred lines, no ``protoc`` step, no library
+version coupling. Shapes are batched into ``SDL_RenderGeometry`` calls, text comes from per-size glyph atlases
+(FreeSansBold), the NavBall labels are pre-rendered once into a sprite atlas and drawn as foreshortened, rotated
+quads with limb fading, and the NavBall lighting is one texture per size. A frame is redrawn only when a new
+snapshot arrives (or the screen animates: waiting view, stale counter). The HMI replaced a Python/pygame version
+in November 2026: on the Pi 4 it uses about 43 % of one core against 91 % for the Python one.
+
+Between two 10 Hz samples only the NavBall moves (its attitude is smoothed at ``fps``). With the **layer cache**
+(``[display] layer_cache``: ``auto`` = on with a GPU renderer, ``on``, ``off``; ``--layer-cache``) every new
+snapshot, skin or screen is drawn into a full-screen render target, and the pixels under the globe square are
+kept just before the globe is drawn. An in-between frame copies that layer, puts those pixels back and redraws,
+clipped to the globe square, only what depends on the smoothed attitude: globe, lighting, labels, markers and
+whatever is drawn over them (rim, boresight, the classic speed box). Readouts and lamps stay in the layer. Render
+tests require the composed frame to equal a full redraw pixel for pixel in both skins. Without render targets
+(``fbdev``, software) every frame is a full redraw, as before. The ``perf:`` log line (every 60 s) splits the
+frames: ``full N at X ms, navball-only M at Y ms``, and gives the CPU time spent inside ``present`` next to its
+wall time (a long present with little CPU is the wait for the page flip, not work).
+The shipped ``config.toml`` sets ``layer_cache = "off"``: on the Pi GPU, copying the cached layer
+cost more than a full redraw. ``auto`` describes an available selection mode, not the shipped setting.
+
+**GPU texture memory.** Every texture goes through ``gpu::create`` / ``gpu::from_surface`` / ``gpu::destroy``
+(``src/gputextures.cpp``), which count them: the ``perf:`` line ends with ``textures N, MB M (peak P, target
+sizes T, failed F)`` and ``--bench`` prints ``textures= texture_mb= texture_peak_mb=``. On the Pi watch the
+driver's own figure too: ``for f in /proc/$(pgrep -x ksphmi)/fdinfo/*; do grep -h drm-total-memory $f; done``.
+What the HMI keeps at 2520x1680 (4 bytes per pixel):
+
+* the active skin's full-screen panel art, 16.9 MB (KSP1, KSP2, Apollo and Steampunk each keep their own once
+  shown, so switching back costs nothing); the layer cache target, 16.9 MB, when it is on;
+* MAP VIEW: one view-sized render target per cached sphere (about 8.5 MB), at most three, plus a ray-cast
+  streaming texture per close body (under 1 MB) and the bodies' colour maps; all freed when another scene is shown;
+* VESSEL 3D: the model atlas (square, 1024 px = 4 MB typical, at most 4096 px) and the plot-sized render target (freed
+  when the model is not drawn); the wireframe's streaming texture, plot sized;
+* small ones: glyph atlases (one per font size), gauge faces (at most 41), NavBall labels and lighting, ORBIT art,
+  the descent map. Measured totals (``--bench`` off-screen, without the layer): 6 to 12 MB classic, 22 to 32 MB
+  Apollo / KSP1 on any scene.
+
+Two failure modes seen on the Pi (2026-12-04, SDL 2.32 ``opengl`` renderer on Mesa v3d): (1) SDL's GL renderers
+keep one framebuffer object per render-target *size* and never detach a texture from it, and ``glDeleteTextures``
+only detaches from the bound framebuffer, so a destroyed target stays allocated until another target of the same
+size is drawn into. MAP VIEW's sphere caches were sized to the sphere's square, so every zoom or camera step
+pinned one more dead texture: the HMI held 4 GB of GPU buffers after 50 minutes (``drm-total-memory``; v3d buffers
+are shmem, counted as "shared" RAM), then Mesa logged ``Failed to allocate device memory for BO``.
+``gpu::destroy`` now detaches a GL target from its framebuffer before deleting it (on llvmpipe 200 sizes went from
++970 MB to +36 MB), and the sphere caches use one view-sized texture each. (2) When Mesa cannot allocate a
+texture, SDL still returns one (its GL error checks run only with a debug context): the KSP1 art drawn from it did
+nothing and the previous screen's art (MAP VIEW) stayed under the "waiting for game" screen. ``gpu::create``
+reads ``glGetError`` after the upload and returns null; GameSkin and the Apollo/Steampunk skins then draw a plain
+background (never the previous art) and retry the build every second; a failed gauge face is not cached.
+The Pi test binaries draw with SDL's software renderer (``ksphmi_render_tests``, ``--screenshot`` off-screen) and
+use no GPU memory while the live HMI runs.
+
+
+Output on the Pi and diagnostics
+--------------------------------
+
+On the Pi there is no desktop. The current service sets ``KSPHMI_OUTPUT=auto`` and
+``SDL_VIDEODRIVER=kmsdrm``: it first tries an accelerated SDL renderer and falls back to Linux fbdev when
+that path cannot open. The GPU path needs the working Mesa EGL/GLES stack and DRM access. The old
+pygame attempt left the screen black; that historical result does not describe the current C++ GPU path.
+
+With fbdev selected, SDL draws into an ARGB8888 software surface and only changed rows are copied to
+``/dev/fb0`` (RGB565 or XRGB8888). This fallback needs neither EGL nor DRM master. Explicit
+``KSPHMI_OUTPUT=fbdev`` forces it; ``KSPHMI_OUTPUT=sdl SDL_VIDEODRIVER=kmsdrm`` selects SDL output.
+The framebuffer can be left *blanked* (``/sys/class/graphics/fb0/blank`` = 4, powered down; it happened after
+the kmsdrm attempts): frames are then written but nothing shows, while the HMI log looks healthy. The HMI
+unblanks it (``FBIOBLANK`` ioctl, no root needed) at start and every 30 s. ``./ci verify`` (``hmi: screen``)
+reads the output from the HMI's latest ``screen WxH (...)`` journal line: for fbdev it checks that value;
+for SDL KMSDRM ``fb0/blank`` stays 4 by design, so it checks that an HDMI connector
+(``/sys/class/drm/card*-HDMI-*``) is ``connected`` with ``dpms`` ``On``; an unknown output is a warning.
+The console underneath (fbcon, tty1) still blinks its cursor into the framebuffer between frames; only
+root can turn that off, hence the tmpfiles rule below. With blinking off the cursor is never redrawn and the
+next frame covers it. The waiting screens show this display's own address (the one it uses to reach the
+kRPC server first) and the server it looks for, to find the Pi without a keyboard. Each network identity
+cache refreshes on a background worker every 15 seconds. Drawing reads only the cached text, initially
+showing a lookup message, so slow DNS cannot stall waiting-screen animation or SDL events. Destruction
+signals the worker without waiting for a system DNS lookup; its shared state survives until the lookup ends.
+
+A build configured with ``-DKSPHMI_HIDE_ADDRESSES=ON`` (default ``OFF``) draws no IP address or host name on
+any screen: the waiting / LINK SEARCH screens of every skin, their kRPC server line and connection detail, and
+the boot splash read "(address hidden)" instead, so screenshots, streams and photos of the display can be
+shared. Logs keep the addresses. ``shown_address()`` in ``netinfo.hpp`` is the one place that decides.
+
+``kill -USR1 <pid>`` makes a running HMI save its next frame, read back from the screen's own renderer
+(GPU included), to ``$XDG_RUNTIME_DIR/ksphmi-shot.png`` (``/tmp`` without it) and log ``live screenshot:``.
+``--screenshot`` renders off-screen in software, which can differ from what the Pi's GPU shows.
+
+The service log is read with ``journalctl _SYSTEMD_USER_UNIT=ksphmi.service`` (``./ci hmi_logs``): Raspberry
+Pi OS keeps no per-user journal, so ``journalctl --user`` finds nothing.
+
+
+KSP 2 Redux source
+------------------
+
+The same HMI also shows KSP 2 Redux, through the KSPKontroller plugin of the KSP2 Redux workbench (a separate
+repository; its ``docs/HMI-REDUX.md`` is the plugin side of this contract). It is not kRPC: the plugin answers
+UDP requests on port 50003 of the game PC, one datagram per request, each echoing the request's nonce.
+``source = "redux"`` (or ``KSPHMI_SOURCE=redux``, which older Pi drop-ins set) uses only Redux;
+``source = "auto"`` also runs the kRPC source and shows it whenever Redux has not answered for a second, so
+one binary serves both games. The PC address is ``krpc.address`` / ``KSPHMI_KRPC_ADDRESS`` unless
+``KSPHMI_REDUX_ADDRESS`` is set; there is no discovery. Code: ``hmi-cpp/src/redux_source.cpp``, tests
+``hmi-cpp/tests/test_redux.cpp`` (ctest ``redux``, loopback only).
+
+=============================== =====================================================================
+Request                         Reply
+=============================== =====================================================================
+``KSP2HMI1|KSP2HMI2 N``         snapshot; v2 adds NavBall axes/markers, throttle, SAS mode and native
+                                resource totals (names hex-encoded)
+``KSP2SHIP N``                  ``\n`` + the VAB ship report v1 (this page's format), or ``-``
+``KSP2VSHP N`` / ``KSP2VSTA N`` ``\n`` + VESSEL shape / state v1 (``tests/data/vessel_*_v1.txt``), or ``-``
+``KSP2KEY N name value``        ``queued``, ``disabled``, ``invalid`` or ``busy``
+``KSP2HOLD N p y r x y z t``    ``queued``, ``disabled`` or ``invalid``
+``KSP2ORB1 N``                  ``KSP2ORB1 N`` + space + orbit report v1 (ORBIT state vectors), or ``-``;
+                                no reply at all from older plugins or with stale game data
+=============================== =====================================================================
+
+The game answers only while its snapshot is younger than 500 ms, and the HMI drains late datagrams before
+each request, so one delayed reply never shifts later nonces. The VAB report is asked for at 2 Hz in the VAB;
+the VESSEL state at 2 Hz in flight, and the shape only when the state's revision differs from the shape held.
+
+The remote keyboard sends each command once (``sas rcs stage gear lights brakes abort group sasmode
+throttle_full throttle_cut warp_up warp_down warp_stop quicksave quickload map``; ``group`` is 1-10, ``sasmode``
+the kRPC ``SASMode`` number) and never resends a lost one. Held keys go every tick while held, then once with
+zeros: six axes in FlightCtrlState signs and the throttle ramp direction (-1, 0, 1). The plugin applies them
+only with its opt-in ``HmiCommands`` setting (``disabled`` otherwise), on Unity's main thread, drops commands
+older than 1 s and releases held keys 0.5 s after the last one. In the VAB, T / R step the Pi's editor page as
+the board's SAS / RCS do. Redux has no public quickload: F9 is logged as not available. While Redux is silent,
+keys go to the kRPC fallback exactly as without Redux.
+
+**Orbit report (KSP2ORB1 v1).** In flight the HMI asks ``KSP2ORB1 N`` about once a second (the plugin samples
+the report at 2 Hz; ``ReduxOrbitTracker::PERIOD``) and takes only the reply echoing its nonce. The reply is
+one line of at most 4096 bytes, single spaces, no trailing space: ``ut body mu px py pz vx vy vz mask``, then
+the groups the mask bits select, in this order: 1 maneuver (``ut soi px py pz vx vy vz``, the post-burn state
+at the node; ``soi`` <= 0 = unbounded), 2 target (``name isBody radius px py pz vx vy vz``), 4 closest
+approach (``ut planned vessel_xyz target_xyz``, only with a target), then ``n`` (0-4) encounters of
+``body radius mu soi ut planned cx cy cz px py pz vx vy vz`` (``c`` the moon centre at the SOI entry, ``p``/``v``
+the vessel relative to the moon). Names are lowercase hex of UTF-8 (``-`` = empty), flags are ``0``/``1``,
+numbers are C# ``R`` invariant text (an exponent such as ``1E-05`` may appear) and always finite; absent
+groups are omitted, never zero-filled. ``-`` means no orbit data. ``parse_redux_orbit`` rejects anything
+else (token counts, hex, flags, mask or ``n`` out of range, trailing tokens, oversize) and the exchange keeps
+waiting, so a bad datagram never ends the source thread. The tracker fills ``orbit_state``,
+``maneuver_orbit``, ``target_orbit``, ``approach`` and ``encounters`` of each snapshot from the last good
+report while it is younger than 3 s (``STALE``) and for the snapshot's vessel and body; a newer vessel or body,
+``-``, leaving flight or losing the link drops it at once, and ORBIT returns to its scalar view. No reply never
+affects the ``KSP2HMI`` snapshot. The view axes are fixed per vessel/body from ``r x v``, as in the kRPC source.
+
+The vectors are in Redux's ``UniverseModel.Zup`` frame, inertial and centred on the current body (spin axis
++z by its name; its handedness is not verified at runtime), and the HMI does not convert them: ORBIT only
+projects on view axes derived from ``n = r x v``, and for a reflection ``M`` the cross product gives
+``(Mr) x (Mv) = -M n``, so the axes follow the mirror and the projected picture is unchanged. The render test
+``redux_orbit_report_draws_congruently_in_a_reflected_frame`` proves it: mirroring z or y, or swapping y and z
+(kRPC's y-up), draws identical pixels; mirroring x or swapping x and y turns the view plane in itself and keeps
+every marker distance. The golden body from the KSP2 workbench's spec is ``hmi-cpp/tests/data/redux_orb1_v1.txt``
+(``redux_orb1_maneuver_v1.txt`` the maneuver-only example); kspsim's encoder round-trips both
+(``./ci sim --redux-orbit`` answers KSP2ORB1 from the simulated orbit, :doc:`simulator`).
+``KSPHMI_REDUX_PORT`` moves the UDP port for loopback tests only.
+
 
 One-time setup
 --------------
@@ -3163,6 +3424,7 @@ if ``adaptiveRateControl``/``blockingRecv`` are False or if any key differs from
 (window positions ignored), and checks the firewall rule. ``tools/kspsim`` must not run while KSP does: both want
 port 50000 (and COM5).
 
+
 Deploy
 ------
 
@@ -3216,6 +3478,26 @@ is read-only on the Pi apart from one ``SIGUSR1`` and runs every ``ssh`` under a
 test programs natively from that checkout into ``build/hmi-cpp-pi``, then takes the same lock and runs the same
 test, install, restart and kiosk steps with local commands instead of SSH (``HMI_HOST=local``). The kRPC endpoint
 comes from ``HMI_KRPC_ADDRESS`` or the name already in ``~/dev/run/ksphmi/env``; without either it stops.
+
+
+**Priority on the Pi** (user, 2026-12-05). ``ksphmi`` has the highest priority on the Pi, then the web HMI; every
+other service yields. The units use only what a systemd *user* unit may set without root:
+
+=================================== ===== ===================== ========= ===================
+Unit                                Nice  CPUWeight / IOWeight  I/O class OOMScoreAdjust
+=================================== ===== ===================== ========= ===================
+``ksphmi.service``                  0     1000 / 1000           default   the manager's
+``ksphmi-web.service``              5     200 / 200             default   200
+``agent-mailbox.service``           10    20 / 20               idle      500
+``agent-daemon@.service``           15    20 / 20               idle      500
+``kspsim-web.service``              15    20 / 20               idle      500
+=================================== ===== ===================== ========= ===================
+
+The weights act only when the user manager has the cpu / io controller delegated (otherwise systemd ignores them);
+Nice, the idle I/O class and the OOM score always work. ``./ci deploy_hmi`` and ``./ci install_hmi`` run the Pi's
+tests (and any build on the Pi) at nice 15 with idle I/O (``HMI_PI_YIELD`` in ``ci``), so a deploy never starves a
+running HMI. Builds belong on the PC (cross-compiled); never build on the Pi while someone is flying. A unit's
+settings take effect once it is reinstalled (``./ci deploy_hmi``, ``./ci deploy_hmi_web``, ``./ci deploy_sim_web``).
 
 HMI in the browser
 ------------------
@@ -3314,6 +3596,7 @@ loading text goes at the first frame.
 Not covered yet: the GPU path (WebGL from a pthread needs OffscreenCanvas; frames are software), sound, touch
 pinch zoom and resizing without a reload.
 
+
 Pi screen source: GAME / SIMULATOR
 ----------------------------------
 
@@ -3352,6 +3635,7 @@ simulator's control page (``http://<pi>:8090/``, ``docs/simulator.rst``). Defaul
   ``gameart-sim``, ``models-sim``): its art never replaces, nor is read as, the game's.
 * The browser HMI's ``?game=sim`` is independent of this switch.
 
+
 Interactive HMI and test app without the Pi
 -------------------------------------------
 
@@ -3387,6 +3671,7 @@ It also checks the noVNC HTTP/WebSocket path to VNC. It runs without publishing 
 automatically, and saves ``desktop/smoke.json``.
 ``tools/verify.py`` reports this result and whether it predates the relevant sources.
 
+
 Testing without a Raspberry Pi (Docker)
 ---------------------------------------
 
@@ -3417,6 +3702,7 @@ measurements. A full Raspberry Pi OS VM is an optional system integration enviro
 requirement for everyday HMI development. Debian package and transitive Python versions are resolved at
 image build time; this environment is repeatable tooling, not a bit-for-bit dependency lock.
 
+
 Building on macOS
 -----------------
 
@@ -3429,6 +3715,7 @@ uses the macOS API. Linux fbdev is unavailable on macOS and gives an explicit er
 output work. With a scaled Retina mode the size is the full-screen area macOS gives the app in backing
 pixels (for example 2940x1846 for "looks like 1470x956" minus the notch band), drawn 1:1 with the
 compositor; the boot-splash ready file is Linux only. For the simulator and HMI together in the browser, use ``./ci hmi_desktop``.
+
 
 Building on this PC
 -------------------
@@ -3493,6 +3780,7 @@ Measured: about 9 ms per 2520x1680 flight frame on the PC (x86-64, WSL, software
 ``ksphmi --bench 20 --offscreen --size 2520x1680`` prints ``HMI_RENDER_MS`` without touching the screen;
 ``./ci verify`` runs it on the Pi (``hmi: Pi render budget``).
 
+
 Commands
 --------
 
@@ -3520,4 +3808,16 @@ Commands
 ``build_hmi_cpp`` and ``test_hmi_cpp`` are old names of ``build_hmi`` and ``test_hmi`` and still work.
 ``ksphmi --demo --size 2520x1680 --screenshot out.png`` renders a frame without any window, which is how
 screen changes are reviewed (``build/hmi-cpp-win/ksphmi.exe`` with ``C:/msys64/ucrt64/bin`` on ``PATH``
-on Windows; inside WSL with the environment ``./ci`` sets up: ``hmi_env`` in ``ci``).
+on Windows; inside WSL with the environment ``./ci`` sets up: ``hmi_env`` in ``ci``). ``--dual --screenshot
+out.png`` writes both portrait canvases (``out-touch.png`` 1080x1920, ``out-main.png`` 1680x2520). Run renders with
+an empty ``XDG_CACHE_HOME``: a cache filled by a game session puts game art into the picture, and game-derived images
+are never committed. ``KSPHMI_SHOTS=DIR build/hmi-cpp/ksphmi_render_tests [filter]`` writes the states ``--demo``
+cannot reach (facility cards, editor modes, docking states, touch sheets, ...).
+
+**Layout audit** (visual QA 2026-12-05, ``docs/design-reviews/visual-qa-20261205.md``). The render test
+``layout_audit_every_scene_keeps_texts_and_keys_inside_their_frames`` (filter ``layout_audit``) draws about a thousand cases (five skins at three landscape sizes, the main and touch portrait
+canvases, the touch panel, the strip and sheet, popups) and fails on text off screen or cut, a legend outside its
+key, a title off its band or tab, anything crossing a frame border, and overlapping keys or texts (about 50 s;
+``KSPHMI_LAYOUT_CASE=substring``, ``KSPHMI_LAYOUT_REPORT=FILE``). Painters report what they draw through
+``Canvas::Owned`` / ``Canvas::layout_box``; a new primitive must do the same, or the audit reads its lettering as an
+overlap. It cannot see bars, needles or pictures: contact sheets of the renders are still reviewed by eye.

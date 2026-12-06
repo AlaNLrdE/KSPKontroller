@@ -1,60 +1,42 @@
 # Screenshot sources
 
-These are captures of the actual applications, taken from the Linux ARM64 Docker environment.
-They show generated demo/simulator telemetry, not a recorded KSP game session or photographs of hardware.
+Every image here is rendered by the real applications from built-in demo or simulator data: no game
+session, no mockup and **no game art** (rendered with an empty `XDG_CACHE_HOME` and `HOME`, so nothing a
+real session cached on disk can reach the frame; planets come from the HMI's bundled `assets/bodies`).
+Rendered 2026-12-05 from commit 0423b67 on Linux/WSL (`./ci build_hmi`, FreeSansBold from the unpacked
+SDL2 packages as `KSPHMI_FONT`, `SDL_VIDEODRIVER=dummy`), off-screen with the software renderer.
 
-| File | Source | Capture size |
-| --- | --- | --- |
-| `hmi-apollo.png` | C++ `ksphmi`, `DemoSource`, Apollo skin, off-screen screenshot output | 1680 x 1120 |
-| `hmi-classic.png` | The same executable and demo configuration, Classic skin | 1680 x 1120 |
-| `simulator-desktop.png` | X11 screen capture of the real Tk app and connected SDL HMI windows | 3000 x 1150 |
+| File | Source | Rendered at | Post-processing |
+| --- | --- | --- | --- |
+| `readme-dual-apollo.png` | `ksphmi --demo --dual --skin apollo --flight-scene instruments` (touch COCKPIT + main INSTRUMENTS) | 1080x1920 + 1680x2520 | both scaled to 1000 px high, side by side, 192 colours |
+| `readme-dual-map-ksp1.png` | `ksphmi --demo --dual --skin ksp1 --flight-scene map --touch-sheet controls` | 1080x1920 + 1680x2520 | scaled to 1000 px high, side by side |
+| `readme-dual-vab-ksp2.png` | `ksphmi --dual --demo-scene vab --skin ksp2` | 1080x1920 + 1680x2520 | scaled to 1000 px high, side by side |
+| `readme-touch-ksp1.png` | touch canvases (KSP1 skin): `--demo --dual --flight-scene mechjeb --mechjeb-page menu`; `KSPHMI_SHOTS=DIR ksphmi_render_tests touch_portrait_mechjeb_review` (`ksp1_touch_mechjeb_rendezvous_2.png`, the scene area only); `--dual --demo-scene space_center` | 1080x1920, 1080x1700, 1080x1920 | scaled to 600 px wide, top-aligned in a row, then to 1000 px high |
+| `readme-instruments-classic.png` | `ksphmi --demo --skin classic --flight-scene instruments --size 1680x1120` | 1680x1120 | scaled to 1260x840, 192 colours |
+| `readme-instruments-steampunk.png` | the same with `--skin steampunk` | 1680x1120 | scaled to 1260x840, 160 colours |
+| `readme-waiting-ksp1.png` | `ksphmi --dual --demo-waiting search --skin ksp1` from a build configured with `-DKSPHMI_HIDE_ADDRESSES=ON` (no cached planet: the waiting screens draw Kerbin only from the game's cached look) | 1080x1920 + 1680x2520 | scaled to 900 px high, side by side |
+| `readme-kspsim-web.png` | kspsim web control page (`python -m kspsim --headless --no-board --scenario mun_transfer --web-port 18090`), Windows Chrome `--headless=new --window-size=1280,1000` | 1280x1000 | cropped to 1280x972 |
 
-The PNGs have losslessly recompressed IDAT streams. Decoded scanlines were compared byte for byte
-before and after recompression. There is no compositing, redrawing, color correction or scaling.
-The desktop capture uses a screen rectangle that excludes the unused lower part of the virtual desktop.
+The `--demo` values are a fixed synthetic orbit ("Demo Orbiter"); the addresses on the touch screen's
+waiting panel are the demo's fixed sample (`192.168.1.20`). Scaling and colour quantisation were done with
+ImageMagick (`convert -resize`, `+dither -colors N`, `-strip -define png:compression-level=9`) to keep each
+file under about 400 KB; nothing was redrawn or retouched. Side-by-side images separate the two screens with
+a 20-24 px dark gap.
 
-## Regenerate the HMI captures
+## Regenerate
 
-Start the Docker desktop and wait until the C++ build finishes:
-
-```bash
-./ci hmi_desktop
-```
-
-Then run the executable directly inside that container:
-
-```bash
-docker exec ksphmi-desktop /tmp/ksphmi/build/hmi-cpp/ksphmi \
-  --config /tmp/ksphmi/hmi-cpp/config.toml --demo --skin apollo \
-  --size 1680x1120 --seconds 1.5 --screenshot /out/readme-apollo.png
-
-docker exec ksphmi-desktop /tmp/ksphmi/build/hmi-cpp/ksphmi \
-  --config /tmp/ksphmi/hmi-cpp/config.toml --demo --skin classic \
-  --size 1680x1120 --seconds 1.5 --screenshot /out/readme-classic.png
-```
-
-The original outputs are in `build/hmi-container/linux-arm64/` on the host (adjust for another
-`HMI_PLATFORM`). The app uses the image's FreeSansBold font. Native captures can use
-`./ci hmi --demo --skin apollo --size 1680x1120 --screenshot ...`, but macOS font fallback may differ.
-Values can vary slightly with sample timing; do not alter them in an image editor.
-
-## Regenerate the desktop capture
-
-Open the browser desktop, select the orbit scenario and Apollo skin, open **Manual values**, and
-enable **Manual mode** so the current values populate the fields. The Arduino remains disabled.
-Arrange the windows as follows, preserving the HMI's original 1680 x 1120 client area:
+The procedure (environment, demo flags, `KSPHMI_SHOTS`, the hidden-address build, compositing) is in the
+`hmi-design-doc` skill (`.claude/skills/hmi-design-doc/SKILL.md`), section "Rendering on the PC" and
+"README screenshots". In short, from `build/hmi-cpp` after `./ci build_hmi`:
 
 ```bash
-docker exec -e DISPLAY=:1 ksphmi-desktop \
-  wmctrl -r 'KSP simulator:' -e 0,0,0,1280,1120
-docker exec -e DISPLAY=:1 ksphmi-desktop \
-  wmctrl -r 'KSP HMI' -e 0,1300,0,1680,1120
-
-docker exec -e DISPLAY=:1 ksphmi-desktop /usr/bin/python3 -c \
-  'from PIL import ImageGrab; ImageGrab.grab(bbox=(0,0,3000,1150), xdisplay=":1").save("/out/desktop/readme-desktop.png")'
+D=../hmi-cpp-deps/root/usr; C=$(mktemp -d)
+LD_LIBRARY_PATH=$D/lib/x86_64-linux-gnu:$D/lib/x86_64-linux-gnu/pulseaudio \
+KSPHMI_FONT=$D/share/fonts/truetype/freefont/FreeSansBold.ttf \
+SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy XDG_CACHE_HOME=$C HOME=$C \
+  ./ksphmi --no-audio --demo --dual --skin apollo --flight-scene instruments --screenshot /abs/path/shot.png
+# -> /abs/path/shot-touch.png (1080x1920) and /abs/path/shot-main.png (1680x2520)
 ```
 
-Pillow is supplied by the Debian desktop environment. The screenshot is exported under
-`build/hmi-container/linux-arm64/desktop/`. Copy the reviewed captures here, optionally recompress
-them losslessly, and keep filenames stable for the README. Review full-resolution images before
-replacing them; check that neither window is cut off and that no personal information is visible.
+Review the full-resolution frames before replacing an image, check that no address, host name or game art
+is visible, and keep the file names stable for the README.

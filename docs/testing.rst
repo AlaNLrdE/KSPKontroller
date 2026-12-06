@@ -41,8 +41,9 @@ Verification matrix
      - Actual compilation, SSH availability, service restart or flashing. All such operations are stubbed.
    * - ``./ci test_hmi``
      - Native C++ toolchain (MSYS2 UCRT64 on Windows, else WSL), SDL, fonts
-     - Core, off-screen render and kiosk transformation tests.
-     - Real framebuffer or boot behavior.
+     - Core, redux, intro, audio, off-screen render (every scene, skin and screen shape, including the two
+       portrait displays), the layout audit, kiosk, screenshot and web-service tests.
+     - Real framebuffer, KMS output or boot behavior.
    * - ``./ci test_hmi --sim``
      - Above plus Python kRPC dependencies
      - Real C++ client follows a simulated vessel and renders a PNG.
@@ -55,6 +56,16 @@ Verification matrix
      - Running Docker engine
      - Real Tk controls, UDP skin application in C++, throttle over kRPC, HTTP/WebSocket/VNC path.
      - Human readability or physical display output.
+   * - ``./ci test_hmi_web``
+     - Emscripten SDK (downloaded into ``build/emsdk``), Node
+     - The WebAssembly HMI and ``ksphmi_web.py`` against kspsim (kRPC over the service's WebSocket bridge).
+     - A real browser on a phone or tablet, or the Pi's certificate.
+   * - ``./ci smoke_hmi``
+     - SSH to the Pi with the HMI installed
+     - The running Pi HMI after a deploy: unit active, no crash or systemd restart, each display's size against
+       its HDMI connector's native mode, a first frame, a fresh USR1 screenshot per screen (``main`` and, with two
+       displays, ``touch``) copied to ``build/hmi-logs/smoke-DATE/``.
+     - That the picture is right or visible: look at the copied screenshots, and ask the user about the panels.
    * - ``./ci sim --no-board``
      - Python GUI environment
      - Interactive values and scenarios served to an HMI.
@@ -114,7 +125,12 @@ to equal ``hmi-cpp/tests/data/ship_report_v1.txt`` byte for byte (under a comma-
 the pending report and revision rules. The same fixture is parsed by ``ship_report_parses_the_shared_sample``
 (ctest) and written by kspsim's formatter (``ShipReportTest``), so the three implementations cannot drift apart.
 The check also requires the service name, procedures, Editor scene and version to agree in plugin, HMI and
-simulator, and ``KSPSerialIO.dll`` to stay free of kRPC. The rest of ``KSPSerialIO.Hmi.dll`` (KSP events and
+simulator, and ``KSPSerialIO.dll`` to stay free of kRPC. The same project also tests the plain C# parts of
+the plugin that need no Unity: facility and launch commands (``SceneCommandTests.cs`` with the shared fixtures
+``hmi-cpp/tests/data/facility_command_v1.txt`` and ``launch_command_v1.txt``, also read by kspsim), the body look retry
+(``BodyLookTests.cs``), MechJeb reports and actions including rendezvous (``MechJebTests.cs``), the numpad remote
+switch read from the shipped ``config.xml``, camera, cloud, contracts, map view, terrain and vessel model
+formats. The rest of ``KSPSerialIO.Hmi.dll`` (KSP events and
 ``VesselDeltaV``) is only verified in the game: compare the Pi's numbers with KSP's delta-v app in the VAB.
 
 Button event regression tests
@@ -132,8 +148,19 @@ HMI test layers
 ``tests/test_core.cpp`` checks formatting, protobuf/client behavior, configuration, geometry, source
 reconnection and optional telemetry failures using in-process test servers. ``tests/test_render.cpp``
 checks panel bounds, text placement, marker/orbit geometry, skin switching and cache composition with
-off-screen SDL rendering. ``tests/test_setup_kiosk.py`` exercises boot-file edits and service files;
-it does not reboot a Pi or execute its display stack.
+off-screen SDL rendering, for the landscape single display and the two portrait displays (touch screen with its
+control strip and sheet, main screen with indicators). ``tests/test_setup_kiosk.py`` exercises boot-file edits and
+service files (including the Pi priority settings of ``ksphmi.service`` and the background units); it does not
+reboot a Pi or execute its display stack. ``tests/test_screenshots.py`` runs ``ksphmi --screenshot`` and
+``tests/test_web_service.py`` the browser service.
+
+**Layout audit** (``ksphmi_render_tests layout_audit``, part of ``render``, about 50 s): draws about 1000 cases (5
+skins x 3 landscape sizes, the main and touch portrait screens, the touch facility panel, the control strip and sheet,
+popups) and fails on text off screen or cut, a legend outside its key, a title off its band or tab, anything crossing
+a frame border, and overlapping keys or texts. ``KSPHMI_LAYOUT_CASE=substring`` narrows it and
+``KSPHMI_LAYOUT_REPORT=FILE`` writes every finding. It cannot see bars, needles or pictures, so contact sheets of
+renders are still reviewed by eye (``docs/design-reviews/visual-qa-20261205.md``). ``KSPHMI_SHOTS=DIR
+ksphmi_render_tests [filter]`` writes the render tests' states as PNGs for review.
 
 The ``core`` suite needs loopback sockets. If a sandbox blocks bind/connect, granting access to local
 test sockets is an environment requirement, not evidence of a product connection bug. Render tests

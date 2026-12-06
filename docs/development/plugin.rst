@@ -14,8 +14,10 @@ C++ kRPC client, not the serial ``VesselData`` structure. KSPSerialIO's UDP cont
 identity gap; it does not forward vessel telemetry to the HMI.
 
 ``KSPSerialIO/KSPSerialIO.Hmi/`` builds a second artifact, ``KSPSerialIO.Hmi.dll`` (.NET 4.7.1, installed in
-``GameData/KSPSerialIO/Plugins``): the kRPC service ``KSPHMI`` with the editor ship report for the Pi's VAB
-screen. It is the only code that references kRPC; keep it that way, so a missing kRPC disables only that DLL.
+``GameData/KSPSerialIO/Plugins``): the kRPC services ``KSPHMI`` (editor ship report and pages for the VAB / SPH
+screens), ``KSPHMIFlight`` (MechJeb, contracts, terrain, vessel views, MAP VIEW, throttle) and ``KSPHMIBodies``
+(planet looks and game art), the camera channel on TCP 50004, plus the Unity side of the facility and launch commands (``HmiFacilityCommands``). It
+is the only code that references kRPC; keep it that way, so a missing kRPC disables only that DLL.
 :doc:`../plugin` describes its events, data sources and build constraints.
 
 Components and lifecycle
@@ -132,15 +134,18 @@ fixture ``hmi-cpp/tests/data/ship_report_v1.txt``, and bump ``v`` for anything a
 Scene context service
 ---------------------
 
-``HmiContext`` binds UDP 50002 with a non-blocking socket. It accepts only the exact ASCII request
-``KSPHMI/1`` and handles at most four pending datagrams per frame. Facility spawn/despawn subscriptions
+``HmiContext`` binds UDP 50002 with a non-blocking socket. It accepts the exact ASCII request ``KSPHMI/1`` and,
+since 0.19.34.0, the facility command ``KSPHMI/1 GO <nonce> <target>[ confirm]``, and handles at most four pending
+datagrams per frame. Facility spawn/despawn subscriptions
 distinguish Mission Control, Astronaut Complex, Research and Administration from the surrounding
 Space Center scene. Editor facility selects VAB or SPH. It replies to the requesting endpoint.
 
 This service is independent of serial discovery and the flight-only components. A missing Arduino
 does not disable it. A bind failure is logged and leaves context unavailable rather than preventing
-the game from running. The service is read-only and does not implement HMI skin control; only the
-simulator adds that extension. The complete contract is in :doc:`../communication`.
+the game from running. Scene discovery is read-only. GO commands act only with ``HmiSceneCommands`` = 1 in
+``config.xml`` (shipped 0: every GO answers ``disabled``); ``HmiSceneCommand`` (plain C#) plans and checks them and
+``HmiFacilityCommands`` (KSPSerialIO.Hmi.dll, game types) carries them out on Unity's main thread. The service does
+not implement HMI skin control; only the simulator adds that extension. The complete contract is in :doc:`../communication`.
 
 Build, deployment and diagnosis
 -------------------------------

@@ -1224,3 +1224,118 @@ the cockpit layout render test): update them.
 - Draw every icon (vessel, Sun mark) before `place_orbit_tags()`: an icon drawn later lands on a label. The placer
   tries two farther rings before its fallback, which minimises weighted overlap (planet disc `SOFT`, the rest `HARD`).
   Integrated with larger text (R-006) the old first-inside fallback put plates on the disc and under the vessel.
+
+## Rules for hmi-cpp and the Pi (moved from CLAUDE.md, 2026-12-05)
+
+Design and code invariants every HMI change keeps (they were in CLAUDE.md; only HMI work needs them):
+
+- HMI facility screens need KSPSerialIO UDP 50002 context as well as kRPC: stock kRPC active_vessel is null
+  outside flight and does not distinguish the Space Center building dialogs. Use facility spawn/despawn events.
+- HMI reconnects discover the PC by broadcasting the same context request on UDP 50002 after the saved address
+  fails. Disable discovery in isolated client tests so an open real game cannot redirect their connections.
+- Pi kiosk boot is `hmi-cpp/systemd/setup-kiosk.sh`: `./ci deploy_hmi` reruns it over `ssh -t` (the user types the
+  sudo password) when its sha256 differs from `/etc/ksphmi-kiosk.applied`; it never reboots. It hides boot text
+  and firmware splash, masks tty1 getty, keeps the journal on disk; lingering starts the HMI without login.
+  **Never `console=ttynull`**: it hung the Pi 4 at boot (black, no ping, no journal). Keep `console=tty1` + `quiet`.
+- On Windows, `hmi_ssh` prefers native Windows OpenSSH: Git Bash/MSYS SSH can abort long remote builds
+  with `poll: No error`. Keep stdin available for piped tar transfers; do not blindly retry deployments.
+- Raspberry Pi HMI: reach it only as `ssh ksphmi` (alias in `~/.ssh/config`; never put its address or user in
+  the repo). Anything needing `sudo` there is run by the user. `hmi-cpp/` is LF (`.gitattributes`), not CRLF.
+- Pi services (user, 2026-12-04): besides `ksphmi.service`, user units `ksphmi-web.service` (the WebAssembly HMI,
+  HTTPS 8443, self-signed cert in `~/dev/run/ksphmi/web`, READ-ONLY toward the game unless a `[web] pin` in
+  config.local.toml unlocks a session; the filter is server-side) and `kspsim-web.service` (the simulator: control
+  page 8090, kRPC 50010/50011, UDP 50012; `?game=sim` points the browser HMI at it). Ports 8080 (LG TV app) and
+  50380 (mailbox) are taken. Deploy with `./ci deploy_hmi_web` / `./ci deploy_sim_web` (interactive only, same
+  pi-deploy lock + INFO). Cockpit audio stays OFF on the Pi (config.local.toml). The Pi has no keyboard: scenes are driven from
+  the touch screen (two displays); the game PC's numpad remote exists but is off by default (`HmiNumpadRemote`;
+  check KSP's settings.cfg before giving any numpad key a job: "." is NAVBALL_TOGGLE).
+- The HMI is always full screen at the display's native pixel size on every platform (user, 2026-11-15): no size settings, `ALLOW_HIGHDPI` on macOS, and a window/display size change rebuilds Canvas and Display. `--size` is for off-screen frames only; `--windowed` only for the virtual-desktop test harnesses. Boot ready file: Linux only.
+- HMI keyboard = remote KSP keyboard with KSP's default bindings (user, 2026-11-15; docs/hmi.rst). T/R in the VAB go through KSPHMI.Press into EditorNavigation; Ctrl+1/2 pick the skin (1-0 are action groups), Esc quits (Q is roll). Since 2026-12-05 the HMI's Ctrl
+  shortcuts are off by default (`[input] hmi_shortcuts = false`, always off with two displays) and the plugin's
+  numpad scene remote is off unless `HmiNumpadRemote` is 1 in config.xml (0.19.37.0); KSP's flight keys typed
+  into the HMI window still go to the game. Held axes and throttle go through KSPHMIFlight into the plugin, never kRPC Control axes/throttle: those cannot yield to the board's joystick and kRPC's throttle stays latched. The frame loop only queues commands: kRPC calls stay on the telemetry thread.
+- HMI `Canvas::polygon` fills convex shapes only: split concave icons and ring sectors into triangles/quads.
+- NavBall speed uses `orbit_speed_reference_frame` / `surface_speed_reference_frame` /
+  `target_speed_reference_frame`: `orbital_reference_frame` co-moves with the vessel and reads zero speed.
+  Attitude uses the surface-frame quaternion; vessel axes are right, forward, down, surface axes up, north, east.
+- Every skin's NavBall (Apollo too, user 2026-11-16) uses the same markings: bold compass bearings only on the 0 and
+  +/-45 degree pitch bands, placed halfway between two meridian columns (never on a column: it crowds its line,
+  ticks and pitch numbers), and regular pitch labels every 10 degrees beside each column. Lift horizon bearings 5 degrees into the blue hemisphere so their backgrounds
+  do not cover the brown ground. The fixed yellow boresight includes a center dot. Marker
+  edge margins must account for the complete glyph size, so larger symbols cannot spill outside the globe.
+- NavBall volume lighting is a cached low-resolution alpha map, scaled once per size. Shade the globe and
+  graduations before drawing navigation markers; avoid per-pixel work inside the Pi's frame loop (software
+  renderer: opaque batches with `SDL_BLENDMODE_NONE`, static art cached per size).
+- ORBIT must clip its contents to the panel interior and restore the caller's clip on every exit path (exceptions too):
+  hyperbolic curves and distant vessel markers can extend arbitrarily far beyond the diagram scale.
+- NavBall degree labels must not be hidden by screen-space rectangle collision tests: rolling changes rounded
+  rectangles and causes flicker. Use continuous foreshortening and limb fading; pitch ladders have 10-degree
+  major ticks and 5-degree minor ticks, with stroke widths scaled to display height.
+- The +/-45 degree NavBall parallels use thin, long horizontal segments interrupted where the compass bearings sit,
+  halfway between columns; keep these bands in addition to the local five-degree pitch ladder ticks.
+- HMI geometry uses the plain `Point2` coordinate type in `vec.hpp` instead of returning
+  `std::pair<double, double>`: GCC on ARM emits historical C++14/C++17 ABI notes for the latter.
+  Rebuild all HMI targets after coordinate type changes; do not disable `-Wpsabi` globally.
+- HMI numeric casts must validate before conversion: all integer configuration fields require finite, integral
+  values within int range; clock UT must be below 2^63. `double(LLONG_MAX)` rounds to 2^63, so use an
+  exclusive power-of-two bound and test the adjacent representable double with float-cast-overflow enabled.
+- The flight right column comes only from `flight_layout()` (all skins and render tests): Classic/Steampunk use
+  a 34u ORBIT | VESSEL row; Apollo Flight Deck uses the approved half-screen profile with a 33u row (user,
+  2026-11-16), NavBall below. A shorter NavBall must close up the apollo readout rows and move or
+  shrink the classic globe (speed box above, HDG caption 1.4u above SAS MODE); never hard-code panel rects.
+- Keep the ten flight metric tiles in the upper-left block below 40% of screen height. Resources are vessel
+  totals in KSP units (0 capacity = absent, 0 amount = empty, missing data = unknown); staging is read-only.
+  Rebuild resource/stage collections after stage or parts changes, including docking and decoupling.
+- kRPC server exceptions (InvalidOperationException, ArgumentException) reach Python as plain `RuntimeError`,
+  not `krpc.error.RPCError`. On the launch pad `surface_speed_reference_frame` is singular and stage `delta_v`
+  is unavailable: optional HMI streams catch `Exception`, drop only the failing marker or value and retry
+  later, never rebuild every sample and never end the vessel session.
+- ORBIT's live vessel marker must use Cartesian position in the body's non-rotating reference frame, with
+  fixed view axes per vessel/body. Never anchor the camera or live marker to periapsis/true anomaly:
+  near-circular RCS impulses can flip apsis direction without moving the vessel's position.
+- Only `KSPSerialIO.Hmi.dll` (kRPC service KSPHMI, the Pi's VAB report) may reference kRPC; it targets .NET 4.7.1
+  because kRPC 0.7 is a .NET 4 assembly, and builds against the install's Managed + GameData/kRPC (read-only). The
+  report format v1 has four copies that must agree (plugin, hmi-cpp, kspsim, shared fixture): see the skills.
+- Facility screens (VAB, Tracking Station, Astronaut Complex) follow an approved roadmap and order:
+  `docs/hmi.rst` "Facility screens roadmap". All extend the one kRPC service `KSPHMI`; never a second service DLL.
+- Pi screen going black for seconds while `ksphmi` keeps its PID and frame rate: watch
+  `/sys/class/drm/card1-HDMI-A-1/status` (flapping connected/disconnected = HDMI cable or connector). A "no
+  signal" monitor with `Cannot find any crtc or sizes` in dmesg means no monitor was detected at boot. The splash
+  must only use the DRM framebuffer (`vc4drmfb`): the firmware's `simplefb` is fb0 for ~2 s and then replaced.
+- Keep approved mockup content separate from visual identity: extend the real Apollo/Classic drawing helpers,
+  and verify actual renderer captures. Windows environment variables such as KSPHMI_SHOTS must be set inside
+  WSL when the ci wrapper does not forward them.
+- When integrating platform HMI launcher changes, preserve native Windows/MSYS2 and WSLg monitor handling
+  while keeping macOS native full-screen and Retina rendering; do not resolve launcher conflicts by replacing
+  one platform's runtime path with another. Build the kRPC service on the Windows KSP host before deployment.
+- Steampunk is the third HMI instrument skin (Ctrl+3 / --skin steampunk), sharing Apollo geometry with
+  independent cached art. Palette changes are scoped per draw so switching skins cannot recolour Apollo.
+  Use actual renderer screenshots to review it; the approved image is a visual reference, not runtime evidence.
+- A rendered skin proposal includes materials, assets, typography and composition: a palette-only variant
+  does not implement an approved render. Steampunk bundles its generated source/runtime artwork and licensed
+  typefaces under hmi-cpp/assets; keep them in deployment packages and review actual renderer captures.
+- Apollo Flight Deck uses proposal A materials/layout plus proposal B's NavBall bezel, with the shared full
+  markings in every skin. Preserve that profile and the quaternion/inertial physics separately from its generated material assets. NavBall
+  glyph caches must include font face, and cached redraw must restore the last frame's face; otherwise a
+  Classic-to-Apollo switch changes cached animation pixels even when fresh full frames look correct.
+- The broad `hmi-cpp/** text eol=lf` Git attribute needs explicit binary overrides for PNG/BMP/TTF assets.
+  Verify committed asset bytes against their originals before pushing new art/fonts; text normalization can
+  silently corrupt them even when a local renderer still reads the untouched working-copy files.
+- KSP1 Stock (ksp1 / Ctrl+4) and KSP2 Redux (ksp2 / Ctrl+5) are independent of telemetry source.
+  Preserve native resource names and empty/unknown/absent semantics in every skin; key static resource art
+  by names/page, not amounts. Keep flight controls out of facility/editor screens. Match approved materials,
+  fonts and instrument housings with actual renderer captures across the full scene matrix.
+- Review theme changes across waiting/no-vessel, every facility, all editor modes and flight/stale states.
+  Shared frame artwork does not automatically restyle local illustrations/cards. Changing lamp legends must
+  not be baked into static art; material changes must preserve red/green warning and reachability semantics.
+- Software SDL surfaces are CPU-read for fbdev and PNG output: flush the renderer before those reads,
+  rather than relying on incidental texture uploads to execute queued commands. Review warmed-up CLI
+  screenshots as well as direct renderer tests; keep generated concepts separate from runtime evidence.
+- Steampunk's reference revision uses cached convex-glass dial art with live calibrated needles, exact
+  digital readouts and glass resource tubes. Fixed scales must indicate saturation without clamping data;
+  missing or escaping-orbit measurements must never acquire a fabricated needle.
+- All themes select ORBIT artwork by the snapshot's body name from assets/bodies (17 original-system bodies).
+  Classic and Steampunk show colour; Apollo remains green CRT throughout, including atmosphere, curves,
+  dashes, markers and annotations. Cache identity includes body and colour mode; bound memory to the latest
+  body per mode. Unknown custom worlds may provide a safely named BMP, otherwise use neutral shading,
+  never Kerbin geography. Restore hooks/palette/clip; convert luminance only when loading a material.

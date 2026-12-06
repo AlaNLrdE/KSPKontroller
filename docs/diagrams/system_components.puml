@@ -8,9 +8,10 @@ package "Game host / Unity" {
   component "KSPSerialIO" as Mod
   component "HmiContext" as Context
   component "kRPC mod (separate dependency)" as RPC
+  component "KSPSerialIO.Hmi (kRPC services)" as HmiSvc
 }
 component "UNO R4 firmware" as Board
-component "Pi C++ HMI" as HMI
+component "Pi C++ HMI\n(touch screen + main screen)" as HMI
 Pilot --> Board : buttons / optional axes
 Mod --> Game : apply controls
 Game --> Mod : sample vessel
@@ -20,8 +21,12 @@ Game --> RPC : expose vessel API
 Game --> Context : scene / facility events
 HMI --> RPC : TCP calls + stream registration
 RPC --> HMI : TCP stream results
+RPC --> HmiSvc : KSPHMI* calls
+HmiSvc --> Game : reports / MechJeb / launch
 HMI --> Context : UDP KSPHMI/1 request
 Context --> HMI : UDP scene reply
+HMI --> Context : UDP GO facility command\n(HmiSceneCommands = 1)
+Pilot --> HMI : touch
 HMI --> Pilot : instruments / flight data
 Board --> Pilot : LEDs / matrix
 @enduml
