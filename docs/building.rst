@@ -40,6 +40,33 @@ Everything goes through the ``ci`` script at the repository root (``./ci`` in Gi
      - Upload the compiled sketch to the board (run ``build_sketch`` first). Finds the board by its FQBN when PORT is missing.
    * - ``./ci test_arduino [PORT]``
      - Compile, upload and test the board over USB serial (see below).
+   * - ``./ci verify [ARGS]``
+     - Every consistency check (``tools/verify.py``); ``--docs-only`` needs no hardware or install.
+   * - ``./ci build_hmi`` / ``./ci test_hmi [--sim]``
+     - Build the C++ HMI into ``build/hmi-cpp`` (MSYS2 on Windows, else WSL) and run its ctest suite (unit, render,
+       layout audit); ``--sim`` also runs it against kspsim. See :doc:`testing`.
+   * - ``./ci hmi [ARGS]``
+     - Build and run the HMI on this PC (``--demo``: no game needed; ``--dual``: the touch and main screens as two
+       portrait windows). Log in ``build/hmi-logs/latest.log``.
+   * - ``./ci build_hmi_pi`` / ``./ci hmi_sysroot``
+     - Cross-compile the HMI and its tests for the Pi (see `Cross-compiling the Pi HMI`_).
+   * - ``./ci deploy_hmi`` / ``./ci install_hmi``
+     - Install the HMI on the Pi from this PC (cross-built) or on the Pi itself, after its tests pass there; ends
+       with the smoke test.
+   * - ``./ci smoke_hmi``
+     - Smoke test of the running Pi HMI: unit active, no crash or restart, display sizes against the HDMI modes,
+       first frame, one USR1 screenshot per screen into ``build/hmi-logs/smoke-DATE/``. Exit 1 on FAIL.
+   * - ``./ci hmi_logs [N]``
+     - Last N lines of the Pi HMI's service log.
+   * - ``./ci build_hmi_web`` / ``./ci test_hmi_web`` / ``./ci deploy_hmi_web [--install]``
+     - The HMI as WebAssembly for browsers (:doc:`hmi` "HMI in the browser"): build, test against kspsim in Node,
+       copy to the Pi's ``ksphmi-web.service`` (HTTPS 8443).
+   * - ``./ci sim [ARGS]`` / ``./ci test_sim`` / ``./ci deploy_sim_web [--install]``
+     - The simulator, its tests, and its install on the Pi as ``kspsim-web.service`` (:doc:`simulator`).
+   * - ``./ci hmi_audio_dump`` / ``./ci hmi_audio_previews``
+     - The Pi HMI's last 60 s of sound as WAV; every cockpit sound rendered offline.
+   * - ``./ci ios_build`` / ``./ci ios_sim``
+     - macOS only: the iPhone HMI (:doc:`development/ios`).
    * - ``./ci clean``
      - Remove build output.
 
@@ -217,7 +244,9 @@ ninja-build``. Without sudo the unpacked copy is enough.
 (``~/dev/run/ksphmi/.deploy.lock``, so only one deploy runs at a time; a lock older than 30 minutes is taken over
 with a warning). It then cross-builds, copies the programs and the hmi-cpp files (``config.toml``, assets, systemd,
 test data) to ``~/.local/share/ksphmi.next`` and runs ``ksphmi_tests``, ``ksphmi_redux_tests``,
-``ksphmi_intro_tests``, ``ksphmi_render_tests``, ``test_setup_kiosk.py`` and ``test_screenshots.py`` there. Only
+``ksphmi_intro_tests``, ``ksphmi_audio_tests``, ``ksphmi_render_tests``, ``test_setup_kiosk.py`` and
+``test_screenshots.py`` there, at nice 15 and the idle I/O class (``HMI_PI_YIELD``: the running HMI has top
+priority on the Pi, user rule 2026-12-05; ``ksphmi.service`` itself carries the highest CPU/IO weights). Only
 when all of them pass does it install: ``~/.local/bin/ksphmi`` is replaced by a rename, the previous binary stays
 as ``~/.local/bin/ksphmi.prev``, and the staged files (without the test programs) replace
 ``~/.local/share/ksphmi``. Then it restarts the service and runs the smoke test (``./ci smoke_hmi``, see
@@ -226,7 +255,8 @@ without rolling back). A failed test leaves the running HMI untouched and the
 new one in ``ksphmi.next`` for inspection. Without a cross compiler it prints a warning and falls back to an
 on-Pi CMake build in ``~/.cache/ksphmi-build``.
 
-``./ci install_hmi`` (on the Pi itself, Linux/aarch64 only) builds the same targets natively with the same
+``./ci install_hmi`` (on the Pi itself, Linux/aarch64 only, never while the HMI is in use: builds belong on the
+PC) builds the same targets natively, at the same low priority, with the same
 options (``-DKSPHMI_TEST_SOURCE_DIR=.``, Ninja when installed) into ``build/hmi-cpp-pi`` of that checkout, then
 runs the same lock, staging, tests, install, restart and kiosk steps with local commands.
 

@@ -44,7 +44,7 @@ The window
 
 * **Game**: *Flight*; *Space center* (the board gets no telemetry and goes idle, the HMI shows
   ``NOT IN FLIGHT``); *KSP closed* (kRPC ports closed: the HMI shows ``OFFLINE`` and reconnects when the
-  game "starts" again). *HMI skin* (``config`` / ``classic`` / ``apollo``, or ``--skin``) adds
+  game "starts" again). *HMI skin* (``config`` / ``classic`` / ``apollo`` / ``steampunk`` / ``ksp1`` / ``ksp2``, or ``--skin``) adds
   ``skin=<name>`` to the UDP 50002 context reply: the Pi HMI switches its look at once (``config`` sends no
   field, as KSPSerialIO, so the HMI's own setting decides). Changes are logged as ``HMI skin ...``.
   *VAB ship* picks what the ``KSPHMI`` kRPC service (``KSPSerialIO.Hmi.dll`` in the game) reports in the VAB and
@@ -212,7 +212,8 @@ SpaceCenter                 ``Stage`` TWR, burn time, start/end mass, thrust and
                             keys); outside flight too: ``UT``, ``Funds``, ``Science``, ``Reputation``,
                             ``ContractManager.ActiveContracts`` and ``Vessels`` (a synthetic six-vessel fleet for
                             the Tracking Station)
-KSPHMIFlight                ``RemoteKeys`` / ``SceneSteps`` (the numpad remote, pressed from the control page);
+KSPHMIFlight                ``RemoteKeys`` / ``SceneSteps`` (the numpad remote, pressed from the control page;
+                            the plugin serves real keys only with ``HmiNumpadRemote`` 1, off by default);
                             ``Descent`` live from the flight model in the descent scenario (fixture fields, the
                             synthetic terrain's signature so ``TerrainTile`` tiles belong to it); ``MapView`` /
                             ``MapCamera`` pick a fixture per scenario (pad, suborbital, Mun)
@@ -226,7 +227,7 @@ KSPHMIBodies (new)          ``Revision``, ``List``, ``Look`` (512 x 256), ``Deta
 
 Already served before: KSPHMI (editor report, ``Press``), the rest of KSPHMIFlight (contracts with
 ``finish_contract``, terrain tiles, vessel shape/state, wireframe, 3D model, MechJeb report/settings/actions,
-throttle and keyboard axes), the SpaceCenter flight subset, maneuver nodes, Mun encounters and the UDP 50002
+rendezvous planner readouts and actions, throttle and keyboard axes), the SpaceCenter flight subset, maneuver nodes, Mun encounters and the UDP 50002
 scene context. Not modelled: a Sun above Kerbin (Kerbin is the root body), real terrain or art.
 
 **Facility commands** (plugin 0.19.34.0, :doc:`hmi` "Facility commands"): the context port also answers the touch
@@ -307,6 +308,8 @@ unless its *Pi screen* switch below says SIMULATOR) and its other web services (
    ./ci deploy_sim_web --install   # once: copy, check, install and enable tools/systemd/kspsim-web.service
    ./ci deploy_sim_web             # later updates (interactive only, under the Pi's deploy lock)
 
+* Priority: the unit runs at ``Nice=15``, the idle I/O class and low CPU/IO weights, because ``ksphmi`` has top
+  priority on the Pi (user, 2026-12-05); a busy simulator yields to the Pi's own screens.
 * Code: ``tools/kspsim`` and ``hmi-cpp/tests/data`` in the repository's layout under ``~/.local/lib/kspsim``
   (``kspsim.next`` is loaded with the Pi's ``python3`` and every scenario applied before it replaces the old copy,
   kept as ``kspsim.prev``). Log ``~/dev/run/kspsim/kspsim.log`` (``KSPSIM_LOG``) and the journal
