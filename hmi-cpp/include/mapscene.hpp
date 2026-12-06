@@ -81,8 +81,13 @@ struct MapFrameInfo {
         std::string legend;
         Pt at;
         std::vector<std::pair<std::string, std::string>> members;
+        Rect pin;  ///< the pin's box (lifted off the focused body's centre, user 2026-12-05)
     };
     std::vector<Cluster> clusters;
+    int pins_moved = 0;           ///< cluster pins lifted off the focused body's centre this frame
+    std::string focus_body;       ///< the body the camera's focus belongs to (a body itself, a vessel's main body)
+    Pt focus_centre;              ///< its disc's centre on screen
+    double focus_radius = -1;     ///< its disc's screen radius in pixels (-1: not in front of the camera)
     int tags = 0;  ///< marker labels placed beside their markers this frame (none hidden)
 };
 

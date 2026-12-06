@@ -1,5 +1,21 @@
 # Changelog
 
+* **0.19.38.0**: 20261205
+  MAP VIEW never depends on opening the game's map view (user, 2026-12-05: approaching the Mun the Pi showed no Mun,
+  only icons and a `MUN ·5` pin; Parallax Continued / Kopernicus load a body's scaled colour map only while the game
+  shows it, a 4 x 4 placeholder otherwise). `BodyLooks` now decides every capture with `BodyLookRetry` (plain C#,
+  tested in tools/plugin-shipreport-tests): a capture whose pixels are flat (a placeholder blitted at full size) is
+  neither stored nor saved and is retried with a back-off (5 s doubling to 2 min); an SOI change, a vessel switch or
+  entering the map view (`onVesselSOIChanged`, `onVesselChange`, `OnMapEntered`) make retries due at once; and a body
+  near the vessel (its body, the target, the moons, the parent) without any look while its colour map is a
+  placeholder is loaded through the mod's own on-demand loader by reflection (Parallax
+  `ScaledOnDemandComponent.scaledBody.Load()`, Kopernicus `ScaledSpaceOnDemand.LoadTextures()`; one body per 10 s,
+  three tries per body), captured in the same frame and left to that loader to unload by its own rules. KSP.log:
+  `body look of X: asked <path> for its colour map (try N, M ms)`, `the capture is a placeholder ... not kept`.
+  The HMI learns of a new look through `KSPHMIBodies.Revision` as before. HMI side (same branch): a body without a
+  colour map is drawn in its game colour lifted to stay visible, in the game's flight view FOLLOW GAME frames the
+  active vessel's body and orbit instead of KSP's distant map framing, and cluster pins leave the focused body's
+  centre clear (markers over a small focused disc are see-through). Needs a game check.
 * **0.19.37.0**: 20261205
   The numpad scene remote is off by default (user, 2026-12-05: the touch screen runs the HMI's scenes and the
   numpad / Ctrl keys interfered with the game). New config.xml key `<int name="HmiNumpadRemote">0</int>` (shipped 0;

@@ -691,6 +691,40 @@ std::pair<Vec3, std::string> MapControl::focus_point(const MapReport& r, double 
     return {r.vessel_position(*active, t), active->name};
 }
 
+MapRgb visible_body_color(const MapRgb& c, const uint8_t* average) {
+    double r = c.r, g = c.g, b = c.b;
+    if (std::max({r, g, b}) < 8) {
+        if (average && std::max({average[0], average[1], average[2]}) >= 8) r = average[0], g = average[1], b = average[2];
+        else r = g = b = 150;
+    }
+    const double lum = .2126 * r + .7152 * g + .0722 * b, want = 90;
+    if (lum < want) {
+        const double k = want / std::max(lum, 1.0);
+        r = std::min(r * k, 255.0), g = std::min(g * k, 255.0), b = std::min(b * k, 255.0);
+        // A saturated dark colour cannot reach the luminance by scaling alone: blend towards white for the rest.
+        const double now = .2126 * r + .7152 * g + .0722 * b;
+        if (now < want) {
+            const double t = (want - now) / (255 - now);
+            r += (255 - r) * t, g += (255 - g) * t, b += (255 - b) * t;
+        }
+    }
+    auto q = [](double x) { return uint8_t(std::clamp(std::lround(x), 0L, 255L)); };
+    return MapRgb{q(r), q(g), q(b)};
+}
+
+Point2 pin_clear_of_disc(Point2 tip, double w, double h, Point2 centre, double radius, double u, double top) {
+    const double keep = std::min(std::max(radius, 0.0), 4 * u) + .4 * u;  // the protected circle
+    const double x0 = tip.first - w / 2, x1 = tip.first + w / 2, y0 = tip.second - h, y1 = tip.second;
+    const double nx = std::clamp(centre.first, x0, x1), ny = std::clamp(centre.second, y0, y1);
+    if (std::hypot(nx - centre.first, ny - centre.second) >= keep) return tip;
+    // Lift: the box's bottom edge (the tip) just above the circle where the box spans it.
+    const double dx = std::max(0.0, std::max(x0 - centre.first, centre.first - x1));
+    const double above = centre.second - std::sqrt(std::max(0.0, keep * keep - dx * dx)) - .2 * u;
+    if (above - h >= top) return Point2{tip.first, std::min(tip.second, above)};
+    // No room above: below the circle (the box's top edge under it).
+    return Point2{tip.first, centre.second + std::sqrt(std::max(0.0, keep * keep - dx * dx)) + .2 * u + h};
+}
+
 double map_fit_distance(const MapReport& r, const std::string& focus_kind, const Vec3& focus, double t, double fov_deg) {
     const double half = std::tan(std::clamp(fov_deg, 10.0, 120.0) * PI / 360);
     double extent = 0;
@@ -744,31 +778,45 @@ MapPose MapControl::pose(const MapReport& r, double t, const MapCamera* game, do
         if (game->kind == "body" && r.body(game->focus)) pivot = r.body_position(game->focus, t);
         target.pivot = pivot;
         target.fov = game->fov;
-        if (game->map || game->framing) {
-            // KSP's map camera, or outside the map the framing its map view would open with (plugin 0.19.16.0).
+        if (game->map) {
+            // KSP's map camera: exactly as the game shows it.
             target.eye = pivot + game->eye;
             target.forward = normalized(game->forward, {1, 0, 0});
             target.up = normalized(game->up, {0, 0, 1});
         } else {
-            // An older plugin sends the flight camera outside the map (tens of metres behind the rocket, nothing
-            // a map can show): KSP's map distance (scaled space, 6000 m per unit in the stock game) and pitch
-            // around the focus instead, from above the vessel's longitude (its heading frame is not reported).
-            double d = game->distance > 0 ? game->distance * STOCK_SCALED_SPACE : 0;
+            // The game in its flight view (user, 2026-12-05: approaching the Mun, KSP's map framing put the camera
+            // 11.7 Mm away and the Mun was a dot under the markers; MAP VIEW must be useful without pressing M):
+            // a map of the active vessel's body, the body and the vessel's orbit (up to its SOI) filling the view,
+            // seen from the direction KSP's map view would open with (framing=map, plugin 0.19.16.0), else (an older
+            // plugin sends the flight camera) from above the vessel's longitude at KSP's map pitch.
+            const MapVessel* active = r.active();
+            const bool around_body = active && r.body(active->body);
+            if (around_body) target.pivot = r.body_position(active->body, t);
+            Vec3 dir;
+            if (game->framing && dot(game->eye, game->eye) > 0) {
+                dir = normalized(game->eye, {1, 0, 0});
+                target.forward = normalized(game->forward, dir * -1.0);
+                target.up = normalized(game->up, {0, 0, 1});
+            } else {
+                const double pitch = std::clamp(game->pitch * PI / 180, -1.53, 1.53);
+                double yaw = yaw_;
+                for (const MapVessel& v : r.vessels)
+                    if (v.name == game->focus && r.body(v.body)) {
+                        const Vec3 rel = r.vessel_position(v, t) - r.body_position(v.body, t);
+                        if (std::hypot(rel.x, rel.y) > 0) yaw = std::atan2(rel.y, rel.x);
+                        break;
+                    }
+                dir = Vec3{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
+                target.forward = dir * -1.0;
+                const Vec3 right = normalized(cross(target.forward, {0, 0, 1}), {1, 0, 0});
+                target.up = cross(right, target.forward);
+            }
+            double d = around_body ? map_fit_distance(r, "vessel", target.pivot, t, game->fov) : 0;
+            if (!(d > 0)) d = game->framing ? std::sqrt(dot(game->eye, game->eye))
+                            : game->distance > 0 ? game->distance * STOCK_SCALED_SPACE : 0;
             if (!(d > 0)) d = map_fit_distance(r, game->kind == "body" ? "body" : "vessel", pivot, t, game->fov);
             d = std::clamp(d, 1e3, 1e13);
-            const double pitch = std::clamp(game->pitch * PI / 180, -1.53, 1.53);
-            double yaw = yaw_;
-            for (const MapVessel& v : r.vessels)
-                if (v.name == game->focus && r.body(v.body)) {
-                    const Vec3 rel = r.vessel_position(v, t) - r.body_position(v.body, t);
-                    if (std::hypot(rel.x, rel.y) > 0) yaw = std::atan2(rel.y, rel.x);
-                    break;
-                }
-            const Vec3 dir{std::cos(pitch) * std::cos(yaw), std::cos(pitch) * std::sin(yaw), std::sin(pitch)};
-            target.eye = pivot + dir * d;
-            target.forward = dir * -1.0;
-            const Vec3 right = normalized(cross(target.forward, {0, 0, 1}), {1, 0, 0});
-            target.up = cross(right, target.forward);
+            target.eye = target.pivot + dir * d;
         }
     } else {
         const auto [focus, name] = focus_point(r, t);

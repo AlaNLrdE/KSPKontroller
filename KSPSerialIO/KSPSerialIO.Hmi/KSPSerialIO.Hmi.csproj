@@ -105,6 +105,7 @@
     <Compile Include="NumpadRemoteKeys.cs" />
     <Compile Include="BodyLookFormat.cs" />
     <Compile Include="BodyLooks.cs" />
+    <Compile Include="BodyLookRetry.cs" />
     <Compile Include="BodyReliefs.cs" />
     <Compile Include="CloudFormat.cs" />
     <Compile Include="BodyClouds.cs" />
