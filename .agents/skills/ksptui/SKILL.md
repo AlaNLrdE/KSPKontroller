@@ -64,6 +64,20 @@ description: Building, running, testing and capturing ksptui, the terminal (TUI)
 - Not yet run on the real Pi (2026-12-06): the first deploy_hmi with ksptui is the first aarch64 run of its goldens
   (`-ffp-contract=off` is global, so FMA should not change them).
 
+## Phase 3: pictures (2026-12-07)
+
+- `tui_pixels.*`: CAMERAS frames as kitty graphics (image id 1, replaced per frame, deleted on scene change /
+  quit), sixel (6x6x6 cube), `half` blocks or `cells` (bg spaces; Terminal.app via `auto`), `off` at t0.
+  `[tui] pictures` / `--pictures`. render() never emits pixels: CAMERAS sets `View::picture` (absolute cells,
+  blank under the image) and `picture_output()` in tui_main appends the escape after the cells, between
+  DECSC/DECRC. The kitty query + `CSI 16 t` go before DA1 in `Terminal::probe(extra)`.
+- Camera choice: `Ui::camera_step` / `camera_pick` (`:camera next|prev|N`, arrows, row clicks) applied to the
+  feed in `flush`. Goldens use `fixed_cameras()` (integer pixels, no libm) so they match on every platform.
+- Check without kitty: xterm under Xvfb does sixel: `xterm -u8 -ti vt340 -xrm 'XTerm*decTerminalID: vt340'
+  -xrm 'XTerm*numColorRegisters: 256'` (+ `LANG=C.UTF-8`, else box lines show as `â`), `import -window root`.
+  Kitty output: capture with `script -q -c '... --pictures kitty --seconds 3'` and decode the APC chunks
+  (base64, zlib) to s*v*3 bytes.
+
 ## The game on another computer (2026-12-06)
 
 - `[krpc] address` defaults to `localhost`; the game is found only by discovery (UDP 50002 broadcast that only

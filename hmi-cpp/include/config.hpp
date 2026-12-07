@@ -96,6 +96,7 @@ struct Config {
         bool bell = false;             ///< ring the terminal bell when a master caution starts
         bool notify = false;           ///< desktop notification (OSC 9 / OSC 777) when a master caution starts
         bool commands = false;         ///< game commands (SAS, staging, throttle, MechJeb); independent of [input]
+        std::string pictures = "auto"; ///< CAMERAS frames: auto | kitty | sixel | half | cells | off (docs/tui.rst)
     } tui;
     AudioConfig audio;
     std::vector<std::string> loaded;  ///< files read, in order

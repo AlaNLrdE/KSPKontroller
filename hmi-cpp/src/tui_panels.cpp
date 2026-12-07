@@ -625,6 +625,17 @@ void vessel_scene(SceneContext& c) {
     staging(a, rx + 2, top + res_h + 1, rw - 4, h - res_h - 3, s);
 }
 
+namespace {
+/// The picture's cells inside `max_cols` x `max_rows` for a frame of fw x fh pixels: a cell is about twice as tall as
+/// it is wide, so a 16:9 frame takes 16 columns for every 4.5 rows.
+std::pair<int, int> picture_cells(int max_cols, int max_rows, int fw, int fh) {
+    if (fw <= 0 || fh <= 0) fw = 16, fh = 9;
+    int cols = int(std::lround(max_rows * 2.0 * fw / fh)), rows = max_rows;
+    if (cols > max_cols) cols = max_cols, rows = std::max(1, int(std::lround(max_cols * fh / (2.0 * fw))));
+    return {cols, rows};
+}
+}  // namespace
+
 void cameras_scene(SceneContext& c) {
     Area& a = c.a;
     const Theme& t = a.t;
@@ -632,30 +643,67 @@ void cameras_scene(SceneContext& c) {
     const bool compact = c.compact();
     const int top = compact ? 1 : 2, h = compact ? 21 : 36, x0 = compact ? 0 : 1, w = compact ? 80 : 118;
     a.box(x0, top, w, h, "CAMERAS");
-    int row = top + 1;
     const CameraFeedState* st = ui.cameras.get();
-    if (!st || st->link == CameraFeedState::Link::Off) {
-        a.text(x0 + 2, row++, "no camera link", t.dim);
-    } else if (st->link == CameraFeedState::Link::Connecting) {
-        a.text(x0 + 2, row++, "connecting to the game's camera feed…", t.dim);
-    } else if (st->link == CameraFeedState::Link::Unreachable) {
-        a.text(x0 + 2, row++, clip("camera feed unreachable: " + st->problem, w - 4), t.warn);
-    } else {
-        a.text(x0 + 2, row++, clip("VESSEL " + upper(st->list.vessel), w - 4), t.fg, std::nullopt, BOLD);
-        ++row;
-        a.text(x0 + 2, row++, compact ? "KIND          NAME" : "KIND            NAME                            PART",
-               t.dim, std::nullopt, BOLD);
-        for (size_t i = 0; i < st->list.cameras.size() && row < top + h - 4; ++i) {
-            const CameraInfo& cam = st->list.cameras[i];
-            const bool sel = int(i) == st->selected;
-            if (sel) a.select(x0 + 1, row, w - 2);
-            const std::string ln = compact ? pad(camera_kind_label(cam.kind), 14) + cam.name
-                                           : pad(camera_kind_label(cam.kind), 16) + pad(clip(cam.name, 31), 32) + cam.part;
-            a.text(x0 + 2, row++, clip(ln, w - 4), sel ? t.acc : t.fg, std::nullopt, sel ? BOLD : 0);
-        }
-        if (st->listed && st->list.cameras.empty()) a.text(x0 + 2, row++, "this vessel has no cameras", t.dim);
+    const int hint_row = top + h - 2;
+    if (!st || st->link != CameraFeedState::Link::Linked) {
+        int row = top + 1;
+        if (!st || st->link == CameraFeedState::Link::Off) a.text(x0 + 2, row, "no camera link", t.dim);
+        else if (st->link == CameraFeedState::Link::Connecting) a.text(x0 + 2, row, "connecting to the game's camera feed…", t.dim);
+        else a.text(x0 + 2, row, clip("camera feed unreachable: " + st->problem, w - 4), t.warn);
+        a.text(x0 + 2, hint_row, clip("the vessel's cameras stream from KSPSerialIO (TCP 50004) while this scene shows", w - 4), t.dim);
+        return;
     }
-    a.text(x0 + 2, top + h - 2, clip("pixels come in phase 3: this list shows what the game offers", w - 4), t.dim);
+    const CameraInfo* cam = st->current();
+    const auto frame = st->frame;
+    // Line 1: the vessel, the camera and the stream's numbers.
+    std::string info = "VESSEL " + upper(st->list.vessel);
+    if (cam) info += " · " + upper(cam->name);
+    a.text(x0 + 2, top + 1, clip(info, w - 4), t.fg, std::nullopt, BOLD);
+    if (frame && !compact) {
+        const double age = st->frame_age(c.v.now);
+        a.text_right(x0 + w - 2, top + 1,
+                     fmt::str("%dx%d  %.1f fps  %.0f KB  %.1f s", frame->w, frame->h, st->fps, st->kb_per_frame,
+                              std::max(0.0, age)),
+                     t.dim);
+    }
+
+    // The picture area and the list: the standard layout lists the cameras under the picture, the compact one beside.
+    const int area_rows = compact ? 16 : 27, area_cols = compact ? 56 : 116;
+    const auto [cols, rows] = picture_cells(area_cols, area_rows, frame ? frame->w : 16, frame ? frame->h : 9);
+    const int px = compact ? x0 + 1 : x0 + 1 + (area_cols - cols) / 2, py = top + 2;
+    const Pictures mode = c.v.pictures;
+    if (mode == Pictures::Off) {
+        a.text(px + 1, py + 1, clip("pictures need a colour terminal (t1 or better)", cols - 2), t.dim);
+    } else if (!frame) {
+        const std::string why = st->status.state == "paused" && !st->status.reason.empty()
+                                    ? "camera paused: " + st->status.reason
+                                    : st->list.cameras.empty() ? std::string() : "waiting for the first frame…";
+        if (!why.empty()) a.text(px + 1, py + rows / 2, clip(why, cols - 2), t.dim);
+    } else if (mode == Pictures::Kitty || mode == Pictures::Sixel) {
+        a.fill(px, py, cols, rows, t.bg);  // blank cells under the image
+        if (c.v.picture) *c.v.picture = PicturePlace{a.ox + px, a.oy + py, cols, rows, frame};
+    } else {
+        draw_picture(a.b, a.ox + px, a.oy + py, cols, rows, frame->pixels, frame->w, frame->h, mode == Pictures::Cells);
+    }
+
+    // The camera list (click a row, or ↑↓).
+    const int lx = compact ? px + cols + 2 : x0 + 2, lw = compact ? x0 + w - 2 - lx : w - 4;
+    int row = compact ? py : py + area_rows + 1;
+    const int last = hint_row - 1;
+    if (st->listed && st->list.cameras.empty()) a.text(lx, row, clip("this vessel has no cameras", lw), t.dim);
+    for (size_t i = 0; i < st->list.cameras.size() && row < last; ++i, ++row) {
+        const CameraInfo& ci = st->list.cameras[i];
+        const bool sel = int(i) == st->selected;
+        if (sel) a.select(lx - 1, row, lw + 1);
+        const std::string ln = compact ? std::to_string(i + 1) + " " + ci.name
+                                       : std::to_string(i + 1) + "  " + pad(camera_kind_label(ci.kind), 16) +
+                                             pad(clip(ci.name, 31), 32) + ci.part;
+        a.text(lx, row, clip(ln, lw), sel ? t.acc : t.fg, std::nullopt, sel ? BOLD : 0);
+        a.hit(lx - 1, row, lw + 1, "camera " + std::to_string(i + 1));
+    }
+    if (compact && cam) a.text(lx, std::min(last, py + rows - 1), clip(camera_kind_label(cam->kind), lw), t.dim);
+    a.text(x0 + 2, hint_row,
+           clip(std::string("↑↓ or :camera N picks the camera · picture: ") + pictures_name(mode), w - 4), t.dim);
 }
 
 bool facility_scene(SceneContext& c) {

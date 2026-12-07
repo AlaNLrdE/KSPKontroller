@@ -7,6 +7,7 @@
 // without a terminal. Scenes never send anything: a click runs the region's command line through the Controller.
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -14,6 +15,11 @@
 
 #include "model.hpp"
 #include "tui_cells.hpp"
+#include "tui_pixels.hpp"
+
+namespace ksphmi {
+struct CameraFrame;  // camerafeed.hpp
+}
 
 namespace ksphmi::tui {
 
@@ -51,6 +57,13 @@ struct Hit {
     bool drag = false;
 };
 
+/// Where the CAMERAS scene wants a pixel picture (kitty / sixel): the program sends it after the frame's cells, which
+/// are blank there. Absolute cells.
+struct PicturePlace {
+    int x = 0, y = 0, cols = 0, rows = 0;
+    std::shared_ptr<const CameraFrame> frame;
+};
+
 struct View {
     int scene = INSTRUMENTS;
     const Theme* theme = nullptr;  ///< nullptr: stock
@@ -65,6 +78,8 @@ struct View {
     int day_hours = 6;
     const Ui* ui = nullptr;           ///< the interactive state (null: commands off, nothing open)
     std::vector<Hit>* hits = nullptr; ///< filled with the frame's clickable regions when set
+    Pictures pictures = Pictures::Half;  ///< how CAMERAS draws frames (resolved: never Auto)
+    std::optional<PicturePlace>* picture = nullptr;  ///< set by CAMERAS when a pixel protocol should draw a frame
 };
 
 /// The whole screen for `s` (nullptr = no sample yet) at w x h.

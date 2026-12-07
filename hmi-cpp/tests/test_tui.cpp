@@ -17,6 +17,7 @@
 #include "tui_control.hpp"
 #include "tui_gfx.hpp"
 #include "tui_input.hpp"
+#include "tui_pixels.hpp"
 #include "tui_scenes.hpp"
 #include "tui_term.hpp"
 
@@ -38,8 +39,29 @@ Snapshot flight() {
     return s;
 }
 
+/// A camera state with a frame of integer pixels (no libm), so the CAMERAS goldens match on every platform.
+std::shared_ptr<const CameraFeedState> fixed_cameras() {
+    DemoCameraFeed feed(3);
+    feed.set_active(true);
+    auto st = std::make_shared<CameraFeedState>(*feed.latest());
+    auto f = std::make_shared<CameraFrame>();
+    f->id = st->current() ? st->current()->id : "";
+    f->w = 64, f->h = 36, f->seq = 1, f->received = 1000.0;
+    for (int y = 0; y < f->h; ++y)
+        for (int x = 0; x < f->w; ++x) {
+            const bool disc = (x - 32) * (x - 32) + (y - 40) * (y - 40) * 4 < 900;  // a planet's limb
+            const uint32_t r = disc ? 40u + uint32_t(y) * 3 : (x * 7 + y * 13) % 29 == 0 ? 220u : 8u;
+            const uint32_t g = disc ? 90u + uint32_t(x) : r, b = disc ? 160u : r;
+            f->pixels.push_back(0xFF000000u | r << 16 | g << 8 | b);
+        }
+    st->frame = f;
+    st->fps = 8, st->kb_per_frame = 12;
+    return st;
+}
+
 View view_for(Tier tier, int scene) {
     View v;
+    v.pictures = resolve_pictures(Pictures::Auto, tier, GraphicsCaps{});
     v.scene = scene;
     v.tier = tier;
     v.now = 1000.0;
@@ -95,11 +117,7 @@ std::map<std::string, std::string> golden_cases(int w, int h, Tier tier) {
     scene("docking", DOCKING);
     scene("contracts", CONTRACTS);
     scene("vessel", VESSEL);
-    scene("cameras", CAMERAS, [&](Controller& c) {
-        DemoCameraFeed feed(3);
-        feed.set_active(true);
-        c.ui().cameras = feed.latest();
-    });
+    scene("cameras", CAMERAS, [&](Controller& c) { c.ui().cameras = fixed_cameras(); });
     scene("cmdline-open", INSTRUMENTS, [&](Controller& c) {
         c.ui().cmd.open();
         for (char ch : std::string("sas pro")) c.ui().cmd.insert(char32_t(ch));
@@ -771,6 +789,110 @@ TEST(map_labels_never_overlap_and_braille_stays_off_the_body) {
         }
     CHECK(braille > 20);  // the orbits are drawn
     for (const std::string& name : {std::string("Kerbal X")}) CHECK(b.text_dump().find(name) != std::string::npos);
+}
+
+TEST(pictures_modes_and_terminal_answers) {
+    CHECK(parse_pictures("kitty") == Pictures::Kitty);
+    CHECK(!parse_pictures("png"));
+    GraphicsCaps g;
+    apply_graphics_reply(g, "\x1b_Gi=31;OK\x1b\\");
+    CHECK(g.kitty);
+    GraphicsCaps n;
+    apply_graphics_reply(n, "\x1b_Gi=31;ENOTSUPPORTED:no\x1b\\");
+    CHECK(!n.kitty);
+    apply_graphics_reply(n, "\x1b[?64;1;2;6;9;15;22c");
+    CHECK(!n.sixel);
+    apply_graphics_reply(n, "\x1b[?62;4;22c");
+    CHECK(n.sixel);
+    apply_graphics_reply(n, "\x1b[6;20;10t");
+    CHECK(n.cell_w == 10 && n.cell_h == 20);
+    // auto: kitty, then sixel, then characters; Terminal.app one cell a pixel; T0 none; tmux characters only
+    CHECK(resolve_pictures(Pictures::Auto, Tier::T3, g) == Pictures::Kitty);
+    CHECK(resolve_pictures(Pictures::Auto, Tier::T3, n) == Pictures::Sixel);
+    GraphicsCaps apple;
+    apple.apple_terminal = true;
+    CHECK(resolve_pictures(Pictures::Auto, Tier::T3, apple) == Pictures::Cells);
+    CHECK(resolve_pictures(Pictures::Auto, Tier::T2, GraphicsCaps{}) == Pictures::Half);
+    CHECK(resolve_pictures(Pictures::Kitty, Tier::T0, g) == Pictures::Off);
+    g.multiplexer = true;
+    CHECK(resolve_pictures(Pictures::Auto, Tier::T3, g) == Pictures::Half);
+}
+
+TEST(pictures_scale_and_draw_with_characters) {
+    // 4 x 2 to 2 x 1: each output pixel is the mean of a 2 x 2 block
+    const std::vector<uint32_t> src = {0xFF000000, 0xFF0000FF, 0xFFFFFFFF, 0xFFFFFFFF,
+                                       0xFF0000FF, 0xFF000000, 0xFFFFFFFF, 0xFFFFFFFF};
+    const Image img = scale_picture(src, 4, 2, 2, 1);
+    CHECK(img.get(0, 0) == tui::Rgb(0, 0, 127));
+    CHECK(img.get(1, 0) == tui::Rgb(255, 255, 255));
+    // half blocks: top / bottom halves in fg / bg; cells: background-coloured spaces only
+    std::vector<uint32_t> two = {0xFFFF0000, 0xFF00FF00};  // 1 x 2: red over green
+    Buffer b(4, 2, tui::Rgb(200, 200, 200), tui::Rgb(0, 0, 0));
+    draw_picture(b, 0, 0, 1, 1, two, 1, 2, false);
+    CHECK(b.at(0, 0).ch == U'▀' && b.at(0, 0).fg == tui::Rgb(255, 0, 0) && b.at(0, 0).bg == tui::Rgb(0, 255, 0));
+    draw_picture(b, 1, 0, 1, 2, two, 1, 2, true);
+    CHECK(b.at(1, 0).ch == U' ' && b.at(1, 0).bg == tui::Rgb(255, 0, 0) && b.at(1, 1).bg == tui::Rgb(0, 255, 0));
+}
+
+TEST(kitty_and_sixel_encoders) {
+    std::vector<uint8_t> rgb(size_t(200 * 120 * 3));
+    for (size_t i = 0; i < rgb.size(); ++i) rgb[i] = uint8_t((i * 2654435761u) >> 24);  // incompressible
+    const std::string k = kitty_image(rgb, 200, 120, 40, 12, 1);
+    CHECK(k.compare(0, 3, "\x1b_G") == 0);
+    CHECK(k.find("a=T,f=24,s=200,v=120,c=40,r=12,i=1,p=1,C=1,q=2") != std::string::npos);
+    size_t chunks = 0, at = 0;
+    while ((at = k.find("\x1b_G", at)) != std::string::npos) {
+        const size_t semi = k.find(';', at), end = k.find("\x1b\\", at);
+        CHECK(end - semi - 1 <= 4096);
+        CHECK(k.compare(semi - 3, 3, end + 2 == k.size() ? "m=0" : "m=1") == 0);
+        ++chunks, at = end;
+    }
+    CHECK(chunks > 1);
+    CHECK(kitty_delete(1) == "\x1b_Ga=d,d=I,i=1,q=2\x1b\\");
+    const std::string sx = sixel_image(std::vector<uint8_t>(size_t(10 * 13 * 3), 255), 10, 13);
+    CHECK(sx.compare(0, 2, "\x1bP") == 0);
+    CHECK(sx.find("\"1;1;10;13") != std::string::npos);
+    CHECK(sx.find("#215;2;100;100;100") != std::string::npos);  // white, the only register
+    CHECK(std::count(sx.begin(), sx.end(), '-') == 3);          // 13 rows: three bands of six
+    CHECK(sx.compare(sx.size() - 2, 2, "\x1b\\") == 0);
+    // the pixel size keeps the frame's aspect inside the area; sixel heights are whole bands
+    GraphicsCaps g;
+    g.cell_w = 10, g.cell_h = 20;
+    const auto [w, h] = picture_pixels(96, 27, g, 960, 540, 640, true);
+    CHECK(w == 640 && h % 6 == 0 && h <= 360);
+}
+
+TEST(cameras_scene_picks_cameras_and_places_pixel_pictures) {
+    Controller c(false);
+    const Snapshot s = flight();
+    c.ui().cameras = fixed_cameras();
+    c.execute("camera next", &s, 1000.0, "test");
+    CHECK(c.ui().camera_step == 1);
+    c.execute("camera 3", &s, 1000.0, "test");
+    CHECK(c.ui().camera_pick == 2);
+    int scene = CAMERAS;
+    InputEvent up;
+    up.kind = InputEvent::Up;
+    CHECK(c.key(up, scene, &s, 1000.0));
+    CHECK(c.ui().camera_step == 0);
+    // kitty: blank cells and a placement with the frame
+    View v = view_for(Tier::T3, CAMERAS);
+    v.ui = &c.ui();
+    v.pictures = Pictures::Kitty;
+    std::optional<PicturePlace> place;
+    v.picture = &place;
+    std::vector<Hit> hits;
+    v.hits = &hits;
+    const Buffer b = render(&s, 120, 40, v);
+    CHECK(place && place->frame && place->cols == 96 && place->rows == 27);
+    CHECK(b.at(place->x + 10, place->y + 10).ch == U' ');
+    CHECK(std::any_of(hits.begin(), hits.end(), [](const Hit& h) { return h.action == "camera 2"; }));
+    // characters: no placement
+    std::optional<PicturePlace> none;
+    v.picture = &none;
+    v.pictures = Pictures::Half;
+    render(&s, 80, 24, v);
+    CHECK(!none);
 }
 
 int main(int argc, char** argv) { return RUN_TESTS(argc, argv); }

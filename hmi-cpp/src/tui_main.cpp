@@ -28,6 +28,7 @@
 #include "tui_control.hpp"
 #include "tui_gfx.hpp"
 #include "tui_input.hpp"
+#include "tui_pixels.hpp"
 #include "tui_scenes.hpp"
 #include "tui_term.hpp"
 
@@ -39,7 +40,7 @@ constexpr const char* LOG = "ksptui";
 
 struct Args {
     bool demo = false, no_motion = false, hide = false, help = false;
-    std::string waiting, demo_scene, address, sim_host, config, tier, theme, scene, log, dump, exec;
+    std::string waiting, demo_scene, address, sim_host, pictures, config, tier, theme, scene, log, dump, exec;
     double seconds = 0;
 };
 
@@ -53,6 +54,7 @@ void usage(FILE* out) {
         "  --sim-host HOST     the simulator kspsim-web.service runs on HOST (the Pi: kRPC 50010/50011), not the game\n"
         "  --config FILE       settings file instead of config.toml + config.local.toml\n"
         "  --tier T            t0 (VT100), t1 (16 colours), t2 (256 colours), t3 (truecolor); default: detected\n"
+        "  --pictures MODE     CAMERAS frames: auto, kitty, sixel, half, cells or off (default [tui] pictures)\n"
         "  --theme NAME        stock, phosphor or amber (default [tui] theme); Ctrl+T cycles\n"
         "  --scene S           first scene: 1-9, 11 or a name (default instruments)\n"
         "  --no-motion         steady master caution and spinner\n"
@@ -86,6 +88,7 @@ void parse(int argc, char** argv, Args& a) {
         else if (k == "--config") value(a.config);
         else if (k == "--tier") value(a.tier);
         else if (k == "--theme") value(a.theme);
+        else if (k == "--pictures") value(a.pictures);
         else if (k == "--scene") value(a.scene);
         else if (k == "--no-motion") a.no_motion = true;
         else if (k == "--hide-addresses") a.hide = true;
@@ -106,6 +109,40 @@ std::string default_log() {
 }
 
 double now_s() { return monotonic(); }
+
+/// The pixel picture's bytes after a frame's cells (phase 3, docs/tui.rst "Pictures"): a new camera frame, a moved
+/// area or repainted cells send the image again (kitty replaces image `id` in place; sixel draws over the blank
+/// cells); a picture that went away is deleted (kitty) or painted over by a full redraw next frame (sixel).
+std::string picture_output(const std::optional<PicturePlace>& place, std::optional<PicturePlace>& shown, bool& dirty,
+                           Pictures mode, const GraphicsCaps& caps, Encoder& enc, int id) {
+    std::string out;
+    const bool kitty = mode == Pictures::Kitty;
+    auto same_area = [](const PicturePlace& a, const PicturePlace& b) {
+        return a.x == b.x && a.y == b.y && a.cols == b.cols && a.rows == b.rows;
+    };
+    if (!place) {
+        if (shown) {
+            if (kitty) out += kitty_delete(id);
+            else enc.invalidate();
+            shown.reset();
+        }
+        dirty = false;
+        return out;
+    }
+    if (!place->frame) return out;
+    const bool moved = !shown || !same_area(*shown, *place);
+    if (shown && moved && !kitty) enc.invalidate();  // the old sixel pixels outside the new area
+    if (!moved && !dirty && shown->frame == place->frame) return out;
+    const CameraFrame& f = *place->frame;
+    const auto [pw, ph] = picture_pixels(place->cols, place->rows, caps, f.w, f.h, 640, !kitty);
+    const std::vector<uint8_t> rgb = scale_rgb(f.pixels, f.w, f.h, pw, ph);
+    out += "\x1b" "7\x1b[" + std::to_string(place->y + 1) + ";" + std::to_string(place->x + 1) + "H";
+    out += kitty ? kitty_image(rgb, pw, ph, place->cols, place->rows, id) : sixel_image(rgb, pw, ph);
+    out += "\x1b" "8";
+    shown = place;
+    dirty = false;
+    return out;
+}
 
 int run(int argc, char** argv) {
     Args args;
@@ -130,6 +167,8 @@ int run(int argc, char** argv) {
         if (!sc) throw std::runtime_error("--scene must be 1-9, 11 or a scene name");
         view.scene = *sc;
     }
+    const auto wanted_pictures = parse_pictures(args.pictures.empty() ? cfg.tui.pictures : args.pictures);
+    if (!wanted_pictures) throw std::runtime_error("--pictures must be auto, kitty, sixel, half, cells or off");
     std::optional<Tier> forced;
     if (!args.tier.empty()) {
         forced = parse_tier(args.tier);
@@ -202,7 +241,10 @@ int run(int argc, char** argv) {
         controller.update(snap, view.scene, now);
         if (auto sc = controller.take_scene()) set_scene(*sc, now);
         for (const Command& c : controller.take()) source->command(c);
-        controller.ui().cameras = cameras->latest();
+        Ui& u = controller.ui();
+        if (u.camera_step) cameras->step(u.camera_step), u.camera_step = 0;
+        if (u.camera_pick >= 0) cameras->pick(u.camera_pick), u.camera_pick = -1;
+        u.cameras = cameras->latest();
     };
 
     if (dump) {  // one frame without a terminal: ./ci test_tui and the docs use it
@@ -211,6 +253,7 @@ int run(int argc, char** argv) {
         if (x == std::string::npos) throw std::runtime_error("--dump must look like 120x40");
         w = std::stoi(args.dump.substr(0, x)), h = std::stoi(args.dump.substr(x + 1));
         view.tier = forced.value_or(Tier::T3);
+        view.pictures = resolve_pictures(*wanted_pictures, view.tier, GraphicsCaps{});
         std::this_thread::sleep_for(std::chrono::milliseconds(600));
         auto snap = source->latest();
         if (!args.exec.empty()) {
@@ -248,19 +291,34 @@ int run(int argc, char** argv) {
         std::fprintf(stdout, "ksptui: %s (run it in a terminal; --dump WxH prints a frame without one)\n", error.c_str());
         return 1;
     }
+    // Graphics (phase 3): the kitty graphics query and the cell size go before DA1, so its answer still ends the wait.
+    GraphicsCaps gcaps;
+    {
+        const std::string tterm = getenv_string("TERM");
+        gcaps.multiplexer = !getenv_string("TMUX").empty() || tterm.rfind("screen", 0) == 0 || tterm.rfind("tmux", 0) == 0;
+        gcaps.apple_terminal = getenv_string("TERM_PROGRAM") == "Apple_Terminal";
+    }
+    std::string graphics_query;
+    if (caps.tier >= Tier::T2 && !gcaps.apple_terminal && !gcaps.multiplexer &&
+        (*wanted_pictures == Pictures::Auto || *wanted_pictures == Pictures::Kitty || *wanted_pictures == Pictures::Sixel))
+        graphics_query = kitty_query() + "\x1b[16t";
     InputDecoder input;
-    input.feed(term.probe(200));
+    input.feed(term.probe(graphics_query.empty() ? 200 : 300, graphics_query));
     std::vector<InputEvent> pending;
     for (const InputEvent& e : input.take(true)) {
-        if (e.kind == InputEvent::Reply) apply_reply(caps, e.text);
+        if (e.kind == InputEvent::Reply) apply_reply(caps, e.text), apply_graphics_reply(gcaps, e.text);
         else pending.push_back(e);
     }
     view.tier = caps.tier;
+    view.pictures = resolve_pictures(*wanted_pictures, caps.tier, gcaps);
     if (caps.kitty_keys) term.enable_key_releases();  // F12 can be held to arm STAGE / ABORT
     controller.ui().kitty_keys = caps.kitty_keys;
     log::info(LOG, fmt::str("tier %s (%s, %s), synchronized output %s, DA1 %s, key releases %s", tier_name(caps.tier),
                             tier_label(caps.tier), caps.why.c_str(), caps.sync ? "yes" : "no",
                             caps.answered ? "answered" : "no answer", caps.kitty_keys ? "yes" : "no"));
+    log::info(LOG, fmt::str("pictures %s (kitty graphics %s, sixel %s, cell %dx%d px%s)", pictures_name(view.pictures),
+                            gcaps.kitty ? "yes" : "no", gcaps.sixel ? "yes" : "no", gcaps.cell_w, gcaps.cell_h,
+                            gcaps.multiplexer ? ", tmux/screen" : gcaps.apple_terminal ? ", Terminal.app" : ""));
     Encoder enc(caps.tier, caps.sync);
 
     const double start = now_s();
@@ -272,6 +330,10 @@ int run(int argc, char** argv) {
     std::optional<Hit> dragging;    // the throttle bar under a held button
     double last_drag_sent = 0;
     int last_drag_pct = -1;
+    // The pixel picture last sent (kitty / sixel): where, which frame, and whether the cells were repainted since.
+    std::optional<PicturePlace> shown;
+    bool picture_dirty = false;
+    constexpr int KITTY_ID = 1;
     if (!args.exec.empty()) controller.execute(args.exec, source->latest().get(), now_s(), "cmd");
     while (!quit && !Terminal::quit_requested()) {
         const double now = now_s();
@@ -303,7 +365,7 @@ int run(int argc, char** argv) {
                     break;
                 case InputEvent::Ctrl:
                     if (e.ch == U'c') quit = true;
-                    if (e.ch == U'l') enc.invalidate();
+                    if (e.ch == U'l') enc.invalidate(), picture_dirty = true;
                     if (e.ch == U't') {
                         const auto& list = themes();
                         size_t i = 0;
@@ -369,6 +431,7 @@ int run(int argc, char** argv) {
         if (term.take_resized() || s.w != size.w || s.h != size.h) {
             size = s;
             enc.invalidate();
+            picture_dirty = true;
             log::info(LOG, fmt::str("terminal %dx%d", size.w, size.h));
         }
         const auto snap = source->latest();
@@ -391,8 +454,12 @@ int run(int argc, char** argv) {
         flush(snap.get(), t);
         hits.clear();
         view.hits = &hits;
+        std::optional<PicturePlace> place;
+        view.picture = &place;
         std::string out = enc.frame(render(snap.get(), size.w, size.h, view));
         view.hits = nullptr;
+        view.picture = nullptr;
+        out += picture_output(place, shown, picture_dirty, view.pictures, gcaps, enc, KITTY_ID);
         // Master caution: the bell and the desktop notification are opt-in ([tui] bell / notify).
         const std::string caution = snap ? master_caution(*snap, t).legend : "";
         if (!caution.empty() && caution != last_caution) {
@@ -417,7 +484,7 @@ int run(int argc, char** argv) {
         }
         next_frame = std::max(next_frame + 1.0 / fps, now_s());
     }
-    term.write("\x1b]0;\x07");
+    term.write(std::string(shown && view.pictures == Pictures::Kitty ? kitty_delete(KITTY_ID) : "") + "\x1b]0;\x07");
     term.close();
     cameras->set_active(false);
     source->stop();

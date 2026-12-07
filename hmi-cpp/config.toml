@@ -79,6 +79,7 @@ theme = "stock"          # stock | phosphor | amber; Ctrl+T cycles
 bell = false             # ring the terminal bell when a master caution starts
 notify = false           # desktop notification (OSC 9 / OSC 777) when a master caution starts
 commands = false         # ksptui may send game commands (SAS, staging, throttle, MechJeb); [input] does not apply
+pictures = "auto"        # CAMERAS frames: auto (kitty, sixel, else characters) | kitty | sixel | half | cells | off
 
 [audio]                  # cockpit sounds (docs/hmi.rst "Audio"); Ctrl+M mutes, --no-audio turns them off
 enabled = true
