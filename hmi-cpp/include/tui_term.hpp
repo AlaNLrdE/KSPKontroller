@@ -61,8 +61,9 @@ public:
     bool take_resized();
     /// SIGTERM / SIGHUP / console close asked us to stop.
     static bool quit_requested();
-    /// Send the probe and collect what arrives until the DA1 answer or `timeout_ms`.
-    std::string probe(int timeout_ms);
+    /// Send the probe (after `extra` queries, such as the kitty graphics one) and collect what arrives until the DA1
+    /// answer or `timeout_ms`.
+    std::string probe(int timeout_ms, const std::string& extra = "");
     /// Ask for key release events (kitty keyboard protocol, flag 2: report event types), popped again on exit.
     void enable_key_releases();
 

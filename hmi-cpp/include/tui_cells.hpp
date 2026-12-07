@@ -30,7 +30,7 @@ double luminance(Rgb c);
 /// palette can never make text the same colour as its background.
 enum Attr : uint8_t { BOLD = 1, DIM = 2, REVERSE = 4, UNDERLINE = 8, DECGFX = 16, DEFFG = 32, DEFBG = 64 };
 
-/// What the terminal can show (docs/tui.rst "Tiers"). T4 (kitty / sixel pixels) is phase 3.
+/// What the terminal can show (docs/tui.rst "Tiers"); pixel pictures are a separate choice (tui_pixels.hpp).
 enum class Tier { T0, T1, T2, T3 };
 /// "t0".."t3".
 const char* tier_name(Tier t);

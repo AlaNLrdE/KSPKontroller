@@ -61,7 +61,7 @@ std::optional<Ctl> switch_word(const std::string& w) {
     return std::nullopt;
 }
 
-const char* const VERBS[] = {"abort", "ag",    "antennas", "bays",    "body",     "brakes",  "chutes", "clear",
+const char* const VERBS[] = {"abort", "ag",    "antennas", "bays",    "body",     "brakes",  "camera", "chutes", "clear",
                              "contract", "focus", "follow", "gear",   "help",     "intakes", "lights", "mj",
                              "panels", "radiators", "rcs",  "sas",    "scene",    "stage",   "throttle", "view",
                              "warp",  "wheels", "zoom"};
@@ -81,6 +81,7 @@ const std::vector<std::pair<std::string, std::vector<std::string>>>& first_args(
         {"scene", {"glance", "instruments", "orbit", "map", "cockpit", "mechjeb", "docking", "contracts", "cameras",
                    "vessel"}},
         {"mj", {"page", "arm", "flag", "step", "edit", "set", "choice", "path", "do"}},
+        {"camera", {"next", "prev"}},
     };
     return a;
 }
@@ -170,7 +171,7 @@ const std::vector<std::string>& command_help() {
         "throttle N|full|cut|+N|-N   warp 0-7|up|down|stop   ag 1-10   chutes",
         "stage / abort: LOCKED until armed (hold F12 1 s, or type STAGE / ABORT in capitals), 5 s",
         "view inertial|side|system   zoom in|out|reset   focus vessel|body|target   follow   body NAME",
-        "scene NAME   contract N   mj page|arm|flag|step|edit|set|choice|path|do ...   clear   help",
+        "scene NAME   contract N   camera next|prev|N   mj page|arm|flag|step|edit|set|choice|path|do ...   clear   help",
     };
     return h;
 }
@@ -620,6 +621,16 @@ Message Controller::execute(const std::string& line, const Snapshot* s, double n
                 }
             return {"unknown body '" + a0 + "'", Message::Error};
         }
+        if (v == "camera") {  // which view the plugin renders: no game command, never gated
+            if (a0 == "next" || a0 == "prev") {
+                ui_.camera_step += a0 == "next" ? 1 : -1;
+                return {"", Message::Info};
+            }
+            const auto n = number(a0);
+            if (!n || *n < 1) return {"camera takes next, prev or a number from 1", Message::Error};
+            ui_.camera_pick = int(*n) - 1;
+            return {"", Message::Info};
+        }
         if (v == "contract") {
             const auto n = number(a0);
             if (!n) return {"contract takes a number", Message::Error};
@@ -882,6 +893,10 @@ bool Controller::key(const InputEvent& e, int& scene, const Snapshot* s, double 
                                                 "antinormal", "radial", "antiradial", "target", "antitarget"};
             return run(std::string("sas ") + modes[k - U'0']);
         }
+    }
+    if (scene == CAMERAS) {
+        if (e.kind == InputEvent::Up) return --ui_.camera_step, true;
+        if (e.kind == InputEvent::Down) return ++ui_.camera_step, true;
     }
     if (scene == CONTRACTS) {
         if (e.kind == InputEvent::Up) return ui_.contract = std::max(0, ui_.contract - 1), true;

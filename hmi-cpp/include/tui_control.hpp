@@ -148,6 +148,8 @@ struct Ui {
     // CONTRACTS, CAMERAS
     int contract = 0;
     std::shared_ptr<const CameraFeedState> cameras;
+    int camera_step = 0;   ///< cameras to move on (":camera next" / prev, the arrows), taken by the program
+    int camera_pick = -1;  ///< a camera index to show (":camera N", a click), taken by the program
 };
 
 /// MAP's own view when it does not follow KSP's camera: around `body` (null: the active vessel's, or the target's

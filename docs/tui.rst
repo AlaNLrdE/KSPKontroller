@@ -9,7 +9,8 @@ by its own small VT layer; there is no curses dependency. The design was approve
 D10 of the terminal HMI proposal).
 
 Phase 1 drew the read-only scenes; phase 2 adds every flight scene and **commands** (SAS, switches, action groups,
-throttle, warp, staging, abort, MechJeb), sent only when ``[tui] commands = true`` (see `Commands`_).
+throttle, warp, staging, abort, MechJeb), sent only when ``[tui] commands = true`` (see `Commands`_); phase 3 shows
+the CAMERAS frames as pictures (see `Pictures`_).
 ``ksptui`` never runs on the Pi's two HMI screens; on the Pi it is for SSH or a spare tty only, at lower priority than
 ``ksphmi``.
 
@@ -25,6 +26,7 @@ Running it
    ./ci test_tui              # golden frames and engine tests, no terminal needed
 
 Options (``ksptui --help``): ``--tier t0|t1|t2|t3`` overrides the detected tier, ``--theme stock|phosphor|amber``,
+``--pictures auto|kitty|sixel|half|cells|off`` (CAMERAS, `Pictures`_),
 ``--scene N`` (1-9, 11 or a name), ``--demo-scene vab|sph|tracking`` (a demo facility screen), ``--no-motion`` (steady master caution), ``--hide-addresses`` (no IP address or host name on the
 waiting screens; a build with ``-DKSPHMI_HIDE_ADDRESSES=ON`` always hides them), ``--seconds N``, ``--log FILE``
 ``--dump WxH`` (one frame as text, without a terminal) and ``--exec "CMD; CMD"`` (command lines run as if typed after
@@ -119,8 +121,10 @@ except the facility screens below.
 * **CONTRACTS** (F8): the contracts by deadline (active first) with done / required counts and the countdown; the
   selected one (click or **↑↓**) shows its requirements as ``[x]`` done, ``[!]`` failed, ``[ ]`` open, indented by
   depth, and its rewards and penalties. Read-only: contracts are accepted in the game.
-* **CAMERAS** (F9): the cameras of the vessel from the plugin's camera channel (synthetic ones with ``--demo``),
-  listed only: pixels come in phase 3.
+* **CAMERAS** (F9): what the vessel's cameras see, from the plugin's camera channel (synthetic frames with
+  ``--demo``), as a picture (see `Pictures`_) with the vessel, the camera, the frame size, rate and age above it and
+  the cameras listed under it (beside it at 80 x 24). **↑↓**, a click on a row or ``:camera next|prev|N`` picks the
+  camera; that only changes which view the plugin renders, so it is never gated.
 * **VESSEL** (F11, or ``:scene vessel``): the vessel wireframe (``KSPHMIFlight.VesselWire``) in braille, coloured by
   fuel left and slowly turning, a parts summary (active, dead, empty, the hottest part), RESOURCES and STAGES.
 * **Facility screens** (out of flight, whatever the F-key): the VAB / SPH ship report (mass, cost, parts, crew, the
@@ -151,8 +155,37 @@ t3      truecolor         24-bit colour; Terminal.app on macOS 26, iTerm2, Ghost
                           Windows Terminal
 ======  ===============  ==============================================================================
 
-Pixel graphics (kitty graphics protocol, sixel) are phase 3. At T0 every symbol has an ASCII or DEC stand-in
+Pixel pictures (the kitty graphics protocol, sixel) are drawn only in CAMERAS (`Pictures`_). At T0 every symbol has an ASCII or DEC stand-in
 (``◆`` and ``·`` from the DEC set, ``◇`` ``o``, ``★`` ``*``, arrows ``<`` ``>``), so no ``?`` reaches a VT100.
+
+Pictures
+--------
+
+Phase 3 (2026-12-07) draws the CAMERAS frames. ``[tui] pictures`` (or ``--pictures``) chooses how; ``auto`` picks
+the best the terminal offers:
+
+=========  ==================================================================================================
+Mode       How the frame is drawn
+=========  ==================================================================================================
+``kitty``  the kitty graphics protocol (kitty, Ghostty, WezTerm, Konsole): RGB scaled to at most 640 pixels wide,
+           zlib-compressed, base64 in 4 KB chunks, image id 1 replaced in place for every new frame and deleted when
+           the scene changes or the program quits. The terminal scales it to the picture's cells.
+``sixel``  DEC sixel (iTerm2, foot, WezTerm, xterm ``-ti vt340``, mlterm): the 6 x 6 x 6 colour cube, run-length
+           coded, sized from the cell size the terminal reports (``CSI 16 t``; 7 x 14 pixels a cell when it does not
+           answer, so the image never spills out of its cells). A full redraw paints over it when the scene changes.
+``half``   characters: ``▀`` half blocks, two pixels a cell (any t1-t3 terminal; dithered on the Linux console)
+``cells``  characters: one background-coloured space a pixel. Gapless where half blocks leave seams between rows:
+           **Terminal.app**, which has neither pixel protocol, gets this mode with ``auto``
+``off``    no picture (the cameras are still listed); always at t0
+=========  ==================================================================================================
+
+``auto`` sends the kitty graphics query (a 1 x 1 image that is never stored) and ``CSI 16 t`` ahead of the DA1 probe
+on t2 / t3 terminals other than Terminal.app, then uses kitty if it answered OK, sixel if DA1 lists attribute 4, else
+``cells`` on Terminal.app and ``half`` elsewhere. Inside tmux or screen (``TMUX``, ``TERM=screen*`` / ``tmux*``) the
+pixel protocols do not pass through, so ``auto`` stays with characters; force ``--pictures kitty`` if a passthrough is
+set up. The log names the result (``pictures sixel (kitty graphics no, sixel yes, cell 9x18 px)``). A pixel picture is
+sent only for a new frame, a moved area or a redraw (resize, **Ctrl+L**); the frame rate back-off applies to it as to
+the cells. The phosphor and amber themes tint character pictures only.
 
 Commands
 --------

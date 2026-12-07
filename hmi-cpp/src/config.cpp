@@ -298,6 +298,12 @@ void apply_toml(Config& c, const TomlValues& m) {
     c.tui.bell = to_bool(m, "tui.bell", c.tui.bell);
     c.tui.notify = to_bool(m, "tui.notify", c.tui.notify);
     c.tui.commands = to_bool(m, "tui.commands", c.tui.commands);
+    c.tui.pictures = to_string(m, "tui.pictures", c.tui.pictures);
+    {
+        static const char* const ok[] = {"auto", "off", "cells", "half", "kitty", "sixel"};
+        if (std::find(std::begin(ok), std::end(ok), c.tui.pictures) == std::end(ok))
+            throw std::runtime_error("tui.pictures must be auto, kitty, sixel, half, cells or off");
+    }
     // [audio]: master and category gains are finite and within 0..1
     c.audio.enabled = to_bool(m, "audio.enabled", c.audio.enabled);
     for (auto [key, field] : {std::pair<const char*, double*>{"audio.volume", &c.audio.volume},

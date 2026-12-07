@@ -345,8 +345,8 @@ bool Terminal::take_resized() {
 
 bool Terminal::quit_requested() { return g_quit; }
 
-std::string Terminal::probe(int timeout_ms) {
-    write(probe_query());
+std::string Terminal::probe(int timeout_ms, const std::string& extra) {
+    write(extra + probe_query());
     std::string got;
     const auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
     while (!has_da1(got)) {
