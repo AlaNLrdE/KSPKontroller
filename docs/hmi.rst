@@ -2438,6 +2438,49 @@ Without the game: ``./ci sim --scene vab --ship kerbal_x`` (or ``pending``, ``he
 values KSP's app showed), plus the empty-craft and calculating states.
 
 
+Change readout
+--------------
+
+After each edit in the VAB, the main screen says for ten seconds what that edit did to the ship: **LAST EDIT
+MISSION DELTA-V +212 m/s, LAUNCH TWR 1.95 TO 1.88, MASS +1.20 t, PARTS +3**. It is worked out on the Pi alone from
+two ship reports (no plugin change, no new kRPC call) and shown in every skin and on the terminal HMI.
+
+* **What is compared.** ``ShipChangeTracker`` (``hmi-cpp/include/shipreport.hpp``) keeps the last settled report
+  (not ``dv=pending``). The next settled report of a new revision is compared with it, so an edit is measured
+  across KSP's recalculation. ``Source::publish`` runs it for every source (kRPC, KSP2 Redux, demo, simulator) and
+  puts the result in ``Snapshot::ship_change``.
+* **The figures.** ``change_items`` gives, in this order and only when they moved at the precision the screens
+  show: the mission delta-v (``[vab] atmosphere_dv`` as for the destinations, whole m/s), the launch stage's TWR
+  (two decimals, "1.95 TO 1.88"), the wet mass (two decimals, t) and the part count. A figure that did not move
+  is left out; when none moved, nothing is shown.
+* **Colours.** Mission delta-v up is green, down amber. The launch TWR is green or amber when its ``[vab]`` level
+  moves (OK, amber, red; no TWR counts as red), red when it moves into the red range, and plain when the level
+  stays. Mass and parts are plain: the edit, not the readout, decides whether they are good.
+* **When it goes.** Ten seconds after the report it describes (``SHIP_CHANGE_SECONDS``). A new ``dv=pending``
+  report hides it at once (the next edit is under way). Another craft (name), another facility or another
+  situation of KSP's delta-v app, an empty craft (New) or leaving the editor start again without a readout: there
+  is nothing comparable. A new revision whose figures did not move (crew, action groups, another editor page)
+  keeps it as it is.
+* **Where.** In a free part of each skin's header, drawn over the skin after every frame
+  (``Display::ship_change_readout``), in the skin's face and colours:
+
+  - Classic: the subtitle row, right of VEHICLE ASSEMBLY / CONSTRUCTION.
+  - Apollo: a dark window between the name plate and the lamp grid, on up to three lines.
+  - Steampunk: the band under the header plates (landscape), or the lamp band between its two pairs of lamps
+    (main screen of two displays).
+  - KSP1, KSP2, terminal, 8-bit and 16-bit: on the main screen of two displays, the header's second row between
+    the game clock and the status button; on one landscape screen the header has a single row, so for its ten
+    seconds the readout covers slot B (VAB / CONSTRUCTION) and the clock.
+
+  Where the room is short it uses shorter labels (EDIT, DELTA-V, TWR) and then drops figures from the end (parts
+  first): the mission delta-v is always shown. The touch screen of two displays keeps its own editor panel, and
+  the SIMULATOR badge keeps its place (the readout takes the wider side of it).
+* **Terminal HMI.** ``ksptui``'s SHIP screen has a ``LAST EDIT`` line under the situation, with the same figures.
+
+Review screenshots of every skin, landscape and portrait: ``KSPHMI_SHOTS=DIR ./ci test_hmi`` writes
+``SKIN_vab_change_landscape.png`` and ``SKIN_vab_change_portrait.png`` (the Kerbal X after a bigger upper tank).
+
+
 Editor mode screens
 -------------------
 

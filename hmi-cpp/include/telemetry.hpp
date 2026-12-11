@@ -92,6 +92,7 @@ private:
     std::condition_variable cv_;
     std::shared_ptr<const Snapshot> latest_;
     bool linked_ = false;  ///< a published snapshot had a game link (Snapshot::link_lost); guarded by mutex_
+    ShipChangeTracker ship_changes_;  ///< Snapshot::ship_change across the published reports; guarded by mutex_
     std::atomic<bool> stop_{false};
     bool wake_ = false;  ///< guarded by mutex_
     std::thread thread_;

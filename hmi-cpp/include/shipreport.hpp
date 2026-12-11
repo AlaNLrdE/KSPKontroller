@@ -13,6 +13,7 @@
 
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -132,6 +133,49 @@ TwrLevel twr_level(const ShipReport& report, size_t index, const TwrLimits& limi
 /// Worst level of the launch stage, and of all upper stages (apollo LAUNCH TWR / UPPER TWR lamps).
 TwrLevel launch_twr_level(const ShipReport& report, const TwrLimits& limits);
 TwrLevel upper_twr_level(const ShipReport& report, const TwrLimits& limits);
+
+/// How long the change readout stays on screen after an edit (docs/hmi.rst "Change readout").
+constexpr double SHIP_CHANGE_SECONDS = 10;
+
+/// What the last edit did: the settled report before it and the one after it (docs/hmi.rst "Change readout").
+struct ShipChange {
+    std::shared_ptr<const ShipReport> before, after;
+    double at = 0;  ///< monotonic seconds when `after` was first seen
+};
+
+/// Follows the reports a source publishes and keeps the last edit for SHIP_CHANGE_SECONDS. Only settled reports are
+/// compared (delta-v known, at least one part): KSP reports dv=pending while it recomputes after an edit, so the
+/// edit is measured from the last settled report to the next one, and a new pending report hides the old readout.
+/// A report with another name, facility or delta-v app situation (another craft loaded, the app switched to Duna)
+/// starts again without a readout, as does no report (scene left) or an empty craft (New). A revision whose figures
+/// did not move (crew, action groups, editor page) keeps the readout as it is. Pi only: no plugin change.
+class ShipChangeTracker {
+public:
+    /// The report published now (null outside the editor) and the time; returns the readout to show, or null.
+    std::shared_ptr<const ShipChange> update(const std::shared_ptr<const ShipReport>& report, double now);
+
+private:
+    std::shared_ptr<const ShipReport> base_;  ///< the last settled report
+    std::optional<uint32_t> revision_;        ///< the last revision seen
+    std::shared_ptr<const ShipChange> change_;
+};
+
+/// Whether a figure of the readout got better, worse, or neither (mass and parts are neither). Bad: worse and now in
+/// the red range (a launch TWR under [vab] twr.launch_bad, or no TWR at all: nothing lifts off).
+enum class ChangeTone { Neutral, Better, Worse, Bad };
+/// One figure of the readout: "MISSION DELTA-V" "+212 m/s" (the screens' own word for it; every skin's face has it).
+struct ChangeItem {
+    std::string label, value;
+    ChangeTone tone = ChangeTone::Neutral;
+    std::string brief;  ///< the label where room is short: "DELTA-V", "TWR"
+};
+/// The figures an edit moved, in a fixed order: mission delta-v (`atmosphere_dv` as for the destinations, better when
+/// it grows), launch-stage TWR ("1.41 TO 1.28", better or worse when its [vab] level moves, Bad into the red one), wet
+/// mass and part count;
+/// a figure that did not move at the precision shown is left out. Empty: nothing the readout follows changed.
+std::vector<ChangeItem> change_items(const ShipChange& change, double atmosphere_dv, const TwrLimits& limits);
+/// The items on one line for narrow places (terminal): "MISSION DELTA-V +212 m/s  \xC2\xB7  MASS +1.20 t".
+std::string change_line(const std::vector<ChangeItem>& items, const char* separator = "  \xC2\xB7  ");
 
 /// Parse a report; nullopt (and `error`) for an empty text, a missing or unknown version, or a malformed known field.
 std::optional<ShipReport> parse_ship_report(const std::string& text, std::string* error = nullptr);

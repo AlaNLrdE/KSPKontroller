@@ -1080,10 +1080,13 @@ bool Display::animate() {
 
 void Display::draw_screen(const Snapshot& snap, double now) {
     draw_scene(snap, now);
+    source_badge_rect_ = Rect();
     if (!snap.source_label.empty() && !bare_flight(c_, snap)) {  // touch screen in flight: in its status bar
         source_badge(snap.source_label, snap.state == State::Flight);
         c_.flush();
     }
+    ship_change_readout(snap);  // after the badge: it takes the free side of it
+    c_.flush();
     if (retro_ && is_retro_skin(skin_)) {  // the CRT overlay, last (scanlines and vignette, one static texture)
         retro_->overlay(c_, Rect(0, 0, c_.w, c_.h));
         c_.flush();
@@ -1120,10 +1123,145 @@ void Display::source_badge(const std::string& label, bool flight) {
     if (!main_portrait(c_) && skin_ == "steampunk") x = c_.w * .35 - 1.2 * u - w / 2 - u, y = 3.55 * u - h / 2;
     if (slot.w > 0) x = slot.centerx(), y = slot.y;
     const Rect box = Rect::f(x - w / 2, y, w, h);
+    source_badge_rect_ = box.inflate(0.5 * u, 0.5 * u);
     c_.rounded_rect(box.inflate(0.5 * u, 0.5 * u), static_cast<float>(0.9 * u), Color{30, 18, 0, 255});
     c_.layout_box({Canvas::LayoutBox::Cover, box.inflate(u, u), {}, {}, ""});
     c_.rounded_rect(box, static_cast<float>(0.8 * u), Color{255, 176, 40, 255});
     c_.text(label, units, Color{20, 14, 0, 255}, x, box.centery(), Anchor::Center);
+}
+
+namespace {
+/// The change readout's colours in each skin: its box, the LAST EDIT tag, the labels, and the values by tone.
+struct ChangeInks {
+    Color fill, border, tag, tag_ink, label, value, better, worse, bad;
+};
+ChangeInks change_inks(const std::string& skin) {
+    using namespace theme;
+    if (skin == "ksp2") return {{14, 19, 29}, {85, 94, 118}, {52, 59, 134}, WHITE, {150, 158, 176}, {233, 238, 240},
+                                {80, 240, 70}, {255, 186, 72}, {246, 66, 48}};
+    if (skin == "ksp1") return {{24, 28, 30}, {70, 78, 84}, {70, 78, 84}, WHITE, {150, 158, 164}, WHITE,
+                                {170, 235, 40}, {255, 186, 72}, {246, 66, 48}};
+    // Apollo: a dark display window in the light panel, as its segment windows; Steampunk: a dark brass plate
+    if (skin == "apollo") return {{18, 22, 18}, {74, 80, 74}, {58, 64, 58}, {224, 230, 218}, {150, 170, 150},
+                                  {214, 236, 214}, {110, 255, 130}, {255, 178, 42}, {246, 66, 48}};
+    if (skin == "steampunk") return {{26, 17, 10}, {176, 120, 60}, {118, 78, 36}, {244, 227, 188}, {194, 172, 126},
+                                     {244, 227, 188}, {130, 220, 110}, {255, 178, 42}, {240, 84, 60}};
+    if (const auto v = retro_variant(skin)) {  // one hue (terminal) or a few flat colours: the brightest step is "hot"
+        const RetroPalette& p = retro_palette(*v);
+        const bool pixel = *v != RetroVariant::Terminal;
+        return {p.bg, p.dim, pixel ? p.faint : p.dim, p.value, p.dim, p.ink, p.value, p.hot, p.hot};
+    }
+    return {PANEL, GRID, ACCENT, BG, LABEL, VALUE, GOOD, WARN, BAD};
+}
+}  // namespace
+
+void Display::ship_change_readout(const Snapshot& snap) {
+    if (bare_flight(c_, snap) || snap.state != State::NoVessel || snap.scene != "vab" || !snap.ship || !snap.ship_change ||
+        snap.ship->delta_v_pending)
+        return;
+    const std::vector<ChangeItem> items = change_items(*snap.ship_change, cfg_.vab.atmosphere_dv, cfg_.vab.twr);
+    if (items.empty()) return;
+    const double u = c_.u, W = c_.w;
+    const bool tall = main_portrait(c_), game = skin_ == "ksp1" || skin_ == "ksp2" || is_retro_skin(skin_);
+    const std::string face = skin_typeface(skin_);
+    std::optional<TypefaceScope> typeface;
+    if (!face.empty()) typeface.emplace(c_, face);
+    // The slot: a free part of the skin's header (Apollo / Steampunk: ApolloSkin::change_slot). Landscape KSP and retro
+    // skins have one header row: the readout covers slot B (VAB / CONSTRUCTION) and the clock for its 10 seconds.
+    enum class Align { Left, Centre, Right } align = Align::Centre;
+    Rect slot;
+    if ((skin_ == "apollo" || skin_ == "steampunk") && (skin_ == "apollo" ? apollo_ : steampunk_)) {
+        slot = (skin_ == "apollo" ? apollo_ : steampunk_)->change_slot(c_);
+    } else if (game && tall) {  // the second header row, from the game clock (slot C) to the status button
+        double left = 1.3 * u;
+        if (std::isfinite(snap.ut) && snap.ut > 0)
+            left = 1.8 * u + std::min(40 * u, double(c_.text_width(c_.font(2.6f), fmt::clock(snap.ut, day_hours_)))) + 2 * u;
+        slot = Rect::f(left, 6.5 * u, W - 32.6 * u - left, 4.8 * u), align = Align::Left;
+    } else if (game) {
+        slot = Rect::f(W * .34 - .6 * u, .9 * u, W * .855 - W * .34, 4.6 * u), align = Align::Left;
+    } else {  // classic: the subtitle row, right of VEHICLE ASSEMBLY / CONSTRUCTION, above the rule at 11u
+        const std::string sub = std::string("VEHICLE ASSEMBLY") + "  \xC2\xB7  " + editor_mode_label(snap.ship->editor_mode);
+        const double left = 2.5 * u + c_.text_width(c_.font(3.0f), sub) + 3 * u;
+        slot = Rect::f(left, 6.3 * u, W - 2.5 * u - left, 4.4 * u), align = Align::Right;
+    }
+    // The SIMULATOR badge keeps its place: the readout takes the wider side of it.
+    if (source_badge_rect_.w > 0 && slot.collides(source_badge_rect_)) {
+        const double l = source_badge_rect_.x - u - slot.x, r = slot.right() - source_badge_rect_.right() - u;
+        slot = l >= r ? Rect::f(slot.x, slot.y, l, slot.h) : Rect::f(source_badge_rect_.right() + u, slot.y, r, slot.h);
+    }
+    if (slot.w <= 0 || slot.h <= 0) return;
+
+    // Fit: the full labels from 2.6u down to 2.2u, then the short ones ("DELTA-V", "TWR") down to 1.95u (the smallest
+    // the screens letter), on as many lines as the slot's height holds; then figures drop from the end (parts first).
+    const ChangeInks ink = change_inks(skin_);
+    const double pad = .9 * u, pad_v = .6 * u, gap = 1.6 * u, inner = .7 * u;
+    struct Fit {
+        float units = 0;
+        bool brief = false;
+        size_t count = 0;
+        std::vector<std::vector<size_t>> lines;  // item indices per line; the tag opens line 0
+        double width = 0, line_h = 0;
+    };
+    auto tag_of = [](bool brief) { return std::string(brief ? "EDIT" : "LAST EDIT"); };
+    auto measure = [&](float units, bool brief, size_t count, Fit& out) {
+        Font& f = c_.font(units);
+        const double line_h = f.height() + .4 * u;
+        const int max_lines = int((slot.h - 2 * pad_v + .4 * u) / line_h + 1e-6);
+        const double room = slot.w - 2 * pad;
+        auto item_w = [&](size_t i) {
+            return c_.text_width(f, brief ? items[i].brief : items[i].label) + inner + c_.text_width(f, items[i].value);
+        };
+        std::vector<std::vector<size_t>> lines(1);
+        double x = c_.text_width(f, tag_of(brief)) + 1.6 * inner, widest = x;
+        for (size_t i = 0; i < count; ++i) {
+            const double w = item_w(i);
+            if (x + gap + w > room) lines.emplace_back(), x = -gap;  // the next line
+            if (x + gap + w > room) return false;
+            lines.back().push_back(i), x += gap + w, widest = std::max(widest, x);
+        }
+        if (int(lines.size()) > max_lines) return false;
+        out = Fit{units, brief, count, lines, widest, line_h};
+        return true;
+    };
+    Fit fit;
+    bool found = false;
+    for (size_t count = items.size(); count > 0 && !found; --count)
+        for (bool brief : {false, true})
+            for (float units = 2.6f; units >= (brief ? 1.949f : 2.199f) && !found; units -= .05f)
+                found = measure(units, brief, count, fit);
+    if (!found) return;
+
+    const double box_w = fit.width + 2 * pad, box_h = fit.lines.size() * fit.line_h + 2 * pad_v - .4 * u;
+    const double x = align == Align::Left ? slot.x : align == Align::Right ? slot.right() - box_w : slot.centerx() - box_w / 2;
+    // Landscape KSP and retro skins: the box takes all of slots B and C, so no part of what it covers shows around it.
+    const Rect box = game && !tall ? slot : Rect::f(x, slot.centery() - box_h / 2, box_w, box_h);
+    if (on_ship_change) on_ship_change(slot, box);
+    c_.layout_box({Canvas::LayoutBox::Cover, box, {}, {}, ""});
+    c_.rounded_rect(box, float(.6 * u), ink.border);
+    const float edge = std::max(1.0f, float(int(.18 * u)));
+    c_.rounded_rect(box.inflate(-int(edge), -int(edge)), float(.5 * u), ink.fill);
+    Font& f = c_.font(fit.units);
+    double y = box.centery() - (fit.lines.size() - 1) * fit.line_h / 2;
+    const std::string tag = tag_of(fit.brief);
+    const double tag_w = c_.text_width(f, tag) + 1.6 * inner - inner * .6;
+    c_.rounded_rect(Rect::f(box.x + pad - .6 * inner, y - fit.line_h / 2 + .15 * u, tag_w, fit.line_h - .3 * u), float(.3 * u), ink.tag);
+    c_.text(tag, fit.units, ink.tag_ink, box.x + pad + .2 * inner, y, Anchor::MidLeft);
+    for (size_t line = 0; line < fit.lines.size(); ++line, y += fit.line_h) {
+        double cx = box.x + pad + (line == 0 ? c_.text_width(f, tag) + 1.6 * inner : -gap);
+        for (size_t i : fit.lines[line]) {
+            const ChangeItem& item = items[i];
+            const Color value = item.tone == ChangeTone::Better ? ink.better
+                                : item.tone == ChangeTone::Worse ? ink.worse
+                                : item.tone == ChangeTone::Bad   ? ink.bad
+                                                                 : ink.value;
+            cx += gap;
+            const std::string& label = fit.brief ? item.brief : item.label;
+            c_.text(label, fit.units, ink.label, cx, y, Anchor::MidLeft);
+            cx += c_.text_width(f, label) + inner;
+            c_.text(item.value, fit.units, value, cx, y, Anchor::MidLeft);
+            cx += c_.text_width(f, item.value);
+        }
+    }
 }
 
 namespace {

@@ -15,6 +15,7 @@
 #include <sstream>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <random>
 #include <thread>
@@ -3209,6 +3210,111 @@ TEST(mission_delta_v_counts_the_ascent_at_sea_level_and_upper_stages_in_vacuum) 
     // malformed kasl= is rejected like any known field
     CHECK(!parse_ship_report("v=1 rev=1\nst=1,1,1,1,1\nkasl=1:x\n"));
     CHECK(!parse_ship_report("v=1 rev=1\nst=1,1,1,1,1\nkasl=12\n"));
+}
+
+// The change readout (docs/hmi.rst "Change readout"): an edit is measured from the last settled report to the next one,
+// across KSP's dv=pending; a new pending report, another craft or another app situation drop the readout.
+TEST(ship_change_tracker_measures_each_edit_between_settled_reports) {
+    const auto kx = fixture_report("ship_report_kerbal_x.txt");
+    CHECK(kx.has_value());
+    auto report = [&](uint32_t rev, const std::function<void(ShipReport&)>& edit = {}) {
+        ShipReport r = *kx;
+        r.revision = rev;
+        if (edit) edit(r);
+        return std::make_shared<const ShipReport>(r);
+    };
+    auto pending = [&](uint32_t rev) {
+        return report(rev, [](ShipReport& r) { r.stages.clear(), r.delta_v_pending = true, r.mass = 130.3, r.parts = 76; });
+    };
+    auto bigger = [](ShipReport& r) { r.stages.at(5).delta_v_vac = 2664, r.mass = 130.3, r.parts = 76; };
+    ShipChangeTracker t;
+    const auto a = report(4);
+    CHECK(!t.update(a, 100));    // the first report: nothing to compare with
+    CHECK(!t.update(a, 101));    // the same revision again
+    CHECK(!t.update(pending(5), 102));  // KSP recomputes after the edit
+    const auto c = report(6, bigger);
+    auto change = t.update(c, 103);
+    CHECK(change && change->before == a && change->after == c && change->at == 103);
+    CHECK(t.update(c, 112.9) == change);  // shown for SHIP_CHANGE_SECONDS...
+    CHECK(!t.update(c, 113));             // ...then gone
+    // a revision whose figures did not move (crew, action groups, editor page) keeps the readout
+    ShipChangeTracker keep;
+    keep.update(a, 0), keep.update(c, 1);
+    const auto crew = report(7, [&](ShipReport& r) { bigger(r), r.crew = 2, r.editor_mode = "crew"; });
+    CHECK(keep.update(crew, 2) && keep.update(crew, 2)->after == c);
+    // the next edit is measured from the last settled report, and its pending report hides the old readout
+    CHECK(!keep.update(pending(8), 3));
+    const auto d = report(9, [&](ShipReport& r) { bigger(r), r.mass = 131.0; });
+    CHECK(keep.update(d, 4) && keep.update(d, 4)->before == crew && keep.update(d, 4)->after == d);
+    // another craft (name), another app situation, an empty craft or no report: start again without a readout
+    ShipChangeTracker other;
+    other.update(a, 0);
+    CHECK(!other.update(report(5, [&](ShipReport& r) { bigger(r), r.name = "Kerbal Y"; }), 1));
+    CHECK(other.update(report(6, [&](ShipReport& r) { bigger(r), r.name = "Kerbal Y", r.parts = 80; }), 2));
+    CHECK(!other.update(report(7, [&](ShipReport& r) { r.name = "Kerbal Y", r.situation = "duna_vac"; }), 3));
+    CHECK(!other.update(nullptr, 4));
+    CHECK(!other.update(report(1, bigger), 5));  // back in the editor: a first report again
+    const auto empty = std::make_shared<const ShipReport>(*parse_ship_report(
+        "v=1 rev=2 facility=vab name=Kerbal%20X sit=kerbin_asl\nmass=0 dry=0 cost=0 parts=0 crew=0 seats=0 engines=0\ndv=pending\n"));
+    CHECK(!other.update(empty, 6));
+    CHECK(!other.update(report(3), 7));  // New, then parts again: nothing to compare the first part with
+}
+
+TEST(ship_change_items_show_mission_delta_v_launch_twr_mass_and_parts) {
+    const auto kx = fixture_report("ship_report_kerbal_x.txt");
+    CHECK(kx.has_value());
+    auto edited = [&](const std::function<void(ShipReport&)>& edit) {
+        auto r = std::make_shared<ShipReport>(*kx);
+        edit(*r);
+        return std::shared_ptr<const ShipReport>(r);
+    };
+    const auto before = std::make_shared<const ShipReport>(*kx);
+    const TwrLimits limits;  // launch amber below 1.2, red below 1.0
+    // a bigger upper tank: +212 m/s in vacuum, heavier, the launch stage now under 1.2
+    ShipChange c{before, edited([](ShipReport& r) {
+                     r.stages.at(5).delta_v_vac = 2664, r.stages.at(0).twr = 1.15, r.mass = 130.30, r.parts = 76;
+                 }), 0};
+    auto items = change_items(c, 1200, limits);
+    CHECK_EQ(items.size(), size_t(4));
+    CHECK_EQ(items.at(0).label, "MISSION DELTA-V");
+    CHECK_EQ(items.at(0).value, "+212 m/s");
+    CHECK(items.at(0).tone == ChangeTone::Better);
+    CHECK_EQ(items.at(1).value, "1.88 TO 1.15");
+    CHECK(items.at(1).tone == ChangeTone::Worse);  // Ok -> amber
+    CHECK_EQ(items.at(2).value, "+1.20 t");
+    CHECK_EQ(items.at(3).value, "+3");
+    CHECK_EQ(change_line(items, " / "), "MISSION DELTA-V +212 m/s / LAUNCH TWR 1.88 TO 1.15 / MASS +1.20 t / PARTS +3");
+    // the reverse edit: less delta-v is worse, the launch TWR back to Ok is better, the sign never reads "-0"
+    std::swap(c.before, c.after);
+    items = change_items(c, 1200, limits);
+    CHECK_EQ(change_line(items, " / "), "MISSION DELTA-V -212 m/s / LAUNCH TWR 1.15 TO 1.88 / MASS -1.20 t / PARTS -3");
+    CHECK(items.at(0).tone == ChangeTone::Worse && items.at(1).tone == ChangeTone::Better);
+    // only what moved at the precision shown: a lower-stage sea-level change inside the ascent moves the mission
+    // delta-v; a TWR change below 0.005 and a mass change below 0.005 t are not shown
+    c = ShipChange{before, edited([](ShipReport& r) {
+                       r.stages.at(0).delta_v_kerbin_asl = 300, r.stages.at(0).twr = 1.8801, r.mass = 129.102;
+                   }), 0};
+    items = change_items(c, 1200, limits);
+    CHECK_EQ(items.size(), size_t(1));
+    CHECK_EQ(items.at(0).value, "+43 m/s");
+    // a launch stage that loses its engines: no TWR any more, nothing lifts off (worse)
+    c = ShipChange{before, edited([](ShipReport& r) {
+                       for (auto& st : r.stages) st.delta_v = st.delta_v_kerbin_asl = st.delta_v_vac = 0, st.twr = 0;
+                   }), 0};
+    items = change_items(c, 1200, limits);
+    CHECK(items.size() == 2 && items.at(0).value == "-6149 m/s" && items.at(1).value == "1.88 TO --");
+    CHECK(items.at(1).tone == ChangeTone::Bad);  // into the red range
+    // under 1.0 at launch is red too; from red to amber is better
+    c = ShipChange{before, edited([](ShipReport& r) { r.stages.at(0).twr = .95; }), 0};
+    CHECK(change_items(c, 1200, limits).at(0).tone == ChangeTone::Bad);
+    std::swap(c.before, c.after);
+    c.after = edited([](ShipReport& r) { r.stages.at(0).twr = 1.1; });
+    CHECK(change_items(c, 1200, limits).at(0).tone == ChangeTone::Better);
+    // nothing moved, or a side still pending: no items
+    CHECK(change_items(ShipChange{before, before, 0}, 1200, limits).empty());
+    CHECK(change_items(ShipChange{before, edited([](ShipReport& r) { r.stages.clear(), r.delta_v_pending = true; }), 0},
+                       1200, limits).empty());
+    CHECK(change_items(ShipChange{}, 1200, limits).empty());
 }
 
 TEST(vab_target_follows_the_delta_v_app_body) {

@@ -1,5 +1,7 @@
 #include "shipreport.hpp"
 
+#include "fmt.hpp"
+
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -216,6 +218,104 @@ TwrLevel upper_twr_level(const ShipReport& report, const TwrLimits& limits) {
     for (size_t i = static_cast<size_t>(launch + 1); launch >= 0 && i < report.stages.size(); ++i)
         worst = std::max(worst, twr_level(report, i, limits));
     return worst;
+}
+
+namespace {
+
+bool same_number(double a, double b) { return (std::isnan(a) && std::isnan(b)) || a == b; }
+
+// Whether anything the readout is made from moved: the stages (delta-v in the app's situation, vacuum and Kerbin sea
+// level, TWR; their order decides the mission delta-v), the wet mass and the part count.
+bool figures_differ(const ShipReport& a, const ShipReport& b) {
+    if (a.parts != b.parts || a.mass != b.mass || a.stages.size() != b.stages.size()) return true;
+    for (size_t i = 0; i < a.stages.size(); ++i) {
+        const StageReport &x = a.stages[i], &y = b.stages[i];
+        if (x.stage != y.stage || !same_number(x.delta_v, y.delta_v) || !same_number(x.delta_v_vac, y.delta_v_vac) ||
+            !same_number(x.delta_v_kerbin_asl, y.delta_v_kerbin_asl) || !same_number(x.twr, y.twr))
+            return true;
+    }
+    return false;
+}
+
+// The same craft seen the same way: another name is another craft (loaded, or New then saved), another situation of
+// KSP's delta-v app changes every stage's delta-v and TWR without an edit.
+bool comparable(const ShipReport& a, const ShipReport& b) {
+    return a.facility == b.facility && a.name == b.name && a.situation == b.situation;
+}
+
+// The launch stage's TWR (the first stage in firing order with delta-v); NaN without one.
+double launch_twr(const ShipReport& r) {
+    const int i = launch_stage_index(r);
+    return i < 0 ? std::numeric_limits<double>::quiet_NaN() : r.stages[static_cast<size_t>(i)].twr;
+}
+
+// "+212 m/s", "-1.20 t", "+3": the sign always shown, never "-0".
+std::string signed_text(double v, int decimals, const char* unit) {
+    const double scale = std::pow(10.0, decimals);
+    double rounded = std::round(v * scale) / scale;
+    if (rounded == 0) rounded = 0;  // -0
+    return fmt::str("%s%.*f%s", rounded > 0 ? "+" : rounded < 0 ? "-" : "", decimals, std::fabs(rounded), unit);
+}
+
+}  // namespace
+
+std::shared_ptr<const ShipChange> ShipChangeTracker::update(const std::shared_ptr<const ShipReport>& report, double now) {
+    if (!report) {  // scene left, service gone: the next report starts again
+        base_.reset(), revision_.reset(), change_.reset();
+        return nullptr;
+    }
+    if (!revision_ || *revision_ != report->revision) {
+        revision_ = report->revision;
+        if (report->empty_craft()) {  // New: nothing to compare the first part with
+            base_.reset(), change_.reset();
+        } else if (report->delta_v_pending) {  // an edit in progress: the old readout no longer describes the ship
+            change_.reset();
+        } else if (!base_ || !comparable(*base_, *report)) {
+            base_ = report, change_.reset();
+        } else {
+            if (figures_differ(*base_, *report)) change_ = std::make_shared<const ShipChange>(ShipChange{base_, report, now});
+            base_ = report;
+        }
+    }
+    if (change_ && now - change_->at >= SHIP_CHANGE_SECONDS) change_.reset();
+    return change_;
+}
+
+std::vector<ChangeItem> change_items(const ShipChange& change, double atmosphere_dv, const TwrLimits& limits) {
+    std::vector<ChangeItem> items;
+    if (!change.before || !change.after) return items;
+    const ShipReport &a = *change.before, &b = *change.after;
+    if (a.delta_v_pending || b.delta_v_pending) return items;
+    // mission delta-v, whole m/s as the screens show it
+    const double dv = std::round(mission_delta_v(b, atmosphere_dv).total) - std::round(mission_delta_v(a, atmosphere_dv).total);
+    if (dv != 0)
+        items.push_back({"MISSION DELTA-V", signed_text(dv, 0, " m/s"), dv > 0 ? ChangeTone::Better : ChangeTone::Worse,
+                         "DELTA-V"});
+    // launch TWR, two decimals as the stage tables show it
+    const double ta = launch_twr(a), tb = launch_twr(b);
+    auto twr = [](double t) { return std::isfinite(t) && t > 0 ? fmt::str("%.2f", t) : std::string("--"); };
+    if (twr(ta) != twr(tb)) {
+        const TwrLevel la = launch_twr_level(a, limits), lb = launch_twr_level(b, limits);
+        // the [vab] level decides the tone (None, a stage without delta-v, counts as the worst: nothing lifts off)
+        auto rank = [](TwrLevel l) { return l == TwrLevel::Ok ? 2 : l == TwrLevel::Warn ? 1 : 0; };
+        const ChangeTone tone = rank(lb) > rank(la)   ? ChangeTone::Better
+                                : rank(lb) == rank(la) ? ChangeTone::Neutral
+                                : rank(lb) == 0        ? ChangeTone::Bad
+                                                       : ChangeTone::Worse;
+        items.push_back({"LAUNCH TWR", twr(ta) + " TO " + twr(tb), tone, "TWR"});
+    }
+    if (a.mass && b.mass) {
+        const std::string m = signed_text(*b.mass - *a.mass, 2, " t");
+        if (m != "0.00 t") items.push_back({"MASS", m, ChangeTone::Neutral, "MASS"});
+    }
+    if (a.parts && b.parts && *a.parts != *b.parts) items.push_back({"PARTS", signed_text(*b.parts - *a.parts, 0, ""), ChangeTone::Neutral, "PARTS"});
+    return items;
+}
+
+std::string change_line(const std::vector<ChangeItem>& items, const char* separator) {
+    std::string out;
+    for (const auto& item : items) out += (out.empty() ? "" : separator) + item.label + " " + item.value;
+    return out;
 }
 
 std::string events_text(const StageReport& stage) {

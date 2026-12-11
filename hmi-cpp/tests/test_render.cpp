@@ -2056,6 +2056,21 @@ TEST(vab_review_screenshots_on_request) {
     }
 }
 
+namespace {
+/// The VAB report of the Kerbal X right after an edit (docs/hmi.rst "Change readout"): a bigger upper tank, +212 m/s
+/// mission delta-v, 1.2 t and three parts more, the launch stage's TWR from 1.95 to 1.88.
+Snapshot vab_after_an_edit(double now) {
+    auto after = sample_ship("kerbalx");
+    auto before = std::make_shared<ShipReport>(*after);
+    before->stages.at(5).delta_v_vac -= 212, before->stages.at(0).twr = 1.95;
+    before->mass = *after->mass - 1.2, before->parts = *after->parts - 3;
+    Snapshot s = vab(after);
+    s.received = now, s.ut = 1234567;  // the game clock in the header (slot C)
+    s.ship_change = std::make_shared<const ShipChange>(ShipChange{before, after, now});
+    return s;
+}
+}  // namespace
+
 TEST(editor_modes_keep_real_skin_geometry_and_cache_stable) {
     const char* shots = std::getenv("KSPHMI_SHOTS");
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
@@ -6601,6 +6616,83 @@ std::map<std::string, double> text_heights(Screen& s, FlightScene scene, const S
 }
 
 }  // namespace
+
+// The change readout (docs/hmi.rst "Change readout") in every skin, on one landscape screen and on the main screen's
+// portrait canvas: inside the screen and its slot, clear of every other text of the header (landscape KSP and retro
+// skins: it covers slots B and C on purpose), and only after an edit with figures that moved.
+TEST(vab_change_readout_sits_in_a_free_part_of_every_header) {
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
+        for (const bool tall : {false, true}) {
+            std::unique_ptr<Screen> flat;
+            std::unique_ptr<PortraitMain> main;
+            if (tall) main = std::make_unique<PortraitMain>(skin);
+            else flat = std::make_unique<Screen>(2520, 1680, skin, repo_config());
+            Screen& s = tall ? main->screen : *flat;
+            const std::string where = std::string(skin) + (tall ? " portrait" : " landscape");
+            int drawn = 0;
+            Rect slot, box;
+            std::vector<std::pair<std::string, Rect>> before, inside;
+            s.display->on_ship_change = [&](const Rect& sl, const Rect& b) { ++drawn, slot = sl, box = b; };
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) { (drawn ? inside : before).emplace_back(t, r); };
+            s.display->draw(vab_after_an_edit(5), 5);
+            CHECK(drawn == 1);
+            if (drawn != 1) continue;
+            const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+            if (!screen.contains(box)) check::fail(__FILE__, __LINE__, where + ": the readout leaves the screen");
+            if (!slot.inflate(1, 1).contains(box)) check::fail(__FILE__, __LINE__, where + ": the readout leaves its slot");
+            const bool covers = !tall && std::string(skin) != "classic" && std::string(skin) != "apollo" &&
+                                std::string(skin) != "steampunk";
+            for (const auto& [t, r] : before) {
+                if (!r.collides(box)) continue;
+                if (covers && slot.inflate(1, 1).contains(r)) continue;  // VAB / CONSTRUCTION and the clock, for 10 s
+                check::fail(__FILE__, __LINE__, where + ": the readout covers '" + t + "'");
+            }
+            // its own text: the tag and at least the mission delta-v, inside the box
+            bool dv = false;
+            for (const auto& [t, r] : inside) {
+                if (!box.inflate(1, 1).contains(r)) check::fail(__FILE__, __LINE__, where + ": '" + t + "' leaves the box");
+                dv = dv || t == "+212 m/s";
+            }
+            CHECK(dv);
+            // no readout: without a change, while KSP recomputes (pending), in flight, or once nothing moved
+            Snapshot none = vab_after_an_edit(5);
+            none.ship_change.reset();
+            Snapshot pending = vab_after_an_edit(5);
+            pending.ship = sample_ship("pending");
+            Snapshot same = vab_after_an_edit(5);
+            same.ship_change = std::make_shared<const ShipChange>(ShipChange{same.ship, same.ship, 5});
+            for (const Snapshot* snap : {&none, &pending, &same}) {
+                drawn = 0;
+                s.display->draw(*snap, 5);
+                CHECK(drawn == 0);
+            }
+            s.canvas->on_text = nullptr;
+        }
+    // the touch screen of two displays draws its own editor panel: no readout there
+    Screen touch(1080, 1920, "ksp2", repo_config());
+    set_touch_portrait(*touch.canvas);
+    int drawn = 0;
+    touch.display->on_ship_change = [&](const Rect&, const Rect&) { ++drawn; };
+    touch.display->draw(vab_after_an_edit(5), 5);
+    CHECK(drawn == 0);
+}
+
+// KSPHMI_SHOTS=DIR saves the change readout after an edit in every skin, on one landscape screen and on the main
+// screen's portrait canvas (two displays): SKIN_vab_change_WxH.png.
+TEST(vab_change_readout_screenshots_on_request) {
+    const char* dir = std::getenv("KSPHMI_SHOTS");
+    if (!dir) return;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
+        {
+            Screen s(2520, 1680, skin, repo_config());
+            s.display->draw(vab_after_an_edit(5), 5);
+            CHECK(save_png(s.surface, std::string(dir) + "/" + skin + "_vab_change_landscape.png"));
+        }
+        PortraitMain m(skin);
+        m.screen.display->draw(vab_after_an_edit(5), 5);
+        CHECK(save_png(m.screen.surface, std::string(dir) + "/" + skin + "_vab_change_portrait.png"));
+    }
+}
 
 TEST(main_portrait_layouts_fill_the_main_screen) {
     const ScreenLayout l = screen_layout(2520, 1680, 90, 1.0, false, true);
