@@ -990,6 +990,39 @@ TEST(hmi_ctrl_shortcuts_are_off_by_default_and_ksp_keys_stay) {
     CHECK(one.commands.size() == 1 && one.commands[0] == (Command{Command::ActionGroup, 1}));
 }
 
+TEST(ctrl_numpad_one_to_eight_choose_every_skin_with_the_shortcuts_on_or_off) {
+    // user, 2026-12-11: "Re-enable the key combination of Ctrl + numpad (0 to n) to change skins"
+    const char* const want[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"};
+    for (bool shortcuts : {false, true}) {
+        Keyboard kb{shortcuts};
+        KeyEvent ctrl{Key::LeftCtrl, -1, true};
+        kb.down(ctrl, 0);
+        for (int d = 1; d <= 8; ++d) {
+            KeyEvent e{Key::Digit, d, true};
+            e.keypad = true;
+            const KeyResult r = kb.down(e, 0.01);
+            CHECK_EQ(r.skin, std::string(want[d - 1]));
+            CHECK(r.commands.empty() && !r.map_follow && !r.map_focus && !r.orbit_side && !r.vessel_view);
+        }
+        for (int d : {0, 9}) {  // numpad 0 and 9: no skin, and nothing else while the shortcuts are off
+            KeyEvent e{Key::Digit, d, true};
+            e.keypad = true;
+            const KeyResult r = kb.down(e, 0.02);
+            CHECK(r.skin.empty() && r.commands.empty());
+        }
+        CHECK_EQ(kb.held(1.0).throttle, 0);  // the chord never ramps the throttle down
+        kb.up(ctrl, 1.0);
+        KeyEvent plain{Key::Digit, 3};
+        plain.keypad = true;  // numpad 3 alone stays KSP's (an action group key, as before)
+        const KeyResult p = kb.down(plain, 2);
+        CHECK(p.skin.empty() && p.commands.size() == 1);
+    }
+    Keyboard on{true};  // the main row's Ctrl+6..9 keep their views
+    CHECK(on.down(KeyEvent{Key::Digit, 6, true}, 0).map_follow);
+    CHECK(on.down(KeyEvent{Key::Digit, 8, true}, 0).orbit_side);
+    CHECK(std::size(KEYPAD_SKINS) == 8);
+}
+
 TEST(ctrl_m_mutes_the_hmi_and_plain_m_stays_the_map_key) {
     Keyboard kb{true};  // the HMI shortcuts on ([input] hmi_shortcuts = true)
     KeyEvent ctrl{Key::LeftCtrl, -1, true}, ctrl_m{Key::M, -1, true}, m{Key::M};

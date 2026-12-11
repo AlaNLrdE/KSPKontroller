@@ -3,6 +3,7 @@
 // ramp). No SDL here: main.cpp maps SDL key codes to Key, so the mapping is unit tested without a display.
 #pragma once
 
+#include <iterator>
 #include <optional>
 #include <set>
 #include <string>
@@ -34,7 +35,13 @@ struct KeyEvent {
     bool ctrl = false;  ///< either Ctrl (Ctrl+1 through Ctrl+5 choose the skin)
     bool alt = false;   ///< either Alt / Option (Alt+digit chooses the SAS mode)
     bool shift = false; ///< either Shift (Ctrl+Shift+1 terminal, Ctrl+Shift+2 bit8, Ctrl+Shift+3 bit16)
+    bool keypad = false; ///< a numpad digit (Ctrl + numpad 1-8 choose the skin, KEYPAD_SKINS)
 };
+
+/// The skins Ctrl + numpad 1-8 choose, in order (user, 2026-12-11), here and through the plugin's numpad remote
+/// (its skin=K, plugin 0.19.39.0). They work with the HMI shortcuts off and with two displays: a skin never reaches
+/// the game.
+inline constexpr const char* KEYPAD_SKINS[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"};
 
 /// A one-shot game action, sent by the telemetry thread in flight (only ToggleSas / ToggleRcs in the VAB).
 struct Command {

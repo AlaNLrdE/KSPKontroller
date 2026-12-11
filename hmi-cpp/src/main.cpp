@@ -824,8 +824,8 @@ KeyEvent key_event(const SDL_KeyboardEvent& k) {
     const SDL_Keycode s = k.keysym.sym;
     const SDL_Scancode sc = k.keysym.scancode;
     if (s >= SDLK_0 && s <= SDLK_9) return e.key = Key::Digit, e.digit = int(s - SDLK_0), e;
-    if (s >= SDLK_KP_1 && s <= SDLK_KP_9) return e.key = Key::Digit, e.digit = int(s - SDLK_KP_1) + 1, e;
-    if (s == SDLK_KP_0) return e.key = Key::Digit, e.digit = 0, e;
+    if (s >= SDLK_KP_1 && s <= SDLK_KP_9) return e.key = Key::Digit, e.digit = int(s - SDLK_KP_1) + 1, e.keypad = true, e;
+    if (s == SDLK_KP_0) return e.key = Key::Digit, e.digit = 0, e.keypad = true, e;
     if (s == SDLK_COMMA || sc == SDL_SCANCODE_COMMA) return e.key = Key::Comma, e;
     if (s == SDLK_PERIOD || sc == SDL_SCANCODE_PERIOD) return e.key = Key::Period, e;
     if (s == SDLK_SLASH || sc == SDL_SCANCODE_SLASH) return e.key = Key::Slash, e;
@@ -1741,9 +1741,10 @@ int run(int argc, char** argv) {
                     log::info(LOG, fmt::str("numpad remote: VESSEL REAL x%d", n));
                     toggles.vessel_real = n;
                 }
-                // Numpad 1-5: the skin, like Ctrl+1..5 here (the last one pressed wins).
-                if (skin_remote.step(k.skins, tick) && k.skin && *k.skin >= 1 && *k.skin <= 5) {
-                    static const char* const skins[] = {"classic", "apollo", "steampunk", "ksp1", "ksp2"};
+                // The skin keys (the last one pressed wins): numpad 1-5 with the remote on, Ctrl + numpad 1-8 always
+                // (plugin 0.19.39.0; 6-8 the retro skins), in the same order as Ctrl + numpad here.
+                if (skin_remote.step(k.skins, tick) && k.skin && *k.skin >= 1 && *k.skin <= int(std::size(KEYPAD_SKINS))) {
+                    const auto& skins = KEYPAD_SKINS;
                     toggles.skin = skins[*k.skin - 1];
                     log::info(LOG, std::string("numpad remote: skin ") + toggles.skin);
                 }

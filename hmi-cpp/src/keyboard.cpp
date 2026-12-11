@@ -62,7 +62,10 @@ KeyResult Keyboard::down(const KeyEvent& e, double now) {
         case Key::Quit: r.quit = true; break;
         case Key::Digit:
             if (e.digit < 0 || e.digit > 9) break;
-            if (e.ctrl && !shortcuts_) {
+            if (e.ctrl && e.keypad && !e.shift && !e.alt) {  // Ctrl + numpad 1-8: the skin, shortcuts on or off
+                ctrl_used_ = true;
+                if (e.digit >= 1 && e.digit <= int(std::size(KEYPAD_SKINS))) r.skin = KEYPAD_SKINS[e.digit - 1];
+            } else if (e.ctrl && !shortcuts_) {
                 ctrl_used_ = true;  // shortcuts off: a Ctrl+digit chord does nothing (and never ramps the throttle)
             } else if (e.ctrl) {  // Ctrl+1..5: skins, Ctrl+0: VESSEL mode, Ctrl+6: MAP VIEW follow / free, Ctrl+7: MAP VIEW focus on that
             // scene, else VESSEL 3D / wire (main picks by scene), Ctrl+8 / 9: ORBIT views; never a throttle ramp
