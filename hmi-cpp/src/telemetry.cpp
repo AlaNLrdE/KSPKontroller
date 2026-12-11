@@ -63,6 +63,7 @@ void Source::publish(Snapshot snap) {
     std::lock_guard<std::mutex> lock(mutex_);
     if (snap.state != State::Connecting) linked_ = true;
     snap.link_lost = snap.state == State::Connecting && linked_;
+    snap.ship_change = ship_changes_.update(snap.ship, snap.received);  // the change readout (docs/hmi.rst)
     auto p = std::make_shared<const Snapshot>(std::move(snap));
     latest_ = std::move(p);
 }

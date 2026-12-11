@@ -76,6 +76,8 @@ struct View {
     std::string display_line;             ///< NetInfo's "This display: ..." line ("" = not shown)
     std::vector<double> ec_history;       ///< ElectricCharge amount, one sample a second, oldest first
     int day_hours = 6;
+    double atmosphere_dv = 1200;      ///< [vab] atmosphere_dv: the change readout's mission delta-v
+    TwrLimits twr;                    ///< [vab] TWR thresholds: the change readout's launch TWR tone
     const Ui* ui = nullptr;           ///< the interactive state (null: commands off, nothing open)
     std::vector<Hit>* hits = nullptr; ///< filled with the frame's clickable regions when set
     Pictures pictures = Pictures::Half;  ///< how CAMERAS draws frames (resolved: never Auto)
