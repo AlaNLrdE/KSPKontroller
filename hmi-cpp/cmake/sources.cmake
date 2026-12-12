@@ -39,6 +39,8 @@ set(KSPHMI_CORE_SOURCES
   src/orbitview.cpp
   src/pb.cpp
   src/redux_source.cpp
+  src/scansat.cpp
+  src/scansatcontrol.cpp
   src/scenes.cpp
   src/shipreport.cpp
   src/sourceswitch.cpp
@@ -67,6 +69,7 @@ set(KSPHMI_UI_SOURCES
   src/glancescene.cpp
   src/descentview.cpp
   src/dockingscene.cpp
+  src/scansatscene.cpp
   src/display.cpp
   src/fbdev.cpp
   src/flightdeck.cpp

@@ -18,4 +18,5 @@
   <double name="SASTol">0.1</double>
   <int name="HmiSceneCommands">0</int>
   <int name="HmiNumpadRemote">0</int>
+  <int name="HmiScansatTarget">0</int>
 </config>

@@ -87,6 +87,7 @@ std::string key_name(const Command& c, int& value) {
         case Command::CutChutes:
         case Command::MechJebSet:  // MechJeb is a KSP 1 mod: the Redux source never sends it
         case Command::MechJebAction:
+        case Command::ScansatAction:  // SCANsat too
         case Command::GoFacility: return "";  // KSP 1 Space Center only
     }
     return "";
@@ -491,6 +492,13 @@ std::string ReduxSource::game_address() {
     return krpc_ ? krpc_->game_address() : "";
 }
 
+void ReduxSource::set_scansat(const ScansatWants& wants) {
+    // SCANsat is a KSP 1 mod, read through the kRPC fallback; KSP 2 has none.
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    scansat_ = wants;
+    if (krpc_) krpc_->set_scansat(wants);
+}
+
 void ReduxSource::set_docking(bool shown) {
     // Docking ports are read from KSP 1 through the kRPC fallback; KSP 2 has none.
     std::lock_guard<std::mutex> lock(input_mutex_);
@@ -588,6 +596,7 @@ void ReduxSource::run() {
         krpc_->set_contracts(contracts_);
         krpc_->set_map(map_);
         krpc_->set_docking(docking_);
+        krpc_->set_scansat(scansat_);
     }
     log::info(LOG, "KSP 2 Redux UDP source at " + host + ":" + std::to_string(port) + (fallback_ ? ", kRPC fallback" : "") +
                        (resolver.preferring() ? ", preferring the PC's Ethernet MAC" : ""));

@@ -186,6 +186,54 @@ namespace KSPSerialIO.Hmi
             return MapViewReport.CameraReport();
         }
 
+        /// <summary>The SCANSAT report's revision: it moves when the report changes, the time aside (rebuilt once a
+        /// second). Reads ScansatCache only.</summary>
+        [KRPCProcedure]
+        public static uint ScansatRevision()
+        {
+            return ScansatCache.Revision;
+        }
+
+        /// <summary>What SCANsat knows of the active vessel's body (ScansatFormat, format v1, docs/hmi.rst "SCANSAT
+        /// scene"): coverage per scan type, altimetry legend, resources, the vessel's scanners, anomalies and
+        /// waypoints. Reads ScansatCache only; "state=missing" without SCANsat.</summary>
+        [KRPCProcedure]
+        public static string ScansatReport()
+        {
+            return ScansatCache.Report;
+        }
+
+        /// <summary>What SCANsat knows of one point of the active vessel's body (format v1): scan types, elevation,
+        /// slope, biome and the last map's resource, each only where it has been scanned.</summary>
+        [KRPCProcedure]
+        public static string ScansatSite(double lat, double lon)
+        {
+            return ScansatBridge.Site(lat, lon);
+        }
+
+        /// <summary>A map drawn by SCANsat itself, as in game (format v1): "v1 pending" while it draws (ask again),
+        /// "v1 map hash=..." when the PNG is ready for ScansatMapPart, "v1 none reason=..." otherwise.</summary>
+        [KRPCProcedure]
+        public static string ScansatMap(string request)
+        {
+            return ScansatBridge.Map(request);
+        }
+
+        /// <summary>One chunk of the map PNG with `hash` (GameArtFormat.Part); "" when that map is gone.</summary>
+        [KRPCProcedure]
+        public static string ScansatMapPart(string hash, int offset)
+        {
+            return ScansatCache.Part(hash, offset);
+        }
+
+        /// <summary>Set or clear SCANsat's landing target ("target.set LAT LON", "target.clear"): "ok", "off"
+        /// (HmiScansatTarget is not 1 in config.xml), "unavailable" or "invalid".</summary>
+        [KRPCProcedure]
+        public static string ScansatAction(string command)
+        {
+            return ScansatBridge.Act(command);
+        }
+
         /// <summary>Move the main throttle by `delta` (clamped to 0..1), like a frame of held Shift / Ctrl.</summary>
         [KRPCProcedure]
         public static void NudgeThrottle(float delta)

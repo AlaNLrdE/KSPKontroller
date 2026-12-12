@@ -47,6 +47,7 @@
 #include "mapview.hpp"
 #include "png.hpp"
 #include "safearea.hpp"
+#include "scansatcontrol.hpp"
 #include "intro.hpp"
 #include "splash.hpp"
 #include "telemetry.hpp"
@@ -142,7 +143,7 @@ void usage(FILE* out) {
                  "  --vessel-depth D   the VESSEL 3D view's hidden surfaces: zbuffer (CPU depth buffer) or painter (the old\n"
                  "                     painter's sort; overrides [display] vessel_depth)\n"
                  "  --vessel-spin DEG  hold the VESSEL drawing's spin at DEG degrees (offline renders of a dumped vessel)\n"
-                 "  --flight-scene S   first flight scene: instruments, cameras, cockpit, mechjeb, orbit, docking, vessel, contracts, map or glance (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
+                 "  --flight-scene S   first flight scene: instruments, cameras, cockpit, mechjeb, orbit, docking, vessel, contracts, map, scansat or glance (Ctrl+\"+\" / Ctrl+\"-\" switch)\n"
                  "  --orbit-side       start ORBIT in the side view (Ctrl+8 switches)\n"
                  "  --map-camera C     MAP VIEW camera: follow (the game's, default) or free[,YAW,PITCH[,KM[,FOCUS]]]\n"
                  "                     (degrees; FOCUS vessel, body or target), e.g. free,-40,25,30000,body\n"
@@ -1026,6 +1027,10 @@ int run(int argc, char** argv) {
         MapControl map_control;  // the MAP VIEW camera (kept across screen rebuilds, like the skin)
         if (!args.map_camera.empty() && !map_control.configure(args.map_camera))
             log::warning(LOG, "unknown --map-camera '" + args.map_camera + "', following the game");
+        // SCANSAT's map type, zoom focus and track, shared by both screens and the touch sheet (as MAP VIEW's camera);
+        // `scansat_on`: SCANsat's report says it is installed (the scene's tab, the Ctrl+"+" / "-" cycle).
+        ScansatControl scansat_control;
+        bool scansat_on = false;
         Screen* map_dragging = nullptr;  // the screen where a drag that started on MAP VIEW turns its camera
         int map_drag_x = 0, map_drag_y = 0, touch_fingers = 0;
         // Touch screens (touchinput.hpp): the primary finger acts as the left button. Each panel is logged once, at
@@ -1132,6 +1137,7 @@ int run(int argc, char** argv) {
             d.set_mechjeb_input(&mechjeb_input);
             d.set_facility_input(&facility_input);
             d.set_map_control(&map_control);
+            d.set_scansat_control(&scansat_control);
             log::info(LOG, fmt::str("screen %dx%d (%s)", o.w(), o.h(), o.kind().c_str()));
             if (s.dual()) {
                 log::info(LOG, fmt::str("display %s: %dx%d rot %d scale %.2f", s.name.c_str(), s.layout.w, s.layout.h,
@@ -1201,8 +1207,16 @@ int run(int argc, char** argv) {
             log::info(LOG, std::string("flight scene ") + flight_scene_name(next) + ": on no screen");
         };
         // Ctrl+"+" / Ctrl+"-", numpad * and /, the strip's arrows: the primary screen's scene steps through its list.
+        // SCANSAT is passed over while SCANsat is not installed (its tab is hidden then).
         auto step_primary = [&](int steps) {
-            set_scene(primary, dual ? step_in(primary.scenes, primary.scene, steps) : step_scene(primary.scene, steps));
+            auto step = [&](FlightScene f, int n) { return dual ? step_in(primary.scenes, f, n) : step_scene(f, n); };
+            const int dir = steps < 0 ? -1 : 1;
+            FlightScene next = primary.scene;
+            for (int i = 0; i != steps; i += dir) {
+                next = step(next, dir);
+                if (next == FlightScene::Scansat && !scansat_on) next = step(next, dir);
+            }
+            set_scene(primary, next);
         };
         // Apply what a key asked for: game commands to the source (its own thread sends them), skin, quit.
         auto apply_keys = [&](const KeyResult& r) {
@@ -1331,6 +1345,21 @@ int run(int argc, char** argv) {
                 display.next_contracts_page();
             }
         };
+        auto scansat_action = [&](const ScansatHit& h) {
+            if (h.kind == ScansatHit::Tab) {
+                log::info(LOG, std::string("click: tab ") + flight_scene_name(static_cast<FlightScene>(h.index)));
+                show_scene(static_cast<FlightScene>(h.index));
+                return;
+            }
+            const ScansatReport* report = shown && shown->scansat && shown->scansat->ok() ? shown->scansat.get() : nullptr;
+            const std::string command = scansat_control.apply(h, report, shown ? shown->body_radius : 0);
+            if (!command.empty()) {
+                Command cmd{Command::ScansatAction};
+                cmd.key = command;
+                log::info(LOG, "click: SCANsat " + command);
+                send({cmd});
+            }
+        };
         // A press at scene pixel (x, y) of screen `s`: the left mouse button, a touch screen's primary finger, or a
         // right click (which only steps a MechJeb - / + by ten; user, 2026-11-17: Shift would also ramp the
         // throttle). A click on the cockpit panel acts like the control's KSP key: same Command, same queue.
@@ -1414,6 +1443,10 @@ int run(int argc, char** argv) {
                 contracts_action(*ch, *display);
                 last = nullptr;
             }
+            if (const auto sh = right ? std::nullopt : display->scansat_hit(x, y)) {
+                scansat_action(*sh);
+                last = nullptr;
+            }
             const std::optional<Ctl> hit = right ? std::nullopt : display->cockpit_hit(x, y);
             if (hit && shown) {
                 const CockpitPress press = cockpit_input.press(*hit, *shown, tick);
@@ -1445,6 +1478,20 @@ int run(int argc, char** argv) {
             v.map_free = map_control.mode() == MapControl::Mode::Free;
             v.map_focus = map_control.focus() == MapControl::Focus::Vessel ? "VESSEL"
                           : map_control.focus() == MapControl::Focus::Body ? "BODY" : "TARGET";
+            v.scansat_type = int(scansat_control.type), v.scansat_projection = int(scansat_control.projection);
+            v.scansat_colour = scansat_control.colour, v.scansat_resource = scansat_control.resource;
+            v.scansat_track = scansat_control.track, v.scansat_sites = scansat_control.sites;
+            v.scansat_waypoints = scansat_control.waypoints;
+            v.scansat_vessel = scansat_control.focus == ScansatControl::Focus::Vessel;
+            if (shown && shown->scansat && shown->scansat->ok()) {
+                const ScansatReport& r = *shown->scansat;
+                for (const ScansatResource& res : r.resources)
+                    if (res.name == ScansatControl::resource_name(&r))
+                        v.scansat_resource_label = res.display.empty() ? res.name : res.display;
+                const auto centre = scansat_control.centre(&r, shown->body_radius);
+                v.scansat_target = centre && centre->target;
+            }
+            for (char& ch : v.scansat_resource_label) ch = char(std::toupper(static_cast<unsigned char>(ch)));
             if (const CameraFeedState* feed = primary.display->cameras()) {
                 for (const CameraInfo& c : feed->list.cameras) v.cameras.push_back(c.name.empty() ? c.part : c.name);
                 v.camera = feed->selected;
@@ -1484,6 +1531,7 @@ int run(int argc, char** argv) {
                 }
                 case SheetAction::Camera: log::info(LOG, "click: sheet camera"), cameras_action(a.camera); break;
                 case SheetAction::Contracts: log::info(LOG, "click: sheet contracts"), contracts_action(a.contracts, main); break;
+                case SheetAction::Scansat: log::info(LOG, "click: sheet scansat"), scansat_action(a.scansat); break;
             }
             s.overlay_dirty = true;
             redraw_all();
@@ -1792,6 +1840,23 @@ int run(int argc, char** argv) {
             if (source) source->set_contracts(on_any(FlightScene::Contracts));
             if (source) source->set_map(on_any(FlightScene::Map));
             if (source) source->set_docking(on_any(FlightScene::Docking));
+            // SCANSAT: its tab only while SCANsat is installed (the report is read in every flight scene); its maps
+            // and the site readout only while the scene shows.
+            scansat_on = scansat_available(*snap);
+            for (auto& s : screens) {
+                const uint32_t bit = 1u << static_cast<int>(FlightScene::Scansat);
+                const bool listed = !s->dual() || has_scene(s->scenes, FlightScene::Scansat);
+                const uint32_t mask = scansat_on && listed ? s->canvas->scene_mask | bit : s->canvas->scene_mask & ~bit;
+                if (mask != s->canvas->scene_mask) {
+                    s->canvas->scene_mask = mask;
+                    s->last = nullptr;  // the ribbon's tabs change: a full frame
+                    if (s->overlay) s->overlay_dirty = true;
+                }
+            }
+            if (source) {
+                const bool scansat_scene = on_any(FlightScene::Scansat);
+                source->set_scansat(scansat_control.wants(snap->scansat.get(), scansat_scene && snap->state == State::Flight));
+            }
             // MAP VIEW moves between samples (the HMI propagates every orbit): a full frame every tick, like VESSEL
             // 3D. Its large spheres are cached textures, so a frame costs a few ms; drawing only when 50 ms had passed
             // skipped every other 33 ms tick and held it at 20 fps (2026-12-04, Pi: 1200 frames a minute).

@@ -1,0 +1,1 @@
+v1 site lat=-0.0972 lon=-74.5577 covered=alt_lo,alt_hi,visual_lo,biome elevation=64 slope=1.8 biome=Shores resource=Ore:3.21

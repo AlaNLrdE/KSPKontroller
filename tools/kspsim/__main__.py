@@ -118,6 +118,10 @@ def main(argv=None) -> int:
     ap.add_argument("--docking", action="store_true",
                     help="target a docking port on 'Demo Station' approaching the vessel's own port (the HMI's "
                          "DOCKING scene; tools/kspsim/docking.py)")
+    ap.add_argument("--no-scansat", action="store_true",
+                    help="answer as a game without SCANsat (the HMI hides its SCANSAT scene; tools/kspsim/scansat.py)")
+    ap.add_argument("--scansat-target-off", action="store_true",
+                    help="answer SET TARGET with \"off\", as the plugin does with HmiScansatTarget 0 (its default)")
     ap.add_argument("--headless", action="store_true", help="no window; print the status every 2 s")
     ap.add_argument("--seconds", type=float, default=0, help="with --headless: quit after this long (0 = never)")
     ap.add_argument("--status-period", type=float, default=2.0,
@@ -143,6 +147,8 @@ def main(argv=None) -> int:
         sim.set_node(float(dv), float(seconds or 300))
     if args.docking:
         sim.docking_since = sim.ut
+    sim.scansat.missing = args.no_scansat
+    sim.scansat.target_enabled = not args.scansat_target_off
     if args.sas:
         sim.set_game(sas=True)
         sim.sas_mode = sas_names.index(args.sas) + 1

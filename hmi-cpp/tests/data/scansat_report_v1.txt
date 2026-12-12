@@ -1,0 +1,12 @@
+v1 scansat state=ok version=22.1 body=Kerbin ut=5012345.7
+vessel name=Scan%20Sat%201 lat=12.3457 lon=-74.5571 alt=312456
+coverage alt_lo=100 alt_hi=100 visual_lo=87.3 biome=64.5 anomaly=100 anomaly_detail=12 visual_hi=0 resource_lo=45.7 resource_hi=-
+legend min=-1500 max=6500 clamp=0 colors=35063e,0485d1,4b5d16,ffff14,e50000,c20078,ffffff
+resource name=Ore display=Ore
+resource name=LqdHeavyWater display=Heavy%20Water
+scanner name=SCAN%20RADAR%20Altimetry%20Sensor types=alt_lo fov=5 min=5000 best=70000 max=500000 state=ideal light=0
+scanner name=SCAN%20Multispectral%20Sensor types=visual_lo,biome,anomaly fov=4 min=5000 best=250000 max=500000 state=ideal light=1
+anomaly name=KSC lat=0.1023 lon=-74.5751 state=identified
+anomaly name=- lat=20.6735 lon=-146.4224 state=detected
+waypoint name=HMI%20target lat=-0.0972 lon=-74.5577 target=1
+waypoint name=Survey%20Site%20Alpha lat=8.25 lon=-120.5 target=0

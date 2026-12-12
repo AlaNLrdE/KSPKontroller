@@ -1,10 +1,11 @@
 // The MAIN SCREEN sheet on the touch screen (D-001, dual-display review 2026-12-05). With two displays the main
 // screen has no touch, so the controls each of its scenes draws (VESSEL modes and 3D, MAP VIEW camera, ORBIT views,
-// CAMERAS prev / next, CONTRACTS pages) could not be pressed. Tapping the scene name on the control strip opens this
+// CAMERAS prev / next, CONTRACTS pages, SCANSAT's map keys and zoom) could not be pressed. Tapping the scene name on the control strip opens this
 // sheet just above the strip: a CONTROLS tab with large buttons (>= 90 px) for the main screen's current scene, a
 // SCENES tab with the picker's rows, and CLOSE. Each button carries the main screen's own hit (MapHit, OrbitHit,
-// VesselHit, CamerasHit, ContractsHit), which main.cpp hands to the same handler a click on the main screen uses.
-// MAP VIEW's drag becomes an arrow pad that turns the camera through MapControl::drag.
+// VesselHit, CamerasHit, ContractsHit, ScansatHit), which main.cpp hands to the same handler a click on the main screen uses.
+// MAP VIEW's drag becomes an arrow pad that turns the camera through MapControl::drag; SCANSAT's arrow pad pans its zoom
+// inset (ScansatHit::Pan) and PREV / NEXT step through the points of interest in place of pressing the map or the list.
 //
 // The sheet is modal but short-lived: a press outside it only closes it (no stray cockpit command), picking a scene
 // closes it, and it closes by itself after SHEET_IDLE_SECONDS untouched.
@@ -20,6 +21,7 @@
 #include "dualscreen.hpp"
 #include "mapscene.hpp"
 #include "orbitscene.hpp"
+#include "scansatcontrol.hpp"
 #include "touchstatus.hpp"
 #include "vesselscene.hpp"
 #include "vesselwire.hpp"
@@ -41,6 +43,12 @@ struct SheetView {
     std::string map_focus = "VESSEL";
     std::vector<std::string> cameras;  ///< camera names in list order (CAMERAS)
     int camera = -1;                   ///< the selected camera, -1 without cameras
+    /// SCANSAT (ScansatControl): the lit map type and projection, COLOUR, the overlays, the resource key's legend,
+    /// VESSEL (the zoom follows the vessel) and whether the zoom's focus is SCANsat's landing target.
+    int scansat_type = 0, scansat_projection = 0;
+    bool scansat_colour = true, scansat_resource = false, scansat_track = true, scansat_sites = true,
+         scansat_waypoints = true, scansat_vessel = false, scansat_target = false;
+    std::string scansat_resource_label = "ORE";
     /// Everything the sheet shows, as one string: the overlay is repainted when it changes.
     std::string key() const;
 };
@@ -59,6 +67,7 @@ struct SheetAction {
         MapTurn,    ///< the arrow pad: a drag of (dx, dy) steps (-1, 0, 1) on the map
         Camera,     ///< `camera`: PREV / NEXT / Pick
         Contracts,  ///< `contracts`: NextPage / PrevPage
+        Scansat,    ///< `scansat`: as the SCANSAT scene's key (type, projection, overlays, PREV / NEXT, zoom, pan)
     } kind = None;
     FlightScene scene = FlightScene::Instruments;
     OrbitHit orbit;
@@ -67,6 +76,7 @@ struct SheetAction {
     MapHit map;
     CamerasHit camera;
     ContractsHit contracts;
+    ScansatHit scansat;
     int dx = 0, dy = 0;
 };
 

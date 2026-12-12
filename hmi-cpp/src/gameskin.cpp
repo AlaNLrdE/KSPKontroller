@@ -2,6 +2,7 @@
 #include "cautions.hpp"
 #include "gameskin.hpp"
 #include "gputextures.hpp"
+#include "scansatscene.hpp"
 
 #include <algorithm>
 #include <array>
@@ -490,6 +491,8 @@ void GameSkin::draw(const Snapshot& s, double now) {
     if (d_.vessel_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":vessel" + (s.eva() ? ":eva" : "");
     if (d_.map_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":map";
     if (d_.cameras_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cameras";
+    if (d_.scansat_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":scansat";
+    if (s.state == State::Flight) key += ":tabs" + std::to_string(c.scene_mask);  // SCANSAT's tab comes and goes
     if (tracking_shown(s)) key += ":fleet";
     if (s.state != State::Flight && !s.ship && !find_view(s.scene) && !tracking_shown(s))
         key += WaitingGlobe::shown(s) ? ":globe" : ":text";  // the waiting screen's dial only with the game's planet
@@ -556,6 +559,10 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     } else if (d_.cameras_scene(s)) {
         GameCockpitPainter painter(c, redux_);
         paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
+    } else if (d_.scansat_scene(s)) {
+        GameCockpitPainter painter(c, redux_);
+        paint_scansat_scene(c, art, s, painter, d_.scansat_view(s, now),
+                            [&](int slot, const Rect& r, const ScansatMap& m) { d_.scansat_image(slot, r, m); });
     } else if (s.state == State::Flight)
         flight(c, art, s, now);
     else if (s.state == State::NoVessel && s.scene == "vab" && s.ship) {

@@ -64,6 +64,11 @@ Settings (``config.xml``)
        interfered with the game): it logs ``numpad remote off`` once and reads only Ctrl + numpad 1-8, the HMI's skin
        keys (0.19.39.0, always on; :doc:`hmi` "Remote keyboard"); every other count in ``KSPHMIFlight.RemoteKeys``
        stays 0.
+   * - ``HmiScansatTarget``
+     - int
+     - ``1`` lets the HMI's SCANSAT scene set and clear SCANsat's landing target on the active vessel's body (its
+       SET TARGET / CLEAR TARGET key, ``KSPHMIFlight.ScansatAction``, :doc:`hmi` "SCANSAT scene", 0.19.41.0). Default 0
+       (the shipped file and a missing key): the scene is read only, the key answers "off" and SCANsat is not touched.
    * - ``SASTol``
      - double
      - Obsolete since 0.19.3. It is still read so existing files load, but SAS is no longer switched off while steering.

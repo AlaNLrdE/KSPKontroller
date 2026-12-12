@@ -218,6 +218,11 @@ KSPHMIFlight                ``RemoteKeys`` / ``SceneSteps`` (the numpad remote, 
                             ``Descent`` live from the flight model in the descent scenario (fixture fields, the
                             synthetic terrain's signature so ``TerrainTile`` tiles belong to it); ``MapView`` /
                             ``MapCamera`` pick a fixture per scenario (pad, suborbital, Mun)
+                            ``Scansat*`` (the SCANSAT scene, ``tools/kspsim/scansat.py``): the shared report
+                            fixture, a synthetic site readout, maps drawn in SCANsat's projections from made-up
+                            terrain on a worker thread (``pending`` meanwhile) and the target actions;
+                            ``--no-scansat`` answers as a game without SCANsat, ``--scansat-target-off`` as the
+                            plugin with ``HmiScansatTarget`` 0
 KSPHMIBodies (new)          ``Revision``, ``List``, ``Look`` (512 x 256), ``Details`` / ``DetailPart`` (1024 x 512
                             PNGs, Kerbin's sea as the gloss alpha, 512 x 256 ``BODY#normal`` maps), ``Relief``
                             (256 x 128 heights), all made from the HMI's own bundled illustrations

@@ -68,6 +68,8 @@ public:
     virtual void set_map(bool) {}
     /// Whether the DOCKING scene is on screen (display thread): the docking ports are read only then.
     virtual void set_docking(bool) {}
+    /// What the SCANSAT scene wants read (display thread, on every change): the report faster, its maps and a site.
+    virtual void set_scansat(const ScansatWants&) {}
     /// The game PC's address the link uses (any thread; "" without a KSP 1 kRPC link): the CAMERAS scene's channel
     /// (camerafeed.hpp) connects to the same host.
     virtual std::string game_address() { return ""; }
@@ -444,6 +446,53 @@ private:
     std::string problem_;
 };
 
+/// The SCANSAT scene over kRPC (KSPSerialIO.Hmi with SCANsat support): KSPHMIFlight.ScansatRevision() every `period`
+/// seconds while the scene is shown and every `idle_period` otherwise (the tab appears only with SCANsat), and
+/// ScansatReport() only when the revision changes. While shown, each wanted map is asked of ScansatMap(request) every
+/// half second until SCANsat has drawn it ("v1 pending"), then downloaded with ScansatMapPart for at most `budget_s`
+/// per poll and checked against its hash; a map is asked again after `refresh_s` (the coverage grows while the
+/// scanners run), and the one held stays on screen meanwhile. A site is read when it moves and every 2 s. A server
+/// error (an older plugin, a scene change) clears the report, says why in problem() and is retried after
+/// `retry_seconds`, logged once per reason. Link errors (krpc::ConnectionError) propagate.
+class ScansatPoller {
+public:
+    explicit ScansatPoller(double period = 1.0, double idle_period = 5.0, double retry_seconds = 10.0,
+                           double budget_s = 0.03, double refresh_s = 30.0)
+        : period_(period), idle_period_(idle_period), retry_seconds_(retry_seconds), budget_(budget_s),
+          refresh_(refresh_s) {}
+    /// Fill the snapshot's scansat fields.
+    void poll(krpc::Client& c, double now, const ScansatWants& wants, Snapshot& s);
+    /// Forget everything (left flight, new vessel session, new connection).
+    void reset();
+    const std::string& problem() const { return problem_; }
+    int fetches = 0, map_calls = 0, parts = 0, site_calls = 0;  ///< calls made (tests)
+
+private:
+    struct Slot {
+        std::shared_ptr<const ScansatMap> map;  ///< the last map drawn for this slot (kept while a newer one renders)
+        std::string asked;                      ///< the request text being rendered or downloaded, "" = none
+        std::optional<ScansatMapReply> ready;   ///< the map to download
+        std::vector<uint8_t> bytes;             ///< downloaded so far
+        double next = -1e9, got_at = -1e9, progress = -1;
+        std::string problem;
+    };
+    void poll_report(krpc::Client& c, double now, bool shown);
+    void poll_slot(krpc::Client& c, double now, double deadline, const std::optional<ScansatMapRequest>& request,
+                   Slot& slot);
+    void fail(const std::string& why, double now);
+    double period_, idle_period_, retry_seconds_, budget_, refresh_;
+    std::shared_ptr<const ScansatReport> report_;
+    std::optional<uint32_t> revision_;
+    double next_ = -1e9;
+    std::string problem_;
+    Slot main_, zoom_;
+    std::optional<ScansatSite> site_;
+    double site_lat_ = 0, site_lon_ = 0, site_at_ = -1e9;
+};
+
+/// KSPHMIFlight.ScansatAction(command) for a SCANsat command: the plugin's reply. Errors propagate.
+std::string send_scansat(krpc::Client& c, const Command& cmd);
+
 /// KSPHMIFlight.MechJebSet(key, text) or MechJebAction(key) for a MechJeb command: the plugin's reply ("ok",
 /// "unknown key", "read only", "invalid value", "unavailable"). Errors propagate.
 std::string send_mechjeb(krpc::Client& c, const Command& cmd);
@@ -482,6 +531,7 @@ public:
     void set_contracts(bool shown) override;
     void set_map(bool shown) override;
     void set_docking(bool shown) override;
+    void set_scansat(const ScansatWants& wants) override;
     std::string game_address() override { return target(); }
 
 protected:
@@ -504,6 +554,8 @@ protected:
     /// A MechJeb command: logged with its reply and timing ("mechjeb: ... -> ok (queued 2 ms, kRPC 48 ms)"); the
     /// reply is published with the next snapshot (Snapshot::mechjeb_reply).
     void send_mechjeb_one(krpc::Client& conn, const Command& cmd);
+    /// A SCANsat command, logged and replied like a MechJeb one (Snapshot::scansat_reply).
+    void send_scansat_one(krpc::Client& conn, const Command& cmd);
 
     Options options_;
     double period_;
@@ -551,6 +603,9 @@ private:
     std::atomic<bool> contracts_{false};  ///< the CONTRACTS scene is shown: follow() polls the contracts faster
     ContractsPoller contracts_poller_;
     std::optional<MechJebReply> mechjeb_reply_;  ///< the plugin's last MechJeb reply (input_mutex_)
+    ScansatWants scansat_;  ///< what the SCANSAT scene wants read (input_mutex_)
+    ScansatPoller scansat_poller_;
+    std::optional<ScansatReply> scansat_reply_;  ///< the plugin's last SCANsat reply (input_mutex_)
     std::optional<FacilityReply> facility_reply_;  ///< KSPSerialIO's last facility command reply (input_mutex_)
     uint32_t go_nonce_ = 0;  ///< the last facility command's nonce (telemetry thread; random start, see go_one)
     /// One facility command over UDP 50002 (not kRPC): its reply goes into the next snapshot.
@@ -602,6 +657,10 @@ Snapshot demo_facility(const std::string& scene, const std::string& editor_mode 
 /// facility screen) or "sim" (the SIMULATOR source's LINK SEARCH); anything else reads as "search".
 Snapshot demo_waiting(const std::string& kind);
 
+/// The demo's SCANsat data for what the SCANSAT scene wants (DemoSource, the render tests): s.scansat when it has
+/// none (demo_scansat_report()), the maps (demo_scansat_map, drawn once per request and kept) and the site readout.
+void demo_scansat(Snapshot& s, const ScansatWants& wants);
+
 class DemoSource : public Source {
 public:
     explicit DemoSource(double speed = 20.0, double rate_hz = 10.0, double periapsis = 80000.0,
@@ -617,12 +676,19 @@ public:
     /// demo_waiting(waiting) instead when not empty (`--demo-waiting`).
     std::string waiting;
     void command(const Command& c) override;
+    void set_scansat(const ScansatWants& wants) override;
 
 protected:
     void run() override;
 
 private:
     double speed_, period_s_, a_, e_;
+    /// The SCANSAT scene's wants, the target its SET / CLEAR TARGET made (none = the report's own; `cleared` = none)
+    /// and the demo plugin's last reply (demo_mutex_).
+    ScansatWants demo_scansat_;
+    std::optional<std::pair<double, double>> demo_target_;
+    bool demo_target_cleared_ = false;
+    std::optional<ScansatReply> demo_scansat_reply_;
     std::mutex demo_mutex_;  ///< facility, demo_editor_, demo_unsaved_, demo_reply_ (commands come from the display)
     std::string demo_editor_ = "construction";
     bool demo_unsaved_ = true;
