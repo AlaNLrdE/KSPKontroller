@@ -683,10 +683,22 @@ void tile(Canvas& c, bool art, Display& d, const Rect& r, const char* name, cons
 
 // Header: name plate (left), universal time (middle), caution and warning lamps (right).
 constexpr int LAMP_COLS = 5;
-// In the VAB only the link lamps and the stage TWR lamps mean something; the blank housings are left for the
-// phase-2 checklist lamps (NO CHUTE, PARTS LIMIT, ...).
-constexpr const char* VAB_LAMPS[2][LAMP_COLS] = {{"UPLINK", "NO DATA", "NO LINK", "", ""},
-                                                 {"LAUNCH TWR", "UPPER TWR", "", "", ""}};
+// In the VAB the link lamps, the stage TWR lamps and five pre-launch checks (phase 2): each check lamp lights amber
+// for a warning and red for a failure; it stays dark while the check passes or is not known (an older plugin).
+constexpr const char* VAB_LAMPS[2][LAMP_COLS] = {{"UPLINK", "NO DATA", "NO LINK", "NO CONTROL", "NO POWER"},
+                                                 {"LAUNCH TWR", "UPPER TWR", "NO CHUTE", "STAGING", "LIMITS"}};
+// The checklist item behind each check lamp, by its place in VAB_LAMPS.
+struct CheckLamp {
+    int row, col;
+    const char* key;
+};
+constexpr CheckLamp CHECK_LAMPS[] = {
+    {0, 3, "control"}, {0, 4, "power"}, {1, 2, "chute"}, {1, 3, "staging"}, {1, 4, "limits"}};
+CheckLevel check_level(const std::vector<ChecklistItem>& items, const char* key) {
+    for (const auto& item : items)
+        if (item.key == key) return item.level;
+    return CheckLevel::Unknown;
+}
 constexpr const char* LAMPS[2][LAMP_COLS] = {{"UPLINK", "NO DATA", "NO LINK", "SAS", "RCS"},
                                              {"PE ATMO", "PE SURF", "LOW PWR", "LOW FUEL", "ESCAPE"}};
 
@@ -994,6 +1006,7 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         const TargetChoice t = d_.vab_target(s.ship.get());
         if (t.destination) k.scene = t.destination->key + (t.from_app ? "@app" : "@config");
         k.scene += "@" + s.ship->editor_mode;
+        if (Display::has_checklist(s)) k.scene += "@checks";  // the PRE-LAUNCH CHECKS frame and the lamps' legends
         // The engraved destination legends carry the reachability cue (R-005): rebuild when one changes.
         const MissionDeltaV mission = mission_delta_v(*s.ship, d_.config().vab.atmosphere_dv);
         for (const auto& d : d_.config().vab.destinations) {
@@ -1072,7 +1085,7 @@ void ApolloSkin::cockpit(Canvas& c, bool art, const Snapshot& s, double now) {
 
 void ApolloSkin::touch_panel(Canvas& c, bool art, const Snapshot& s, double now) {
     InstrumentCockpitPainter painter;
-    paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now}, painter);
+    paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now, d_.config().vab.twr}, painter);
 }
 
 void ApolloSkin::mechjeb(Canvas& c, bool art, const Snapshot& s, double now) {
@@ -1304,6 +1317,17 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
                               launch == TwrLevel::Bad ? palette.L_RED : palette.L_AMBER});
             alerts.push_back({"UPPER TWR", upper == TwrLevel::Bad || upper == TwrLevel::Warn,
                               upper == TwrLevel::Bad ? palette.L_RED : palette.L_AMBER});
+            const auto items = s.ship && s.ship->editor_mode == "construction" && Display::has_checklist(s)
+                                   ? preflight_checklist(*s.ship, limits)
+                                   : std::vector<ChecklistItem>{};
+            for (const CheckLamp& l : CHECK_LAMPS) {  // the checks after the TWR lamps, as on the Apollo panel
+                const CheckLevel level = check_level(items, l.key);
+                alerts.push_back({VAB_LAMPS[l.row][l.col], level == CheckLevel::Warn || level == CheckLevel::Bad,
+                                  level == CheckLevel::Bad ? palette.L_RED : palette.L_AMBER});
+            }
+            // A failed check names the jewel before a warning (the link lamps stay first: they are red or amber too).
+            std::stable_partition(alerts.begin() + 2, alerts.end(),
+                                  [&](const Alert& a) { return a.active && a.color == palette.L_RED; });
         } else {
             // The shared order (cautions.hpp): PE SURF red, the rest amber; periapsis cautions off on the ground.
             const CautionFlags flags =
@@ -1403,6 +1427,14 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
                  s.ship && s.ship->editor_mode == "construction" ? launch_twr_level(*s.ship, limits) : TwrLevel::None);
         twr_lamp(1,
                  s.ship && s.ship->editor_mode == "construction" ? upper_twr_level(*s.ship, limits) : TwrLevel::None);
+        const auto items = s.ship && s.ship->editor_mode == "construction" && Display::has_checklist(s)
+                               ? preflight_checklist(*s.ship, limits)
+                               : std::vector<ChecklistItem>{};
+        for (const CheckLamp& l : CHECK_LAMPS) {
+            const CheckLevel level = check_level(items, l.key);
+            show(l.row, l.col, level == CheckLevel::Warn || level == CheckLevel::Bad,
+                 level == CheckLevel::Bad ? palette.L_RED : palette.L_AMBER);
+        }
         return;
     }
     show(0, 3, flight_now && s.nav && s.nav->sas, palette.L_WHITE);
@@ -2062,6 +2094,10 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     const double dest_rows = std::max(1, (MAX_DESTINATIONS + 2) / 3), dest_h = 2.3 * u + title_room + dest_rows * 4.9 * u + 5.0 * u;
     const double right_h = dest_h + 2.2 * u + 4 * row_h + 3 * metric_gap + 1.8 * u + 3.4 * u;  // + the footer line
     const double top = 13 * u, bottom = tall ? c.h - 2.5 * u - right_h - 2.4 * u : c.h - 2.5 * u;
+    // Phase 2: the pre-launch checks under the stage table (one row of chips in portrait, two in landscape).
+    const bool has_checks = Display::has_checklist(s);
+    const double checks_h = tall ? 12.5 * u : 17 * u, checks_gap = 2.4 * u;
+    const double dv_bottom = has_checks ? bottom - checks_h - checks_gap : bottom;
     const double left_w = tall ? c.w - 2.5 * u : c.w * 0.44, x0 = 2.5 * u;
     const double col_w = (left_w - x0 - metric_gap) / 2;
     const double x1 = tall ? x0 : left_w + 2.4 * u, right_r = c.w - 2.5 * u, rw = right_r - x1;
@@ -2079,7 +2115,7 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     };
 
     // ---- DELTA-V group: totals, target and margin
-    const Rect dv_frame = Rect::f(x0 - .8 * u, top - .9 * u, left_w - x0 + 1.3 * u, bottom - top + .9 * u);
+    const Rect dv_frame = Rect::f(x0 - .8 * u, top - .9 * u, left_w - x0 + 1.3 * u, dv_bottom - top + .9 * u);
     if (art) {
         frame(c, dv_frame, "");
         if (brass) steam_title(c, Rect(dv_frame.x, dv_frame.y - rnd(u), dv_frame.w, dv_frame.h), "DELTA-V");
@@ -2144,7 +2180,7 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
                  cx_twr = cx_vac + dv.w + gap, cx_burn = cx_twr + twr.w + gap, cx_ev = cx_burn + burn.w + gap;
     constexpr int ROWS = 4;  // metric windows plus two full-width lines of named staging components
     const double ev_room = left_w - .6 * u - cx_ev, row0 = ty + 2.2 * u;
-    const double pitch = std::max(dv.h + .8 * u, (bottom - 1.5 * u - row0) / (ROWS + 1));
+    const double pitch = std::max(dv.h + .8 * u, (dv_bottom - 1.5 * u - row0) / (ROWS + 1));
     if (art) {
         const char* heads[] = {"STG", "\xCE\x94V m/s", "VAC m/s", "TWR", "BURN s", "FIRES"};
         const double xs[] = {cx_stage, cx_dv, cx_vac, cx_twr, cx_burn, cx_ev};
@@ -2319,6 +2355,31 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
               palette.DIM_INK, false);
     }
 
+    // ---- PRE-LAUNCH CHECKS: KSP's own editor checks and the facility limits, one lamp chip each
+    if (has_checks) {
+        const Rect checks_frame =
+            Rect::f(x0 - .8 * u, dv_bottom + checks_gap - .9 * u, left_w - x0 + 1.3 * u, checks_h + .9 * u);
+        if (art) {
+            frame(c, checks_frame, "");
+            if (brass)
+                steam_title(c, Rect(checks_frame.x, checks_frame.y - rnd(u), checks_frame.w, checks_frame.h),
+                            "PRE-LAUNCH CHECKS");
+            else
+                label(c, "PRE-LAUNCH CHECKS", 1.3f, x0 + .3 * u, checks_frame.y + 1.0 * u, Anchor::TopLeft,
+                      palette.DIM_INK, true, .08f);
+        } else {
+            if (d_.on_vab_panel) d_.on_vab_panel("checks", checks_frame);
+            const auto items = preflight_checklist(*r, d_.config().vab.twr);
+            const std::string summary = checklist_summary(items);
+            const double room = checks_frame.w * (brass ? .3 : .5);
+            label(c, summary, std::min(1.5f, fit(c, {summary}, 1.5f, room)), checks_frame.right() - 1.3 * u,
+                  checks_frame.y + (brass ? 1.6 : 1.0) * u, Anchor::TopRight, d_.check_ink(checklist_worst(items)),
+                  true, .06f);
+            const double cy = checks_frame.y + (brass ? 3.4 : 3.2) * u;
+            d_.checklist_strip(c, s, Rect::f(x0, cy, left_w - x0 - .4 * u, checks_frame.bottom() - .9 * u - cy), true);
+        }
+    }
+
     // ---- VEHICLE: segment readouts
     const double vy = dest_frame.bottom() + 2.2 * u;
     const double vcol = (rw - metric_gap) / 2;
@@ -2341,6 +2402,7 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
     };
     const Color funds_color =
         r && r->funds && r->cost ? (*r->funds >= *r->cost ? theme::GOOD : theme::BAD) : theme::VALUE;
+    auto over = [&](const char* key) { return r && over_limit(*r, key); };  // phase 2: past the facility limit
     std::string size = "---- ----";
     if (r && r->height && r->width)
         size = fmt::str("%5.1f %5.1f", std::min(*r->height, 999.9), std::min(*r->width, 999.9));
@@ -2351,18 +2413,36 @@ void ApolloSkin::vab(Canvas& c, bool art, const Snapshot& s) {
         Color color;
     };
     const T tiles[8] = {
-        {"MASS", "888888", {r ? mass_text(r->mass) : "", "t"}, theme::VALUE},
+        {"MASS", "888888", {r ? mass_text(r->mass) : "", "t"}, over("mass") ? theme::BAD : theme::VALUE},
         {"DRY MASS", "888888", {r ? mass_text(r->dry) : "", "t"}, theme::VALUE},
-        {"COST", "88888888", {r ? whole(r->cost) : "", ""}, theme::VALUE},
+        {"COST", "88888888", {r ? whole(r->cost) : "", ""}, over("cost") ? theme::BAD : theme::VALUE},
         {"FUNDS", "88888888", {r ? whole(r->funds) : "", ""}, funds_color},
-        {"PARTS", "8888", {r ? count(r->parts, 4) : "", ""}, theme::VALUE},
+        {"PARTS", "8888", {r ? count(r->parts, 4) : "", ""}, over("parts") ? theme::BAD : theme::VALUE},
         {"CREW  SEATS", "88 88", {r ? count(r->crew, 2) + " " + count(r->seats, 2) : "", ""}, theme::VALUE},
-        {"HEIGHT  WIDTH", "8888 8888", {size, "m"}, theme::VALUE},
+        {"HEIGHT  WIDTH", "8888 8888", {size, "m"}, over("height") || over("width") ? theme::BAD : theme::VALUE},
         {"ENGINES", "888", {r ? count(r->engines, 3) : "", ""}, theme::VALUE},
     };
-    for (int i = 0; i < 8; ++i)
-        tile(c, art, d_, Rect::f(x1 + (i % 2) * (vcol + metric_gap), vy + (i / 2) * (row_h + metric_gap), vcol, row_h),
-             tiles[i].name, tiles[i].pattern, tiles[i].value, tiles[i].color);
+    // The facility limit beside MASS, COST, PARTS and HEIGHT (live: the limits arrive with the report).
+    const char* limit_keys[8] = {"mass", nullptr, "cost", nullptr, "parts", nullptr, "height", nullptr};
+    for (int i = 0; i < 8; ++i) {
+        const Rect tr =
+            Rect::f(x1 + (i % 2) * (vcol + metric_gap), vy + (i / 2) * (row_h + metric_gap), vcol, row_h);
+        tile(c, art, d_, tr, tiles[i].name, tiles[i].pattern, tiles[i].value, tiles[i].color);
+        if (art || !r || !limit_keys[i]) continue;
+        std::string limit = limit_suffix(*r, limit_keys[i]);
+        if (i == 6 && !limit.empty()) {  // HEIGHT  WIDTH: both limits
+            const std::string w = limit_suffix(*r, "width");
+            if (!w.empty()) limit += "  " + w;
+        }
+        if (limit.empty()) continue;
+        const Color ink = tiles[i].color == theme::BAD ? palette.L_RED : palette.DIM_INK;
+        if (brass)  // right of the centred value, clear of the frame's lower rail
+            label(c, limit, std::min(1.4f, fit(c, {limit}, 1.4f, tr.w * .22)), tr.right() - 1.8 * u, tr.y + tr.h * .6,
+                  Anchor::MidRight, ink, false);
+        else
+            label(c, limit, std::min(1.3f, fit(c, {limit}, 1.3f, tr.w * .45)), tr.right() - .7 * u, tr.y + .45 * u,
+                  Anchor::TopRight, ink, true, .06f);
+    }
     if (!art)
         label(c, fmt::str("SAS NEXT / RCS PREVIOUS  \xC2\xB7  REVISION %u", r->revision), 1.5f, x1,
               veh_frame.bottom() + 1.4 * u, Anchor::TopLeft, palette.DIM_INK);

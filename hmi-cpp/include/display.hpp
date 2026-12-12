@@ -160,6 +160,15 @@ public:
     /// VAB scene with an editor ship report: delta-v, stages, destinations ([vab] in config.toml) and vehicle.
     void editor_report(const Snapshot& s);
     void vab_report(const Snapshot& s);
+    /// Whether the VAB report carries the pre-launch checklist (plugin 0.19.40.0+ sends chk= or lim=): only then do
+    /// the skins make room for it, so an older plugin's screen stays as it was (docs/hmi.rst "Pre-launch checklist").
+    static bool has_checklist(const Snapshot& s);
+    /// The pre-launch checklist inside `area` of canvas `c`, in the skin's inks and current typeface: the summary
+    /// ("2 WARNINGS  1 FAIL") on the first line, then one chip per check (label; OK, or the reason, in the level's
+    /// colour) in as many rows as give the largest lettering. `compact`: no summary line (the skin shows it elsewhere).
+    void checklist_strip(Canvas& c, const Snapshot& s, const Rect& area, bool compact = false);
+    /// The level's colour in the current skin (OK green, WARN amber, FAIL red, unknown the label ink).
+    Color check_ink(CheckLevel level) const;
     /// The highlighted destination: from KSP's delta-v app body (choose_target), else the configured [vab] target.
     TargetChoice vab_target(const ShipReport* report) const;
     void flight(const Snapshot& s);

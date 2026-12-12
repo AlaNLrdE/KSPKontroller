@@ -320,6 +320,30 @@ internal static partial class Program
         string golden = File.ReadAllText(Path.Combine(root, "hmi-cpp", "tests", "data", "ship_report_v1.txt")).Replace("\r\n", "\n");
         string text = ShipReportFormat.Text(57, ShipReportFormat.Body(Sample()));
         Check(text == golden, "sample report differs from ship_report_v1.txt:\n" + text);
+        // Phase 2: the same ship with its pre-launch checks and limits (hmi-cpp/tests/data/ship_report_checklist.txt).
+        ShipFacts withChecks = Sample();
+        withChecks.HasChecks = true;
+        foreach (string[] c in new[] {
+                     new[] { "control", "ok", "" }, new[] { "crew", "ok", "" }, new[] { "power", "warn", "no_generator" },
+                     new[] { "chute", "ok", "" }, new[] { "antenna", "ok", "" }, new[] { "staging", "bad", "decoupler_facing" },
+                     new[] { "fuel", "ok", "" } })
+            withChecks.Checks.Add(new CheckFacts { Key = c[0], Level = c[1], Reason = c[2] });
+        withChecks.HasLimits = true;
+        withChecks.Limits.Add(new LimitFacts { Key = "parts", Used = 42, Limit = 255 });
+        withChecks.Limits.Add(new LimitFacts { Key = "mass", Used = 18.4, Limit = 140 });
+        withChecks.Limits.Add(new LimitFacts { Key = "height", Used = 11.2, Limit = 70 });
+        withChecks.Limits.Add(new LimitFacts { Key = "width", Used = 3.8, Limit = 43 });
+        withChecks.Limits.Add(new LimitFacts { Key = "cost", Used = 23400, Limit = 41200 });
+        string goldenChecks = File.ReadAllText(Path.Combine(root, "hmi-cpp", "tests", "data", "ship_report_checklist.txt")).Replace("\r\n", "\n");
+        string checkedText = ShipReportFormat.Text(58, ShipReportFormat.Body(withChecks));
+        Check(checkedText == goldenChecks, "checklist report differs from ship_report_checklist.txt:\n" + checkedText);
+        Check(ShipMath.Limit(int.MaxValue, int.MaxValue) == -1 && ShipMath.Limit(float.MaxValue, float.MaxValue) == -1 &&
+              ShipMath.Limit(double.NaN, 1) == -1 && ShipMath.Limit(255, int.MaxValue) == 255, "facility limits: none is -1");
+        var noLimit = new LimitFacts { Key = "height", Used = 11.2, Limit = -1 };
+        ShipFacts unlimited = Sample();
+        unlimited.HasLimits = true;
+        unlimited.Limits.Add(noLimit);
+        Check(ShipReportFormat.Body(unlimited).Contains("\nlim=height:11.2/-1\n"), "a limit of none is written -1");
 
         Check(ShipReportFormat.Escape("Kerbal X") == "Kerbal%20X", "space escaped");
         Check(ShipReportFormat.Escape("a=b,c%d") == "a%3Db%2Cc%25d", "separators escaped");

@@ -3375,6 +3375,18 @@ Snapshot demo_facility(const std::string& scene, const std::string& editor_mode)
         r->parts = scene == "sph" ? 27 : 42, r->crew = 1, r->seats = 3, r->engines = scene == "sph" ? 1 : 5;
         r->has_editor = true;
         r->editor_mode = editor_mode;
+        // The pre-launch checklist and limits (plugin 0.19.40.0+, docs/hmi.rst "Pre-launch checklist"): a warning
+        // and a failure, as kspsim's "checked" sample, within the limits of an upgraded building and pad.
+        r->has_checks = true;
+        r->checks = {{"control", CheckLevel::Ok, ""},           {"crew", CheckLevel::Ok, ""},
+                     {"power", CheckLevel::Warn, "no_generator"}, {"chute", CheckLevel::Ok, ""},
+                     {"antenna", CheckLevel::Ok, ""},           {"staging", CheckLevel::Bad, "decoupler_facing"},
+                     {"fuel", CheckLevel::Ok, ""}};
+        r->has_limits = true;
+        r->height = scene == "sph" ? 4.1 : 11.2, r->width = scene == "sph" ? 9.6 : 3.8;
+        r->limits = {{"parts", double(*r->parts), 255}, {"mass", *r->mass, 140}, {"height", *r->height, 70},
+                     {"width", *r->width, 43},
+                     {"cost", *r->cost, 41200}};
         // What each stage fires (visual QA 2026-12-06 AP-14 / SP-21 / CL-18: the FIRES column was always empty in
         // the demo): the launch stage's engines and clamps, the upper stage's decoupler and engine, then the chute.
         StageReport st;

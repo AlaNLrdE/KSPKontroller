@@ -1,5 +1,16 @@
 # Changelog
 
+* **0.19.40.0**: 20261212
+  The editor ship report carries a pre-launch checklist and the facility limits (VAB phase 2, docs/hmi.rst
+  "Pre-launch checklist"; user, 2026-12-12: checklist on both screens). `EditorChecks` runs KSP's own Engineer's
+  Report tests on the main thread, on every ship event and at most every 2 s otherwise, grouped into seven checks
+  (control, crew, power, chute, antenna, staging, fuel); a failing test's level follows KSP's severity (CRITICAL is
+  `bad`, WARNING and NOTICE are `warn`). The fuel tests read KSP's static flow graph, rebuilt from the same ship
+  first, as the Engineer's Report does. Limits as the Engineer's Report reads them: parts against the VAB/SPH level,
+  mass, height and width against the launch pad/runway level, cost against the funds; none in sandbox, no cost in
+  science mode. New optional lines `chk=` and `lim=` in format v1 (older readers skip them); no chk= line for an
+  empty craft or when the tests throw (logged once). Format tested against hmi-cpp/tests/data/ship_report_checklist.txt
+  in tools/plugin-shipreport-tests. Needs a game check.
 * **0.19.39.0**: 20261211
   Ctrl + numpad 1-8 choose the HMI's skin again (user, 2026-12-11: "Re-enable the key combination of Ctrl + numpad
   (0 to n) to change skins"): 1 Classic, 2 Apollo, 3 Steampunk, 4 KSP1, 5 KSP2, 6 Terminal, 7 8-bit, 8 16-bit. They

@@ -1922,9 +1922,11 @@ TEST(instrument_review_screenshots_on_request) {
 namespace {
 std::shared_ptr<const ShipReport> sample_ship(const std::string& variant = "") {
     // kerbalx / duna: the live stock Kerbal X with KSP's app on Kerbin sea level / Duna vacuum
-    const std::string file = variant == "kerbalx"  ? "ship_report_kerbal_x.txt"
-                             : variant == "duna"   ? "ship_report_kerbal_x_duna.txt"
-                                                   : "ship_report_v1.txt";
+    // checked / failing: the pre-launch checklist fixture (plugin 0.19.40.0+); failing turns every check and limit bad
+    const std::string file = variant == "kerbalx"                              ? "ship_report_kerbal_x.txt"
+                             : variant == "duna"                               ? "ship_report_kerbal_x_duna.txt"
+                             : variant == "checked" || variant == "failing" ? "ship_report_checklist.txt"
+                                                                               : "ship_report_v1.txt";
     std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/" + file);
     std::stringstream buf;
     buf << in.rdbuf();
@@ -1938,6 +1940,11 @@ std::shared_ptr<const ShipReport> sample_ship(const std::string& variant = "") {
         r->mass = 12345.67, r->cost = 98765432, r->funds = 1234;
     }
     if (variant == "heavy") r->stages.front().twr = .74;  // cannot leave the pad
+    if (variant == "failing") {  // every check fails with KSP's longest reasons, every limit is passed
+        for (ShipCheck& check : r->checks) check.level = CheckLevel::Bad, check.reason = "decoupler_facing_the_wrong_way";
+        for (ShipLimit& limit : r->limits) limit.limit = limit.used / 2;
+        r->stages.front().twr = .74;
+    }
     return std::make_shared<const ShipReport>(std::move(*r));
 }
 
@@ -1959,7 +1966,7 @@ TEST(vab_report_renders_inside_its_panels_in_both_skins) {
             s.display->on_vab_panel = [&](const std::string& name, const Rect& r) { panels.emplace_back(name, r); };
             std::vector<std::pair<std::string, Rect>> texts;
             s.canvas->on_text = [&](const std::string& label, const Rect& r) { texts.emplace_back(label, r); };
-            for (const char* variant : {"", "pending", "many", "heavy", "kerbalx", "duna", "empty"}) {
+            for (const char* variant : {"", "pending", "many", "heavy", "kerbalx", "duna", "empty", "checked", "failing"}) {
                 panels.clear(), texts.clear();
                 s.display->draw(vab(sample_ship(variant)), monotonic());
                 CHECK(!panels.empty());
@@ -2004,7 +2011,7 @@ TEST(vab_without_a_report_keeps_the_static_cards) {
     }
 }
 
-TEST(apollo_vab_header_shows_only_link_and_twr_lamps) {
+TEST(apollo_vab_header_shows_link_twr_and_check_lamps) {
     Screen s(1920, 1080, "apollo", repo_config());
     s.display->draw(vab(sample_ship()), monotonic());  // creates the skin
     std::map<std::string, const Color*> seen;
@@ -2016,13 +2023,23 @@ TEST(apollo_vab_header_shows_only_link_and_twr_lamps) {
     s.display->draw(vab(sample_ship("heavy")), monotonic());
     std::set<std::string> legends;
     for (const auto& kv : seen) legends.insert(kv.first);
-    CHECK(legends == (std::set<std::string>{"UPLINK", "NO DATA", "NO LINK", "LAUNCH TWR", "UPPER TWR"}));
+    CHECK(legends == (std::set<std::string>{"UPLINK", "NO DATA", "NO LINK", "LAUNCH TWR", "UPPER TWR", "NO CONTROL",
+                                            "NO POWER", "NO CHUTE", "STAGING", "LIMITS"}));
+    for (const char* check : {"NO CONTROL", "NO POWER", "NO CHUTE", "STAGING", "LIMITS"})
+        CHECK(seen[check] == nullptr);  // an older plugin: no checks, the check lamps stay dark
     CHECK(seen["UPLINK"] != nullptr);
     CHECK(seen["LAUNCH TWR"] != nullptr && colors["LAUNCH TWR"] == Color({246, 66, 48}));  // 0.74 < 1.0: red
     CHECK(seen["UPPER TWR"] != nullptr && colors["UPPER TWR"] == Color({255, 178, 42}));   // 0.62 < 0.8: amber
     seen.clear();
     s.display->draw(vab(sample_ship("pending")), monotonic());
     CHECK(seen.count("LAUNCH TWR") && seen["LAUNCH TWR"] == nullptr && seen["UPPER TWR"] == nullptr);
+    // phase 2: the checklist fixture lights STAGING red (decoupler facing) and NO POWER amber (no generator)
+    seen.clear(), colors.clear();
+    s.display->draw(vab(sample_ship("checked")), monotonic());
+    CHECK(seen["STAGING"] != nullptr && colors["STAGING"] == Color({246, 66, 48}));
+    CHECK(seen["NO POWER"] != nullptr && colors["NO POWER"] == Color({255, 178, 42}));
+    CHECK(seen.count("NO CHUTE") && seen["NO CHUTE"] == nullptr && seen["NO CONTROL"] == nullptr &&
+          seen["LIMITS"] == nullptr);
     // flight keeps its annunciators
     seen.clear();
     s.display->draw(demo(), monotonic());

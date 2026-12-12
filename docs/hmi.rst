@@ -2348,7 +2348,9 @@ Report text, format version 1 (``hmi-cpp/include/shipreport.hpp``; the shared fi
   ``=``, ``,`` and ``%`` never appear raw (``Kerbal X`` is ``Kerbal%20X``). Numbers use ``.`` as the decimal
   separator; ``nan`` is an unknown value.
 * The Pi rejects any ``v`` other than 1 and any malformed known field (the whole report: a half-read report
-  could mislead), and ignores keys and line kinds it does not know: phase 2 adds ``chk=`` and ``lim=`` lines.
+  could mislead), and ignores keys and line kinds it does not know (phase 3 adds ``bal=`` and ``sph=``).
+* ``chk=key:level[:reason],...`` and ``lim=key:used/limit,...`` (plugin 0.19.40.0 and later, optional, right after
+  line 2): the pre-launch checklist and the facility limits, see `Pre-launch checklist`_.
 
 The screen (both skins): the delta-v total in the report's situation (also in the header), exactly as KSP's own
 app adds the stages, so it can be compared with the game; the stage table (delta-v, vacuum delta-v, TWR, burn time,
@@ -2383,8 +2385,8 @@ TWR colours follow the ``[vab]`` thresholds. Only stages with delta-v are judged
 in firing order with delta-v. Launch stage: red below ``launch_twr_min`` (1.0, it cannot leave the pad), amber below
 ``launch_twr_warn`` (1.2). Upper stages: amber below ``upper_twr_warn`` (0.8). Apollo shows them as red/amber
 segment digits and, in the VAB header, as the LAUNCH TWR and UPPER TWR lamps. The flight annunciators (SAS, RCS,
-PE ATMO, LOW FUEL, ...) are not shown in the VAB: only UPLINK / NO DATA / NO LINK and the two TWR lamps; the other
-housings stay blank for the phase-2 checklist lamps.
+PE ATMO, LOW FUEL, ...) are not shown in the VAB: only UPLINK / NO DATA / NO LINK, the two TWR lamps and the five
+checklist lamps of phase 2 (see "Pre-launch checklist" below).
 
 Reachability never rests on colour alone (R-005): in every skin a destination out of reach ends its legend with
 the shortfall (``DUNA ORBIT 5090  -20``, ``reach_mark()`` in ``shipreport.hpp``), and a reachable one with a check
@@ -2480,6 +2482,62 @@ two ship reports (no plugin change, no new kRPC call) and shown in every skin an
 
 Review screenshots of every skin, landscape and portrait: ``KSPHMI_SHOTS=DIR ./ci test_hmi`` writes
 ``SKIN_vab_change_landscape.png`` and ``SKIN_vab_change_portrait.png`` (the Kerbal X after a bigger upper tank).
+
+Pre-launch checklist
+--------------------
+
+VAB phase 2 (decided by the user 2026-12-12: the checklist goes on both screens). Before launch the Pi says what
+KSP's own Engineer's Report would flag, and how close the ship is to the limits of the building and the pad.
+
+* **The plugin's checks** (``EditorChecks``, KSPSerialIO.Hmi 0.19.40.0). It runs KSP's Engineer's Report tests
+  (``PreFlightTests``) on the main thread, on every ship event and at most every two seconds otherwise, keeps only
+  those the editor facility runs (VAB or SPH), and groups them into seven checks, written in this order:
+
+  ======== ========================================================= ===================================
+  Check    KSP tests                                                 Reasons
+  ======== ========================================================= ===================================
+  control  NoControlSources                                          ``no_control``
+  crew     MissingCrew                                               ``no_crew``
+  power    ElectricConsumerAndNoCharge, BatteryAndNoCharge,          ``no_charge``, ``no_generator``,
+           ChargeAndNoBattery                                        ``no_battery``
+  chute    ParachutePresent, ParachuteOnEngineStage,                 ``no_chute``, ``chute_engine_stage``,
+           ParachuteOnFirstStage                                     ``chute_first_stage``
+  antenna  AntennaPresent, RequiredIScienceDataTransmitter            ``no_antenna``
+  staging  DecouplerFacing, DecouplersBeforeClamps,                  ``decoupler_facing``,
+           EnginesJettisonedBeforeUse                                ``decoupler_before_clamps``,
+                                                                     ``engine_dropped``
+  fuel     ResourceContainersReachable, ResourceConsumersReachable   ``unreachable``
+  ======== ========================================================= ===================================
+
+  A failing test's level follows KSP's severity: CRITICAL is ``bad``, WARNING and NOTICE are ``warn`` (so a crewed
+  ship without a parachute is a warning, as in the game). A check keeps its worst test and that test's reason. The
+  fuel tests read KSP's static flow graph, rebuilt from the same ship before they run. If KSP throws, the plugin
+  logs it once and sends no ``chk=`` line.
+* **The limits.** ``lim=`` gives ``parts``, ``mass``, ``height``, ``width`` (``GameVariables`` at the editor
+  building's and the launch site's upgrade level, as the Engineer's Report reads them) and ``cost`` against the
+  funds; ``-1`` means no limit (a fully upgraded building). Sandbox games send no ``lim=`` line.
+* **On the Pi** (``preflight_checklist``, ``hmi-cpp/include/shipreport.hpp``). The seven checks, then two judged on
+  the Pi from the stage table with the ``[vab]`` TWR thresholds (``launch_twr``, ``upper_twr``), then ``limits``,
+  which fails on the first figure over its limit (parts, mass, height, width, cost). ``checklist_summary`` gives
+  "ALL CLEAR", "2 WARNINGS  1 FAIL" or "CHECKING"; ``checklist_problems`` lists what fails, then what warns.
+  ``limit_suffix`` puts the limit beside each vehicle figure ("PARTS 42 / 255", "MASS 18.4 t / 140.0 t").
+* **Where** (user, 2026-12-12: "both, as in the mockup"). The main screen of every skin gets a PRE-LAUNCH CHECKS
+  group with one chip per check (a lamp bar, the check's name and OK, the reason, or FAIL / WARN in the level's
+  colour) and the summary; it takes the slack at the foot of the stage table (classic and apollo: one row of chips
+  in portrait, two in landscape; KSP1, KSP2, terminal, 8-bit and 16-bit: a group above DESTINATIONS in portrait, at
+  the foot of the left column in landscape). The limits sit beside the vehicle figures (MASS, PARTS, COST, HEIGHT /
+  WIDTH as the skin shows them) and the figure turns red when it is over. The touch screen's editor panel has a
+  PRE-LAUNCH CHECKS group right above LAUNCH!: the summary in its title row, then only what fails or warns, failures
+  first, with the reason ("+N MORE ON THE MAIN SCREEN" past three lines); the contracts list keeps three a page.
+  Apollo lights its five spare header lamps (NO CONTROL, NO POWER, NO CHUTE, STAGING, LIMITS: amber for a warning,
+  red for a failure, dark while the check passes or is not known); steampunk puts them in its caution jewel, a
+  failure before a warning. The terminal HMI's SHIP screen has a ``CHECKS`` line and one line per problem, and the
+  limits beside MASS, COST, PARTS, HEIGHT and WIDTH. An older plugin sends neither line: the screens stay as they
+  were and the touch panel says the checks need KSPSerialIO 0.19.40.0 or later.
+* **Simulator.** ``kspsim --scene vab --ship checked`` is the Kerbal X with one warning (no generator) and one
+  failure (a decoupler facing the wrong way); ``--ship grounded`` fails or warns on every check and is over every
+  limit of a level-1 VAB. ``hmi-cpp/tests/data/ship_report_checklist.txt`` is the shared fixture: the plugin's
+  format test writes it, the Pi's parser reads it and kspsim's ``checked`` sample matches it.
 
 
 Editor mode screens
@@ -2591,8 +2649,10 @@ Facility screens roadmap (history)
 
 Status (2026-12-05): VAB phase 1 and the editor-mode screens are done (`VAB ship report`_, `Editor mode screens`_);
 the Tracking Station and the other facilities show the stock-kRPC fleet and program data (`Tracking Station
-screen`_), and the touch screen opens the facilities and launches (`Facility commands`_). Not built: the VAB's live
-pre-launch checklist and limits (``chk=`` / ``lim=`` lines), the SPH variant, the ``FleetReport`` /
+screen`_), and the touch screen opens the facilities and launches (`Facility commands`_). 2026-12-12: VAB phase 2,
+the pre-launch checklist and limits (`Pre-launch checklist`_), is built on every screen; it needs KSPSerialIO
+0.19.40.0 in the game. Not built: the SPH variant, the
+``FleetReport`` /
 ``CrewReport`` services. The original plan follows for reference.
 
 Three facility screens were designed and approved on 2026-11-15 (proposals with mockups of both skins, written
@@ -2604,7 +2664,7 @@ cards when a procedure is missing. Implement them in this order, each merged bef
 
 #. **VAB, phase 1** (this section above). Phase 2: live pre-launch checklist (control, power, parachute, antenna,
    decouplers, TWR) and facility limits (parts, mass, height, width vs. VAB/launch pad level; cost vs. funds),
-   with the apollo lamps NO CHUTE / UPPER TWR / PARTS LIMIT. Phase 3: thrust offset and CoM shift full to dry,
+   with the apollo lamps NO CONTROL / NO POWER / NO CHUTE / STAGING / LIMITS (see "Pre-launch checklist"). Phase 3: thrust offset and CoM shift full to dry,
    and the SPH variant (CoM vs. CoL).
 #. **VAB screens per editor mode** (decided by the user 2026-11-15; mockups of both skins and the named staging
    component breakdown were approved; keep the real Apollo and Classic skin artwork). One Pi screen per KSP editor mode: *Construction* (the current delta-v report),

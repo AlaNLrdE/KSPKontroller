@@ -7,8 +7,12 @@
 //   dv=pending                                        (instead of st= lines while KSP computes delta-v)
 //   kasl=2:1720,1:1890,0:1210                         (stage:dv at Kerbin sea level, whatever the app shows;
 //                                                      plugin 0.19.4.1+, optional: older plugins do not send it)
+//   chk=control:ok,power:warn:no_generator,chute:bad:no_chute   (phase 2, plugin 0.19.40.0+: KSP's own Engineer's
+//                                                      Report tests, key:ok|warn|bad[:reason]; docs/hmi.rst)
+//   lim=parts:42/255,mass:18.40/140,height:11.2/70,width:3.8/43,cost:23400/41200   (phase 2: used/limit, limit -1 =
+//                                                      none; no lim= line in sandbox, no cost outside career)
 // Text values are percent-encoded UTF-8; "nan" is an unknown number; funds is absent outside career games.
-// Unknown keys and line kinds are ignored (phase 2 adds chk= and lim=); any other version is rejected.
+// Unknown keys and line kinds are ignored (phase 3 adds bal= and sph=); any other version is rejected.
 #pragma once
 
 #include <cstdint>
@@ -48,6 +52,26 @@ struct EditorInventory {
 };
 struct EditorCargo { std::string inventory, name; int slot = 0, quantity = 0; std::optional<double> mass, volume; };
 
+/// The level of one pre-launch check (docs/hmi.rst "Pre-launch checklist"). Unknown: not judged yet (delta-v pending,
+/// or no stage with thrust for the TWR checks).
+enum class CheckLevel { Unknown, Ok, Warn, Bad };
+
+/// One result of a chk= line: the check ("power"), its level and KSP's reason code ("no_generator", "" for none).
+struct ShipCheck {
+    std::string key;
+    CheckLevel level = CheckLevel::Ok;
+    std::string reason;
+};
+
+/// One pair of a lim= line: "parts" 42 of 255. A negative limit means none (a fully upgraded building); cost is
+/// compared with the funds.
+struct ShipLimit {
+    std::string key;
+    double used = 0, limit = -1;
+    bool none() const { return limit < 0; }
+    bool over() const { return limit >= 0 && used > limit; }
+};
+
 struct ShipReport {
     uint32_t revision = 0;
     std::string facility, name;  ///< decoded
@@ -63,7 +87,13 @@ struct ShipReport {
     std::vector<EditorSeat> manifest;
     std::vector<EditorInventory> inventories;
     std::vector<EditorCargo> cargo;
+    bool has_checks = false;  ///< a chk= line was present (plugin 0.19.40.0+)
+    std::vector<ShipCheck> checks;
+    bool has_limits = false;  ///< a lim= line was present (career and science games)
+    std::vector<ShipLimit> limits;
 
+    /// The lim= pair of `key` ("parts", "mass", "height", "width", "cost"), or null.
+    const ShipLimit* limit(const std::string& key) const;
     /// Sum of the finite stage delta-v, in the situation and in vacuum (0 without stages).
     double total_delta_v() const;
     double total_delta_v_vac() const;
@@ -133,6 +163,30 @@ TwrLevel twr_level(const ShipReport& report, size_t index, const TwrLimits& limi
 /// Worst level of the launch stage, and of all upper stages (apollo LAUNCH TWR / UPPER TWR lamps).
 TwrLevel launch_twr_level(const ShipReport& report, const TwrLimits& limits);
 TwrLevel upper_twr_level(const ShipReport& report, const TwrLimits& limits);
+
+/// One line of the pre-launch checklist as every skin draws it: "POWER" WARN "NO GENERATOR".
+struct ChecklistItem {
+    std::string key, label;  ///< "power", "POWER"
+    CheckLevel level = CheckLevel::Unknown;
+    std::string reason;      ///< upper case, "" when it passes: "NO GENERATOR", "0.42 STAGE 2", "PARTS 73 / 30"
+};
+
+/// The pre-launch checklist in a fixed order: CONTROL, CREW, POWER, CHUTE, ANTENNA, STAGING, FUEL (the plugin's
+/// chk= line), LAUNCH TWR and UPPER TWR (judged here with the [vab] thresholds, as the stage table) and LIMITS (the
+/// lim= line; left out without one, as in sandbox). Empty without a chk= line (an older plugin): the screens keep
+/// their phase 1 layout. A check the plugin did not send is left out.
+std::vector<ChecklistItem> preflight_checklist(const ShipReport& report, const TwrLimits& limits);
+/// Counts of a checklist: "ALL CLEAR", "1 WARNING", "2 WARNINGS  1 FAIL", "CHECKING" while nothing is judged.
+std::string checklist_summary(const std::vector<ChecklistItem>& items);
+/// The worst level among the items (Unknown when every item is unknown or there are none).
+CheckLevel checklist_worst(const std::vector<ChecklistItem>& items);
+/// The items that do not pass (Warn or Bad), failures first, in checklist order otherwise: the touch panel's list.
+std::vector<ChecklistItem> checklist_problems(const std::vector<ChecklistItem>& items);
+/// The limit beside a vehicle figure: "/ 255" for parts, "/ 140 t" for mass, "/ 70 m" for height and width,
+/// "/ 41,200" for cost against funds; "" without a limit (none, sandbox, older plugin).
+std::string limit_suffix(const ShipReport& report, const std::string& key);
+/// Whether the figure of `key` is over its limit (the vehicle value turns red).
+bool over_limit(const ShipReport& report, const std::string& key);
 
 /// How long the change readout stays on screen after an edit (docs/hmi.rst "Change readout").
 constexpr double SHIP_CHANGE_SECONDS = 10;

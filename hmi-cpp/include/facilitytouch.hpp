@@ -58,6 +58,7 @@ struct TouchPanelLayout {
     Rect notice_text;  ///< its line, below the group's title band (a caution mark leads a refusal)
     Rect state_lamp;   ///< the status panel's LINK lamp (amber searching, red lost, green game answering)
     Rect contracts;    ///< the editor's ACTIVE CONTRACTS list (inside its group, above MORE CONTRACTS)
+    Rect checks;       ///< the editor's PRE-LAUNCH CHECKS lines (inside its group, right above LAUNCH!)
     double contract_h = 0;  ///< one contract's rows there
     std::vector<TouchGroup> groups;
     std::vector<TouchButton> buttons;
@@ -125,6 +126,7 @@ std::string facility_reply_text(const FacilityReply& r);
 struct TouchPanelView {
     const FacilityInput* input = nullptr;
     double now = 0;
+    TwrLimits twr;  ///< [vab] TWR thresholds: the PRE-LAUNCH CHECKS list judges the launch and upper TWR with them
 };
 
 /// Draw the touch panel (the whole canvas, no header): art pass (`art` true: frames, key housings, titles) or the live

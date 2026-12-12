@@ -105,6 +105,16 @@ namespace KSPSerialIO.Hmi
         }
 
         /// <summary>
+        /// A facility limit for the lim= line: -1 when KSP treats it as none (at or above <paramref name="none"/>, its
+        /// int.MaxValue / float.MaxValue for a fully upgraded building, or not finite), else the value.
+        /// </summary>
+        public static double Limit(double value, double none)
+        {
+            if (double.IsNaN(value) || double.IsInfinity(value) || value >= none) return -1;
+            return value;
+        }
+
+        /// <summary>
         /// Effective specific impulse of engines burning together: KSP keeps each engine's propellant flow fixed
         /// (thrust / Isp, from the vacuum figures), so the mixture's Isp at a pressure is the flow-weighted mean of
         /// the engines' Isp at that pressure. Each engine is { vacuum thrust kN, vacuum Isp s, Isp s at the pressure }.
@@ -225,6 +235,19 @@ namespace KSPSerialIO.Hmi
         }
     }
 
+    /// <summary>One pre-launch check (docs/hmi.rst "Pre-launch checklist"): "power", "warn", "no_generator".</summary>
+    public sealed class CheckFacts {
+        /// <summary>Check key, level ("ok", "warn", "bad") and reason code ("" when it passes); lower-case words.</summary>
+        public string Key, Level, Reason = "";
+    }
+    /// <summary>One facility limit: "parts" 42 of 255; a negative limit means none.</summary>
+    public sealed class LimitFacts {
+        /// <summary>"parts", "mass", "height", "width" or "cost" (against the funds).</summary>
+        public string Key;
+        /// <summary>The ship's figure and the limit (-1 = none).</summary>
+        public double Used, Limit;
+    }
+
     public sealed class ShipFacts
     {
         /// <summary>Editor building: "vab" or "sph" (EditorDriver.editorFacility).</summary>
@@ -253,6 +276,14 @@ namespace KSPSerialIO.Hmi
         public bool DeltaVPending;
         /// <summary>Stages in firing order (highest stage number first).</summary>
         public readonly List<StageFacts> Stages = new List<StageFacts>();
+        /// <summary>The chk= line is written when true (KSP's Engineer's Report tests ran on this ship).</summary>
+        public bool HasChecks;
+        /// <summary>Pre-launch checks in the order written.</summary>
+        public readonly List<CheckFacts> Checks = new List<CheckFacts>();
+        /// <summary>The lim= line is written when true (career and science games).</summary>
+        public bool HasLimits;
+        /// <summary>Facility limits in the order written.</summary>
+        public readonly List<LimitFacts> Limits = new List<LimitFacts>();
     }
 
     /// <summary>
@@ -260,10 +291,12 @@ namespace KSPSerialIO.Hmi
     /// single spaces, version 1. Line 1: v, rev, facility, name, sit. Line 2: the vehicle summary. Then one st= line
     /// per stage ("st=stage,dv,dv_vac,twr,burn[,kind:count...]") and one "kasl=stage:dv,..." line (Kerbin sea-level
     /// delta-v per stage, independent of the app's situation; added in 0.19.4.1, optional for readers), or a single
-    /// "dv=pending" line. Numbers use the
+    /// "dv=pending" line. Phase 2 (0.19.40.0) adds after line 2 a "chk=key:level[:reason],..." line (pre-launch checks,
+    /// level ok / warn / bad) and a "lim=key:used/limit,..." line (facility limits, -1 = none; not in sandbox). Numbers
+    /// use the
     /// invariant culture; "nan" marks an unknown value. Text values (name, situation) are percent-encoded: every
     /// UTF-8 byte outside A-Z a-z 0-9 . _ ~ - becomes %XX (so spaces, '=', ',' and '%' never appear raw).
-    /// Readers must reject any v other than 1 and ignore line kinds they do not know (phase 2 adds chk= and lim=).
+    /// Readers must reject any v other than 1 and ignore line kinds they do not know (phase 3 adds bal= and sph=).
     /// </summary>
     public static class ShipReportFormat
     {
@@ -309,6 +342,31 @@ namespace KSPSerialIO.Hmi
               .Append(" seats=").Append(f.Seats.ToString(CultureInfo.InvariantCulture))
               .Append(" size=").Append(Number(f.Height, 1)).Append(',').Append(Number(f.Width, 1))
               .Append(" engines=").Append(f.Engines.ToString(CultureInfo.InvariantCulture)).Append('\n');
+            if (f.HasChecks)
+            {
+                sb.Append("chk=");
+                for (int i = 0; i < f.Checks.Count; ++i)
+                {
+                    CheckFacts c = f.Checks[i];
+                    if (i > 0) sb.Append(',');
+                    sb.Append(c.Key).Append(':').Append(c.Level);
+                    if (!string.IsNullOrEmpty(c.Reason)) sb.Append(':').Append(c.Reason);
+                }
+                sb.Append('\n');
+            }
+            if (f.HasLimits)
+            {
+                sb.Append("lim=");
+                for (int i = 0; i < f.Limits.Count; ++i)
+                {
+                    LimitFacts l = f.Limits[i];
+                    int decimals = l.Key == "mass" ? 2 : l.Key == "height" || l.Key == "width" ? 1 : 0;
+                    if (i > 0) sb.Append(',');
+                    sb.Append(l.Key).Append(':').Append(Number(l.Used, decimals)).Append('/')
+                      .Append(l.Limit < 0 ? "-1" : Number(l.Limit, decimals));
+                }
+                sb.Append('\n');
+            }
             if (f.EditorMode.Length > 0)
             {
                 sb.Append("editor=").Append(Escape(f.EditorMode)).Append(',').Append(Escape(f.SelectedGroup)).Append('\n');

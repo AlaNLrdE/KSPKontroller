@@ -478,7 +478,8 @@ void GameSkin::draw(const Snapshot& s, double now) {
         if (s.eva()) key += eva_card_left(s) ? ":eva-left" : ":eva";  // nor a kerbal on EVA (no throttle, node, SAS)
         for (const auto& item : visible_resources(s)) key += ":" + item.first;
     }
-    if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size());
+    if (s.ship) key += ":" + s.ship->editor_mode + ":" + std::to_string(d_.config().vab.destinations.size()) +
+                       (Display::has_checklist(s) ? ":checks" : "");  // the PRE-LAUNCH CHECKS frame (plugin 0.19.40.0+)
     if (d_.cockpit_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":cockpit";
     if (touch_panel_shown(c, s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":" + touch_panel_key(s);
     if (d_.mechjeb_scene(s)) key = std::to_string(c.w) + ":" + std::to_string(c.h) + ":mechjeb:" + d_.mechjeb_key(s);
@@ -522,7 +523,7 @@ void GameSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
     if (art) c.clear(Paint(c, redux_).bg);
     if (touch_panel_shown(c, s)) {  // the touch screen outside flight (facilitytouch.hpp)
         GameCockpitPainter painter(c, redux_);
-        paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now}, painter);
+        paint_touch_panel(c, art, s, TouchPanelView{d_.facility_input(), now, d_.config().vab.twr}, painter);
         return;
     }
     if (!bare_flight(c, s)) header(c, art, s, now);
@@ -1228,18 +1229,29 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
     const Rect vehicle = tall ? Rect::f(2 * u, foot - 33 * u, c.w - 4 * u, 33 * u) : Rect::f(split, 53 * u, c.w - split - 2 * u, 36 * u);
     const Rect destinations = tall ? Rect::f(2 * u, vehicle.y - 2 * u - 27 * u, c.w - 4 * u, 27 * u)
                                    : Rect::f(split, 20 * u, c.w - split - 2 * u, 31 * u);
-    const Rect stages = tall ? Rect::f(2 * u, panels_y, c.w - 4 * u, destinations.y - 2 * u - panels_y)
-                             : Rect::f(2 * u, 20 * u, split - 3 * u, 69 * u);
+    // The pre-launch checklist (plugin 0.19.40.0+, docs/hmi.rst "Pre-launch checklist") takes the foot of the stage
+    // table's room, which has slack: portrait above DESTINATIONS, landscape at the foot of the left column.
+    const bool checks = Display::has_checklist(s);
+    const double checks_h = !checks ? 0 : tall ? 24 * u : 21 * u;
+    const Rect stages_room = tall ? Rect::f(2 * u, panels_y, c.w - 4 * u, destinations.y - 2 * u - panels_y)
+                                  : Rect::f(2 * u, 20 * u, split - 3 * u, 69 * u);
+    const Rect stages = checks ? Rect::f(stages_room.x, stages_room.y, stages_room.w, stages_room.h - checks_h - 2 * u) : stages_room;
+    const Rect checklist = Rect::f(stages_room.x, stages_room.bottom() - checks_h, stages_room.w, checks_h);
     if (art) {
         p.group(stages, "STAGES / MISSION DELTA-V");
+        if (checks) p.group(checklist, "PRE-LAUNCH CHECKS");
         p.group(destinations, "DESTINATIONS");
         p.group(vehicle, "VEHICLE");
     } else {
         if (d_.on_vab_panel) {
             d_.on_vab_panel("stages", stages);
+            if (checks) d_.on_vab_panel("checks", checklist);
             d_.on_vab_panel("destinations", destinations);
             d_.on_vab_panel("vehicle", vehicle);
         }
+        if (checks)
+            d_.checklist_strip(c, s, Rect::f(checklist.x + 1.3 * u, checklist.y + 5 * u, checklist.w - 2.6 * u,
+                                             checklist.h - 6.2 * u));
         if (pending)
             p.text(report.empty_craft() ? "EMPTY CRAFT" : "DELTA-V COMPUTING", 2.5f, AMBER, stages.centerx(),
                    stages.y + 10 * u, Anchor::Center, stages.w - 3 * u);
@@ -1313,10 +1325,16 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
             }
         }
         auto v = [&](const std::optional<double>& x) { return x ? number(*x, 1) : "--"; };
+        // the facility limits beside the figures ("18.4 t / 140.0 t", "42 / 255"); red when over (cost: the funds)
+        auto lim = [&](const char* key) {
+            const std::string l = limit_suffix(report, key);
+            return l.empty() ? l : " " + l;
+        };
+        const char* limited[] = {"mass", "", "parts", "", "cost", ""};
         const std::pair<const char*, std::string> fields[] = {
-            {"MASS", v(report.mass) + " t"},
+            {"MASS", v(report.mass) + " t" + lim("mass")},
             {"DRY MASS", v(report.dry) + " t"},
-            {"PARTS", report.parts ? std::to_string(*report.parts) : "--"},
+            {"PARTS", (report.parts ? std::to_string(*report.parts) : "--") + lim("parts")},
             {"CREW / SEATS", (report.crew ? std::to_string(*report.crew) : "--") + " / " +
                                  (report.seats ? std::to_string(*report.seats) : "--")},
             // K1-24: money with thousands separators, as the SPACE PROGRAM strip writes FUNDS ("2,087,801")
@@ -1327,7 +1345,8 @@ void GameSkin::construction(Canvas& c, bool art, const Snapshot& s) {
         for (int i = 0; i < 6; ++i) {
             const double x = vehicle.x + inset + (i % 2) * (vehicle.w - 2 * u) / 2, y = vehicle.y + (6 + (i / 2) * 9) * u;
             p.text(fields[i].first, tall ? 2.3f : 1.7f, p.muted, x, y, Anchor::TopLeft, vehicle.w * .45);
-            p.text(fields[i].second, 3.1f, p.green, x, y + (tall ? 3.2 : 2.8) * u, Anchor::TopLeft, vehicle.w * .45);
+            p.text(fields[i].second, 3.1f, *limited[i] && over_limit(report, limited[i]) ? RED : p.green, x,
+                   y + (tall ? 3.2 : 2.8) * u, Anchor::TopLeft, vehicle.w * .45);
         }
         // the basis line: portrait letters it at 2.2u, in line with the panels' contents (K1-24, K2-33)
         p.text(mission_basis(report, mission), tall ? 2.2f : 1.35f, p.muted, tall ? 3 * u : 2 * u, foot + u,

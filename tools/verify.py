@@ -1360,8 +1360,12 @@ def check_vessel_view_contract(ctx):
 def check_ship_report_contract(ctx):
     """The VAB ship report (kRPC service KSPHMI, docs/hmi.rst): plugin, Pi HMI and kspsim agree on the service, its
     procedures, the Editor scene and text format version 1; KSPSerialIO.dll itself never depends on kRPC; and the
-    plugin's formatter writes exactly hmi-cpp/tests/data/ship_report_v1.txt (the Pi parser's and kspsim's fixture)."""
+    plugin's formatter writes exactly hmi-cpp/tests/data/ship_report_v1.txt (the Pi parser's and kspsim's fixture).
+    Phase 2's pre-launch checklist (chk=, lim=) uses the same seven checks and five limits on all three sides, and its
+    fixture hmi-cpp/tests/data/ship_report_checklist.txt is read by the plugin test, the Pi test and kspsim's test."""
     service = read(os.path.join(HMI_PLUGIN_DIR, "HmiService.cs"))
+    checks_cs = read(os.path.join(HMI_PLUGIN_DIR, "EditorChecks.cs"))
+    shipreport_cpp = read(os.path.join(HMI_DIR, "src", "shipreport.cpp"))
     fmt = read(os.path.join(HMI_PLUGIN_DIR, "ShipReportFormat.cs"))
     addon = read(os.path.join(HMI_PLUGIN_DIR, "EditorShipReport.cs"))
     project = read(os.path.join(HMI_PLUGIN_DIR, "KSPSerialIO.Hmi.csproj"))
@@ -1379,9 +1383,21 @@ def check_ship_report_contract(ctx):
             ("kspsim format version 1", re.search(r"^VERSION = 1$", ships, re.M)),
             ("HMI calls KSPHMI.Revision / ShipReport", all('"%s"' % n in telemetry for n in ("KSPHMI", "Revision", "ShipReport"))),
             ("kspsim serves KSPHMI", 'name="KSPHMI"' in server and '"Revision"' in server and '"ShipReport"' in server),
-            ("only HmiService.cs references kRPC", "KRPC" not in addon and "KRPC" not in fmt),
+            ("only HmiService.cs references kRPC", "KRPC" not in addon and "KRPC" not in fmt and "KRPC" not in checks_cs),
+            ("plugin writes chk= and lim=", '"chk="' in fmt and '"lim="' in fmt and "checks.Collect(" in addon),
+            ("plugin, HMI and kspsim name the same seven checks",
+             all('"%s"' % k in checks_cs and '"%s"' % k in shipreport_cpp and '"%s"' % k in ships
+                 for k in ("control", "crew", "power", "chute", "antenna", "staging", "fuel"))),
+            ("plugin, HMI and kspsim name the same five limits",
+             all('"%s"' % k in checks_cs and '"%s"' % k in shipreport_cpp and '"%s"' % k in ships
+                 for k in ("parts", "mass", "height", "width", "cost"))),
+            ("checklist fixture used by the plugin test, the Pi test and kspsim",
+             all("ship_report_checklist.txt" in read(os.path.join(ROOT, *f)) for f in (
+                 ("tools", "plugin-shipreport-tests", "Program.cs"), ("hmi-cpp", "tests", "test_core.cpp"),
+                 ("tools", "kspsim", "test_kspsim.py")))),
             ("project builds all sources against KRPC.Core",
-             all('Compile Include="%s"' % f in project for f in ("ShipReportFormat.cs", "EditorShipReport.cs", "HmiService.cs"))
+             all('Compile Include="%s"' % f in project for f in ("ShipReportFormat.cs", "EditorShipReport.cs", "EditorChecks.cs",
+                                                                  "HmiService.cs"))
              and 'Include="KRPC.Core"' in project)):
         if not ok:
             problems.append(what)

@@ -1194,6 +1194,28 @@ class ShipReportTest(unittest.TestCase):
         self.assertEqual(ships.number(float("nan"), 2), "nan")
         self.assertEqual(ships.number(-0.001, 2), "0.00")
 
+    def test_checklist_sample_matches_the_plugin_format_and_the_pi_fixture(self):
+        from kspsim import ships
+        # hmi-cpp/tests/data/ship_report_checklist.txt is also tools/plugin-shipreport-tests' expected output (plugin
+        # 0.19.40.0) and the Pi parser's input (hmi-cpp/tests/test_core.cpp)
+        with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "ship_report_checklist.txt"), encoding="utf-8",
+                  newline="") as f:
+            self.assertEqual(ships.report_text(58, ships.ship("checked")), f.read())
+        self.assertNotIn("chk=", ships.report_text(57, ships.ship("kerbal_x")))  # an older plugin sends none
+
+    def test_grounded_sample_fails_every_check_and_every_limit(self):
+        from kspsim import ships
+        text = ships.report_text(5, ships.ship("grounded"))
+        checks = dict((c.split(":") + [""])[:2] for c in
+                      [line for line in text.splitlines() if line.startswith("chk=")][0][4:].split(","))
+        self.assertEqual(tuple(checks), ships.CHECKS)
+        self.assertNotIn("ok", checks.values())
+        limits = [line for line in text.splitlines() if line.startswith("lim=")][0][4:].split(",")
+        self.assertEqual(tuple(item.split(":")[0] for item in limits), ships.LIMITS)
+        for item in limits:
+            used, limit = item.split(":")[1].split("/")
+            self.assertGreater(float(used), float(limit), item)
+
     def test_samples_cover_pending_heavy_and_no_service(self):
         from kspsim import ships
         pending = ships.report_text(3, ships.ship("pending"))

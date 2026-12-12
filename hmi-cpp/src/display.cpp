@@ -1264,6 +1264,80 @@ void Display::ship_change_readout(const Snapshot& snap) {
     }
 }
 
+bool Display::has_checklist(const Snapshot& s) {
+    return s.ship && (s.ship->has_checks || s.ship->has_limits);
+}
+
+Color Display::check_ink(CheckLevel level) const {
+    const ChangeInks ink = change_inks(skin_);
+    return level == CheckLevel::Bad ? ink.bad : level == CheckLevel::Warn ? ink.worse : level == CheckLevel::Ok ? ink.better : ink.label;
+}
+
+namespace {
+/// `s` at `units` (shrinking to `least`), shortened with ".." when even that is too wide for `room`.
+std::pair<float, std::string> fit_line(Canvas& c, std::string s, float units, float least, double room) {
+    while (units > least && c.text_width(c.font(units), s) > room) units -= .05f;
+    while (s.size() > 1 && c.text_width(c.font(units), s) > room) {
+        s.pop_back();
+        while (!s.empty() && (static_cast<unsigned char>(s.back()) & 0xC0) == 0x80) s.pop_back();  // whole UTF-8
+        while (!s.empty() && s.back() == ' ') s.pop_back();
+        if (c.text_width(c.font(units), s + "..") <= room) return {units, s + ".."};
+    }
+    return {units, s};
+}
+}  // namespace
+
+void Display::checklist_strip(Canvas& c, const Snapshot& snap, const Rect& area, bool compact) {
+    if (!has_checklist(snap) || area.w <= 0 || area.h <= 0) return;
+    const std::vector<ChecklistItem> items = preflight_checklist(*snap.ship, cfg_.vab.twr);
+    if (items.empty()) return;
+    const ChangeInks ink = change_inks(skin_);
+    const double u = c.u, gap = .8 * u;
+    double top = area.y;
+    if (!compact) {  // the summary: "ALL CLEAR" / "2 WARNINGS  1 FAIL" in the worst level's colour
+        const auto [units, text] = fit_line(c, checklist_summary(items), std::min(2.6f, float(area.h * .16 / u)), 1.6f, area.w);
+        c.text(text, units, check_ink(checklist_worst(items)), area.x, top, Anchor::TopLeft);
+        top += c.font(units).height() + .6 * u;
+    }
+    const Rect chips = Rect::f(area.x, top, area.w, area.bottom() - top);
+    if (chips.h < 2 * u) return;
+    // As many rows as give the largest lettering (each chip has two lines: the label, then OK or the reason).
+    const int n = static_cast<int>(items.size());
+    int best_rows = 1;
+    float best_units = 0;
+    for (int rows = 1; rows <= std::min(n, 4); ++rows) {
+        const int cols = (n + rows - 1) / rows;
+        const double cw = (chips.w - (cols - 1) * gap) / cols, ch = (chips.h - (rows - 1) * gap) / rows;
+        float units = float(std::min(2.6, ch / u * .3));
+        for (const ChecklistItem& it : items)  // the label must fit whole; the reason may shrink further or shorten
+            while (units > 1.2f && c.text_width(c.font(units), it.label) > cw - 2.2 * u) units -= .05f;
+        if (units > best_units + .01f) best_units = units, best_rows = rows;
+    }
+    const int rows = best_rows, cols = (n + rows - 1) / rows;
+    const double cw = (chips.w - (cols - 1) * gap) / cols, ch = (chips.h - (rows - 1) * gap) / rows;
+    const float units = best_units, edge = std::max(1.0f, float(int(.18 * u)));
+    for (int i = 0; i < n; ++i) {
+        const ChecklistItem& it = items[static_cast<size_t>(i)];
+        const Rect r = Rect::f(chips.x + (i % cols) * (cw + gap), chips.y + (i / cols) * (ch + gap), cw, ch);
+        const Color level = check_ink(it.level);
+        Canvas::Owned owned(c, {Canvas::LayoutBox::Key, r, {}, {}, it.label});
+        c.rounded_rect(r, float(.5 * u), it.level == CheckLevel::Ok || it.level == CheckLevel::Unknown ? ink.border : level);
+        c.rounded_rect(r.inflate(-int(edge), -int(edge)), float(.4 * u), ink.fill);
+        c.fill_rect(float(r.x + edge + .3 * u), float(r.y + .25 * ch), float(.5 * u), float(.5 * ch), level);  // the lamp
+        const double tx = r.x + 1.4 * u, room = r.right() - .6 * u - tx;
+        const double lh = c.font(units).height();
+        const double y0 = r.centery() - lh - .1 * u, y1 = r.centery() + .1 * u;
+        c.text(it.label, units, ink.label, tx, y0, Anchor::TopLeft);
+        const std::string state = it.level == CheckLevel::Ok        ? std::string("OK")
+                                  : it.level == CheckLevel::Unknown ? std::string("--")
+                                  : !it.reason.empty()              ? it.reason
+                                  : it.level == CheckLevel::Bad     ? std::string("FAIL")
+                                                                    : std::string("WARN");
+        const auto [su, st] = fit_line(c, state, units, std::max(1.2f, units * .7f), room);
+        c.text(st, su, level, tx, y1, Anchor::TopLeft);
+    }
+}
+
 namespace {
 /// Each skin's dim value colour for stale telemetry (review R-004).
 Color stale_ink_of(const std::string& skin) {
@@ -1434,8 +1508,8 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     c_.clear(BG);
     if (touch_panel_shown(c_, snap)) {  // the touch screen outside flight: its own panel, no popup over it
         ClassicCockpitPainter painter;
-        paint_touch_panel(c_, true, snap, TouchPanelView{facility_input_, now}, painter);
-        paint_touch_panel(c_, false, snap, TouchPanelView{facility_input_, now}, painter);
+        paint_touch_panel(c_, true, snap, TouchPanelView{facility_input_, now, cfg_.vab.twr}, painter);
+        paint_touch_panel(c_, false, snap, TouchPanelView{facility_input_, now, cfg_.vab.twr}, painter);
         c_.flush();
         return;
     }
@@ -1879,7 +1953,11 @@ void Display::vab_report(const Snapshot& snap) {
     // VEHICLE across the width below it (the same contents; the stage table pages more often).
     const bool tall = main_portrait(c_);
     const double x0 = 2.5 * u, gap = 1.6 * u, top = 13 * u, foot = c_.h - 2.5 * u;
-    const double right_h = 7.4 * u + 6 * 4.4 * u + gap + 3.4 * u + 4 * 7.8 * u + 3.0 * u;  // DESTINATIONS + VEHICLE
+    // Portrait with the pre-launch checklist: destination rows and vehicle tiles a little closer, so the stage table
+    // keeps two stages a page above the checks (the checks' one row of chips takes 15.6u).
+    const bool tight = tall && has_checklist(snap);
+    const double dpitch = (tight ? 4.0 : 4.4) * u, th = (tight ? 6.6 : 7) * u;
+    const double right_h = 7.4 * u + 6 * dpitch + gap + 3.4 * u + 4 * (th + .8 * u) + 3.0 * u;  // DESTINATIONS + VEHICLE
     const double bottom = tall ? foot - right_h - gap : foot;
     const double left_r = tall ? c_.w - 2.5 * u : c_.w * 0.44, x1 = tall ? x0 : left_r + gap, right_r = c_.w - 2.5 * u;
     const double right_top = tall ? bottom + gap : top;
@@ -1892,10 +1970,25 @@ void Display::vab_report(const Snapshot& snap) {
     const TargetChoice choice = vab_target(&r);
     const Destination* target = choice.destination;
 
-    // ---- left: delta-v
-    const Rect dvp = Rect::f(x0, top, left_r - x0, bottom - top);
+    // ---- left: delta-v; the pre-launch checklist (plugin 0.19.40.0+) under it, from the stage table's room
+    const bool checks = has_checklist(snap);
+    // portrait: one row of chips with the summary on the title line, so the stage table keeps two stages a page
+    const double checks_h = !checks ? 0 : tall ? 14 * u : 20 * u;
+    const Rect dvp = Rect::f(x0, top, left_r - x0, bottom - top - (checks ? checks_h + gap : 0));
     if (on_vab_panel) on_vab_panel("delta-v", dvp);
     panel(c_, dvp);
+    if (checks) {
+        const Rect cp = Rect::f(x0, dvp.bottom() + gap, left_r - x0, checks_h);
+        if (on_vab_panel) on_vab_panel("checks", cp);
+        panel(c_, cp);
+        c_.text("PRE-LAUNCH CHECKS", 2.4, LABEL, cp.x + 1.3 * u, cp.y + u);
+        if (tall) {
+            const auto items = preflight_checklist(r, cfg_.vab.twr);
+            c_.text(checklist_summary(items), 2.2, check_ink(checklist_worst(items)), cp.right() - 1.3 * u, cp.y + 1.1 * u,
+                    Anchor::TopRight);
+        }
+        checklist_strip(c_, snap, Rect::f(cp.x + 1.3 * u, cp.y + 4.4 * u, cp.w - 2.6 * u, cp.h - 5.6 * u), tall);
+    }
     const double px = dvp.x + 1.3 * u, pr = dvp.right() - 1.3 * u, pw = pr - px;
     c_.text("\xCE\x94v TOTAL", 2.4, LABEL, px, dvp.y + u);
     const std::string sit = r.situation_label();
@@ -2003,7 +2096,7 @@ void Display::vab_report(const Snapshot& snap) {
     // ---- right: destinations
     const int n = static_cast<int>(cfg_.vab.destinations.size());
     const int cols = 2, drows = std::max(1, (std::min(n, MAX_DESTINATIONS) + cols - 1) / cols);
-    const double dpitch = 4.4 * u, dest_h = 7.4 * u + 6 * dpitch;
+    const double dest_h = 7.4 * u + 6 * dpitch;
     const Rect dp = Rect::f(x1, right_top, right_r - x1, dest_h);
     if (on_vab_panel) on_vab_panel("destinations", dp);
     panel(c_, dp);
@@ -2045,17 +2138,22 @@ void Display::vab_report(const Snapshot& snap) {
     // ---- right: vehicle summary
     const double vy = dp.bottom() + gap;
     c_.text("VEHICLE", 2.4, LABEL, x1 + .3 * u, vy);
-    const double tw = (right_r - x1 - .8 * u) / 2, th = 7 * u, tg = .8 * u, t0 = vy + 3.4 * u;
+    const double tw = (right_r - x1 - .8 * u) / 2, tg = .8 * u, t0 = vy + 3.4 * u;
     auto opt = [](const std::optional<double>& v, const char* f) { return v ? fmt::str(f, *v) : std::string("--"); };
     auto num = [](const std::optional<int>& v) { return v ? std::to_string(*v) : std::string("--"); };
     const std::string size = r.height && r.width ? fmt::str("%.1f \xC3\x97 %.1f m", *r.height, *r.width) : "--";
+    // the facility limits beside the figures ("18.40 t / 140.0 t", "42 / 255"; docs/hmi.rst "Pre-launch checklist")
+    auto lim = [&r](const char* key) {
+        const std::string l = limit_suffix(r, key);
+        return l.empty() ? l : " " + l;
+    };
     const struct {
         const char* label;
         std::string value;
     } tiles[8] = {
-        {"MASS", opt(r.mass, "%.2f t")},          {"DRY MASS", opt(r.dry, "%.2f t")},
+        {"MASS", opt(r.mass, "%.2f t") + lim("mass")}, {"DRY MASS", opt(r.dry, "%.2f t")},
         {"COST", opt(r.cost, "%.0f")},            {"FUNDS", r.funds ? fmt::str("%.0f", *r.funds) : "--"},
-        {"PARTS", num(r.parts)},                  {"CREW / SEATS", num(r.crew) + " / " + num(r.seats)},
+        {"PARTS", num(r.parts) + lim("parts")},   {"CREW / SEATS", num(r.crew) + " / " + num(r.seats)},
         {"HEIGHT \xC3\x97 WIDTH", size},          {"ENGINES", num(r.engines)},
     };
     for (int i = 0; i < 8; ++i) {
@@ -2063,6 +2161,9 @@ void Display::vab_report(const Snapshot& snap) {
         if (on_vab_panel) on_vab_panel(tiles[i].label, t);
         Color color = VALUE;
         if (i == 3 && r.funds && r.cost) color = *r.funds >= *r.cost ? GOOD : BAD;  // can the program pay for it
+        if ((i == 0 && over_limit(r, "mass")) || (i == 4 && over_limit(r, "parts")) ||
+            (i == 6 && (over_limit(r, "height") || over_limit(r, "width"))))
+            color = BAD;  // over the building's or the pad's limit
         tile(t, tiles[i].label, tiles[i].value, color);
     }
     c_.text(fmt::str("SAS NEXT / RCS PREV | STAGES %zu/%zu", stages.page + 1, stages.pages), 2.2, MUTED, x1,

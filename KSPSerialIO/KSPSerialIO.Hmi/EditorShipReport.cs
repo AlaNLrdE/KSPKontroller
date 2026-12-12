@@ -17,6 +17,7 @@ namespace KSPSerialIO.Hmi
         private const string Tag = "KSPSerialIO[HMI] ";
         private const double G0 = 9.80665;
         private readonly EditorDetails details = new EditorDetails();
+        private readonly EditorChecks checks = new EditorChecks();
         private float nextPoll;
         /// <summary>Situation chosen in the editor delta-v app ("asl", "alt", "vac"), "" until it reports one.</summary>
         private string situationOption = "";
@@ -64,9 +65,9 @@ namespace KSPSerialIO.Hmi
 
         private void OnScreen(EditorScreen screen) { details.OnScreen(screen); Rebuild(); }
 
-        private void OnShipModified(ShipConstruct ship) { Rebuild(); }
+        private void OnShipModified(ShipConstruct ship) { checks.Invalidate(); Rebuild(); }
 
-        private void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type) { Rebuild(); }
+        private void OnEditorLoad(ShipConstruct ship, CraftBrowserDialog.LoadType type) { checks.Invalidate(); Rebuild(); }
 
         // The enum's member names are not part of any documented contract: match on their text.
         private void OnSituation(DeltaVSituationOptions option)
@@ -192,6 +193,7 @@ namespace KSPSerialIO.Hmi
             Vector3 size = ShipConstruction.CalculateCraftSize(ship);
             f.Height = size.y;
             f.Width = Math.Max(size.x, size.z);
+            checks.Collect(ship, f);  // phase 2: chk= and lim= (KSP's Engineer's Report tests and limits)
 
             // The situation KSP's delta-v app shows: its own values (DeltaVGlobals), else the last event / inference.
             DeltaVAppValues app = DeltaVGlobals.fetch != null ? DeltaVGlobals.fetch.deltaVAppValues : null;
