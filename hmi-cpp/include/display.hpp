@@ -395,6 +395,8 @@ public:
     std::optional<Pt> last_vessel_marker;
     /// Called with every panel / tile of the VAB report (tests: text stays inside, panels do not overlap).
     std::function<void(const std::string&, const Rect&)> on_vab_panel;
+    /// Tests: the change readout's slot and box (docs/hmi.rst "Change readout") each time it is drawn.
+    std::function<void(const Rect& slot, const Rect& box)> on_ship_change;
     const Config& config() const { return cfg_; }
     /// Where the maneuver node diamond was drawn, and how often the dashed post-burn orbit was rebuilt.
     std::optional<Pt> last_node_marker;
@@ -587,6 +589,10 @@ private:
     /// Snapshot::source_label ("SIMULATOR") as a badge at the top centre, over every skin and scene, so the Pi
     /// screen never passes the simulator off as the game (sourceswitch.hpp).
     void source_badge(const std::string& label, bool flight);
+    Rect source_badge_rect_;  ///< where source_badge() drew this frame (empty: none)
+    /// The change readout (docs/hmi.rst "Change readout"): what the last edit did to the mission delta-v, launch TWR,
+    /// mass and part count, for SHIP_CHANGE_SECONDS after each settled report, in a free part of the skin's header.
+    void ship_change_readout(const Snapshot& snap);
     void capture_under_globe(const Rect& square);
     void free_layer();
     bool layer_cache_ = false, layer_valid_ = false;

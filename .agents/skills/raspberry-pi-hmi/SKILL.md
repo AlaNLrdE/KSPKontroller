@@ -468,6 +468,11 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
 - End to end without the game: kspsim `--scene vab --ship heavy|kerbal_x|pending|none` and
   `ksphmi --address 127.0.0.1 --config <toml with discovery = false and the sim ports> --screenshot`.
 - The TOML subset now accepts dotted tables (`[vab.destinations]`); destinations are `name = m/s`, max 12.
+- Change readout (2026-12-11, docs/hmi.rst "Change readout"): `ShipChangeTracker` runs in `Source::publish` (every
+  source) and fills `Snapshot::ship_change`; `Display::ship_change_readout` draws it after the skin and the source
+  badge, in a per-skin header slot (`ApolloSkin::change_slot` for Apollo / Steampunk). Pixel skins letter in fixed
+  faces, so units do not shrink there: the fit drops figures from the end. `KSPHMI_SHOTS` writes
+  `SKIN_vab_change_{landscape,portrait}.png`; `vab_change_readout_sits_in_a_free_part_of_every_header` checks the slot.
 - TWR colours (2026-11-15): `twr_level()` in shipreport.cpp is the one rule for both skins and the apollo LAUNCH TWR /
   UPPER TWR lamps (`[vab] launch_twr_min/launch_twr_warn/upper_twr_warn`); only stages with delta-v are judged. The
   apollo VAB header uses its own lamp table (`VAB_LAMPS`, fitted on its own so the flight lamps keep their size);

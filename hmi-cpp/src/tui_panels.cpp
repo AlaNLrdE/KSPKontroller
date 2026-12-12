@@ -344,6 +344,11 @@ void ship_screen(SceneContext& c) {
     const int x = compact ? 2 : 4;
     int row = top + 1;
     a.text(x, row++, clip(r.situation_label(), W - 6), t.acc, std::nullopt, BOLD);
+    // the change readout (docs/hmi.rst "Change readout"): what the last edit did, for SHIP_CHANGE_SECONDS
+    if (c.s.ship_change) {
+        const auto items = change_items(*c.s.ship_change, c.v.atmosphere_dv, c.v.twr);
+        if (!items.empty()) a.text(x, row++, clip("LAST EDIT  " + change_line(items), W - 6), t.hero, std::nullopt, BOLD);
+    }
     auto num = [](const std::optional<double>& v, const char* f) { return v ? fmt::str(f, *v) : std::string("--"); };
     auto cnt = [](const std::optional<int>& v) { return v ? std::to_string(*v) : std::string("--"); };
     const std::string facts = "MASS " + num(r.mass, "%.1f t") + "   DRY " + num(r.dry, "%.1f t") + "   COST " +

@@ -437,6 +437,9 @@ struct Snapshot {
     std::shared_ptr<const TerrainSet> terrain;
     /// VAB scene only: the editor ship report (KSPHMI kRPC service); null = unavailable, the static cards are shown.
     std::shared_ptr<const ShipReport> ship;
+    /// VAB scene only: what the last edit did to the ship, for SHIP_CHANGE_SECONDS after it (ShipChangeTracker, set by
+    /// Source::publish for every source); null otherwise. Drawn live over each skin's VAB screen (docs/hmi.rst "Change readout").
+    std::shared_ptr<const ShipChange> ship_change;
     /// Flight only: the VESSEL panel's side view with fuel and heat (KSPHMIFlight); null = unavailable.
     std::shared_ptr<const VesselView> vessel_view;
     /// Flight only: the VESSEL wireframe with its live state (KSPHMIFlight.VesselWire, plugin 0.19.10.0 or newer);

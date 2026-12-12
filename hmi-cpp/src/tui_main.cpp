@@ -176,6 +176,7 @@ int run(int argc, char** argv) {
     }
     view.hide_addresses = args.hide;
     view.day_hours = cfg.format.day_hours;
+    view.atmosphere_dv = cfg.vab.atmosphere_dv, view.twr = cfg.vab.twr;
     if (!cfg.krpc.address.empty() && cfg.krpc.address != "localhost") view.hidden.push_back(cfg.krpc.address);
     view.hidden.push_back(net::host_name());  // NetInfo's line names this machine
 

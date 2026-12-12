@@ -1207,6 +1207,18 @@ Rect ApolloSkin::badge_slot(Canvas& c, bool flight) const {
     return Rect::f(left, g.lamps[0][0].y, right - left, g.lamps[0][0].h);
 }
 
+Rect ApolloSkin::change_slot(Canvas& c) const {
+    const double u = c.u;
+    if (steampunk_) {
+        if (main_portrait(c)) return badge_slot(c, false);
+        // Landscape: the band between the header's plates and lamps (to 6.3u) and the DELTA-V group's plaque (11.4u).
+        return Rect::f(2.5 * u, 6.7 * u, c.w - 5.0 * u, 4.0 * u);
+    }
+    const HeaderGeo g = header_geo(c, true);
+    const double left = g.plate.right() + 1.5 * u, right = g.lamps[0][0].x - 1.5 * u;
+    return Rect::f(left, g.lamps[0][0].y, right - left, g.lamps[1][0].bottom() - g.lamps[0][0].y);
+}
+
 void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int screen) {
     const double u = c.u;
     if (brass) {

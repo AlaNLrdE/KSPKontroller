@@ -45,6 +45,10 @@ public:
     /// Apollo between the name plate (and the flight clock) and the lamp grid, at the first lamp row's height;
     /// Steampunk's main portrait canvas in the lamp band between its two pairs of lamps. Empty: the default place.
     Rect badge_slot(Canvas& c, bool flight) const;
+    /// Where the VAB header has room for the change readout (Display::ship_change_readout): Apollo between the name
+    /// plate and the lamp grid, both lamp rows high; Steampunk in the free band under its header plates (landscape)
+    /// or in the lamp band between its two pairs of lamps (main portrait canvas).
+    Rect change_slot(Canvas& c) const;
 
 private:
     enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE, GLANCE_SCENE, TOUCH_PANEL };
