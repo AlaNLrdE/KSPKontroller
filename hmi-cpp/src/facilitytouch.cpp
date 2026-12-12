@@ -136,13 +136,19 @@ TouchPanelLayout touch_panel_layout(const Canvas& c, TouchPanel kind) {
     }
     // The editor (user, 2026-12-05): the craft in two columns on top, the active contracts (what to build for) in
     // the middle, the three pages in one row below them; LAUNCH! and SPACE CENTER at the bottom.
+    // PRE-LAUNCH CHECKS right above LAUNCH! (user, 2026-12-12: what fails or warns, with the reason; docs/hmi.rst
+    // "Pre-launch checklist"), taken from the contracts list's room.
     const Rect craft = Rect::f(m, top, w, 19 * u);
     l.groups.push_back({craft, "CRAFT"});
     l.info = Rect::f(craft.x + 2 * u, craft.y + 5.5 * u, craft.w - 4 * u, craft.h - 7 * u);
-    const Rect pages = Rect::f(m, bottom - 18.5 * u, w, 18.5 * u);
+    // The checks (3 lines) and lower page keys keep the contracts list at three a page (the touch keys stay over 90 px).
+    const Rect checks = Rect::f(m, bottom - 18.5 * u, w, 18.5 * u);
+    const Rect pages = Rect::f(m, checks.y - gap - 16 * u, w, 16 * u);
     const Rect list = Rect::f(m, craft.bottom() + gap, w, pages.y - gap - craft.bottom() - gap);
     l.groups.push_back({list, "ACTIVE CONTRACTS"});
     l.groups.push_back({pages, "EDITOR PAGES"});
+    l.groups.push_back({checks, "PRE-LAUNCH CHECKS"});
+    l.checks = Rect::f(checks.x + 2 * u, checks.y + 5.5 * u, checks.w - 4 * u, checks.h - 7 * u);
     const double kgap = 2.4 * u, more_h = 9 * u;
     l.buttons.push_back({TouchKey::ContractsNext, Rect::f(list.right() - 1.5 * u - 34 * u, list.bottom() - 1.5 * u - more_h,
                                                           34 * u, more_h)});
@@ -436,6 +442,49 @@ void paint_touch_panel(Canvas& c, bool art, const Snapshot& s, const TouchPanelV
             if (pages > 1)
                 p.text(c, fmt::str("PAGE %d / %d", page + 1, pages), 2.2f, p.dim_ink(), cx,
                        l.contracts.bottom() + 1.2 * u + 4.5 * u, Anchor::MidLeft, cw * .4);
+        }
+        // PRE-LAUNCH CHECKS: the summary in the title row, then one line per check that fails or warns, failures
+        // first, each led by its caution mark; "+N MORE ON THE MAIN SCREEN" when they do not all fit.
+        {
+            const Rect& box = l.checks;
+            const TouchGroup& g = l.groups[3];
+            const double line_h = 3.8 * u;
+            if (!r) {
+                p.text(c, "NO CRAFT REPORT YET", 2.4f, p.dim_ink(), box.x, box.y + line_h / 2, Anchor::MidLeft, box.w);
+            } else if (!r->has_checks && !r->has_limits) {
+                p.text(c, "THE CHECKS NEED KSPSerialIO 0.19.40.0 OR LATER", 2.2f, p.dim_ink(), box.x, box.y + line_h / 2,
+                       Anchor::MidLeft, box.w);
+            } else {
+                const auto items = preflight_checklist(*r, v.twr);
+                const auto problems = checklist_problems(items);
+                const CheckLevel worst = checklist_worst(items);
+                // Lettering in the painter's ink (amber lamp colour is too faint on Apollo's grey plate); the caution
+                // marks and a failure's red summary carry the level.
+                const Color summary = worst == CheckLevel::Bad ? p.lamp_color(Lamp::Red) : p.ink();
+                p.text(c, checklist_summary(items), 2.2f, summary, g.r.right() - 2 * u, g.r.y + 2.4 * u, Anchor::MidRight,
+                       g.r.w * .45);
+                if (problems.empty()) {
+                    p.text(c, worst == CheckLevel::Ok ? "EVERY CHECK PASSES" : "KSP IS STILL CHECKING THE CRAFT", 2.4f,
+                           p.dim_ink(), box.x, box.y + line_h / 2, Anchor::MidLeft, box.w);
+                } else {
+                    const size_t fit = std::max<size_t>(1, size_t(box.h / line_h));
+                    const size_t shown = problems.size() <= fit ? problems.size() : fit - 1;
+                    for (size_t i = 0; i < shown; ++i) {
+                        const ChecklistItem& it = problems[i];
+                        const bool bad = it.level == CheckLevel::Bad;
+                        const double y = box.y + (double(i) + .5) * line_h, size = 2.2 * u;
+                        theme::caution_mark(c, box.x, y, size, bad, p.lamp_color(bad ? Lamp::Red : Lamp::Amber));
+                        const double x = box.x + size + 1.2 * u;
+                        p.text(c, it.label, 2.6f, p.ink(), x, y, Anchor::MidLeft, box.w * .32);
+                        p.text(c, it.reason.empty() ? std::string(bad ? "FAIL" : "WARN") : it.reason, 2.6f,
+                               p.ink(), x + box.w * .34, y, Anchor::MidLeft,
+                               box.right() - x - box.w * .34);
+                    }
+                    if (shown < problems.size())
+                        p.text(c, fmt::str("+%zu MORE ON THE MAIN SCREEN", problems.size() - shown), 2.2f, p.dim_ink(),
+                               box.x, box.y + (double(shown) + .5) * line_h, Anchor::MidLeft, box.w);
+                }
+            }
         }
         if (s.scene == "sph")  // the SPH has no editor pages (as for the board): said in the group's title row
             p.text(c, "VAB ONLY", 2.2f, p.dim_ink(), l.groups[2].r.right() - 2 * u, l.groups[2].r.y + 2.4 * u,

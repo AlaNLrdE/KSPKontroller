@@ -351,12 +351,38 @@ void ship_screen(SceneContext& c) {
     }
     auto num = [](const std::optional<double>& v, const char* f) { return v ? fmt::str(f, *v) : std::string("--"); };
     auto cnt = [](const std::optional<int>& v) { return v ? std::to_string(*v) : std::string("--"); };
-    const std::string facts = "MASS " + num(r.mass, "%.1f t") + "   DRY " + num(r.dry, "%.1f t") + "   COST " +
-                              (r.cost ? money(*r.cost) : "--") + "   PARTS " + cnt(r.parts) + "   CREW " + cnt(r.crew) +
-                              "/" + cnt(r.seats) + "   ENGINES " + cnt(r.engines);
-    a.text(x, row++, clip(facts, W - 6), t.fg);
+    // the facility limits beside the figures (docs/hmi.rst "Facility limits"; plugin 0.19.40.0+, not in sandbox)
+    auto lim = [&r](const char* key) {
+        const std::string s = limit_suffix(r, key);
+        return s.empty() ? s : " " + s;
+    };
+    const std::string facts = "MASS " + num(r.mass, "%.1f t") + lim("mass") + "   DRY " + num(r.dry, "%.1f t") +
+                              "   COST " + (r.cost ? money(*r.cost) : "--") + lim("cost") + "   PARTS " + cnt(r.parts) +
+                              lim("parts") + "   CREW " + cnt(r.crew) + "/" + cnt(r.seats) + "   ENGINES " +
+                              cnt(r.engines);
+    const bool over = over_limit(r, "mass") || over_limit(r, "cost") || over_limit(r, "parts");
+    a.text(x, row++, clip(facts, W - 6), over ? t.bad : t.fg);
     if (!compact && (r.height || r.width))
-        a.text(x, row++, "HEIGHT " + num(r.height, "%.1f m") + "   WIDTH " + num(r.width, "%.1f m"), t.fg);
+        a.text(x, row++, "HEIGHT " + num(r.height, "%.1f m") + lim("height") + "   WIDTH " + num(r.width, "%.1f m") +
+                             lim("width"),
+               over_limit(r, "height") || over_limit(r, "width") ? t.bad : t.fg);
+    // the pre-launch checklist (docs/hmi.rst "Pre-launch checklist"): its summary, then what fails or warns, failures
+    // first; shown only when the plugin sends checks or limits (0.19.40.0+), so an older plugin's screen is unchanged
+    if (r.has_checks || r.has_limits) {
+        const auto items = preflight_checklist(r, c.v.twr);
+        const CheckLevel worst = checklist_worst(items);
+        auto tone = [&t](CheckLevel l) { return l == CheckLevel::Bad ? t.bad : l == CheckLevel::Warn ? t.warn : l == CheckLevel::Ok ? t.good : t.dim; };
+        a.text(x, row++, clip("CHECKS  " + checklist_summary(items), W - 6), tone(worst), std::nullopt, BOLD);
+        const auto problems = checklist_problems(items);
+        const size_t shown = compact ? std::min<size_t>(problems.size(), 2) : std::min<size_t>(problems.size(), 5);
+        for (size_t i = 0; i < shown && row < bottom - 3; ++i) {
+            const ChecklistItem& p = problems[i];
+            std::string ln = (p.level == CheckLevel::Bad ? "  FAIL  " : "  WARN  ") + p.label;
+            if (!p.reason.empty()) ln += "  " + p.reason;
+            if (i + 1 == shown && problems.size() > shown) ln += fmt::str("   +%zu more", problems.size() - shown);
+            a.text(x, row++, clip(ln, W - 6), tone(p.level));
+        }
+    }
     ++row;
     a.text(x, row++, compact ? "STG   ΔV m/s  ΔV vac   TWR   BURN" : "STAGE     ΔV m/s     ΔV vac       TWR      BURN   EVENTS",
            t.dim, std::nullopt, BOLD);

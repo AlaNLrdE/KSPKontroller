@@ -127,6 +127,29 @@ std::map<std::string, std::string> golden_cases(int w, int h, Tier tier) {
         fs.received = 1000.0;
         scene((std::string("facility-") + f).c_str(), INSTRUMENTS, {}, &fs);
     }
+    {   // an older plugin (before 0.19.40.0): no chk=/lim= lines, so no CHECKS block and no limits beside the figures
+        Snapshot fs = demo_facility("vab");
+        fs.received = 1000.0;
+        auto r = std::make_shared<ShipReport>(*fs.ship);
+        r->has_checks = r->has_limits = false;
+        r->checks.clear(), r->limits.clear();
+        fs.ship = r;
+        scene("facility-vab-old-plugin", INSTRUMENTS, {}, &fs);
+    }
+    {   // the pre-launch checklist and limits (plugin 0.19.40.0+): a failure, a warning and the parts over the limit
+        Snapshot fs = demo_facility("vab");
+        fs.received = 1000.0;
+        auto r = std::make_shared<ShipReport>(*fs.ship);
+        r->has_checks = true;
+        r->checks = {{"control", CheckLevel::Ok, ""},      {"crew", CheckLevel::Ok, ""},
+                     {"power", CheckLevel::Warn, "no_generator"}, {"chute", CheckLevel::Ok, ""},
+                     {"antenna", CheckLevel::Ok, ""},      {"staging", CheckLevel::Bad, "decoupler_facing"},
+                     {"fuel", CheckLevel::Ok, ""}};
+        r->has_limits = true;
+        r->limits = {{"parts", 42, 30}, {"mass", 18.4, 140}, {"cost", 23400, 41200}};
+        fs.ship = r;
+        scene("facility-vab-over-limit", INSTRUMENTS, {}, &fs);
+    }
     Snapshot low = s;
     for (Resource& r : low.systems->resources)
         if (r.name == "ElectricCharge") r.amount = 10;

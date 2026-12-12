@@ -220,6 +220,146 @@ TwrLevel upper_twr_level(const ShipReport& report, const TwrLimits& limits) {
     return worst;
 }
 
+const ShipLimit* ShipReport::limit(const std::string& key) const {
+    for (const auto& l : limits)
+        if (l.key == key) return &l;
+    return nullptr;
+}
+
+namespace {
+
+/// KSP's reason codes as the screens say them (docs/hmi.rst "Pre-launch checklist"); others as sent, upper case.
+std::string reason_text(const std::string& code) {
+    static const std::pair<const char*, const char*> texts[] = {
+        {"no_control", "NO CONTROL SOURCE"},  {"no_crew", "NO CREW"},
+        {"no_charge", "NO CHARGE"},           {"no_generator", "NO GENERATOR"},
+        {"no_battery", "NO BATTERY"},         {"no_chute", "NO CHUTE"},
+        {"chute_engine_stage", "CHUTE ON ENGINE STAGE"}, {"chute_first_stage", "CHUTE IN FIRST STAGE"},
+        {"no_antenna", "NO ANTENNA"},         {"decoupler_facing", "DECOUPLER FACING"},
+        {"decoupler_before_clamps", "DECOUPLER BEFORE CLAMPS"}, {"engine_dropped", "ENGINE DROPPED UNUSED"},
+        {"unreachable", "FUEL CANNOT REACH"}};
+    for (const auto& t : texts)
+        if (code == t.first) return t.second;
+    return destination_label(code);
+}
+
+CheckLevel check_level(TwrLevel l) {
+    return l == TwrLevel::Ok ? CheckLevel::Ok : l == TwrLevel::Warn ? CheckLevel::Warn
+           : l == TwrLevel::Bad ? CheckLevel::Bad : CheckLevel::Unknown;
+}
+
+/// "73", "18.4", "41,200": the used and limit figures of a limit line.
+std::string limit_figure(const std::string& key, double v) {
+    if (key == "parts") return fmt::str("%.0f", v);
+    if (key == "cost") {
+        std::string digits = fmt::str("%.0f", v), out;
+        const size_t start = digits[0] == '-' ? 1 : 0;
+        for (size_t i = 0; i < digits.size(); ++i) {
+            if (i > start && (digits.size() - i) % 3 == 0) out += ',';
+            out += digits[i];
+        }
+        return out;
+    }
+    return fmt::str("%.1f", v);
+}
+
+const char* limit_unit(const std::string& key) {
+    return key == "mass" ? " t" : key == "height" || key == "width" ? " m" : "";
+}
+
+}  // namespace
+
+std::vector<ChecklistItem> preflight_checklist(const ShipReport& report, const TwrLimits& limits) {
+    std::vector<ChecklistItem> items;
+    if (!report.has_checks) return items;
+    static const std::pair<const char*, const char*> plugin_checks[] = {
+        {"control", "CONTROL"}, {"crew", "CREW"},       {"power", "POWER"}, {"chute", "CHUTE"},
+        {"antenna", "ANTENNA"}, {"staging", "STAGING"}, {"fuel", "FUEL"}};
+    for (const auto& [key, label] : plugin_checks)
+        for (const auto& c : report.checks)
+            if (c.key == key) {
+                items.push_back({key, label, c.level, c.level == CheckLevel::Ok ? "" : reason_text(c.reason)});
+                break;
+            }
+    // TWR: the launch stage and the weakest upper stage, as the stage table and the apollo lamps judge them
+    const int launch = launch_stage_index(report);
+    ChecklistItem launch_item{"launch_twr", "LAUNCH TWR", check_level(launch_twr_level(report, limits)), ""};
+    if (launch_item.level == CheckLevel::Warn || launch_item.level == CheckLevel::Bad)
+        launch_item.reason = fmt::str("TWR %.2f", report.stages[static_cast<size_t>(launch)].twr);
+    items.push_back(launch_item);
+    ChecklistItem upper{"upper_twr", "UPPER TWR", CheckLevel::Unknown, ""};
+    if (launch >= 0) {
+        upper.level = CheckLevel::Ok;  // no upper stage with thrust: nothing to fail
+        double weakest = std::numeric_limits<double>::infinity();
+        for (size_t i = static_cast<size_t>(launch + 1); i < report.stages.size(); ++i) {
+            if (twr_level(report, i, limits) != TwrLevel::Warn) continue;
+            upper.level = CheckLevel::Warn;
+            if (report.stages[i].twr < weakest) {
+                weakest = report.stages[i].twr;
+                upper.reason = fmt::str("%.2f STAGE %d", weakest, report.stages[i].stage);
+            }
+        }
+    }
+    items.push_back(upper);
+    if (report.has_limits) {
+        ChecklistItem lim{"limits", "LIMITS", CheckLevel::Ok, ""};
+        static const std::pair<const char*, const char*> names[] = {
+            {"parts", "PARTS"}, {"mass", "MASS"}, {"height", "HEIGHT"}, {"width", "WIDTH"}, {"cost", "COST"}};
+        for (const auto& [key, name] : names) {
+            const ShipLimit* l = report.limit(key);
+            if (!l || !l->over()) continue;
+            lim.level = CheckLevel::Bad;
+            lim.reason = std::string(key) == "cost" ? "COST OVER FUNDS"
+                                                    : std::string(name) + " " + limit_figure(key, l->used) + " / " +
+                                                          limit_figure(key, l->limit) + limit_unit(key);
+            for (char& ch : lim.reason) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+            break;
+        }
+        items.push_back(lim);
+    }
+    return items;
+}
+
+std::string checklist_summary(const std::vector<ChecklistItem>& items) {
+    int warn = 0, bad = 0, known = 0;
+    for (const auto& i : items) {
+        known += i.level != CheckLevel::Unknown;
+        warn += i.level == CheckLevel::Warn;
+        bad += i.level == CheckLevel::Bad;
+    }
+    if (!known) return "CHECKING";
+    if (!warn && !bad) return "ALL CLEAR";
+    std::string out;
+    if (warn) out += fmt::str("%d WARNING%s", warn, warn > 1 ? "S" : "");
+    if (bad) out += fmt::str("%s%d FAIL%s", out.empty() ? "" : "  ", bad, bad > 1 ? "S" : "");
+    return out;
+}
+
+CheckLevel checklist_worst(const std::vector<ChecklistItem>& items) {
+    CheckLevel worst = CheckLevel::Unknown;
+    for (const auto& i : items) worst = std::max(worst, i.level);
+    return worst;
+}
+
+std::vector<ChecklistItem> checklist_problems(const std::vector<ChecklistItem>& items) {
+    std::vector<ChecklistItem> out;
+    for (CheckLevel level : {CheckLevel::Bad, CheckLevel::Warn})
+        for (const auto& i : items)
+            if (i.level == level) out.push_back(i);
+    return out;
+}
+
+std::string limit_suffix(const ShipReport& report, const std::string& key) {
+    const ShipLimit* l = report.limit(key);
+    if (!l || l->none()) return "";
+    return "/ " + limit_figure(key, l->limit) + limit_unit(key);
+}
+
+bool over_limit(const ShipReport& report, const std::string& key) {
+    const ShipLimit* l = report.limit(key);
+    return l && l->over();
+}
+
 namespace {
 
 bool same_number(double a, double b) { return (std::isnan(a) && std::isnan(b)) || a == b; }
@@ -469,8 +609,40 @@ std::optional<ShipReport> parse_ship_report(const std::string& text, std::string
                         kasl.emplace_back(static_cast<int>(stage), v);
                     }
                     r.has_kerbin_asl = true;
+                } else if (key == "chk") {
+                    // key:ok|warn|bad[:reason], lower-case words (docs/hmi.rst "Pre-launch checklist")
+                    if (r.has_checks) throw bad();
+                    auto word = [](const std::string& w) {
+                        return !w.empty() && w.size() <= 40 && std::all_of(w.begin(), w.end(), [](char ch) {
+                            return (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_';
+                        });
+                    };
+                    for (const std::string& item : split(value, ',')) {
+                        auto f = split(item, ':');
+                        if (f.size() < 2 || f.size() > 3 || !word(f[0]) || (f.size() == 3 && !word(f[2]))) throw bad();
+                        ShipCheck c{f[0], CheckLevel::Ok, f.size() == 3 ? f[2] : ""};
+                        if (f[1] == "warn") c.level = CheckLevel::Warn;
+                        else if (f[1] == "bad") c.level = CheckLevel::Bad;
+                        else if (f[1] != "ok") throw bad();
+                        r.checks.push_back(std::move(c));
+                    }
+                    r.has_checks = true;
+                } else if (key == "lim") {
+                    // key:used/limit pairs, limit -1 = none (docs/hmi.rst "Facility limits")
+                    if (r.has_limits) throw bad();
+                    for (const std::string& item : split(value, ',')) {
+                        const size_t colon = item.find(':'), slash = item.find('/');
+                        ShipLimit l;
+                        if (colon == std::string::npos || colon == 0 || slash == std::string::npos || slash < colon ||
+                            !number(item.substr(colon + 1, slash - colon - 1), l.used) || !number(item.substr(slash + 1), l.limit) ||
+                            !std::isfinite(l.used) || !std::isfinite(l.limit))
+                            throw bad();
+                        l.key = item.substr(0, colon);
+                        r.limits.push_back(std::move(l));
+                    }
+                    r.has_limits = true;
                 }
-                // anything else: a field or line kind of a later phase (chk=, lim=), ignored
+                // anything else: a field or line kind of a later phase (bal=, sph=), ignored
             }
         }
         if (!header) throw Fail{"no version field"};

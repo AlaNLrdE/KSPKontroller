@@ -3067,9 +3067,102 @@ TEST(ship_report_rejects_unknown_versions_and_malformed_lines) {
     rejects("v=1 rev=1\ndv=pending\nst=1,2,3,4,5\n", "pending together");
     rejects("v=1 rev=1  name=double-space\n", "bad group");
     rejects("v=1 rev=1\nnot a group\n", "bad group");
+    rejects("v=1 rev=1\nchk=power\n", "bad chk");
+    rejects("v=1 rev=1\nchk=power:maybe\n", "bad chk");
+    rejects("v=1 rev=1\nchk=Power:ok\n", "bad chk");
+    rejects("v=1 rev=1\nchk=power:warn:no%20gen\n", "bad chk");
+    rejects("v=1 rev=1\nchk=power:ok\nchk=crew:ok\n", "bad chk");
+    rejects("v=1 rev=1\nlim=parts:42\n", "bad lim");
+    rejects("v=1 rev=1\nlim=parts:x/30\n", "bad lim");
+    rejects("v=1 rev=1\nlim=parts:42/nan\n", "bad lim");
+    rejects("v=1 rev=1\nlim=:4/5\n", "bad lim");
     // later phases add line kinds and keys: ignored, not rejected
-    auto r = parse_ship_report("v=1 rev=9 name=X future=1\nchk=control:ok,power:warn\nlim=parts:42/45\n");
-    CHECK(r && r->revision == 9 && r->name == "X" && r->stages.empty());
+    auto r = parse_ship_report("v=1 rev=9 name=X future=1\nbal=thrust_deg:0.4\nsph=col_m:-0.6\n");
+    CHECK(r && r->revision == 9 && r->name == "X" && r->stages.empty() && !r->has_checks && !r->has_limits);
+}
+
+namespace {
+ShipReport checklist_report(const std::string& chk, const std::string& lim, const std::string& stages) {
+    std::string text = "v=1 rev=3 facility=vab name=X sit=kerbin_asl\nmass=129.10 dry=36.22 cost=62444 funds=41200 parts=73\n";
+    if (!chk.empty()) text += "chk=" + chk + "\n";
+    if (!lim.empty()) text += "lim=" + lim + "\n";
+    text += stages;
+    std::string error;
+    auto r = parse_ship_report(text, &error);
+    if (!r) std::printf("    parse failed: %s\n", error.c_str());
+    return r ? *r : ShipReport{};
+}
+const std::string kGoodStages = "st=3,0,0,0,0,clamps:1\nst=2,1500,1700,1.63,60,engines:3\nst=1,1800,1900,0.92,90\nst=0,0,0,0,0,chutes:1\n";
+const std::string kAllOk = "control:ok,crew:ok,power:ok,chute:ok,antenna:ok,staging:ok,fuel:ok";
+}  // namespace
+
+TEST(ship_report_parses_the_checklist_and_limit_lines) {
+    auto r = parse_ship_report("v=1 rev=4\nchk=control:ok,power:warn:no_generator,chute:bad:no_chute,radar:ok\n"
+                               "lim=parts:42/255,mass:18.40/140,height:11.2/-1,cost:23400/41200\n");
+    CHECK(r && r->has_checks && r->checks.size() == 4 && r->has_limits && r->limits.size() == 4);
+    CHECK(r->checks[1].key == "power" && r->checks[1].level == CheckLevel::Warn && r->checks[1].reason == "no_generator");
+    CHECK(r->checks[2].level == CheckLevel::Bad && r->checks[0].reason.empty());
+    CHECK(r->limit("mass") && r->limit("mass")->used == 18.4 && r->limit("mass")->limit == 140);
+    CHECK(r->limit("height")->none() && !r->limit("height")->over() && !r->limit("width"));
+    // the checklist file, read by the plugin format tests, kspsim and this parser
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/ship_report_checklist.txt");
+    std::stringstream text;
+    text << in.rdbuf();
+    std::string error;
+    auto f = parse_ship_report(text.str(), &error);
+    CHECK(f.has_value());
+    if (!f) std::printf("    %s\n", error.c_str());
+    else CHECK(f->has_checks && f->checks.size() == 7 && f->has_limits && f->limits.size() == 5);
+}
+
+TEST(preflight_checklist_lists_the_checks_in_a_fixed_order_and_judges_twr_here) {
+    const TwrLimits twr;
+    // the plugin's order does not matter; an unknown check is left out; LIMITS only with a lim= line
+    auto items = preflight_checklist(checklist_report("fuel:ok,radar:bad,control:ok,crew:ok,power:warn:no_generator,"
+                                                      "chute:ok,antenna:ok,staging:bad:decoupler_facing", "", kGoodStages), twr);
+    std::vector<std::string> keys;
+    for (const auto& i : items) keys.push_back(i.key);
+    CHECK(keys == std::vector<std::string>({"control", "crew", "power", "chute", "antenna", "staging", "fuel", "launch_twr", "upper_twr"}));
+    CHECK(items[2].level == CheckLevel::Warn && items[2].reason == "NO GENERATOR" && items[2].label == "POWER");
+    CHECK(items[5].level == CheckLevel::Bad && items[5].reason == "DECOUPLER FACING");
+    CHECK(items[0].level == CheckLevel::Ok && items[0].reason.empty());
+    CHECK(items[7].level == CheckLevel::Ok);                                           // launch 1.63
+    CHECK(items[8].level == CheckLevel::Ok);                                           // 0.92 >= 0.8
+    CHECK(checklist_summary(items) == "1 WARNING  1 FAIL" && checklist_worst(items) == CheckLevel::Bad);
+    auto problems = checklist_problems(items);
+    CHECK(problems.size() == 2 && problems[0].key == "staging" && problems[1].key == "power");
+    // TWR: launch below the warning, the weakest upper stage named
+    auto weak = preflight_checklist(checklist_report(kAllOk, "", "st=2,1500,1700,1.10,60\nst=1,800,900,0.62,90\nst=0,400,450,0.41,30\n"), twr);
+    CHECK(weak[7].level == CheckLevel::Warn && weak[7].reason == "TWR 1.10");
+    CHECK(weak[8].level == CheckLevel::Warn && weak[8].reason == "0.41 STAGE 0");
+    auto grounded = preflight_checklist(checklist_report(kAllOk, "", "st=1,1500,1700,0.80,60\n"), twr);
+    CHECK(grounded[7].level == CheckLevel::Bad && grounded[8].level == CheckLevel::Ok);
+    CHECK(checklist_summary(weak) == "2 WARNINGS");
+    // while KSP computes delta-v the TWR checks wait; no stage with thrust: not judged either
+    auto pending = preflight_checklist(checklist_report(kAllOk, "", "dv=pending\n"), twr);
+    CHECK(pending[7].level == CheckLevel::Unknown && pending[8].level == CheckLevel::Unknown);
+    CHECK(checklist_summary(pending) == "ALL CLEAR");
+    CHECK(checklist_summary({}) == "CHECKING" && checklist_worst({}) == CheckLevel::Unknown);
+    // an older plugin sends no chk= line: no checklist at all, even with stages to judge
+    CHECK(preflight_checklist(checklist_report("", "parts:42/255", kGoodStages), twr).empty());
+}
+
+TEST(preflight_checklist_limits_fail_on_the_first_limit_over_and_cost_over_funds) {
+    const TwrLimits twr;
+    auto ok = preflight_checklist(checklist_report(kAllOk, "parts:73/255,mass:129.1/140,height:20.2/-1,width:5.2/-1,cost:62444/120000", kGoodStages), twr);
+    CHECK(ok.size() == 10 && ok[9].key == "limits" && ok[9].level == CheckLevel::Ok && checklist_summary(ok) == "ALL CLEAR");
+    auto parts = preflight_checklist(checklist_report(kAllOk, "parts:73/30,mass:129.1/18,cost:62444/120000", kGoodStages), twr);
+    CHECK(parts[9].level == CheckLevel::Bad && parts[9].reason == "PARTS 73 / 30");
+    auto mass = preflight_checklist(checklist_report(kAllOk, "parts:20/30,mass:129.1/18", kGoodStages), twr);
+    CHECK(mass[9].reason == "MASS 129.1 / 18.0 T");
+    auto cost = preflight_checklist(checklist_report(kAllOk, "parts:20/30,cost:62444/41200", kGoodStages), twr);
+    CHECK(cost[9].level == CheckLevel::Bad && cost[9].reason == "COST OVER FUNDS");
+    // the vehicle figures carry their limits
+    const ShipReport r = checklist_report(kAllOk, "parts:73/255,mass:129.1/140,height:20.2/-1,cost:62444/1041200", kGoodStages);
+    CHECK(limit_suffix(r, "parts") == "/ 255" && limit_suffix(r, "mass") == "/ 140.0 t");
+    CHECK(limit_suffix(r, "height") == "" && limit_suffix(r, "width") == "" && limit_suffix(r, "cost") == "/ 1,041,200");
+    CHECK(!over_limit(r, "parts") && over_limit(checklist_report(kAllOk, "parts:73/30", kGoodStages), "parts"));
+    CHECK(limit_suffix(checklist_report(kAllOk, "", kGoodStages), "parts").empty());
 }
 
 TEST(ship_report_twr_levels_follow_the_vab_thresholds) {
