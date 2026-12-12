@@ -111,7 +111,8 @@ waiting screens (LINK SEARCH, LINK LOST, NOT IN FLIGHT; `Facility and waiting sc
 
 **Input.** On the Pi the touch screen is the only control surface; there is no keyboard. The HMI's own Ctrl
 shortcuts and the plugin's numpad scene remote are **off by default** (``[input] hmi_shortcuts``,
-``HmiNumpadRemote``; `Remote keyboard`_), so neither interferes with the game. Changing the game (SAS, staging,
+``HmiNumpadRemote``; `Remote keyboard`_), so neither interferes with the game; only Ctrl + numpad 1-8, the skin
+keys, stay on. Changing the game (SAS, staging,
 facility doors, LAUNCH!, MechJeb) from the HMI also needs the plugin's opt-in settings (:doc:`plugin`).
 
 **Without the game.** ``ksphmi --demo`` flies a demo vessel, ``--dual`` opens both portrait screens as two
@@ -3231,9 +3232,19 @@ callback, where that priority cannot be enforced, and its throttle stays latched
 connected. Outside flight only ``T`` / ``R`` in the VAB do anything. An older ``KSPSerialIO.Hmi.dll`` lacks
 ``KSPHMIFlight`` (0.19.6.0) or ``KSPHMI.Press`` (0.19.5.1): those keys are logged as not applied.
 
+**Skin keys: Ctrl + numpad 1-8.** Always on, on the game PC's keyboard in flight (plugin 0.19.39.0) and in the
+HMI window (user, 2026-12-11: "Re-enable the key combination of Ctrl + numpad (0 to n) to change skins"): 1 Classic,
+2 Apollo, 3 Steampunk, 4 KSP1, 5 KSP2, 6 Terminal, 7 8-bit, 8 16-bit (``KEYPAD_SKINS``); numpad 0 and 9 choose none.
+They need neither the numpad remote nor ``[input] hmi_shortcuts``, and work with two displays: a skin never reaches
+the game, and KSP 1 binds no numpad digit. The plugin counts them as the remote's ``skin=K skins=N`` (below) even
+with the remote off, and while Ctrl is held counts no other numpad key. Use Right Ctrl on the game PC: KSP's default
+THROTTLE_DOWN is Left Ctrl, which lowers the throttle while held. In the HMI window the numpad chord replaces
+Ctrl+6 / 7 / 8 / 9's views; the main row's Ctrl+digits keep theirs. An older plugin counts only numpad 1-5, and only
+with the remote on.
+
 **Numpad scene remote.** Off by default since plugin 0.19.37.0 (``<int name="HmiNumpadRemote">1</int>`` in
-the plugin's ``config.xml`` turns it back on, see :doc:`plugin`; off, the plugin never reads these keys and every
-count stays 0, so the HMI does nothing). When on: on the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
+the plugin's ``config.xml`` turns it back on, see :doc:`plugin`; off, the plugin reads only the Ctrl + numpad skin
+keys above and every other count stays 0). When on: on the game PC's keyboard, in flight, the numpad works as the HMI keyboard's view keys
 (unbound in KSP 1, except numpad ``.``, KSP's default NAVBALL_TOGGLE, which the remote leaves alone; the numpad ``+`` / ``-`` are KSP's camera zoom, and the main keyboard's ``/`` stays warp to 1x): ``*`` / ``/`` step the flight scene forward / back like Ctrl+"+" / Ctrl+"-", numpad ``8`` / ``9`` toggle
 ORBIT's side view and its system zoom like Ctrl+8 / Ctrl+9, numpad ``0`` steps the VESSEL mode once per press like
 Ctrl+0, numpad ``6`` / ``7`` switch MAP VIEW between FOLLOW GAME and FREE and step its focus like Ctrl+6 / Ctrl+7
@@ -3247,7 +3258,7 @@ Ctrl+digit on the PC: KSP ignores modifiers in its bindings (``ExtendedInput.Get
 only), so those would also fire action groups 8-10. Num Lock must be on (off, Windows reports arrow keys).
 ``KSPSerialIO.Hmi`` (``NumpadRemoteKeys``) counts the presses while KSP has the focus and
 ``KSPHMIFlight.RemoteKeys`` hands the counts out as one stream, format v1 ``v1 steps=N side=N system=N vessel=N
-skin=K skins=N map=N focus=N real=N view=N`` (``skin``: the last numpad 1-5 pressed, ``skins``: how many; the HMI picks skin K when ``skins``
+skin=K skins=N map=N focus=N real=N view=N`` (``skin``: the last skin key pressed, 1-8 since 0.19.39.0, ``skins``: how many; the HMI picks skin K when ``skins``
 changes)
 (``SceneSteps``, the scene count alone, for 0.19.8.2). The HMI acts on the change of each count between samples
 (``SceneRemote``; an even number of toggle presses cancels out), so presses between two samples are all applied

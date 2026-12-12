@@ -51,6 +51,14 @@ internal static partial class Program
         Check(!HmiNumpadRemote.Enabled(HmiNumpadRemote.Default), "numpad remote off by default");
         Check(HmiNumpadRemote.Enabled(1) && !HmiNumpadRemote.Enabled(0) && !HmiNumpadRemote.Enabled(2) &&
               !HmiNumpadRemote.Enabled(-1), "numpad remote only with 1");
+        // Ctrl + numpad 1-8 choose the skin with or without the remote; plain 1-5 only with it (0.19.39.0).
+        for (int d = 0; d <= 9; ++d)
+        {
+            Check(HmiNumpadRemote.SkinFor(d, true, false) == (d >= 1 && d <= 8 ? d : 0), "Ctrl + numpad " + d + ", remote off");
+            Check(HmiNumpadRemote.SkinFor(d, true, true) == (d >= 1 && d <= 8 ? d : 0), "Ctrl + numpad " + d + ", remote on");
+            Check(HmiNumpadRemote.SkinFor(d, false, false) == 0, "numpad " + d + " alone, remote off");
+            Check(HmiNumpadRemote.SkinFor(d, false, true) == (d >= 1 && d <= 5 ? d : 0), "numpad " + d + " alone, remote on");
+        }
         string shipped = File.ReadAllText(Path.Combine(root, "KSPSerialIO", "config.xml"));
         Check(shipped.Contains("<int name=\"" + HmiNumpadRemote.ConfigKey + "\">0</int>"), "shipped config.xml keeps the numpad remote off");
     }

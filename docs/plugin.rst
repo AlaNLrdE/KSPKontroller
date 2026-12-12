@@ -61,8 +61,9 @@ Settings (``config.xml``)
      - ``1`` turns on the numpad scene remote (``NumpadRemoteKeys``, :doc:`hmi` "Numpad scene remote"): in flight
        numpad ``*`` ``/`` ``0``-``9`` and Enter are counted and handed to the HMI. Default 0 since 0.19.37.0 (the
        shipped file and a missing key; user, 2026-12-05: the touch screen runs the HMI's scenes and the keys
-       interfered with the game): the component disables itself before its first frame, never reads a key, logs
-       ``numpad remote off`` once and ``KSPHMIFlight.RemoteKeys`` reports every count as 0.
+       interfered with the game): it logs ``numpad remote off`` once and reads only Ctrl + numpad 1-8, the HMI's skin
+       keys (0.19.39.0, always on; :doc:`hmi` "Remote keyboard"); every other count in ``KSPHMIFlight.RemoteKeys``
+       stays 0.
    * - ``SASTol``
      - double
      - Obsolete since 0.19.3. It is still read so existing files load, but SAS is no longer switched off while steering.

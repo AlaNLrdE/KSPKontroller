@@ -1,5 +1,15 @@
 # Changelog
 
+* **0.19.39.0**: 20261211
+  Ctrl + numpad 1-8 choose the HMI's skin again (user, 2026-12-11: "Re-enable the key combination of Ctrl + numpad
+  (0 to n) to change skins"): 1 Classic, 2 Apollo, 3 Steampunk, 4 KSP1, 5 KSP2, 6 Terminal, 7 8-bit, 8 16-bit. They
+  work with the numpad remote off (the default since 0.19.37.0): `NumpadRemoteKeys` now stays enabled, reads only
+  those chords while `HmiNumpadRemote` is not 1, and while Ctrl is held counts no other numpad key. Plain numpad 1-5
+  still choose a skin only with the remote on. The decision is `HmiNumpadRemote.SkinFor` (plain C#, tested in
+  tools/plugin-shipreport-tests). `skin=K` in `KSPHMIFlight.RemoteKeys` now runs 1-8 (format unchanged; an older HMI
+  ignores 6-8). KSP 1 binds no numpad digit, so the chord never reaches the game as a key of its own; KSP's default
+  THROTTLE_DOWN is Left Ctrl, so Right Ctrl leaves the throttle alone. HMI side (same branch): the HMI window's own
+  Ctrl + numpad 1-8 choose the same skins, with `[input] hmi_shortcuts` off and with two displays. Needs a game check.
 * **0.19.38.0**: 20261205
   MAP VIEW never depends on opening the game's map view (user, 2026-12-05: approaching the Mun the Pi showed no Mun,
   only icons and a `MUN ·5` pin; Parallax Continued / Kopernicus load a body's scaled colour map only while the game

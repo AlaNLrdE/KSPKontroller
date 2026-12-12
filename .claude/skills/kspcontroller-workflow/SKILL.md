@@ -17,7 +17,10 @@ missing a key reads it as 0 (docs/plugin.rst):
   (`KSPHMI/1 GO <nonce> <target>[ confirm]`: space_center, vab, sph, launchpad, runway, tracking_station, ...,
   and `launch` in the VAB / SPH). 0 = the HMI stays read-only toward the KSC.
 - `HmiNumpadRemote` (0.19.37.0): 1 makes the game PC's numpad step the HMI's scenes in flight; 0 = the plugin never
-  reads those keys (`numpad remote off` once in KSP.log, every `KSPHMIFlight.RemoteKeys` count 0).
+  reads those keys (`numpad remote off` once in KSP.log, every `KSPHMIFlight.RemoteKeys` count 0) except
+  Ctrl + numpad 1-8, the HMI's skin keys (0.19.39.0, always on; `HmiNumpadRemote.SkinFor`). A Ctrl chord on the game
+  PC is no KSP key of its own (KSP ignores modifiers), but Left Ctrl is KSP's default THROTTLE_DOWN, so a held Left
+  Ctrl lowers the throttle: tell the user to use Right Ctrl.
 Turning either on is a change in the user's install: KSP closed, the user's OK, `ksp-gamedata` lock.
 
 ## Mailbox session: pause + notifier (rules 7a/7b, 2026-12-05)
