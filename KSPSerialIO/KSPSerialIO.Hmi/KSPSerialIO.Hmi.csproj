@@ -91,6 +91,7 @@
   <ItemGroup>
     <Compile Include="ShipReportFormat.cs" />
     <Compile Include="EditorShipReport.cs" />
+    <Compile Include="EditorChecks.cs" />
     <Compile Include="EditorDetails.cs" />
     <Compile Include="HmiFacilityCommands.cs" />
     <Compile Include="DescentReport.cs" />
