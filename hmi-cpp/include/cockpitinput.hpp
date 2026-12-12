@@ -21,10 +21,13 @@ namespace ksphmi {
 /// The nine flight scenes, cycled with Ctrl+"+" / Ctrl+"-" (user order 2026-12-04: INSTRUMENTS, CAMERAS, COCKPIT
 /// PANEL, MECHJEB, ORBIT, DOCKING, VESSEL, CONTRACTS, MAP VIEW).
 // GLANCE is the 10th, appended last (style review S-031, owner Q2): every existing scene keeps its number.
-enum class FlightScene { Instruments, Cameras, Cockpit, MechJeb, Orbit, Docking, Vessel, Contracts, Map, Glance };
-constexpr int FLIGHT_SCENES = 10;
+// SCANSAT (user, 2026-12-12) goes after MAP VIEW and before GLANCE, so GLANCE stays last ("/" once from INSTRUMENTS);
+// its tab is left off a screen's ribbon and skipped by Ctrl+"+" / Ctrl+"-" while SCANsat is not installed
+// (scene_available).
+enum class FlightScene { Instruments, Cameras, Cockpit, MechJeb, Orbit, Docking, Vessel, Contracts, Map, Scansat, Glance };
+constexpr int FLIGHT_SCENES = 11;
 const char* flight_scene_name(FlightScene s);
-/// "instruments", "cameras", "cockpit" ("panel" too), "mechjeb", "orbit", "docking", "vessel", "contracts", "map" or "glance";
+/// "instruments", "cameras", "cockpit" ("panel" too), "mechjeb", "orbit", "docking", "vessel", "contracts", "map", "scansat" or "glance";
 /// nothing for any other text.
 std::optional<FlightScene> parse_flight_scene(const std::string& name);
 /// `step` scenes forward (negative: back), cyclically.
@@ -62,7 +65,7 @@ enum class Ctl {
     Gear, Lights, Brakes, Solar, Antennas, Radiators, CargoBays, Intakes,
     Group1, Group2, Group3, Group4, Group5, Group6, Group7, Group8, Group9, Group10,
     ThrottleFull, ThrottleCut, WarpDown, WarpStop, WarpUp, Map, Quicksave, Quickload,
-    TabInstruments, TabCameras, TabCockpit, TabMechJeb, TabOrbit, TabDocking, TabVessel, TabContracts, TabMap, TabGlance,
+    TabInstruments, TabCameras, TabCockpit, TabMechJeb, TabOrbit, TabDocking, TabVessel, TabContracts, TabMap, TabScansat, TabGlance,
     Count
 };
 constexpr int CTL_COUNT = static_cast<int>(Ctl::Count);

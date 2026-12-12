@@ -41,6 +41,7 @@
 #include "dockingscene.hpp"
 #include "flightdeck.hpp"
 #include "theme.hpp"
+#include "scansatscene.hpp"
 #include "touchsheet.hpp"
 #include "touchstatus.hpp"
 #include "touchinput.hpp"
@@ -1257,9 +1258,9 @@ TEST(eva_flight_screen_shows_the_kerbal_and_no_craft_controls_in_every_skin) {
 }
 
 TEST(glance_scene_shows_hero_values_in_every_skin) {
-    // S-031 (owner Q2): GLANCE is the 10th scene, appended last; "<" on INSTRUMENTS wraps to it. Its values are drawn
-    // at HERO / CRITICAL sizes, inside the screen, and its ribbon tabs are hit.
-    CHECK_EQ(FLIGHT_SCENES, 10);
+    // S-031 (owner Q2): GLANCE is the last scene (the 11th since SCANSAT); "<" on INSTRUMENTS wraps to it. Its values
+    // are drawn at HERO / CRITICAL sizes, inside the screen, and its ribbon tabs are hit.
+    CHECK_EQ(FLIGHT_SCENES, 11);
     CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Glance);
     CHECK(step_scene(FlightScene::Glance, 1) == FlightScene::Instruments);
     CHECK(parse_flight_scene("glance") == FlightScene::Glance);
@@ -2802,7 +2803,7 @@ TEST(cockpit_layout_fits_every_screen_without_overlaps) {
             if (f.w <= 0) check::fail(__FILE__, __LINE__, std::string("control without a place: ") + ctl_legend(Ctl(i)));
             const bool tab = Ctl(i) == Ctl::TabInstruments || Ctl(i) == Ctl::TabCameras || Ctl(i) == Ctl::TabCockpit || Ctl(i) == Ctl::TabMechJeb ||
                              Ctl(i) == Ctl::TabOrbit || Ctl(i) == Ctl::TabDocking || Ctl(i) == Ctl::TabVessel || Ctl(i) == Ctl::TabContracts ||
-                             Ctl(i) == Ctl::TabMap || Ctl(i) == Ctl::TabGlance;
+                             Ctl(i) == Ctl::TabMap || Ctl(i) == Ctl::TabScansat || Ctl(i) == Ctl::TabGlance;
             bool inside = tab ? l.ribbon.contains(f) : false;
             for (const Rect& b : blocks) inside = inside || b.contains(f);
             if (!inside) check::fail(__FILE__, __LINE__, std::string("control outside its group: ") + ctl_legend(Ctl(i)));
@@ -2967,7 +2968,8 @@ TEST(ribbon_tab_hits_reach_the_empty_band_above_the_ribbon) {
                 for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!h.collides(hits[size_t(j)]));
             }
             for (FlightScene shown : {FlightScene::Cockpit, FlightScene::MechJeb, FlightScene::Orbit, FlightScene::Docking,
-                                      FlightScene::Vessel, FlightScene::Contracts, FlightScene::Map, FlightScene::Cameras}) {
+                                      FlightScene::Vessel, FlightScene::Contracts, FlightScene::Map, FlightScene::Scansat,
+                                      FlightScene::Cameras}) {
                 d.set_flight_scene(shown);
                 // nothing else is drawn in the band above the ribbon: no text between the band's top and the ribbon
                 std::vector<std::pair<std::string, Rect>> texts;
@@ -3011,16 +3013,16 @@ TEST(ribbon_tab_hits_reach_the_empty_band_above_the_ribbon) {
 
 TEST(main_screen_ribbon_and_counter_list_only_its_own_scenes) {
     // Two displays: the main screen's ribbon, its tab clicks and INSTRUMENTS' counter know only the main screen's
-    // scenes (every one but COCKPIT and MECHJEB by default); one screen keeps all ten.
+    // scenes (every one but COCKPIT and MECHJEB by default); one screen keeps all eleven.
     uint32_t mask = 0;
     for (FlightScene f : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) mask |= 1u << static_cast<int>(f);
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const auto& size : {std::pair<int, int>{1680, 1120}, {2520, 1680}}) {
             Screen s(size.first, size.second, skin);
             Display& d = *s.display;
-            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/10");
+            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/11");
             s.canvas->scene_mask = mask;
-            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/8");
+            CHECK_EQ(scene_indicator_label(*s.canvas), "INSTRUMENTS 1/9");
             const RibbonLayout r = ribbon_layout(*s.canvas);
             for (int i = 0; i < FLIGHT_SCENES; ++i) {
                 const bool listed = (mask >> i) & 1u;
@@ -3028,7 +3030,7 @@ TEST(main_screen_ribbon_and_counter_list_only_its_own_scenes) {
                 if (listed) CHECK(r.ribbon.contains(r.tabs[size_t(i)]));
                 for (int j = i + 1; j < FLIGHT_SCENES; ++j) CHECK(!r.tabs[size_t(i)].collides(r.tabs[size_t(j)]));
             }
-            for (FlightScene shown : {FlightScene::Orbit, FlightScene::Map, FlightScene::Glance}) {
+            for (FlightScene shown : {FlightScene::Orbit, FlightScene::Map, FlightScene::Scansat, FlightScene::Glance}) {
                 d.set_flight_scene(shown);
                 d.draw(demo(30), 2);
                 const auto hits = ribbon_tab_hits(*s.canvas, skin);
@@ -3548,7 +3550,7 @@ TEST(instruments_scene_indicator_steps_scenes_and_covers_no_text) {
             d.draw(demo(30), 2);
             s.canvas->on_text = nullptr;
             const std::string label = scene_indicator_label(*s.canvas);
-            CHECK_EQ(label, "INSTRUMENTS 1/10");  // the scene's name and its position among the flight scenes
+            CHECK_EQ(label, "INSTRUMENTS 1/11");  // the scene's name and its position among the flight scenes
             for (const auto& [t, r] : texts)
                 if (t != label && r.collides(si.box))
                     check::fail(__FILE__, __LINE__, std::string(skin) + ": text under the scene indicator: " + t);
@@ -4202,6 +4204,9 @@ std::string sheet_action_name(const SheetAction& a) {
         case SheetAction::MapTurn: return "MapTurn:" + std::to_string(a.dx) + "," + std::to_string(a.dy);
         case SheetAction::Camera: return "Camera:" + std::to_string(int(a.camera.kind)) + "/" + std::to_string(a.camera.index);
         case SheetAction::Contracts: return "Contracts:" + std::to_string(int(a.contracts.kind));
+        case SheetAction::Scansat:
+            return "Scansat:" + std::to_string(int(a.scansat.kind)) + "/" + std::to_string(a.scansat.index) + "/" +
+                   std::to_string(a.scansat.dx) + "," + std::to_string(a.scansat.dy);
     }
     return "?";
 }
@@ -4293,6 +4298,18 @@ TEST(touch_sheet_hits_every_button_through_both_rotations) {
                         for (int i = 0; i < 3; ++i) want("Camera:3/" + std::to_string(i));
                         break;
                     case FlightScene::Contracts: want("Contracts:1"), want("Contracts:2"); break;
+                    case FlightScene::Scansat: {
+                        using K = ScansatHit::Kind;
+                        auto sat = [&](K k, int index = 0, int dx = 0, int dy = 0) {
+                            want("Scansat:" + std::to_string(int(k)) + "/" + std::to_string(index) + "/" +
+                                 std::to_string(dx) + "," + std::to_string(dy));
+                        };
+                        for (int i = 0; i < 4; ++i) sat(K::Type, i);
+                        for (int i = 0; i < 3; ++i) sat(K::Projection, i), sat(K::Overlay, i);
+                        for (K k : {K::Colour, K::Resource, K::Prev, K::Next, K::Vessel, K::Target, K::ZoomIn, K::ZoomOut}) sat(k);
+                        sat(K::Pan, 0, 0, -1), sat(K::Pan, 0, 0, 1), sat(K::Pan, 0, -1, 0), sat(K::Pan, 0, 1, 0);
+                        break;
+                    }
                     default: CHECK(!sheet.notice().empty()); break;  // DOCKING, GLANCE: no controls, a notice
                 }
             }
@@ -4328,7 +4345,7 @@ TEST(touch_sheet_paints_in_every_skin_overlay) {
         ControlStrip strip;
         const auto main_scenes = scenes_except({FlightScene::Cockpit, FlightScene::MechJeb});
         strip.layout(l.strip, l.picker, main_scenes);
-        for (const FlightScene scene : {FlightScene::Map, FlightScene::Vessel, FlightScene::Cameras, FlightScene::Docking}) {
+        for (const FlightScene scene : {FlightScene::Map, FlightScene::Scansat, FlightScene::Vessel, FlightScene::Cameras, FlightScene::Docking}) {
             SheetView v;
             v.main_scene = scene, v.scenes = main_scenes, v.cameras = {"Dock cam", "Hull cam"}, v.camera = 0;
             TouchSheet sheet;
@@ -7050,6 +7067,176 @@ TEST(main_portrait_map_scene_fills_the_canvas_and_its_lamps_do_not_act) {
             }
             CHECK(l.ribbon.tabs[size_t(FlightScene::Glance)].w == 0);  // no ribbon: the touch screen picks the scene
         }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ SCANSAT scene
+namespace {
+
+/// The SCANSAT scene's snapshot as the poller fills it for `ctl`: the demo report (the shared fixture's values),
+/// SCANsat's maps of what the control asks (demo_scansat_map, drawn as SCANsat draws one: never game data) and the
+/// site readout of its focus.
+Snapshot scansat_snapshot(ScansatControl& ctl, double ut = 30) {
+    Snapshot s = demo(ut);
+    if (!s.scansat) s.scansat = std::make_shared<const ScansatReport>(demo_scansat_report());
+    const ScansatWants w = ctl.wants(s.scansat.get(), true);
+    if (w.map) s.scansat_map = demo_scansat_map(*w.map);
+    if (w.zoom) s.scansat_zoom = demo_scansat_map(*w.zoom);
+    if (w.site) s.scansat_site = demo_scansat_site(w.site_lat, w.site_lon);
+    return s;
+}
+
+bool any_text_has(const std::set<std::string>& seen, const std::string& part) {
+    for (const std::string& t : seen)
+        if (t.find(part) != std::string::npos) return true;
+    return false;
+}
+
+}  // namespace
+
+TEST(scansat_scene_shows_scansats_map_and_its_points_in_every_skin) {
+    // SCANSAT (user, 2026-12-11: "the map rendered in the HMI screen, similar to how Scan sat map is displayed in
+    // game"): SCANsat's own map, the ZOOM inset, POINTS OF INTEREST nearest first, SELECTED SITE, SCANNERS and
+    // COVERAGE; every text inside the screen, the frames apart, the map 2:1, and a press on each key, on a row, on the
+    // map and on each ribbon tab gives its action. KSPHMI_SHOTS writes SKIN_scansat.png and SKIN_scansat_polar.png.
+    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Scansat);
+    CHECK(step_scene(FlightScene::Scansat, 1) == FlightScene::Glance);
+    CHECK(parse_flight_scene("scansat") == FlightScene::Scansat);
+    using K = ScansatHit::Kind;
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
+        for (const auto& size : SIZES) {
+            const std::string sk = skin;
+            Screen s(size.first, size.second, skin);
+            Display& d = *s.display;
+            ScansatControl& ctl = d.scansat_control();
+            const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+            std::set<std::string> seen;
+            s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+                seen.insert(t);
+                if (!screen.contains(r)) check::fail(__FILE__, __LINE__, sk + ": off screen: " + t);
+            };
+            d.set_flight_scene(FlightScene::Scansat);
+            const Snapshot snap = scansat_snapshot(ctl);
+            for (int i = 0; i < 2; ++i) d.draw(snap, 2);
+            CHECK(d.scansat_shown());
+            const ScansatSceneLayout l = scansat_scene_layout(*s.canvas);
+            const Rect frames[] = {l.map_frame, l.zoom_frame, l.poi_frame, l.site_frame, l.scanners, l.coverage};
+            for (size_t i = 0; i < std::size(frames); ++i) {
+                if (!screen.contains(frames[i]) || frames[i].w <= 0) check::fail(__FILE__, __LINE__, sk + ": a frame off screen");
+                for (size_t j = i + 1; j < std::size(frames); ++j)
+                    if (frames[i].collides(frames[j])) check::fail(__FILE__, __LINE__, sk + ": SCANSAT frames overlap");
+            }
+            CHECK(l.map_frame.contains(l.map) && l.zoom_frame.contains(l.zoom));
+            CHECK(std::abs(l.map.w - 2 * l.map.h) <= 2 && std::abs(l.zoom.w - 2 * l.zoom.h) <= 2);
+            CHECK(l.map.w > l.zoom.w);  // the body's map is the scene's largest picture
+            CHECK(!l.poi_rows.empty() && l.site_rows.size() == 6);
+            // the frames' titles (most skins letter titles one tracked capital at a time: classic draws them whole)
+            if (sk == "classic")
+                for (const char* t : {"POINTS OF INTEREST", "SELECTED SITE", "SCANNERS", "COVERAGE"})
+                    if (!any_text_has(seen, t)) check::fail(__FILE__, __LINE__, sk + ": SCANSAT lacks " + t);
+            const bool lettered = sk == "apollo" || sk == "steampunk";
+            if (!lettered && !any_text_has(seen, "KSC")) check::fail(__FILE__, __LINE__, sk + ": SCANSAT lacks KSC");
+            // every key and row
+            auto at = [&](const Rect& r) { return d.scansat_hit(r.centerx(), r.centery()); };
+            auto is = [&](const std::optional<ScansatHit>& h, K k, int index, const char* what) {
+                if (!h || h->kind != k || h->index != index) check::fail(__FILE__, __LINE__, sk + ": a press missed " + what);
+            };
+            for (int i = 0; i < 4; ++i) is(at(l.types[size_t(i)]), K::Type, i, "a map type");
+            for (int i = 0; i < 3; ++i) is(at(l.projections[size_t(i)]), K::Projection, i, "a projection");
+            is(at(l.resource), K::Resource, 0, "ORE"), is(at(l.colour), K::Colour, 0, "COLOUR");
+            const K zoom[4] = {K::ZoomOut, K::ZoomIn, K::Vessel, K::Target};
+            for (int i = 0; i < 4; ++i) is(at(l.zoom_keys[size_t(i)]), zoom[i], 0, "a ZOOM key");
+            is(at(l.prev), K::Prev, 0, "PREV"), is(at(l.next), K::Next, 0, "NEXT");
+            const auto row = at(l.poi_rows[0]);
+            is(row, K::Poi, 0, "the first point of interest");
+            if (row) CHECK(std::abs(row->lat - 0.1023) < 1e-6 && std::abs(row->lon + 74.5751) < 1e-6);  // KSC, nearest
+            const auto point = d.scansat_hit(l.map.centerx(), l.map.centery());
+            is(point, K::MapPoint, 0, "the map");
+            if (point) CHECK(std::abs(point->lat) < 1 && std::abs(point->lon) < 1);  // a rect map is centred on 0, 0
+            const RibbonLayout ribbon = ribbon_layout(*s.canvas);
+            for (int i = 0; i < FLIGHT_SCENES; ++i) is(at(ribbon.tabs[size_t(i)]), K::Tab, i, "a ribbon tab");
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (size.first == 2520) CHECK(save_png(s.surface, std::string(dir) + "/" + sk + "_scansat.png"));
+            // A polar biome map, grey, focused on the vessel: drawn too (and nothing off screen).
+            ScansatHit h;
+            h.kind = K::Projection, h.index = int(ScansatProjection::Polar), ctl.apply(h, snap.scansat.get());
+            h.kind = K::Type, h.index = int(ScansatMapType::Biome), ctl.apply(h, snap.scansat.get());
+            h.kind = K::Colour, ctl.apply(h, snap.scansat.get());
+            h.kind = K::Vessel, ctl.apply(h, snap.scansat.get());
+            const Snapshot polar = scansat_snapshot(ctl);
+            for (int i = 0; i < 2; ++i) d.draw(polar, 3);
+            CHECK(d.scansat_shown());
+            if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+                if (size.first == 2520) CHECK(save_png(s.surface, std::string(dir) + "/" + sk + "_scansat_polar.png"));
+        }
+}
+
+TEST(scansat_scene_tells_why_it_has_no_map_and_the_set_target_answer) {
+    // No report yet, SCANsat missing, KSP 2: a headline instead of the map; the SET TARGET answer for a few seconds.
+    Snapshot s = demo(30);
+    s.scansat = nullptr;
+    CHECK_EQ(scansat_notice(s).headline, "READING SCANSAT...");
+    auto missing = std::make_shared<ScansatReport>();
+    missing->status = ScansatReport::Status::Missing;
+    s.scansat = missing;
+    CHECK_EQ(scansat_notice(s).headline, "SCANSAT NOT INSTALLED");
+    s.game = "ksp2";
+    CHECK_EQ(scansat_notice(s).headline, "NO SCANSAT IN KSP 2");
+    CHECK_EQ(scansat_reply_text("target.set 1 2", "ok"), "LANDING TARGET SET");
+    CHECK_EQ(scansat_reply_text("target.clear", "ok"), "LANDING TARGET CLEARED");
+    CHECK(scansat_reply_text("target.set 1 2", "off").find("HmiScansatTarget") != std::string::npos);
+    for (const char* skin : {"classic", "ksp1", "bit8"}) {
+        Screen sc(1920, 1080, skin);
+        Display& d = *sc.display;
+        std::set<std::string> seen;
+        sc.canvas->on_text = [&](const std::string& t, const Rect&) { seen.insert(t); };
+        d.set_flight_scene(FlightScene::Scansat);
+        Snapshot m = demo(30);
+        m.scansat = missing;
+        d.draw(m, 2);
+        CHECK(any_text_has(seen, "SCANSAT NOT INSTALLED"));
+        // the plugin's "off" answer is shown while fresh
+        seen.clear();
+        Snapshot o = scansat_snapshot(d.scansat_control());
+        ScansatReply reply;
+        reply.seq = 1, reply.command = "target.set 1 2", reply.reply = "off";
+        o.scansat_reply = reply;
+        d.draw(o, 2);
+        CHECK(any_text_has(seen, "SET TARGET IS OFF"));
+    }
+}
+
+TEST(main_portrait_scansat_scene_fills_the_canvas_and_its_keys_do_not_act) {
+    // Two displays: SCANSAT on the portrait main screen; its keys are on the touch screen's MAIN SCREEN sheet, so a
+    // press here does nothing (D-007), and the map is larger (in units) than in landscape.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
+        const std::string sk = skin;
+        PortraitMain m(skin);
+        Screen& s = m.screen;
+        Display& d = *s.display;
+        const ScansatSceneLayout l = scansat_scene_layout(*s.canvas);
+        const Rect screen(0, 0, s.canvas->w, s.canvas->h);
+        const Rect frames[] = {l.map_frame, l.zoom_frame, l.poi_frame, l.site_frame, l.scanners, l.coverage};
+        for (size_t i = 0; i < std::size(frames); ++i) {
+            if (!screen.contains(frames[i])) check::fail(__FILE__, __LINE__, sk + ": a portrait frame off screen");
+            for (size_t j = i + 1; j < std::size(frames); ++j)
+                if (frames[i].collides(frames[j])) check::fail(__FILE__, __LINE__, sk + ": portrait SCANSAT frames overlap");
+        }
+        Screen flat(2520, 1680, skin);
+        const ScansatSceneLayout w = scansat_scene_layout(*flat.canvas);
+        CHECK(l.map.w / s.canvas->u > w.map.w / flat.canvas->u);
+        std::set<std::string> off;
+        s.canvas->on_text = [&](const std::string& t, const Rect& r) {
+            if (!screen.contains(r)) off.insert(t);
+        };
+        d.set_flight_scene(FlightScene::Scansat);
+        const Snapshot snap = scansat_snapshot(d.scansat_control());
+        for (int i = 0; i < 2; ++i) d.draw(snap, 2);
+        CHECK(d.scansat_shown() && off.empty());
+        for (const Rect& r : {l.types[0], l.zoom_keys[1], l.next, l.map})
+            if (d.scansat_hit(r.centerx(), r.centery())) check::fail(__FILE__, __LINE__, sk + ": a SCANSAT key acted on the main screen");
+        if (const char* dir = std::getenv("KSPHMI_SHOTS"))
+            CHECK(save_png(s.surface, std::string(dir) + "/" + sk + "_scansat_portrait.png"));
     }
 }
 

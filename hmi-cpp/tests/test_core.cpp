@@ -54,6 +54,8 @@
 #include "netinfo.hpp"
 #include "pb.hpp"
 #include "resource_ui.hpp"
+#include "scansat.hpp"
+#include "scansatcontrol.hpp"
 #include "scenes.hpp"
 #include "shipreport.hpp"
 #include "telemetry.hpp"
@@ -4196,15 +4198,21 @@ TEST(ctrl_plus_and_minus_step_the_flight_scene_without_moving_the_throttle) {
     CHECK(parse_flight_scene("docking") == FlightScene::Docking);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Docking)), "docking");
     CHECK(step_scene(FlightScene::Vessel, 1) == FlightScene::Contracts);
-    CHECK(step_scene(FlightScene::Instruments, -4) == FlightScene::Vessel);  // numpad / four times from instruments
+    CHECK(step_scene(FlightScene::Instruments, -5) == FlightScene::Vessel);  // numpad / five times from instruments
     CHECK(parse_flight_scene("vessel") == FlightScene::Vessel);
     CHECK(step_scene(FlightScene::Contracts, 1) == FlightScene::Map);
-    // S-031: GLANCE is the 10th and last scene, so "/" once from INSTRUMENTS wraps to it, then MAP VIEW.
-    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Glance);
+    // S-031: GLANCE is the last scene, so "/" once from INSTRUMENTS wraps to it, then SCANSAT (after MAP VIEW,
+    // user 2026-12-12) and MAP VIEW.
+    CHECK(step_scene(FlightScene::Map, 1) == FlightScene::Scansat);
+    CHECK(step_scene(FlightScene::Scansat, 1) == FlightScene::Glance);
     CHECK(step_scene(FlightScene::Glance, 1) == FlightScene::Instruments);
     CHECK(step_scene(FlightScene::Instruments, -1) == FlightScene::Glance);  // numpad / once from instruments
-    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Map);
-    CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Contracts);
+    CHECK(step_scene(FlightScene::Instruments, -2) == FlightScene::Scansat);
+    CHECK(step_scene(FlightScene::Instruments, -3) == FlightScene::Map);
+    CHECK(step_scene(FlightScene::Instruments, -4) == FlightScene::Contracts);
+    CHECK(parse_flight_scene("scansat") == FlightScene::Scansat);
+    CHECK_EQ(std::string(flight_scene_name(FlightScene::Scansat)), "scansat");
+    CHECK_EQ(std::string(ctl_legend(Ctl::TabScansat)), "SCANSAT");
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Glance)), "glance");
     CHECK(parse_flight_scene("contracts") == FlightScene::Contracts);
     CHECK_EQ(std::string(flight_scene_name(FlightScene::Contracts)), "contracts");
@@ -4906,6 +4914,353 @@ TEST(mechjeb_poller_fetches_on_revision_change_and_commands_reach_krpc) {
     std::lock_guard<std::mutex> lock(m);
     CHECK((args_seen == std::vector<std::string>{"ascent.altitude", "90000", "ascent.enabled", "0", "ascent.engage"}));
 }
+
+// ================================================================================================ SCANSAT scene
+namespace {
+std::string scansat_fixture(const char* name) {
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/" + name, std::ios::binary);
+    std::stringstream ss;
+    ss << in.rdbuf();
+    return ss.str();
+}
+}  // namespace
+
+TEST(scansat_report_v1_parses_the_shared_fixture) {
+    std::string error;
+    const auto r = parse_scansat_report(scansat_fixture("scansat_report_v1.txt"), &error);
+    CHECK(r.has_value());
+    if (!r) return;
+    CHECK(r->ok() && r->version == "22.1" && r->body == "Kerbin");
+    CHECK_NEAR(r->ut, 5012345.7, 1e-6);
+    CHECK(r->has_vessel && r->vessel == "Scan Sat 1");
+    CHECK_NEAR(r->lat, 12.3457, 1e-9);
+    CHECK_NEAR(r->alt, 312456, 1e-9);
+    CHECK_NEAR(r->covered(ScanType::VisualLo), 87.3, 1e-9);
+    CHECK_NEAR(r->covered(ScanType::AnomalyDetail), 12, 1e-9);
+    CHECK(std::isnan(r->covered(ScanType::ResourceHi)));  // "-": SCANsat has no such scanner type loaded
+    CHECK(r->legend_colors.size() == 7 && r->legend_colors[0] == 0x35063eu && r->legend_colors[6] == 0xffffffu);
+    CHECK(r->legend_clamp && *r->legend_clamp == 0);
+    CHECK(r->resources.size() == 2 && r->resources[1].display == "Heavy Water");
+    CHECK_EQ(r->scanners.size(), size_t(2));
+    CHECK_EQ(r->scanners[1].types,
+             scan_bit(ScanType::VisualLo) | scan_bit(ScanType::Biome) | scan_bit(ScanType::Anomaly));
+    CHECK(r->scanners[1].state == ScansatScanner::State::Ideal && r->scanners[1].needs_light);
+    CHECK(r->anomalies.size() == 2 && r->anomalies[0].identified && r->anomalies[0].name == "KSC");
+    CHECK(!r->anomalies[1].identified && r->anomalies[1].name.empty());  // unidentified: no name sent
+    CHECK(r->target() && r->target()->name == "HMI target");
+    // The demo shows exactly the fixture's values.
+    const ScansatReport d = demo_scansat_report();
+    CHECK(d.body == r->body && d.vessel == r->vessel && d.waypoints.size() == r->waypoints.size());
+    CHECK(d.anomalies.size() == r->anomalies.size() && d.scanners.size() == r->scanners.size());
+    // Points of interest: identified anomalies, the unidentified, then waypoints.
+    const auto pois = scansat_pois(*r);
+    CHECK_EQ(pois.size(), size_t(4));
+    CHECK(pois[0].kind == ScansatPoi::Kind::Anomaly && pois[1].kind == ScansatPoi::Kind::Anomaly);
+    // Other states and bad text
+    const auto missing = parse_scansat_report("v1 scansat state=missing\n");
+    CHECK(missing && missing->status == ScansatReport::Status::Missing && !missing->ok());
+    const auto err = parse_scansat_report("v1 scansat state=error:Body%20gone\n");
+    CHECK(err && err->status == ScansatReport::Status::Error && err->error == "Body gone");
+    CHECK(!parse_scansat_report("v2 scansat state=ok\n", &error) && !error.empty());
+    CHECK(!parse_scansat_report(""));
+}
+
+TEST(scansat_site_and_map_replies_parse) {
+    const auto s = parse_scansat_site(scansat_fixture("scansat_site_v1.txt"));
+    CHECK(s.has_value());
+    if (s) {
+        CHECK_NEAR(s->lat, -0.0972, 1e-9);
+        CHECK(s->has(ScanType::AltHi) && s->has(ScanType::Biome) && !s->has(ScanType::Anomaly));
+        CHECK(s->elevation && *s->elevation == 64 && s->slope && std::fabs(*s->slope - 1.8) < 1e-9);
+        CHECK(s->biome == "Shores" && s->resource == "Ore" && s->resource_percent && std::fabs(*s->resource_percent - 3.21) < 1e-9);
+    }
+    const auto pending = parse_scansat_map_reply("v1 pending progress=0.25");
+    CHECK(pending && pending->kind == ScansatMapReply::Kind::Pending && pending->progress == 0.25);
+    const auto ready = parse_scansat_map_reply(
+        "v1 map hash=0a1b2c3d width=720 height=360 bytes=51234 projection=polar scale=2 lon_offset=0.5 lat_offset=-1");
+    CHECK(ready && ready->kind == ScansatMapReply::Kind::Ready && ready->hash == "0a1b2c3d" && ready->bytes == 51234u);
+    CHECK(ready && ready->projection == ScansatProjection::Polar && ready->lon_offset == 0.5 && ready->lat_offset == -1);
+    const auto none = parse_scansat_map_reply("v1 none reason=no%20body");
+    CHECK(none && none->kind == ScansatMapReply::Kind::None && none->reason == "no body");
+    CHECK(!parse_scansat_map_reply("v1 map width=10"));  // no hash
+    // The request text is the plugin's cache key (ScansatFormat.ParseRequest's Key), byte for byte.
+    ScansatMapRequest q;
+    q.body = "The Mun", q.type = ScansatMapType::Biome, q.projection = ScansatProjection::Polar, q.color = false;
+    q.resource = "Ore", q.lat = 10, q.lon = 190, q.zoom = 2;
+    CHECK_EQ(q.text(), "body=The%20Mun type=biome projection=polar width=720 height=360 color=0 resource=Ore lat=10 "
+                       "lon=-170 zoom=2");
+    CHECK_EQ(scansat_target_command(-0.09721, 285.4423), "target.set -0.0972 -74.5577");
+    CHECK_EQ(scansat_clear_command(), "target.clear");
+}
+
+TEST(scansat_projections_and_map_framing_round_trip) {
+    for (auto p : {ScansatProjection::Rect, ScansatProjection::Kavrayskiy, ScansatProjection::Polar}) {
+        ScansatMap m;
+        m.width = 720, m.height = 360, m.projection = p, m.scale = 2;
+        double worst = 0;
+        int off = 0;
+        for (double lat = -85; lat <= 85; lat += 7.3)
+            for (double lon = -175; lon <= 175; lon += 11.1) {
+                double x, y, lat2, lon2;
+                if (!m.to_pixel(lat, lon, x, y) || !m.to_body(x, y, lat2, lon2)) {
+                    ++off;
+                    continue;
+                }
+                worst = std::max({worst, std::fabs(lat - lat2), std::fabs(std::remainder(lon - lon2, 360.0))});
+            }
+        CHECK(off == 0 && worst < 1e-6);
+    }
+    // A zoomed map (MapScale *= zoom, centerAround) puts the asked point at its centre.
+    ScansatMapRequest z;
+    z.body = "Kerbin", z.width = 480, z.height = 320, z.zoom = 6, z.lat = 12.3, z.lon = -74.5;
+    const auto m = demo_scansat_map(z);
+    double x = 0, y = 0;
+    CHECK(m && m->to_pixel(12.3, -74.5, x, y));
+    CHECK(std::fabs(x - 240) < 1e-6 && std::fabs(y - 160) < 1e-6);
+    CHECK(m && m->width == 480 && m->height == 320 && m->argb.size() == size_t(480 * 320) && m->request == z.text());
+    ScansatMap polar;
+    polar.width = 720, polar.height = 360, polar.projection = ScansatProjection::Polar, polar.scale = 2;
+    double lat = 0, lon = 0;
+    CHECK(!polar.to_body(360, 180, lat, lon));  // between the two discs
+    const ScansatSite site = demo_scansat_site(12.3, -74.5);
+    CHECK(site.lat == 12.3 && site.lon == -74.5);
+}
+
+TEST(scansat_control_lists_points_nearest_first_and_steps_the_zoom_focus) {
+    std::string error;
+    const auto parsed = parse_scansat_report(scansat_fixture("scansat_report_v1.txt"), &error);
+    CHECK(parsed.has_value());
+    if (!parsed) return;
+    const ScansatReport& r = *parsed;
+    const double radius = 600000;
+    // POINTS OF INTEREST, nearest the vessel (12.3 N 74.6 W) first: KSC, the landing target, the waypoint, the
+    // anomaly not yet identified.
+    const auto rows = scansat_poi_rows(r, radius);
+    CHECK_EQ(int(rows.size()), 4);
+    CHECK_EQ(rows[0].label, "KSC");
+    CHECK_EQ(rows[0].state, "IDENTIFIED");
+    CHECK_EQ(rows[1].state, "TARGET");
+    CHECK_EQ(rows[2].label, "Survey Site Alpha");
+    CHECK_EQ(rows[2].state, "WAYPOINT");
+    CHECK_EQ(rows[3].label, "UNKNOWN ANOMALY");
+    CHECK_EQ(rows[3].state, "DETECTED");
+    CHECK(rows[0].distance && *rows[0].distance > 120e3 && *rows[0].distance < 135e3);  // 12.2 degrees of 600 km
+    CHECK(rows[0].bearing && *rows[0].bearing > 170 && *rows[0].bearing < 190);         // due south
+    CHECK_EQ(scansat_distance(850.0), "850 m");
+    CHECK_EQ(scansat_distance(1234.0), "1.2 km");
+    CHECK_EQ(scansat_distance(1210000.0), "1,210 km");
+    CHECK_EQ(scansat_distance(std::nullopt), "--");
+    CHECK_EQ(scansat_latlon(12.6, -64.2), "12.6 N  64.2 W");
+
+    ScansatControl ctl;
+    auto press = [&](ScansatHit::Kind k, int index = 0) {
+        ScansatHit h;
+        h.kind = k, h.index = index;
+        return ctl.apply(h, &r, radius);
+    };
+    // The zoom starts on the nearest point of interest; PREV / NEXT step the list's order and wrap.
+    auto c = ctl.centre(&r, radius);
+    CHECK(c && c->name == "KSC" && c->locked == "POINT OF INTEREST" && !c->target);
+    CHECK_EQ(press(ScansatHit::Target), scansat_target_command(0.1023, -74.5751));
+    press(ScansatHit::Next);
+    c = ctl.centre(&r, radius);
+    CHECK(c && c->name == "HMI TARGET" && c->target);
+    CHECK_EQ(press(ScansatHit::Target), scansat_clear_command());  // the focus is the target: CLEAR TARGET
+    press(ScansatHit::Prev), press(ScansatHit::Prev);
+    c = ctl.centre(&r, radius);
+    CHECK(c && c->name == "UNKNOWN ANOMALY");
+    // A row of the list, then a point pressed on the map (wrapped into -180..180).
+    ScansatHit row;
+    row.kind = ScansatHit::Poi, row.lat = 8.25, row.lon = -120.5;
+    ctl.apply(row, &r, radius);
+    CHECK(ctl.centre(&r, radius)->name == "SURVEY SITE ALPHA");
+    ScansatHit point;
+    point.kind = ScansatHit::MapPoint, point.lat = 10, point.lon = 190;
+    ctl.apply(point, &r, radius);
+    c = ctl.centre(&r, radius);
+    CHECK(c && c->locked == "MAP POINT" && c->name == "10.0 N  170.0 W");
+    CHECK_NEAR(c->lon, -170, 1e-9);
+    // Zoom 5X to 80X, 20X first; a pan moves the centre a quarter of the inset's width (latitude half that).
+    CHECK_EQ(ctl.zoom(), 20.0);
+    for (int i = 0; i < 4; ++i) press(ScansatHit::ZoomIn);
+    CHECK_EQ(ctl.zoom(), 80.0);
+    for (int i = 0; i < 6; ++i) press(ScansatHit::ZoomOut);
+    CHECK_EQ(ctl.zoom(), 5.0);
+    press(ScansatHit::ZoomIn), press(ScansatHit::ZoomIn);
+    ScansatHit pan;
+    pan.kind = ScansatHit::Pan, pan.dx = 1, pan.dy = -1;
+    ctl.apply(pan, &r, radius);
+    c = ctl.centre(&r, radius);
+    CHECK_NEAR(c->lon, -165.5, 1e-9);
+    CHECK_NEAR(c->lat, 12.25, 1e-9);
+    // VESSEL: the zoom follows the vessel, its request held on a grid of a sixteenth of the inset (1.125 degrees).
+    press(ScansatHit::Vessel);
+    c = ctl.centre(&r, radius);
+    CHECK(c && c->locked == "VESSEL" && c->name == "SCAN SAT 1");
+    CHECK(!ctl.wants(&r, false).map && !ctl.wants(&r, false).zoom);  // hidden: the report only
+    const ScansatWants w = ctl.wants(&r, true);
+    CHECK(w.shown && w.map && w.zoom && w.site);
+    CHECK_EQ(w.map->body, "Kerbin");
+    CHECK(w.map->type == ScansatMapType::Altimetry && w.map->projection == ScansatProjection::Rect);
+    CHECK_EQ(w.map->width, 720);
+    CHECK(w.zoom->projection == ScansatProjection::Rect && w.zoom->zoom == 20 && w.zoom->width == 480);
+    CHECK_NEAR(w.zoom->lat, 12.375, 1e-9);
+    CHECK_NEAR(w.zoom->lon, -74.25, 1e-9);
+    // The map keys.
+    press(ScansatHit::Type, 2), press(ScansatHit::Projection, 2), press(ScansatHit::Colour), press(ScansatHit::Resource);
+    const ScansatWants w2 = ctl.wants(&r, true);
+    CHECK(w2.map->type == ScansatMapType::Biome && w2.map->projection == ScansatProjection::Polar);
+    CHECK(!w2.map->color);
+    CHECK_EQ(w2.map->resource, "Ore");
+    CHECK(w2.zoom->projection == ScansatProjection::Rect);  // the inset is always a rect map
+    ScansatControl bare;
+    ScansatHit ore;
+    ore.kind = ScansatHit::Resource;
+    bare.apply(ore, nullptr);
+    CHECK(!bare.resource);  // no report, no resource to show
+    press(ScansatHit::Overlay, 0), press(ScansatHit::Overlay, 1), press(ScansatHit::Overlay, 2);
+    CHECK(!ctl.track && !ctl.sites && !ctl.waypoints);
+}
+
+TEST(scansat_control_keeps_the_track_and_the_target_answer_and_hides_the_scene_without_scansat) {
+    ScansatReport r;
+    r.body = "Kerbin", r.has_vessel = true, r.lat = 1, r.lon = 2;
+    ScansatControl ctl;
+    ctl.note(r);
+    r.lat = 1.1;  // under a quarter degree: not a new point
+    ctl.note(r);
+    r.lat = 1.5, r.lon = 179.9;
+    ctl.note(r);
+    r.lon = -179.95;  // across the date line, under a quarter degree
+    ctl.note(r);
+    CHECK_EQ(int(ctl.track_points().size()), 2);
+    r.body = "Mun";
+    ctl.note(r);
+    CHECK_EQ(int(ctl.track_points().size()), 1);  // another body: a new track
+    for (int i = 0; i < 700; ++i) r.lon = -179 + i * .5, ctl.note(r);
+    CHECK_EQ(int(ctl.track_points().size()), int(ScansatControl::TRACK_POINTS));
+    // SET TARGET's answer shows for six seconds, once per reply.
+    ScansatReply reply;
+    reply.seq = 1, reply.command = "target.set 1 2", reply.reply = "off";
+    ctl.hear(reply, 10);
+    CHECK(ctl.answer(12) && ctl.answer(12)->reply == "off");
+    CHECK(!ctl.answer(17));
+    ctl.hear(reply, 20);  // the same reply in later samples
+    CHECK(!ctl.answer(21));
+    reply.seq = 2, reply.reply = "ok";
+    ctl.hear(reply, 30);
+    CHECK(ctl.answer(31) && ctl.answer(31)->reply == "ok");
+    // The tab: only once a report says SCANsat is installed.
+    Snapshot s;
+    CHECK(!scansat_available(s));
+    auto missing = std::make_shared<ScansatReport>();
+    missing->status = ScansatReport::Status::Missing;
+    s.scansat = missing;
+    CHECK(!scansat_available(s));
+    s.scansat = std::make_shared<ScansatReport>(r);
+    CHECK(scansat_available(s));
+}
+
+#ifdef KSPHMI_HAVE_ZLIB
+TEST(scansat_poller_reads_the_report_maps_and_site_and_actions_reach_krpc) {
+    // A 4 x 2 map whose PNG goes in 7-byte parts (a dozen calls), framed as SCANsat frames a whole rect map.
+    std::vector<uint8_t> rgb;
+    for (int i = 0; i < 8; ++i) rgb.insert(rgb.end(), {uint8_t(i * 30), 0x40, 0x80, 0xff});  // RGBA in, RGB written
+    const std::vector<uint8_t> png = test_png(4, 2, rgb, false);
+    const std::string hash = fnv1a_hex(png);
+    std::atomic<uint32_t> revision{3};
+    std::atomic<int> reports{0}, map_calls{0}, mode{0};  // mode 1: no SCANsat procedures (older plugin)
+    std::mutex m;
+    std::vector<std::string> requests, actions;
+    const std::string fixture = scansat_fixture("scansat_report_v1.txt");
+    FakeServer server([&](const std::string& proc, const std::vector<std::string>& args) -> FakeResult {
+        if (mode == 1) return {"", false, "No such procedure " + proc};
+        if (proc == "ScansatRevision") return {pb::enc_uint32(revision)};
+        if (proc == "ScansatReport") return ++reports, FakeResult{pb::enc_string(fixture)};
+        if (proc == "ScansatSite")
+            return {pb::enc_string(fmt::str("v1 site lat=%g lon=%g covered=alt_lo elevation=12",
+                                            pb::dec_double(args.at(0)), pb::dec_double(args.at(1))))};
+        if (proc == "ScansatMap") {
+            std::lock_guard<std::mutex> lock(m);
+            requests.push_back(pb::dec_string(args.at(0)));
+            if (++map_calls == 1) return {pb::enc_string("v1 pending progress=0.4")};
+            return {pb::enc_string("v1 map hash=" + hash + " width=4 height=2 bytes=" + std::to_string(png.size()) +
+                                   " projection=rect scale=0.011111 lon_offset=0 lat_offset=0")};
+        }
+        if (proc == "ScansatMapPart") {
+            const std::string h = pb::dec_string(args.at(0));
+            const size_t offset = size_t(pb::dec_sint32(args.at(1)));
+            if (h != hash || offset >= png.size()) return {pb::enc_string("")};
+            const size_t n = std::min<size_t>(7, png.size() - offset);
+            return {pb::enc_string("v1 " + hash + " " + std::to_string(png.size()) + " " + std::to_string(offset) + " " +
+                                   base64(std::vector<uint8_t>(png.begin() + long(offset), png.begin() + long(offset + n))))};
+        }
+        if (proc == "ScansatAction") {
+            std::lock_guard<std::mutex> lock(m);
+            actions.push_back(pb::dec_string(args.at(0)));
+            return {pb::enc_string(actions.back() == "target.clear" ? "off" : "ok")};
+        }
+        return {"", false, "no such procedure " + proc};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1";
+    o.rpc_port = server.rpc_port;
+    o.stream_port = server.stream_port;
+    krpc::Client c(o);
+    ScansatPoller poller(1.0, 5.0, 2.0, 10.0, 30.0);
+    ScansatWants hidden;
+    Snapshot s;
+    poller.poll(c, 0, hidden, s);  // hidden: the report only (the tab shows with SCANsat), no map, no site
+    CHECK(s.scansat && s.scansat->ok() && !s.scansat_map && !s.scansat_site && map_calls == 0);
+    Snapshot again;
+    poller.poll(c, 3, hidden, again);  // within the idle period: no call
+    CHECK(again.scansat == s.scansat && reports == 1);
+    ScansatWants shown;
+    shown.shown = true;
+    shown.map = ScansatMapRequest{};
+    shown.map->body = "Kerbin";
+    shown.map->width = 4, shown.map->height = 2;
+    shown.site = true, shown.site_lat = 1.5, shown.site_lon = -70;
+    Snapshot a;
+    poller.poll(c, 5.1, shown, a);  // SCANsat still drawing
+    CHECK(!a.scansat_map && std::fabs(a.scansat_map_progress - 0.4) < 1e-9);
+    CHECK(a.scansat_site && a.scansat_site->lat == 1.5 && a.scansat_site->elevation && *a.scansat_site->elevation == 12);
+    Snapshot b;
+    poller.poll(c, 5.3, shown, b);  // asked again only after half a second
+    CHECK(map_calls == 1 && !b.scansat_map);
+    Snapshot d;
+    poller.poll(c, 5.7, shown, d);  // drawn: every part within the budget, checked against the hash
+    CHECK(d.scansat_map && d.scansat_map->width == 4 && d.scansat_map->hash == hash && d.scansat_map_progress == -1);
+    if (d.scansat_map) {
+        CHECK_EQ(d.scansat_map->argb[1], 0xff1e4080u);  // the second pixel: (30, 0x40, 0x80)
+        CHECK_EQ(d.scansat_map->request, shown.map->text());
+    }
+    CHECK(poller.parts > 1);
+    Snapshot e;
+    poller.poll(c, 20, shown, e);  // the map held stays until its refresh time
+    CHECK(e.scansat_map == d.scansat_map && map_calls == 2);
+    {
+        std::lock_guard<std::mutex> lock(m);
+        CHECK(requests.size() == 2 && requests[0] == shown.map->text());
+    }
+    revision = 4;
+    Snapshot f;
+    poller.poll(c, 21, shown, f);
+    CHECK_EQ(reports.load(), 2);
+    mode = 1;
+    Snapshot g;
+    poller.poll(c, 22.5, shown, g);  // an older plugin: no report, no maps, why in the problem
+    CHECK(!g.scansat && !g.scansat_problem.empty() && !g.scansat_map);
+    mode = 0;
+    Command set{Command::ScansatAction};
+    set.key = scansat_target_command(1.5, -70);
+    CHECK_EQ(send_scansat(c, set), "ok");
+    set.key = scansat_clear_command();
+    CHECK_EQ(send_command(c, set, 7, "flight"), "SCANsat target.clear: off");
+    std::lock_guard<std::mutex> lock(m);
+    CHECK((actions == std::vector<std::string>{"target.set 1.5 -70", "target.clear"}));
+}
+#endif
 
 // ================================================================================================ CONTRACTS scene
 namespace {

@@ -149,6 +149,10 @@ def read_float(data: bytes) -> float:
     return struct.unpack("<f", data[:4])[0]
 
 
+def read_double(data: bytes) -> float:
+    return struct.unpack("<d", data[:8])[0]
+
+
 FIXTURES = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "hmi-cpp", "tests", "data")
 
 
@@ -348,6 +352,17 @@ def services_message(ksphmi: bool = True) -> K.Services:
             proc.return_type.code = code
             for param in params:
                 proc.parameters.add(name=param).type.code = K.Type.STRING
+            proc.game_scenes.append(K.Procedure.FLIGHT)
+        # The SCANSAT scene (report format v1, shared fixture; tools/kspsim/scansat.py): report, site, maps, target.
+        for name, code, params in (("ScansatRevision", K.Type.UINT32, ()), ("ScansatReport", K.Type.STRING, ()),
+                                   ("ScansatSite", K.Type.STRING, (("lat", K.Type.DOUBLE), ("lon", K.Type.DOUBLE))),
+                                   ("ScansatMap", K.Type.STRING, (("request", K.Type.STRING),)),
+                                   ("ScansatMapPart", K.Type.STRING, (("hash", K.Type.STRING), ("offset", K.Type.SINT32))),
+                                   ("ScansatAction", K.Type.STRING, (("command", K.Type.STRING),))):
+            proc = flight.procedures.add(name=name)
+            proc.return_type.code = code
+            for param, ptype in params:
+                proc.parameters.add(name=param).type.code = ptype
             proc.game_scenes.append(K.Procedure.FLIGHT)
     sc = services.services.add(name="SpaceCenter")
     for cls in ("Vessel", "Orbit", "CelestialBody", "Flight", "ReferenceFrame", "Control", "Node", "DockingPort",
@@ -722,6 +737,21 @@ class KrpcServer:
             action = read_string(args.get(0, b"\x00"))
             reply = sim.mechjeb.action(action)
             log.info("MechJebAction %s: %s", action, reply)
+            return enc_string(reply)
+        if proc == "ScansatRevision":
+            return varint(sim.scansat.revision)
+        if proc == "ScansatReport":
+            return enc_string(sim.scansat.report())
+        if proc == "ScansatSite":
+            return enc_string(sim.scansat.site(read_double(args.get(0, b"\x00" * 8)), read_double(args.get(1, b"\x00" * 8))))
+        if proc == "ScansatMap":
+            return enc_string(sim.scansat.map(read_string(args.get(0, b"\x00"))))
+        if proc == "ScansatMapPart":
+            return enc_string(sim.scansat.map_part(read_string(args.get(0, b"\x00")), read_sint32(args.get(1, b"\x00"))))
+        if proc == "ScansatAction":
+            command = read_string(args.get(0, b"\x00"))
+            reply = sim.scansat.action(command)
+            log.info("ScansatAction %s: %s", command, reply)
             return enc_string(reply)
         values = [read_float(args.get(i, b"\x00" * 4)) for i in range(6)]
         if proc == "SetAxes":

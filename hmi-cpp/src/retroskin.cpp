@@ -1,4 +1,5 @@
 #include "retroskin.hpp"
+#include "scansatscene.hpp"
 #include "retro_pixel.hpp"
 #include "retro_bit16.hpp"
 
@@ -709,6 +710,8 @@ void RetroSkin::draw(const Snapshot& s, double now) {
     if (d_.vessel_scene(s)) key = size + ":vessel" + (s.eva() ? ":eva" : "");
     if (d_.map_scene(s)) key = size + ":map";
     if (d_.cameras_scene(s)) key = size + ":cameras";
+    if (d_.scansat_scene(s)) key = size + ":scansat";
+    if (s.state == State::Flight) key += ":tabs" + std::to_string(c.scene_mask);  // SCANSAT's tab comes and goes
     if (tracking_shown(s)) key += ":fleet";
     key += crt ? ":crt" : ":flat";
     if ((!panel_ || key != key_) && (now - failed_at_ >= 1.0 || now < failed_at_)) {
@@ -790,6 +793,9 @@ void RetroSkin::paint(Canvas& c, bool art, const Snapshot& s, double now) {
         paint_glance_scene(c, art, s, painter, now);
     } else if (d_.cameras_scene(s)) {
         paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
+    } else if (d_.scansat_scene(s)) {
+        paint_scansat_scene(c, art, s, painter, d_.scansat_view(s, now),
+                            [&](int slot, const Rect& r, const ScansatMap& m) { d_.scansat_image(slot, r, m); });
     } else if (s.state == State::Flight)
         flight(c, art, s, now);
     else if (s.state == State::NoVessel && s.scene == "vab" && s.ship) {

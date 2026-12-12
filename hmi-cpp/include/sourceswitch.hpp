@@ -70,6 +70,7 @@ public:
     void set_contracts(bool shown) override;
     void set_map(bool shown) override;
     void set_docking(bool shown) override;
+    void set_scansat(const ScansatWants& wants) override;
     std::string game_address() override;
     /// The target now in use (any thread).
     ScreenTarget target() const;
@@ -96,6 +97,7 @@ private:
     int switches_ = 0;                          ///< mutex_
     bool cockpit_ = false, mechjeb_ = false, contracts_ = false, map_ = false, docking_ = false;  ///< mutex_
     Held held_;                                                                                  ///< mutex_
+    ScansatWants scansat_;                                                                       ///< mutex_
 };
 
 }  // namespace ksphmi

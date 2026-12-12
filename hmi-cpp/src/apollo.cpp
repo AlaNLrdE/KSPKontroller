@@ -24,6 +24,7 @@
 #include "navball.hpp"
 #include "orbitart.hpp"
 #include "contractscene.hpp"
+#include "scansatscene.hpp"
 #include "dockingscene.hpp"
 #include "events.hpp"
 #include "orbitscene.hpp"
@@ -968,6 +969,7 @@ std::pair<int, int> stage_rows(const Snapshot& s) {
 ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
     Key k;
     k.w = d_.w(), k.h = d_.h();
+    k.scenes = d_.canvas().scene_mask;
     if (touch_panel_shown(d_.canvas(), s)) {
         k.screen = TOUCH_PANEL, k.scene = touch_panel_key(s);
     } else if (d_.cockpit_scene(s)) {
@@ -988,6 +990,8 @@ ApolloSkin::Key ApolloSkin::key_for(const Snapshot& s) const {
         k.screen = MAP_SCENE;
     } else if (d_.cameras_scene(s)) {
         k.screen = CAMERAS_SCENE;
+    } else if (d_.scansat_scene(s)) {
+        k.screen = SCANSAT_SCENE;
     } else if (s.state == State::Flight) {
         k.screen = FLIGHT;
         // no staging, throttle, node or SAS art for a kerbal; S-022: its card on the left under a collapsed NEXT EVENTS
@@ -1062,6 +1066,8 @@ void ApolloSkin::build(const Key& key, const Snapshot& s) {
                 map_scene(art, true, s, 0);
             else if (key.screen == CAMERAS_SCENE)
                 cameras_scene(art, true, s, 0);
+            else if (key.screen == SCANSAT_SCENE)
+                scansat_scene(art, true, s, 0);
             else if (key.screen == FACILITY)
                 facility(art, true, s);
             else if (key.screen == VAB)
@@ -1147,6 +1153,12 @@ void ApolloSkin::cameras_scene(Canvas& c, bool art, const Snapshot& s, double no
     paint_cameras_scene(c, art, s, painter, art ? nullptr : d_.cameras(), now, [&](const Rect& r) { d_.camera_image(r); });
 }
 
+void ApolloSkin::scansat_scene(Canvas& c, bool art, const Snapshot& s, double now) {
+    InstrumentCockpitPainter painter;
+    paint_scansat_scene(c, art, s, painter, d_.scansat_view(s, now),
+                        [&](int slot, const Rect& r, const ScansatMap& m) { d_.scansat_image(slot, r, m); });
+}
+
 void ApolloSkin::draw(const Snapshot& s, double now) {
     PaletteScope scope(steampunk_);
     Canvas& c = d_.canvas();
@@ -1196,6 +1208,8 @@ void ApolloSkin::draw(const Snapshot& s, double now) {
         map_scene(c, false, s, now);
     else if (key.screen == CAMERAS_SCENE)
         cameras_scene(c, false, s, now);
+    else if (key.screen == SCANSAT_SCENE)
+        scansat_scene(c, false, s, now);
     else if (key.screen == FACILITY)
         facility(c, false, s);
     else if (key.screen == VAB)
@@ -1262,7 +1276,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
             return;
         }
         std::string title = "KSP KONTROLLER", subtitle = "FLIGHT DATA DISPLAY";
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE || screen == SCANSAT_SCENE)) {
             title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
             subtitle = upper(s.body) + " / " + upper(fmt::situation(s.situation));
         } else if (screen == VAB && s.ship) {
@@ -1290,7 +1304,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         }
         // SP-19 / SIM-07 (visual QA 2026-12-06): outside flight the game's clock comes with the fleet report (the SPACE
         // PROGRAM panel's DATE); "--" only when neither is known.
-        const bool flying = screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE;
+        const bool flying = screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE || screen == SCANSAT_SCENE;
         const std::string clock = flying ? fmt::clock(s.ut, day_hours_)
                                   : s.fleet && std::isfinite(s.fleet->ut) && s.fleet->ut > 0 ? fmt::clock(s.fleet->ut, day_hours_)
                                                                                              : "--";
@@ -1369,7 +1383,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
         screw(c, p.x + .9 * u, p.bottom() - .9 * u, sr, 2.7),
             screw(c, p.right() - .9 * u, p.bottom() - .9 * u, sr, 1.1);
         if (steam_art) steam_art->panel(p, 1.7 * u);
-        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
+        if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE || screen == SCANSAT_SCENE)) {
             label(c, "UNIVERSAL TIME", 1.5f, g.ut_x, 1.1 * u);
             instrument_window(c, g.ut_x, g.ut_y, g.ut);
             static const char* names[] = {"YR", "DAY", "HR", "MIN", "SEC"};
@@ -1387,7 +1401,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     // name plate: engraved white on black, uppercase
     const double room = p.w - 3.6 * u;
     std::string title, line2;
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE || screen == SCANSAT_SCENE)) {
         title = upper(s.vessel.empty() ? "Unnamed vessel" : s.vessel);
         line2 = upper(s.body) + "   \xC2\xB7   " + upper(fmt::situation(s.situation));
     } else if (screen == VAB && s.ship) {
@@ -1401,7 +1415,7 @@ void ApolloSkin::header(Canvas& c, bool art, const Snapshot& s, double now, int 
     float tu = fit(c, {title}, 3.6f, room), lu = fit(c, {line2}, 2.1f, room);
     label(c, title, std::max(tu, 2.0f), p.x + 1.8 * u, p.y + 1.1 * u, Anchor::TopLeft, palette.INK, false);
     label(c, line2, std::max(lu, 1.4f), p.x + 1.8 * u, p.y + 5.3 * u, Anchor::TopLeft, palette.DIM_INK, false);
-    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE)) {
+    if ((screen == FLIGHT || screen == COCKPIT || screen == MECHJEB || screen == ORBIT || screen == CONTRACTS || screen == GLANCE_SCENE || screen == VESSEL_SCENE || screen == MAP_SCENE || screen == CAMERAS_SCENE || screen == DOCKING_SCENE || screen == SCANSAT_SCENE)) {
         std::string clock = fmt::clock(s.ut, day_hours_);
         clock.erase(std::remove_if(clock.begin(), clock.end(), [](char ch) { return ch == 'Y' || ch == 'D'; }),
                     clock.end());

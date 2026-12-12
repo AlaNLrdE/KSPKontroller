@@ -127,6 +127,8 @@
     <Compile Include="CameraFormat.cs" />
     <Compile Include="CameraStream.cs" />
     <Compile Include="CameraSeamFix.cs" />
+    <Compile Include="ScansatFormat.cs" />
+    <Compile Include="ScansatBridge.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Target Name="CheckKspReferences" BeforeTargets="ResolveAssemblyReferences">

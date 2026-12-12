@@ -32,6 +32,7 @@
 #include "mapscene.hpp"
 #include "dockingscene.hpp"
 #include "contractscene.hpp"
+#include "scansatscene.hpp"
 #include "events.hpp"
 #include "camerascene.hpp"
 #include "theme.hpp"
@@ -947,6 +948,8 @@ Display::~Display() {
     if (descent_map_) gpu::destroy(descent_map_);
     if (wire_texture_) gpu::destroy(wire_texture_);
     if (camera_texture_) gpu::destroy(camera_texture_);
+    for (SDL_Texture* t : scansat_texture_)
+        if (t) gpu::destroy(t);
     if (model_atlas_) gpu::destroy(model_atlas_);
     if (model_target_) gpu::destroy(model_target_);
     free_layer();
@@ -982,7 +985,14 @@ void Display::release_unused() {
         camera_tw_ = camera_th_ = 0;
         camera_uploaded_ = nullptr;
     }
-    map_drawn_ = model_target_used_ = camera_drawn_ = false;
+    if (!scansat_drawn_ && (scansat_texture_[0] || scansat_texture_[1])) {
+        c_.flush();
+        for (size_t i = 0; i < scansat_texture_.size(); ++i) {
+            if (scansat_texture_[i]) gpu::destroy(scansat_texture_[i]), scansat_texture_[i] = nullptr;
+            scansat_tw_[i] = scansat_th_[i] = 0, scansat_uploaded_[i].clear();
+        }
+    }
+    map_drawn_ = model_target_used_ = camera_drawn_ = scansat_drawn_ = false;
 }
 
 void Display::draw(const Snapshot& snap, double now) {
@@ -1426,6 +1436,8 @@ void Display::stale_tags(const Snapshot& snap, double now) {
     } else if (cameras_shown_) {
         const CamerasSceneLayout l = cameras_scene_layout(c_);
         panels = {l.view, l.side};
+    } else if (scansat_shown_) {
+        panels = {scansat_scene_layout(c_).map};  // on the picture: the frames' title rows hold live text
     } else {
         FlightLayout l = flight_layout(c_, skin_ == "apollo" || skin_ == "ksp1" || skin_ == "ksp2" || is_retro_skin(skin_));
         if (skin_ != "classic" && eva_card_left(snap)) {  // S-022: ORBIT spans the row, the card is a left panel
@@ -1478,6 +1490,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     vessel_scene_shown_ = vessel_scene(snap);
     map_shown_ = map_scene(snap);
     cameras_shown_ = cameras_scene(snap);
+    scansat_shown_ = scansat_scene(snap);
     mechjeb_path_ = mechjeb_path(snap);
     navball_.flight_deck = skin_ == "apollo" || skin_ == "ksp2" || is_retro_skin(skin_);
     if (snap.game_art) game_art_ = snap.game_art;  // kept while a sample lacks it (dropped on a source switch: draw())
@@ -1523,6 +1536,7 @@ void Display::draw_skin(const Snapshot& snap, double now) {
     else if (vessel_scene_shown_) vessel_scene_classic(snap);
     else if (map_shown_) map_scene_classic(snap, now);
     else if (cameras_shown_) cameras_classic(snap, now);
+    else if (scansat_shown_) scansat_classic(snap, now);
     else if (snap.state == State::Flight) {
         flight(snap);
         paint_scene_indicator(c_, scene_indicator(c_, "classic"), {Color{26, 30, 34}, Color{48, 56, 66}, ACCENT, VALUE},
@@ -1591,7 +1605,7 @@ std::optional<int> Display::scene_step_hit(int x, int y) const {
 
 std::optional<FlightScene> Display::ribbon_tab_hit(int x, int y) const {
     const bool ribbon = cockpit_shown_ || mechjeb_shown_ || orbit_scene_shown_ || docking_shown_ || vessel_scene_shown_ ||
-                        contracts_shown_ || map_shown_ || cameras_shown_ || glance_shown_;
+                        contracts_shown_ || map_shown_ || cameras_shown_ || glance_shown_ || scansat_shown_;
     if (!ribbon) return std::nullopt;
     if (mechjeb_shown_ && mechjeb_input_ && mechjeb_input_->keypad().is_open()) return std::nullopt;  // modal keypad
     const auto hits = ribbon_tab_hits(c_, skin_);
@@ -1747,6 +1761,62 @@ void Display::glance_classic(const Snapshot& s, double now) {
     ClassicCockpitPainter painter;
     paint_glance_scene(c_, true, s, painter, now);
     paint_glance_scene(c_, false, s, painter, now);
+}
+
+std::optional<ScansatHit> Display::scansat_hit(int x, int y) const {
+    if (!scansat_shown_ || c_.main_of_two) return std::nullopt;  // D-007
+    const auto rows = scansat_report_ && scansat_report_->ok() ? scansat_poi_rows(*scansat_report_, scansat_radius_)
+                                                              : std::vector<ScansatPoiRow>{};
+    return scansat_scene_hit(scansat_scene_layout(c_), scansat_map_.get(), scansat_control().projection, rows, x, y);
+}
+
+ScansatView Display::scansat_view(const Snapshot& s, double now) {
+    ScansatControl& control = scansat_control();
+    if (s.scansat && s.scansat->ok()) control.note(*s.scansat);
+    control.hear(s.scansat_reply, now);
+    scansat_report_ = s.scansat, scansat_map_ = s.scansat_map, scansat_radius_ = s.body_radius;
+    ScansatView v;
+    v.control = &control, v.now = now;
+    if (const auto a = control.answer(now)) v.flash = scansat_reply_text(a->command, a->reply);
+    return v;
+}
+
+void Display::scansat_image(int slot, const Rect& r, const ScansatMap& map) {
+    const size_t i = slot == 1 ? 1 : 0;
+    if (map.width <= 0 || map.height <= 0 || map.argb.size() != size_t(map.width) * size_t(map.height) || r.w <= 0 ||
+        r.h <= 0)
+        return;
+    scansat_drawn_ = true;
+    SDL_Texture*& t = scansat_texture_[i];
+    if (!t || scansat_tw_[i] != map.width || scansat_th_[i] != map.height) {
+        c_.flush();
+        if (t) gpu::destroy(t);
+        t = gpu::create(c_.renderer(), SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, map.width, map.height);
+        scansat_tw_[i] = map.width, scansat_th_[i] = map.height, scansat_uploaded_[i].clear();
+        if (!t) {
+            log::warning("ksphmi.display", fmt::str("SCANsat texture %dx%d not created: ", map.width, map.height) + SDL_GetError());
+            scansat_tw_[i] = scansat_th_[i] = 0;
+            return;
+        }
+        SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+        SDL_SetTextureScaleMode(t, SDL_ScaleModeLinear);
+    }
+    const std::string key = map.request + "|" + map.hash;
+    if (scansat_uploaded_[i] != key) {
+        c_.flush();  // the batch may still hold a copy of the previous picture
+        SDL_UpdateTexture(t, nullptr, map.argb.data(), map.width * 4);
+        scansat_uploaded_[i] = key;
+    }
+    const Canvas::RetroTextures ramp(c_);  // SCANsat's own colours in every skin, as the game shows them
+    c_.image(t, float(r.x), float(r.y), float(r.w), float(r.h));
+}
+
+void Display::scansat_classic(const Snapshot& s, double now) {
+    ClassicCockpitPainter painter;
+    const ScansatView view = scansat_view(s, now);
+    auto image = [&](int slot, const Rect& r, const ScansatMap& m) { scansat_image(slot, r, m); };
+    paint_scansat_scene(c_, true, s, painter, view, image);
+    paint_scansat_scene(c_, false, s, painter, view, image);
 }
 
 void Display::contracts_classic(const Snapshot& s, double now) {

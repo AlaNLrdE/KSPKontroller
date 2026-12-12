@@ -865,6 +865,34 @@ def check_facility_command(ctx):
            "; ".join(problems) if problems else "KSPHMI/1 GO on UDP 50002: plugin, HMI and kspsim agree; off by default")
 
 
+def check_scansat_contract(ctx):
+    """The HMI's SCANSAT scene (plugin 0.19.40.0, docs/hmi.rst "SCANSAT scene"): the plugin (ScansatBridge +
+    ScansatFormat), the HMI (scansat.cpp) and kspsim (scansat.py) read and write the same v1 report, all three test the
+    shared fixture scansat_report_v1.txt, the plugin reads SCANsat only by reflection (no compile-time reference, so
+    SCANsat stays optional), and the shipped config.xml keeps SET TARGET off (HmiScansatTarget 0)."""
+    bridge = read(os.path.join(HMI_PLUGIN_DIR, "ScansatBridge.cs"))
+    project = read(os.path.join(HMI_PLUGIN_DIR, "KSPSerialIO.Hmi.csproj"))
+    hmi = read(os.path.join(HMI_DIR, "src", "scansat.cpp"))
+    sim = read(os.path.join(ROOT, "tools", "kspsim", "scansat.py"))
+    fixture = os.path.join(HMI_DIR, "tests", "data", "scansat_report_v1.txt")
+    problems = []
+    for what, ok in (("ScansatFormat.cs and ScansatBridge.cs compiled into KSPSerialIO.Hmi",
+                      all('Compile Include="%s"' % n in project for n in ("ScansatFormat.cs", "ScansatBridge.cs"))),
+                     ("no compile-time SCANsat reference", "SCANsat" not in project.replace("Scansat", "")),
+                     ("SET TARGET commands in plugin, HMI and kspsim",
+                      all(("target.set" in t or "target\\.set" in t) and "target.clear" in t for t in (bridge + read(os.path.join(HMI_PLUGIN_DIR, "ScansatFormat.cs")),
+                                                                            hmi + read(os.path.join(HMI_DIR, "src", "scansatcontrol.cpp")), sim))),
+                     ("shared fixture tested by plugin, HMI and kspsim", os.path.isfile(fixture) and
+                      "scansat_report_v1.txt" in read(os.path.join(ROOT, "tools", "plugin-shipreport-tests", "ScansatTests.cs")) and
+                      "scansat_report_v1.txt" in read(os.path.join(HMI_DIR, "tests", "test_core.cpp")) and
+                      "scansat_report_v1.txt" in read(os.path.join(ROOT, "tools", "kspsim", "test_kspsim.py"))),
+                     ("shipped config.xml keeps SET TARGET off", '<int name="HmiScansatTarget">0</int>' in read(REPO_CONFIG))):
+        if not ok:
+            problems.append(what)
+    report("FAIL" if problems else "PASS", "hmi: scansat contract",
+           "; ".join(problems) if problems else "SCANSAT report v1: plugin, HMI and kspsim agree; SET TARGET off by default")
+
+
 def check_hmi_cpp_layout(ctx):
     """hmi-cpp keeps .cpp sources in src/ and .hpp/.h headers in include/, nothing else in either."""
     bad = []
@@ -926,7 +954,7 @@ def check_hmi_source_forwarding(ctx):
     source = read(os.path.join(HMI_DIR, "src", "redux_source.cpp"))
     m = re.search(r"^class Source \{.*?^\};", base, re.M | re.S)
     setters = sorted(set(re.findall(r"virtual void (set_\w+)\(", m.group() if m else "")))
-    missing = [n for n in setters if not re.search(r"void %s\(bool \w+\) override;" % n, redux)
+    missing = [n for n in setters if not re.search(r"void %s\([^)]*\) override;" % n, redux)
                or "krpc_->%s(" % n not in source]
     if not setters:
         missing = ["no Source setters found"]
@@ -1677,7 +1705,7 @@ def check_board(ctx):
 
 
 CHECKS = [check_protocol_sizes, check_pins, check_baud, check_versions, check_config_defaults, check_ci_deploy, check_firmware_receiver, check_firmware_matrix, check_button_events, check_plugin_receiver, check_plugin_connection, check_plugin_safety, check_no_direct_debug_log,
-          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_facility_command, check_hmi_cpp_layout, check_tui_deploy, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
+          check_reconnect_guards, check_install, check_install_hmi_service, check_gamedata_snapshot, check_log, check_reconnect_log, check_hmi_context, check_facility_command, check_scansat_contract, check_hmi_cpp_layout, check_tui_deploy, check_hmi_source_forwarding, check_hmi_cpp, check_hmi_intro, check_hmi, check_hmi_render, check_krpc, check_sim, check_ship_report_contract, check_game_art_contract, check_vessel_view_contract, check_editor_modes, check_verify_newlines, check_documentation, check_skill_mirrors, check_hmi_desktop, check_lan_names, check_lan_mdns_single_address, check_git]
 
 
 def main():

@@ -118,6 +118,7 @@ public:
     void set_contracts(bool shown) override;
     void set_map(bool shown) override;
     void set_docking(bool shown) override;
+    void set_scansat(const ScansatWants& wants) override;
     /// The kRPC fallback's address (KSP 1): the CAMERAS channel's host; "" without the fallback.
     std::string game_address() override;
 
@@ -136,6 +137,7 @@ private:
     bool map_ = false;                    ///< the MAP VIEW scene is shown; passed to a fallback (input_mutex_)
     bool contracts_ = false;              ///< the CONTRACTS scene is shown; passed to a fallback (input_mutex_)
     bool docking_ = false;                ///< the DOCKING scene is shown; passed to a fallback (input_mutex_)
+    ScansatWants scansat_;                ///< what the SCANSAT scene wants; passed to a fallback (input_mutex_)
     std::vector<Command> commands_;       ///< keyboard commands for the Redux thread (input_mutex_)
     Held held_;                           ///< held keys as the display thread last saw them (input_mutex_)
     Held sent_;                           ///< held keys last sent (Redux thread)

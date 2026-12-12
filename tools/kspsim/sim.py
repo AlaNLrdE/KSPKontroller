@@ -9,6 +9,7 @@ import time
 
 from . import facility, physics, ships
 from .mechjeb import MechJebSim
+from .scansat import ScansatSim
 
 log = logging.getLogger("kspsim")
 
@@ -68,6 +69,9 @@ class Simulator:
         # MechJeb behind KSPHMIFlight.MechJeb* (the HMI's MechJeb scene): the shared fixture's values, Set validation
         # and engage/disengage/timed launch actions (tools/kspsim/mechjeb.py).
         self.mechjeb = MechJebSim()
+        # SCANsat behind KSPHMIFlight.Scansat* (the HMI's SCANSAT scene): the shared fixture's report, synthetic maps and
+        # sites, the target actions (tools/kspsim/scansat.py).
+        self.scansat = ScansatSim()
         self.warp = warp
         self.ut = 0.0
         # The HMI DOCKING scene (kspsim --docking): UT when the synthetic approach to "Demo Station" began, None = off.

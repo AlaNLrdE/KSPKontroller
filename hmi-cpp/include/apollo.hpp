@@ -51,16 +51,18 @@ public:
     Rect change_slot(Canvas& c) const;
 
 private:
-    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE, GLANCE_SCENE, TOUCH_PANEL };
+    enum Screen { FLIGHT, FACILITY, WAITING, NO_VESSEL, VAB, COCKPIT, MECHJEB, ORBIT, CONTRACTS, VESSEL_SCENE, MAP_SCENE, CAMERAS_SCENE, DOCKING_SCENE, GLANCE_SCENE, TOUCH_PANEL, SCANSAT_SCENE };
     struct Key {
         int w = 0, h = 0, screen = -1;
         std::string scene;
         std::vector<std::string> resource_names;
         std::vector<int> resources;  // index in the resource names * 4 + state
         int stage_rows = 0, stage_active = -1;  // R-016: STAGING frames only for these rows, ACTIVE/PENDING legends
+        uint32_t scenes = 0;  // Canvas::scene_mask: the ribbon's tabs (SCANSAT's comes and goes with SCANsat)
         bool operator==(const Key& o) const {
             return w == o.w && h == o.h && screen == o.screen && scene == o.scene && resources == o.resources &&
-                   resource_names == o.resource_names && stage_rows == o.stage_rows && stage_active == o.stage_active;
+                   resource_names == o.resource_names && stage_rows == o.stage_rows && stage_active == o.stage_active &&
+                   scenes == o.scenes;
         }
     };
     Key key_for(const Snapshot& s) const;
@@ -95,6 +97,7 @@ private:
     void vessel_scene(Canvas& c, bool art, const Snapshot& s);
     void map_scene(Canvas& c, bool art, const Snapshot& s, double now);
     void cameras_scene(Canvas& c, bool art, const Snapshot& s, double now);
+    void scansat_scene(Canvas& c, bool art, const Snapshot& s, double now);
     /// The shared ORBIT drawing inside `well` with this skin's planet material and lettering.
     void orbit_view(Canvas& c, const Rect& well, const Snapshot& s);
 
