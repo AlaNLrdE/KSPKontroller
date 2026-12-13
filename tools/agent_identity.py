@@ -289,7 +289,7 @@ def resolve(cwd=None, env=None, system=None):
         elif toml is None:
             raise ResolutionError('no %s at the worktree top (%s) and no AGENT_IDENTITY' % (TOML, top or cwd))
         elif out['host'] is None:
-            raise ResolutionError('no host file: write the host word (pc, mac, pi) to %s' % (state / HOST_FILE))
+            raise ResolutionError('no host file: write the host word (pc, mac, pi, alienware) to %s' % (state / HOST_FILE))
         else:
             out['identities'] = [match(entries, out['host'], out['scope'], out['branch'])]
             out['source'] = str(toml)

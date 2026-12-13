@@ -1070,10 +1070,21 @@ class HubTest(unittest.TestCase):
         p = daemon.load_profile(self.root, self.config, identity, tools=self.tools, system='linux')
         return daemon.allowed_tools(self.root, self.config, p), p['deny'], p
 
+    def test_hosts_match_the_mailbox(self):
+        mailbox = load('agent_mailbox')  # the source of truth for mailbox hosts
+        self.assertEqual(daemon.HOSTS, mailbox.HOSTS)
+        self.assertEqual(installer.HOSTS, mailbox.HOSTS)
+
     def test_hub_identities(self):
         self.assertTrue(daemon.is_hub('pc-hub'))
         self.assertFalse(daemon.is_hub('pc-claude'))
         self.assertFalse(daemon.is_hub('ksp-hub'))  # not a host
+        self.assertTrue(daemon.is_hub('alienware-hub'))  # fourth host (user decision 2026-12-13)
+        self.assertFalse(daemon.is_hub('alienware-claude'))
+        self.assertFalse(daemon.is_hub('foo-hub'))
+        self.assertTrue(installer.is_hub('alienware-hub'))
+        self.assertFalse(installer.is_hub('foo-hub'))
+        self.assertEqual(daemon.default_profile('alienware-hub'), 'hub')
         self.assertEqual(daemon.default_profile('pi-hub'), 'pi-hub')
         self.assertEqual(daemon.default_profile('mac-hub', foreign=True), 'hub')
         self.assertEqual(daemon.workspace_repos(self.root), [self.handbook, self.tools])

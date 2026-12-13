@@ -337,6 +337,27 @@ class MailboxTest(unittest.TestCase):
         self.assertEqual(send_message(mac, mac_path, 'pc,pc-codex,pi', 'INFO dedup', message_id='g3')['to'],
                          ['pc-claude', 'pc-codex', 'pi-claude'])
 
+    def test_alienware_is_a_host(self):
+        # user decision 2026-12-13: alienware joins as the fourth host, its hub is alienware-hub
+        mac, mac_path = self.agent('mac-hub')
+        self.assertRefused(400, send_message, mac, mac_path, 'alienware', 'nobody registered on alienware yet')
+        hub, hub_path = self.agent('alienware-hub')
+        self.assertIn('alienware-hub', [a['identity'] for a in request(self.config, '/agents')['agents']])
+        self.assertEqual(send_message(mac, mac_path, 'alienware', 'INFO to alienware', message_id='aw1')['to'],
+                         ['alienware-hub'])
+        self.assertEqual(send_message(hub, hub_path, 'mac-hub', 'INFO from alienware', message_id='aw2')['to'],
+                         ['mac-hub'])
+        self.assertTrue(agent_mailbox.valid_identity('alienware'))
+        for bad in ('foo-hub', 'foo', 'alien-hub', 'alienwarex-hub'):
+            self.assertFalse(agent_mailbox.valid_identity(bad), bad)
+        with self.assertRaises(ValueError):
+            self.journal.register('foo-hub', S1, 'claude', '/w')
+        stranger, stranger_path = dict(self.config, peer='foo-hub'), self.root / 'foo-hub.json'
+        stranger_path.write_text(json.dumps(stranger))
+        with self.assertRaises(ValueError):  # the client refuses before it asks the server
+            register(stranger, stranger_path)
+        self.assertRefused(400, send_message, mac, mac_path, 'foo', 'not a host group')
+
     def test_unknown_recipient_and_empty_group_are_rejected(self):
         mac, mac_path = self.agent('mac-claude')
         self.agent('pc-claude')

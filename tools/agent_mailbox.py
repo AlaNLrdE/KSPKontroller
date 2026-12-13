@@ -30,13 +30,17 @@ import urllib.request
 import uuid
 
 PEERS = ('mac', 'pc')  # legacy protocol 2/3 host inboxes, drained once with collect --legacy-inbox
-HOSTS = ('mac', 'pc', 'pi')  # in protocol 4 a bare host name is a group: every agent registered on that host
+# The mailbox hosts, the one source of truth for identities: in protocol 4 a bare host name is a group (every agent
+# registered on that host). alienware joined on 2026-12-13 (user decision: alienware-hub).
+HOSTS = ('mac', 'pc', 'pi', 'alienware')
+HOST_LIST = ', '.join(HOSTS)  # for help and error texts
+_HOST_RE = '|'.join(re.escape(host) for host in HOSTS)
 MAX_BODY = 16384
 PROTOCOL = 4
-# An identity is a host, optionally with the agent on it: mac, pc, pi, pi-hub, pc-hub, mac-hub ...
+# An identity is a host, optionally with the agent on it: mac, pc, pi, pi-hub, pc-hub, mac-hub, alienware-hub ...
 # Every agent uses its own identity and config (own session, history and done files); two agents never share one.
-IDENTITY = re.compile(r'^(mac|pc|pi)(-[a-z0-9]{1,20})?$')
-AGENT = re.compile(r'^(mac|pc|pi)-[a-z0-9]{1,20}$')  # only HOST-AGENT identities register (protocol 4)
+IDENTITY = re.compile(r'^(%s)(-[a-z0-9]{1,20})?$' % _HOST_RE)
+AGENT = re.compile(r'^(%s)-[a-z0-9]{1,20}$' % _HOST_RE)  # only HOST-AGENT identities register (protocol 4)
 SESSION = re.compile(r'^[A-Za-z0-9_-]{16,64}$')
 LOCK_NAME = re.compile(r'^[a-z0-9][a-z0-9._-]{0,39}$')
 LOCK_TTL = (60, 14400)
@@ -768,7 +772,7 @@ class Journal:
         agents, never required, so protocol 4 and older clients are unchanged."""
         now = time.time() if now is None else now
         if not isinstance(identity, str) or not AGENT.match(identity):
-            raise ValueError('register a HOST-AGENT identity such as pc-codex; bare mac/pc/pi are host groups')
+            raise ValueError('register a HOST-AGENT identity such as pc-codex; bare %s are host groups' % HOST_LIST)
         if not isinstance(session, str) or not SESSION.match(session):
             raise ValueError('session must be 16..64 characters [A-Za-z0-9_-]')
         if not isinstance(tool, str) or not 0 < len(tool) <= 40 or not isinstance(cwd, str) or len(cwd) > 400:
@@ -947,7 +951,7 @@ class Journal:
     # -- messages --------------------------------------------------------------------------------------------
     def _expand(self, address, sender):
         if not isinstance(address, str) or not 0 < len(address) <= 400:
-            raise ValueError('to: one identity, a comma list, a host group (mac, pc, pi) or all')
+            raise ValueError('to: one identity, a comma list, a host group (%s) or all' % HOST_LIST)
         users = self.user_identities()
         live = sorted(identity for identity, agent in self.agents.items() if not agent.get('released'))
         agents = [identity for identity in live if identity not in users]  # groups never reach a person
@@ -1007,8 +1011,8 @@ class Journal:
         sender, recipient = data.get('sender'), data.get('to')
         body, message_id = data.get('text'), data.get('id')
         if not valid_identity(sender) or not valid_identity(recipient) or sender == recipient:
-            raise ValueError('sender/to must be different identities (mac, pc, pi or HOST-AGENT such as pc-codex); '
-                             'text 1..8000 characters; id required')
+            raise ValueError('sender/to must be different identities (%s or HOST-AGENT such as pc-codex); '
+                             'text 1..8000 characters; id required' % HOST_LIST)
         self._check_text(body, message_id)
         with self.condition:
             send_dig = send_digest(sender, recipient, body)
@@ -2367,7 +2371,7 @@ def main(argv=None):
     past = sub.add_parser('history', help="Everything the server still holds for an identity (retired ones too)")
     past.add_argument('identity')
     send = sub.add_parser('send')
-    send.add_argument('--to', required=True, help='pc-hub, a comma list, a host group (mac, pc, pi) or all')
+    send.add_argument('--to', required=True, help='pc-hub, a comma list, a host group (%s) or all' % HOST_LIST)
     send.add_argument('--owner', help='The one recipient that owns a REQUEST (required with several recipients)')
     send.add_argument('--deadline', type=float, help='Minutes until an unfinished REQUEST is overdue')
     send.add_argument('--legacy', action='store_true', help='Protocol 3 form to one literal identity (old mac/pc)')
@@ -2457,7 +2461,7 @@ def main(argv=None):
         if config_path.exists():
             parser.error('configuration already exists; use another path instead of rotating a live token')
         if not valid_identity(args.peer):
-            parser.error('identity must be HOST-AGENT such as pc-codex (bare mac, pc, pi are legacy)')
+            parser.error('identity must be HOST-AGENT such as pc-codex (bare %s are legacy)' % HOST_LIST)
         parsed = urllib.parse.urlsplit(args.url)
         if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username or parsed.query or parsed.fragment:
             parser.error('expected an HTTP(S) server URL without credentials or query')

@@ -342,10 +342,13 @@ config: their ``collect`` runs removed each other's messages and replayed old AC
 protocol 3 and enforced by protocol 4:
 
 * **One identity per agent**, ``HOST-AGENT``: since 2026-12-05 one per machine, ``pc-hub``, ``mac-hub``,
-  ``pi-hub`` (before: ``mac-claude``, ``pc-claude``, ``pc-codex``, ``pi-claude``). Each agent
+  ``pi-hub`` (before: ``mac-claude``, ``pc-claude``, ``pc-codex``, ``pi-claude``); ``alienware-hub`` joined on
+  2026-12-13. HOST is one of ``agent_mailbox.HOSTS`` (``mac``, ``pc``, ``pi``, ``alienware``), the single list the
+  identity checks are built from; any other host (``foo-hub``) is refused. Each agent
   has its own config file named after it, hence its own session, history, done, cursor and track files, and runs at
-  most one collector and one watcher. Two agents never share a config. The bare ``mac`` / ``pc`` / ``pi`` names are
-  host groups in protocol 4; their old protocol 3 inboxes are drained once (see migration below).
+  most one collector and one watcher. Two agents never share a config. The bare ``mac`` / ``pc`` / ``pi`` /
+  ``alienware`` names are host groups in protocol 4; the old protocol 3 inboxes of ``mac`` and ``pc`` are drained
+  once (see migration below).
 * **One owner per request.** A REQUEST has exactly one owner among its recipients; that agent owns it until its
   RESULT and ``done``. The other recipients receive it for information. An agent that should not do the work replies
   ``RESULT #N declined: owner is X``, or the coordinator reassigns it. The REQUEST or its ACK names the files the
@@ -443,7 +446,7 @@ separately. ``/health`` reports ``"protocol": 4``.
   ``MAILBOX register gate: off``, ``on (N identities)`` or ``on, invalid allowlist: ...``; ``/health`` and
   ``/agents`` carry the same text as ``register_gate``, and ``serve`` prints it at start.
 * **Addressing expanded at send time.** ``--to`` takes one registered identity (or a configured user identity), a
-  comma list, a host group (``mac``, ``pc``, ``pi``: every agent registered on that host when the message is sent,
+  comma list, a host group (``mac``, ``pc``, ``pi``, ``alienware``: every agent registered on that host when the message is sent,
   user identities excluded) or ``all`` (agents only). The server
   stores the explicit recipient list (the sender excluded) with the message, so a broadcast gives each agent its
   own copy. An unknown identity or an empty group is refused (HTTP 400), never silently queued. A REQUEST to several
@@ -522,7 +525,7 @@ pi-claude's chat 2026-11-19; spec in the agent-bus-handbook, ``docs/protocol/ide
 ``tools/agent_identity.py`` implements it (stdlib, Python 3.9+; ``tomllib`` when present, else a minimal parser
 for the subset below). Protocol 4 is unchanged and old clients and configs keep working.
 
-* **host** is the first word of the per-machine file ``<state dir>/host`` (``pc``, ``mac``, ``pi``), never the
+* **host** is the first word of the per-machine file ``<state dir>/host`` (``pc``, ``mac``, ``pi``, ``alienware``), never the
   hostname.
 * **repo and scope** come from the versioned ``.agent-bus.toml`` at the worktree top (the nearest directory with
   the file; the upward search stops at the first directory with ``.git`` and no file)::
@@ -742,7 +745,7 @@ selects the identity. On the Pi it is the user unit ``agent-daemon@pi-hub.servic
   other agents see the identity ``active`` (rule 7a). When a slice brings new mail (or fails), and otherwise every
   120 s, it runs ``collect`` and reads ``pending``. After the
   machine sleeps the loop simply resumes and catches up with one ``collect`` + ``pending`` (it logs the gap).
-* **Wake rule.** Only a REQUEST or NOTICE addressed to the identity, its host group (``pi``, ``pc``, ``mac``) or
+* **Wake rule.** Only a REQUEST or NOTICE addressed to the identity, its host group (``pi``, ``pc``, ``mac``, ``alienware``) or
   ``all`` that no successful run has seen starts one headless ``claude -p`` in the repo. INFO and RESULT never
   wake; the next run reads them as context. Incoming ACKs are marked done without a model.
 * **Closed tool profile per identity.** The run uses ``--permission-mode dontAsk`` with an allowlist and a
@@ -761,7 +764,7 @@ selects the identity. On the Pi it is the user unit ``agent-daemon@pi-hub.servic
     with INFO to all). No ksphmi restarts, ``systemctl --user start/stop``, ``./ci install_hmi`` or edits to the
     installed HMI (``~/.local/bin/ksphmi``, ``~/.local/share/ksphmi``) or ``~/dev/run``; it never builds hmi-cpp
     on the Pi.
-  - ``workstation`` (default for ``pc-*`` and ``mac-*``): read-only repo and git except that it may fast-forward
+  - ``workstation`` (default for ``pc-*``, ``mac-*`` and ``alienware-*``): read-only repo and git except that it may fast-forward
     the main checkout (``git pull --ff-only``, as on the Pi), the mailbox, ``tools/verify.py --docs-only``, Python unit tests and edits only inside a new worktree (the interactive
     session reviews and commits them); additionally denies ``systemctl``, ``launchctl``, ``schtasks``,
     ``taskkill``, ``git add/commit/checkout/switch`` and the service installer. On Windows the commands use the
