@@ -10,7 +10,9 @@
   mass, height and width against the launch pad/runway level, cost against the funds; none in sandbox, no cost in
   science mode. New optional lines `chk=` and `lim=` in format v1 (older readers skip them); no chk= line for an
   empty craft or when the tests throw (logged once). Format tested against hmi-cpp/tests/data/ship_report_checklist.txt
-  in tools/plugin-shipreport-tests. Needs a game check.
+  in tools/plugin-shipreport-tests. Needs a game check. Build fix before any deploy (no version bump: this version
+  never built where KSP is installed): `EditorChecks.cs` lacked `using RUI.Algorithms;` for KSP's
+  `SCCFlowGraphUCFinder`, so KSPSerialIO.Hmi did not compile (machines without KSP skip that project).
 * **0.19.39.0**: 20261211
   Ctrl + numpad 1-8 choose the HMI's skin again (user, 2026-12-11: "Re-enable the key combination of Ctrl + numpad
   (0 to n) to change skins"): 1 Classic, 2 Apollo, 3 Steampunk, 4 KSP1, 5 KSP2, 6 Terminal, 7 8-bit, 8 16-bit. They
