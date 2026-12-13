@@ -230,6 +230,11 @@ The default backslash path is shell-quoted by `docs/conf.py` and Java can receiv
 - kRPC 0.7.0's DLLs are built for the .NET 4 runtime (mscorlib 4.0, checked with `dnfile`): anything referencing
   `KRPC.Core.dll` cannot target .NET 3.5. KSPSerialIO.Hmi targets v4.7.1 (`build/refasm-net471`) and compiles
   against the install's `KSP_x64_Data/Managed` (the repo's `Includes/` are pre-1.7: no `VesselDeltaV`).
+- `./ci build_KSPSerialIO` skips KSPSerialIO.Hmi with only a WARNING when no KSP install is found, so a branch
+  built on a machine without KSP can merge with a compile error there (2026-12-13: 0.19.40.0 `EditorChecks.cs`
+  used `SCCFlowGraphUCFinder` without `using RUI.Algorithms;`). Build with `KSPDIR` set before merging any
+  KSPSerialIO.Hmi change. Find a KSP type's namespace with `strings -a .../Assembly-CSharp.dll | grep -n Type`
+  (the namespace string sits just before the type names) and confirm by compiling.
 - kRPC 0.7.0 has `GameScene.Editor` (= EditorVAB | EditorSPH); service attributes are in `KRPC.Core.dll`
   (`KRPC.Service.Attributes`). kRPC declares no `KSPAssembly`, so no `KSPAssemblyDependency` on it. Its own
   validation can be run outside KSP: load the DLL and call `KRPC.Service.Scanner.Scanner.GetServices(errors)` by
