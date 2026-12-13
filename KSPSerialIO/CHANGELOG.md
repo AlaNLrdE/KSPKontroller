@@ -1,5 +1,18 @@
 # Changelog
 
+* **0.19.42.0**: 20261213
+  Linux PC host (the PC moves from Windows 11 + WSL2 to Kubuntu 26.04; KSP runs mostly under Steam Proton, sometimes
+  native). Port discovery: under Proton wine may create `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` without any value, which
+  used to mean "no port at all"; an empty key now falls back to `SerialPort.GetPortNames()` (a key with only Bluetooth
+  values still does not). A native Linux game (`KSP.x86_64`) also probes `/dev/ttyACM*` and `/dev/ttyUSB*` (the
+  UNO R4 is `/dev/ttyACM0`), which an old Mono's `GetPortNames` may miss. The merge is `KSPSerialIO.SerialPortList`
+  (plain C#, tested in tools/plugin-shipreport-tests). KSP.log: `KSPSerialIO[LINK] the registry lists no serial
+  port; using SerialPort.GetPortNames()` (once). The perf line's memory API (psapi/kernel32) is absent on native
+  Linux and macOS: the first failure logs `KSPSerialIO: perf memory: no Windows API on this platform` once and is
+  never retried; `ws_mb` then comes from `Process.WorkingSet64`, `private_mb=-1`. KSPSerialIO.Hmi.csproj finds the
+  game's assemblies in `KSP_Data/Managed` (native Linux) or the macOS app bundle when `KSP_x64_Data/Managed` is
+  missing. Windows behaviour is unchanged.
+  Needs a game check on the Linux PC (Proton and native) with the board on /dev/ttyACM0.
 * **0.19.40.0**: 20261212
   The editor ship report carries a pre-launch checklist and the facility limits (VAB phase 2, docs/hmi.rst
   "Pre-launch checklist"; user, 2026-12-12: checklist on both screens). `EditorChecks` runs KSP's own Engineer's

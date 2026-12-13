@@ -44,6 +44,12 @@ description: How to reach, deploy, diagnose and change the Raspberry Pi 4 flight
   builds in WSL with Ubuntu's cross g++ 13 and Ninja, both unpacked without root (WSL here has no sudo). Measured:
   22 s cold, 6 s for one .cpp, 4 s no-op, against minutes on the Pi. Keep the WSL build tree on ext4
   (~/.cache/ksphmi-cross/...): on /mnt/c the same build took 108 s cold and 26 s as a no-op.
+- Kubuntu 26.04 PC (2026-12-06, docs/building.rst "Linux PC host"): cross-build inside an Ubuntu 24.04 distrobox
+  (`distrobox create --name ksp-cross --image ubuntu:24.04`, then `distrobox enter ksp-cross -- ./ci deploy_hmi`
+  from the checkout). Why: `hmi_unpack_debs` runs `apt-get download` of Ubuntu 24.04's g++-13 cross debs against the
+  host's archive, and 26.04's own aarch64 g++ is newer than the Pi's gcc 14 (readelf GLIBCXX check fails). Never
+  install `g++-aarch64-linux-gnu` on the 26.04 host: `hmi_cross_env` prefers an installed compiler. The box shares
+  $HOME, so the checkout, `~/.ssh` (alias `ksphmi`) and caches are the same. Not yet tried on the real PC.
 - Cross gotchas: Debian 13's `asm/*.h` links point into usr/lib/linux/uapi, and `libm.so` is a linker script naming
   libmvec.so.1. The sysroot needs both, plus a `lib -> usr/lib` link. g++ 13's own libstdc++ headers are used;
   its binaries need at most GLIBCXX_3.4.30 (the Pi has 3.4.33), and the readelf ABI check guards that.

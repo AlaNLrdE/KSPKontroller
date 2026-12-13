@@ -24,5 +24,6 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\GameArtFormat.cs" Link="GameArtFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO\HmiSceneCommand.cs" Link="HmiSceneCommand.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO\HmiNumpadRemote.cs" Link="HmiNumpadRemote.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO\SerialPortList.cs" Link="SerialPortList.cs" />
   </ItemGroup>
 </Project>

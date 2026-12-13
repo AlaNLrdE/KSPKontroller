@@ -21,6 +21,39 @@ def find_bash():
     return shutil.which('bash')
 
 
+class KspRunningTest(unittest.TestCase):
+    """ci's pgrep_ksp on native Linux/macOS: a match is running, no match is closed, anything else dies (2026-12-06)."""
+
+    def run_check(self, pgrep_body):
+        bash = find_bash()
+        if bash is None or os.name == 'nt':
+            self.skipTest('needs a POSIX bash with a fake pgrep on PATH')
+        ci = (ROOT / 'ci').read_text(encoding='utf-8')
+        helper = re.search(r'^pgrep_ksp\(\) \{\n.*?^\}', ci, re.M | re.S)
+        self.assertIsNotNone(helper)
+        with tempfile.TemporaryDirectory() as directory:
+            fake_bin = Path(directory)
+            if pgrep_body is not None:
+                (fake_bin / 'pgrep').write_text('#!/bin/sh\n' + pgrep_body + '\n')
+                (fake_bin / 'pgrep').chmod(0o755)
+            script = ('die() { printf "%s\\n" "$*" >&2; exit 9; }\n' + helper.group() +
+                      '\nif pgrep_ksp; then echo running; else echo closed; fi\n')
+            env = dict(os.environ, PATH=str(fake_bin))
+            return subprocess.run([bash, '--noprofile', '--norc', '-c', script], env=env,
+                                  capture_output=True, text=True, timeout=10)
+
+    def test_match_and_no_match(self):
+        self.assertEqual(self.run_check('exit 0').stdout.strip(), 'running')
+        self.assertEqual(self.run_check('exit 1').stdout.strip(), 'closed')
+
+    def test_missing_or_failing_pgrep_fails_closed(self):
+        for body in (None, 'exit 2', 'exit 3'):
+            with self.subTest(pgrep=body):
+                result = self.run_check(body)
+                self.assertEqual(result.returncode, 9, result.stdout + result.stderr)
+                self.assertIn('cannot check KSP', result.stderr)
+
+
 class DeployAllTest(unittest.TestCase):
     def test_wdt_metadata_override_preserves_sources_and_compile_options(self):
         ci = (ROOT / 'ci').read_text(encoding='utf-8')
