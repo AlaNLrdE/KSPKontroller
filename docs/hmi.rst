@@ -1933,8 +1933,10 @@ in every skin (the skin only frames it and letters the MAP CAMERA column):
   that body's current position (focused on Minmus, the Minmus flyby hyperbola and its ``Pe`` sit around Minmus:
   user, 2026-12-04, the Pi drew it far away at the ghost); a patch that ends the plan is fixed where its body is at
   the patch start; any other patch is drawn point by point where it really runs relative to its body's parent
-  (``point + B(ut) - parent(ut) + parent(now)``), with the encountered body's ghost ring and name at the
-  encounter. Patches are never hidden by the zoom fade of other orbits.
+  (``point + B(ut) - parent(ut) + parent(now)``), with the encountered body's ghost ring and name where KSP puts
+  it: at the flyby's periapsis (``PatchRendering`` ``UTcb = UTpe``, ``MapPatch::ghost_ut``), where the path bends
+  round it, not at the sphere-of-influence entry (user, 2026-12-18: on a Mun transfer the ghost sat thousands of
+  km from the flyby and its ``Pe``). Patches are never hidden by the zoom fade of other orbits.
 * **Markers**: ``Ap`` / ``Pe`` pins on every patch that reaches them, with altitude and countdown (an impact
   periapsis in red); ``AN`` / ``DN`` of the current patch against the target's plane with the relative
   inclination; closest approach on each patch (an orange chevron on the vessel's path, a magenta one on the
@@ -2034,7 +2036,8 @@ redrawn only when the eye moved about a pixel's worth at the surface or the view
 measure (expect about four times that). Layout ``map_scene_layout``, hits ``map_scene_hit``. Tests:
 ``map_report_rejects_other_versions_and_keeps_unknown_words``, ``map_orbit_propagates_like_ksp_elements``,
 ``map_control_follows_the_game_and_takes_over_on_a_drag``, ``map_projector_projects_and_hides_behind_spheres``,
-``map_scene_draws_the_encounter_patch_where_ksp_does``,
+``map_scene_draws_the_encounter_patch_where_ksp_does``, ``map_scene_puts_the_mun_ghost_where_the_flyby_bends``
+(render: the fixture's flight plan flown, 3 patches), ``map_view_ghost_of_a_mun_flyby_sits_at_its_periapsis``,
 ``map_from_snapshot_is_what_krpc_gives``, ``map_poller_reads_the_report_and_the_camera``,
 ``map_keys_and_numpad_counts``, ``map_follow_outside_the_game_map_uses_ksp_map_framing`` (core),
 ``map_scene_fits_every_screen_in_every_skin`` (render: every skin and size, FOLLOW GAME, the transfer and Kerbin
