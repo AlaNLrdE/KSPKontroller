@@ -259,6 +259,20 @@ std::optional<double> MapOrbit::time_of(double mu, double nu, double after) cons
     return t;
 }
 
+double MapPatch::ghost_ut(double mu) const {
+    if (!orbit.usable() || !(mu > 0)) return start;
+    if (orbit.ecc >= 1) {  // an open conic passes its periapsis once (before the start when it is already past it)
+        const double n = std::sqrt(mu / std::fabs(orbit.sma * orbit.sma * orbit.sma));
+        const double t = orbit.epoch - orbit.mna / n;
+        return std::isfinite(t) ? t : start;
+    }
+    auto t = orbit.time_of(mu, 0, start);
+    if (!t) return start;
+    if (to != "final" && end && *t > *end)
+        if (auto period = orbit.period(mu)) *t -= *period;
+    return *t;
+}
+
 std::optional<MapOrbit> MapOrbit::from_state(const std::string& body, double mu, const Vec3& r, const Vec3& v, double ut) {
     const double rn = std::sqrt(dot(r, r)), v2 = dot(v, v);
     if (!(rn > 0) || !(mu > 0) || !r.finite() || !v.finite()) return std::nullopt;

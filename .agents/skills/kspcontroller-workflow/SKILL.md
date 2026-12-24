@@ -51,6 +51,16 @@ Every identity reports alive every 10 s and always has exactly one notifier (age
    and `log:` checks run there too; a DLL built in WSL differs byte-wise from the one built on Windows (embedded
    paths), so `installed == built` fails until the install comes from the same checkout. The board's COM port is
    not visible in WSL without usbipd-win: flash and board tests stay on Windows (`.\ci.cmd`).
+6. Native Linux PC (Kubuntu 26.04, 2026-12-06; docs/building.rst "Linux PC host"): the game runs under Steam Proton
+   (`KSP_x64.exe` under wine) or native (`KSP.x86_64`). `pgrep -f` sees both: `KSP_PROCESS` in tools/verify.py and
+   `pgrep_ksp` in `ci` share one pattern; the `.exe` names must follow `/` or `\` and end the word, so commands that
+   only mention `KSP_x64.exe` (grep, taskkill, tasklist filters) do not match. pgrep missing or exit > 1 fails closed
+   (ci dies, verify.py says running); tests: `KspProcessPatternTest` (test_verify.py), `KspRunningTest`
+   (test_ci_deploy.py). Board: `/dev/ttyACM0`, user in group `dialout` (else "Permission denied"). Plugin 0.19.42.0
+   (`SerialPortList`): an empty SERIALCOMM registry key (Proton) falls back to `GetPortNames()`, native Linux adds
+   `/dev/ttyACM*`/`ttyUSB*`, and the psapi perf call logs `perf memory: no Windows API` once on native Linux/macOS.
+   `ksp_list` also reads the Proton prefix's Player.log (`compatdata/220200/pfx`, `Z:/` stripped) and
+   `~/.local/share/Steam` / Flatpak Steam. Not yet tested with the board or the game on Linux.
 
 ## Before the user opens KSP (the test must be able to work)
 
@@ -230,6 +240,11 @@ The default backslash path is shell-quoted by `docs/conf.py` and Java can receiv
 - kRPC 0.7.0's DLLs are built for the .NET 4 runtime (mscorlib 4.0, checked with `dnfile`): anything referencing
   `KRPC.Core.dll` cannot target .NET 3.5. KSPSerialIO.Hmi targets v4.7.1 (`build/refasm-net471`) and compiles
   against the install's `KSP_x64_Data/Managed` (the repo's `Includes/` are pre-1.7: no `VesselDeltaV`).
+- `./ci build_KSPSerialIO` skips KSPSerialIO.Hmi with only a WARNING when no KSP install is found, so a branch
+  built on a machine without KSP can merge with a compile error there (2026-12-13: 0.19.40.0 `EditorChecks.cs`
+  used `SCCFlowGraphUCFinder` without `using RUI.Algorithms;`). Build with `KSPDIR` set before merging any
+  KSPSerialIO.Hmi change. Find a KSP type's namespace with `strings -a .../Assembly-CSharp.dll | grep -n Type`
+  (the namespace string sits just before the type names) and confirm by compiling.
 - kRPC 0.7.0 has `GameScene.Editor` (= EditorVAB | EditorSPH); service attributes are in `KRPC.Core.dll`
   (`KRPC.Service.Attributes`). kRPC declares no `KSPAssembly`, so no `KSPAssemblyDependency` on it. Its own
   validation can be run outside KSP: load the DLL and call `KRPC.Service.Scanner.Scanner.GetServices(errors)` by

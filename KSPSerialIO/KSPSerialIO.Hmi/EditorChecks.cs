@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using KSP.UI.Screens;
 using PreFlightTests;
+using RUI.Algorithms;
 using UnityEngine;
 
 namespace KSPSerialIO.Hmi

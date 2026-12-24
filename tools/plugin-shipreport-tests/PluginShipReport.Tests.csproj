@@ -25,6 +25,7 @@
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO.Hmi\ScansatFormat.cs" Link="ScansatFormat.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO\HmiSceneCommand.cs" Link="HmiSceneCommand.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO\HmiNumpadRemote.cs" Link="HmiNumpadRemote.cs" />
+    <Compile Include="..\..\KSPSerialIO\KSPSerialIO\SerialPortList.cs" Link="SerialPortList.cs" />
     <Compile Include="..\..\KSPSerialIO\KSPSerialIO\HmiScansatTarget.cs" Link="HmiScansatTarget.cs" />
   </ItemGroup>
 </Project>

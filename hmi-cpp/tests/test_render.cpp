@@ -5455,6 +5455,54 @@ TEST(map_scene_draws_the_encounter_patch_where_ksp_does) {
     s.display->set_map_control(nullptr);
 }
 
+TEST(map_scene_puts_the_mun_ghost_where_the_flyby_bends) {
+    // The user, 2026-12-18, a Saturn V on its way to the Mun (3 patches: the Kerbin transfer, the Mun flyby, the
+    // Kerbin orbit after the escape), FREE camera on the vessel: the Mun's ghost ring sat at the sphere-of-influence
+    // entry, away from the flyby and its Pe. KSP draws it at the flyby's periapsis (PatchRendering UTcb = UTpe).
+    // The shared fixture with its flight plan flown, 700 s after its UT (as test_core's mun_transfer_text).
+    std::ifstream in(std::string(KSPHMI_SOURCE_DIR) + "/tests/data/map_view_v1.txt", std::ios::binary);
+    std::string text, line;
+    while (std::getline(in, line)) {
+        if (line.rfind("node ", 0) == 0 || line.rfind("patch plan=0 ", 0) == 0) continue;
+        if (line.rfind("v=1 ", 0) == 0) line.replace(line.find("ut=1000000"), 10, "ut=1000700");
+        if (line.rfind("patch plan=1 ", 0) == 0) line.replace(0, 13, "patch plan=0 ");
+        if (line.rfind("patch plan=0 i=0 ", 0) == 0) line.replace(line.find("from=maneuver"), 13, "from=initial");
+        text += line + "\n";
+    }
+    auto parsed = parse_map_report(text);
+    CHECK(parsed.has_value());
+    if (!parsed) return;
+    const auto report = std::make_shared<const MapReport>(std::move(*parsed));
+    Screen s(1920, 1080, "ksp1");
+    MapControl control;
+    control.set_free(-1.0, 64 * PI / 180, 30000e3, MapControl::Focus::Vessel);  // 30 Mm out, 64 degrees up: the flyby in view
+    s.display->set_map_control(&control);
+    s.display->set_flight_scene(FlightScene::Map);
+    Snapshot snap = demo(0);
+    snap.contract_events.reset();
+    snap.map = report;
+    snap.map_at = 1;
+    s.display->draw(snap, 1);
+    const MapFrameInfo& f = s.display->last_map();
+    CHECK_EQ(f.patches, 3);
+    std::optional<Pt> ghost, encounter;
+    for (const auto& [n, p] : f.marks) {
+        if (n == "ghost:Mun") ghost = p;
+        if (n == "encounter") encounter = p;
+    }
+    CHECK(ghost.has_value() && encounter.has_value());
+    if (ghost && encounter) {
+        double pe = 1e9;
+        for (const auto& [n, p] : f.marks)
+            if (n == "Pe") pe = std::min(pe, double(std::hypot(p.x - ghost->x, p.y - ghost->y)));
+        const double entry = std::hypot(encounter->x - ghost->x, encounter->y - ghost->y);
+        CHECK(pe < 20);         // the flyby's Pe hugs the ghost (179 km over a 200 km Mun)
+        CHECK(entry > 2 * pe);  // and the sphere entry is well away from it
+    }
+    if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/ksp1_map_mun_transfer.png"));
+    s.display->set_map_control(nullptr);
+}
+
 namespace {
 /// A synthetic Kerbin-like colour map (never the game's): noise continents, shallows, mountains, ice caps; alpha
 /// 255 on water, 0 on land, as KSP's scaled maps keep their gloss.

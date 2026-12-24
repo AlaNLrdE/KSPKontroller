@@ -315,6 +315,7 @@ internal static partial class Program
         GameArt(root);
         Cameras(root);
         SceneCommands(root);
+        SerialPorts();
         Scansat(root);
         // A comma decimal separator must not leak into the report.
         Thread.CurrentThread.CurrentCulture = new CultureInfo("es-MX");
@@ -377,7 +378,7 @@ internal static partial class Program
         MechJeb(root);
 
         Console.WriteLine(failures == 0
-            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, vessel wire, vessel model, MechJeb, MechJeb bridge, contracts, terrain tiles, map view, body looks, game art, camera channel, facility command"
+            ? "ship report format: golden text, escaping, pending, revisions, stage events, situations, Kerbin ASL, crew, vessel view, vessel wire, vessel model, MechJeb, MechJeb bridge, contracts, terrain tiles, map view, body looks, game art, camera channel, facility command, serial ports"
             : failures + " failures");
         return failures == 0 ? 0 : 1;
     }

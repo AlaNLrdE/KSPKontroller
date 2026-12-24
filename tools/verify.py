@@ -57,10 +57,13 @@ def sha(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-# pgrep -f pattern (extended regex) for a running game: Linux runs KSP.x86_64, macOS KSP.app/Contents/MacOS/KSP.
-# Dots are escaped: an unescaped "KSP.app" also matched paths such as .../devKSP/apps/... (a Mac agent daemon's
-# command line, 2026-11-19). ./ci ksp_running uses the same pattern.
-KSP_PROCESS = r"KSP\.x86_64|KSP\.app/Contents/MacOS/"
+# pgrep -f pattern (extended regex) for a running game: Linux runs KSP.x86_64, macOS KSP.app/Contents/MacOS/KSP, and
+# a Linux PC under Steam Proton runs the Windows build, whose wine process shows ".../KSP_x64.exe" (or KSP.exe, the
+# 32-bit name) in its command line. Dots are escaped: an unescaped "KSP.app" also matched paths such as
+# .../devKSP/apps/... (a Mac agent daemon's command line, 2026-11-19). The .exe names must follow a path separator
+# and end the word, so a shell command that merely mentions KSP_x64.exe (grep, tasklist filters) does not match.
+# ./ci ksp_running uses the same pattern.
+KSP_PROCESS = r"KSP\.x86_64|KSP\.app/Contents/MacOS/|(^|[/\\])KSP(_x64)?\.exe( |$)"
 
 
 def is_wsl():
@@ -98,7 +101,16 @@ def ksp_running():
             print(f"cannot check KSP from WSL ({e}): treating it as running "
                   "(set KSP_WSL=0 only if the game is not a Windows install)", file=sys.stderr)
             return True
-    return subprocess.run(["pgrep", "-f", KSP_PROCESS], capture_output=True).returncode == 0
+    # Native Linux (KSP.x86_64 or the Proton game) and macOS: pgrep exits 0 on a match, 1 on none. Anything else
+    # (pgrep missing, bad pattern, no /proc) is an unknown state and fails closed, like WSL above.
+    try:
+        rc = subprocess.run(["pgrep", "-f", KSP_PROCESS], capture_output=True, timeout=30).returncode
+        if rc in (0, 1):
+            return rc == 0
+        raise OSError(f"pgrep exit {rc}")
+    except (OSError, subprocess.SubprocessError) as e:
+        print(f"cannot check KSP ({e}): treating it as running (install procps for pgrep)", file=sys.stderr)
+        return True
 
 
 def sketch_text():

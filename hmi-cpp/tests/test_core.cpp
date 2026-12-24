@@ -6312,6 +6312,65 @@ TEST(map_view_v1_parses_the_shared_fixture) {
     CHECK(flyby.orbit.periapsis() > r->body("Mun")->radius);
 }
 
+namespace {
+/// The shared fixture after its burn (user, 2026-12-18, a Saturn V on its way to the Mun): the flight plan flown, so
+/// the vessel's own patches are the Kerbin transfer up to the Mun's sphere, the Mun flyby and the Kerbin orbit after
+/// the escape (3 patches, KSP's default conic patch limit), 700 s after the fixture's UT.
+std::string mun_transfer_text() {
+    std::istringstream in(map_fixture());
+    std::string out, line;
+    while (std::getline(in, line)) {
+        if (line.rfind("node ", 0) == 0 || line.rfind("patch plan=0 ", 0) == 0) continue;
+        if (line.rfind("v=1 ", 0) == 0) line.replace(line.find("ut=1000000"), 10, "ut=1000700");
+        if (line.rfind("patch plan=1 ", 0) == 0) line.replace(0, 13, "patch plan=0 ");
+        if (line.rfind("patch plan=0 i=0 ", 0) == 0) line.replace(line.find("from=maneuver"), 13, "from=initial");
+        out += line + "\n";
+    }
+    return out;
+}
+}  // namespace
+
+TEST(map_view_ghost_of_a_mun_flyby_sits_at_its_periapsis) {
+    // The user, 2026-12-18, on the way to the Mun: the Pi drew the Mun's ghost at the sphere-of-influence entry,
+    // thousands of km from where the flyby bends. KSP draws the ghost of a RELATIVE patch at the patch's periapsis
+    // (PatchRendering.UpdatePR: cb = GetRefBodyPosRelative, UTcb = UTpe).
+    auto r = parse_map_report(mun_transfer_text());
+    CHECK(r.has_value());
+    if (!r) return;
+    CHECK_EQ(r->patches.size(), size_t(3));
+    for (const MapPatch& p : r->patches) CHECK(!p.plan);
+    const MapPatch &transfer = r->patches[0], &flyby = r->patches[1], &after = r->patches[2];
+    CHECK(transfer.to == "encounter" && flyby.orbit.body == "Mun" && flyby.from == "encounter" && flyby.to == "escape");
+    CHECK(after.orbit.body == "Kerbin" && after.from == "escape");
+    const MapBody* mun = r->body("Mun");
+    CHECK(mun != nullptr);
+    if (!mun) return;
+    // The flyby's ghost time is its periapsis, inside the patch.
+    const double tpe = flyby.ghost_ut(mun->mu);
+    CHECK(tpe > flyby.start && flyby.end && tpe < *flyby.end);
+    const Vec3 pe = *flyby.orbit.at(0);
+    CHECK(gap(*flyby.orbit.position(mun->mu, tpe), pe) < 1);
+    // Drawn relative to Kerbin, the Pe sits by the ghost (at the periapsis radius); a ghost at the entry would be
+    // farther than the Mun's sphere of influence from it, the Mun having moved on.
+    auto ghost = [&](double ut) { return r->body_position("Mun", ut) - r->body_position("Kerbin", ut); };
+    const Vec3 pe_drawn = ghost(tpe) + pe;
+    CHECK_NEAR(gap(pe_drawn, ghost(tpe)), flyby.orbit.periapsis(), 1);
+    CHECK(gap(pe_drawn, ghost(flyby.start)) > mun->soi);
+    // A closed patch that is not FINAL keeps the periapsis before its end; FINAL or open-ended, the next one.
+    const MapBody* kerbin = r->body("Kerbin");
+    MapPatch closed = after;
+    closed.end = after.start + 600;
+    closed.to = "encounter";
+    const double t_next = *closed.orbit.time_of(kerbin->mu, 0, closed.start);
+    CHECK(t_next > *closed.end);
+    CHECK_NEAR(closed.ghost_ut(kerbin->mu), t_next - *closed.orbit.period(kerbin->mu), 1e-3);
+    CHECK_NEAR(after.ghost_ut(kerbin->mu), t_next, 1e-3);
+    // No usable orbit: the start.
+    MapPatch broken = flyby;
+    broken.orbit.sma = 0;
+    CHECK_NEAR(broken.ghost_ut(mun->mu), flyby.start, 1e-9);
+}
+
 TEST(map_report_rejects_other_versions_and_keeps_unknown_words) {
     std::string why;
     CHECK(!parse_map_report("v=2 rev=1 ut=1\n", &why) && why.find("v1") != std::string::npos);

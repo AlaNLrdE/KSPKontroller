@@ -1,5 +1,18 @@
 # Changelog
 
+* **0.19.42.0**: 20261213
+  Linux PC host (the PC moves from Windows 11 + WSL2 to Kubuntu 26.04; KSP runs mostly under Steam Proton, sometimes
+  native). Port discovery: under Proton wine may create `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` without any value, which
+  used to mean "no port at all"; an empty key now falls back to `SerialPort.GetPortNames()` (a key with only Bluetooth
+  values still does not). A native Linux game (`KSP.x86_64`) also probes `/dev/ttyACM*` and `/dev/ttyUSB*` (the
+  UNO R4 is `/dev/ttyACM0`), which an old Mono's `GetPortNames` may miss. The merge is `KSPSerialIO.SerialPortList`
+  (plain C#, tested in tools/plugin-shipreport-tests). KSP.log: `KSPSerialIO[LINK] the registry lists no serial
+  port; using SerialPort.GetPortNames()` (once). The perf line's memory API (psapi/kernel32) is absent on native
+  Linux and macOS: the first failure logs `KSPSerialIO: perf memory: no Windows API on this platform` once and is
+  never retried; `ws_mb` then comes from `Process.WorkingSet64`, `private_mb=-1`. KSPSerialIO.Hmi.csproj finds the
+  game's assemblies in `KSP_Data/Managed` (native Linux) or the macOS app bundle when `KSP_x64_Data/Managed` is
+  missing. Windows behaviour is unchanged.
+  Needs a game check on the Linux PC (Proton and native) with the board on /dev/ttyACM0.
 * **0.19.41.0**: 20261212
   SCANSAT scene for the HMI (user, 2026-12-11: "a Scansat Screen with all of its features to discover points of
   interest in the map ... the map rendered in the HMI screen, similar to how Scan sat map is displayed in game").
@@ -24,7 +37,9 @@
   mass, height and width against the launch pad/runway level, cost against the funds; none in sandbox, no cost in
   science mode. New optional lines `chk=` and `lim=` in format v1 (older readers skip them); no chk= line for an
   empty craft or when the tests throw (logged once). Format tested against hmi-cpp/tests/data/ship_report_checklist.txt
-  in tools/plugin-shipreport-tests. Needs a game check.
+  in tools/plugin-shipreport-tests. Needs a game check. Build fix before any deploy (no version bump: this version
+  never built where KSP is installed): `EditorChecks.cs` lacked `using RUI.Algorithms;` for KSP's
+  `SCCFlowGraphUCFinder`, so KSPSerialIO.Hmi did not compile (machines without KSP skip that project).
 * **0.19.39.0**: 20261211
   Ctrl + numpad 1-8 choose the HMI's skin again (user, 2026-12-11: "Re-enable the key combination of Ctrl + numpad
   (0 to n) to change skins"): 1 Classic, 2 Apollo, 3 Steampunk, 4 KSP1, 5 KSP2, 6 Terminal, 7 8-bit, 8 16-bit. They

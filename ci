@@ -315,13 +315,16 @@ ksp_candidates() {
   for log in "${LOCALAPPDATA:-}/../LocalLow/Squad/Kerbal Space Program/Player.log" \
              "$HOME/.config/unity3d/Squad/Kerbal Space Program/Player.log" \
              "$HOME/Library/Logs/Squad/Kerbal Space Program/Player.log" \
+             "$HOME"/.steam/steam/steamapps/compatdata/220200/pfx/drive_c/users/steamuser/AppData/LocalLow/Squad/"Kerbal Space Program"/Player.log \
              /mnt/c/Users/*/AppData/LocalLow/Squad/"Kerbal Space Program"/Player.log; do
     [ -f "$log" ] || continue
     c="$(sed -n "s#^Mono path\[0\] = '\(.*\)/KSP[^/]*_Data/Managed'.*#\1#p" "$log" | head -1 | tr -d '\r')"
+    case "$c" in [Zz]:/*) c="${c#??}" ;; esac  # Proton: the game sees the Linux root as drive Z:
     [ -n "$c" ] && add "$c" "last launched"
   done
 
-  for steam in "${ProgramFiles:-}/Steam" "$pf86/Steam" "$HOME/.steam/steam" \
+  for steam in "${ProgramFiles:-}/Steam" "$pf86/Steam" "$HOME/.steam/steam" "$HOME/.local/share/Steam" \
+               "$HOME/.var/app/com.valvesoftware.Steam/.local/share/Steam" \
                "$HOME/Library/Application Support/Steam" \
                "/mnt/c/Program Files (x86)/Steam" "/mnt/c/Program Files/Steam"; do
     [ -f "$steam/steamapps/libraryfolders.vdf" ] || continue
@@ -400,14 +403,25 @@ wsl_tasklist() {
   die "cannot check KSP from WSL: tasklist.exe unavailable (set KSP_WSL=0 only if the game is not a Windows install)"
 }
 
+# Native Linux (KSP.x86_64, or KSP_x64.exe / KSP.exe under Steam Proton) and macOS: pgrep -f with the same pattern
+# as tools/verify.py KSP_PROCESS. Exit 0 = running, 1 = not; pgrep missing or failing is an unknown state and fails
+# closed (dies) like WSL above.
+pgrep_ksp() {
+  local rc=0
+  command -v pgrep >/dev/null 2>&1 || die "cannot check KSP: pgrep not found (install procps)"
+  pgrep -f 'KSP\.x86_64|KSP\.app/Contents/MacOS/|(^|[/\\])KSP(_x64)?\.exe( |$)' >/dev/null 2>&1 || rc=$?
+  case "$rc" in 0) return 0 ;; 1) return 1 ;; esac
+  die "cannot check KSP: pgrep exit $rc"
+}
+
 ksp_running() {
   if command -v tasklist >/dev/null 2>&1; then tasklist 2>/dev/null | grep -qi "KSP_x64.exe"
   elif is_wsl; then
     local list
     list="$(wsl_tasklist)" || exit 1
     printf '%s\n' "$list" | grep -qi "KSP_x64.exe" && return 0
-    pgrep -f 'KSP\.x86_64|KSP\.app/Contents/MacOS/' >/dev/null 2>&1  # a Linux game inside WSL too
-  else pgrep -f 'KSP\.x86_64|KSP\.app/Contents/MacOS/' >/dev/null 2>&1; fi  # same as tools/verify.py KSP_PROCESS
+    pgrep_ksp  # a Linux game inside WSL too
+  else pgrep_ksp; fi
 }
 
 # Copy the built plugin into a KSP install (the one from find_kspdir)

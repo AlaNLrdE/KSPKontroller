@@ -62,7 +62,7 @@ TASK_FOLDER = 'KSPKontroller'
 DEFAULT_REPO = '~/wk/KSPKontroller'
 WORKSPACE_TOOLS = ('ksp1', 'KSPKontroller')  # the tools home inside a repo workspace (ksp-manifest layout)
 WORKSPACE_CONFIGS = ('run', 'agent-mailbox')
-HOSTS = ('mac', 'pc', 'pi')
+HOSTS = ('mac', 'pc', 'pi', 'alienware')  # as agent_mailbox.HOSTS (the source of truth; a test keeps them equal)
 
 
 def is_hub(identity):

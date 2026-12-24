@@ -19,6 +19,9 @@
     <TargetFrameworkVersion>v4.7.1</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <KSPManaged>$(KSPDIR)\KSP_x64_Data\Managed</KSPManaged>
+    <!-- A native Linux install (KSP.x86_64, no Steam Proton) has KSP_Data, a macOS one the app bundle. -->
+    <KSPManaged Condition="!Exists('$(KSPManaged)') And Exists('$(KSPDIR)\KSP_Data\Managed')">$(KSPDIR)\KSP_Data\Managed</KSPManaged>
+    <KSPManaged Condition="!Exists('$(KSPManaged)') And Exists('$(KSPDIR)\KSP.app\Contents\Resources\Data\Managed')">$(KSPDIR)\KSP.app\Contents\Resources\Data\Managed</KSPManaged>
     <KRPCDir>$(KSPDIR)\GameData\kRPC</KRPCDir>
   </PropertyGroup>
   <PropertyGroup Condition=" '$(Configuration)|$(Platform)' == 'Debug|AnyCPU' ">

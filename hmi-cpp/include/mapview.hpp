@@ -100,6 +100,11 @@ struct MapPatch {
     MapRgb color;
     bool dashed = false;
     MapOrbit orbit;
+    /// When KSP draws this patch's reference body (its ghost) for a patch drawn RELATIVE to the body's parent: at
+    /// the patch's periapsis (PatchRendering UTcb = UTpe, Trajectory.GetRefBodyPosRelative), the periapsis before
+    /// the end for a closed patch that is not FINAL and reaches its next one only after it; the start when there is
+    /// none (an unusable orbit). Not the sphere-of-influence entry: the ghost sits where the flyby bends round it.
+    double ghost_ut(double mu) const;
 };
 
 struct MapNode {

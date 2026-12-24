@@ -1753,10 +1753,14 @@ MapFrameInfo MapRenderer::draw(Canvas& c, const Rect& area, const Snapshot& s, M
             pts = conic_points(p.orbit, *span, pl.at(p.start), samples);
         }
         line3d(f, pts, rgb(p.color), float(std::max(1.5, .17 * u)), p.dashed, current && span->whole ? .7 : 0);
-        const Vec3 anchor = pl.at(p.start);
-        if (!local && p.from == "encounter") {  // the encountered body's ghost at the encounter
+        // The encountered body's ghost: where KSP's PatchRendering puts it (cb at UTcb), fixed at the start for a
+        // patch drawn at its sphere entry, else at the patch's periapsis, where the flyby bends round it (user,
+        // 2026-12-18: on the way to the Mun the ghost sat at the sphere entry, away from the flyby and its Pe).
+        const Vec3 anchor = pl.at(frame == PatchFrame::Relative ? p.ghost_ut(b->mu) : p.start);
+        if (!local && p.from == "encounter") {
             const double gr = std::max(3.0, P.sphere_radius(anchor, b->radius));
             if (auto q = f.visible(anchor)) {
+                f.mark("ghost:" + b->name, *q);
                 f.dim = 1;
                 c.ring(q->x, q->y, float(gr), std::max(1.f, float(.1 * u)), Color{b->color.r, b->color.g, b->color.b, 150});
                 f.tag(*q, Frame::around(*q, gr), upper(b->name), "", scaled(rgb(b->color), 1.2), 1.5f, "body:" + b->name);

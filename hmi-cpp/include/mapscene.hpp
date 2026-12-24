@@ -73,7 +73,7 @@ struct MapFrameInfo {
     std::vector<Event> events;  ///< next node, encounters, escapes, closest approach (soonest first)
     std::string target;
     /// Screen positions of drawn markers by name ("vessel", "Ap", "Pe", "AN", "DN", "node", "encounter",
-    /// "escape", "approach", "body:<name>"), tests.
+    /// "escape", "approach", "body:<name>", "ghost:<name>"), tests.
     std::vector<std::pair<std::string, Pt>> marks;
     /// Review R-034: three or more labelled markers within 4u of each other drawn as one pin ("KERBIN ·5"); its
     /// members (name, value) are listed in the MAP DATA column.
