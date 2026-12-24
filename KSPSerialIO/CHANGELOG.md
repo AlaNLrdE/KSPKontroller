@@ -13,6 +13,20 @@
   game's assemblies in `KSP_Data/Managed` (native Linux) or the macOS app bundle when `KSP_x64_Data/Managed` is
   missing. Windows behaviour is unchanged.
   Needs a game check on the Linux PC (Proton and native) with the board on /dev/ttyACM0.
+* **0.19.41.0**: 20261212
+  SCANSAT scene for the HMI (user, 2026-12-11: "a Scansat Screen with all of its features to discover points of
+  interest in the map ... the map rendered in the HMI screen, similar to how Scan sat map is displayed in game").
+  New `ScansatBridge` (KSPSerialIO.Hmi) reads SCANsat by reflection, so SCANsat stays optional: once a second it
+  rebuilds `ScansatCache` with the active body's coverage per scan type, the altimetry legend, resources, the vessel's
+  scanners, anomalies and waypoints (`ScansatFormat`, format v1). Maps are drawn by SCANsat itself with its own
+  `SCANmap` (as its cockpit-screen maps are), read back in 64-row strips under a frame budget and encoded to PNG on a
+  pool thread. New `KSPHMIFlight` procedures: `ScansatRevision`, `ScansatReport`, `ScansatSite(lat, lon)`,
+  `ScansatMap(request)`, `ScansatMapPart(hash, offset)` and `ScansatAction(command)`. Without SCANsat the report says
+  `state=missing` and the HMI hides the scene. `ScansatAction` ("target.set LAT LON", "target.clear") sets SCANsat's
+  landing target only with the new config.xml key `HmiScansatTarget` = 1 (`HmiScansatTarget`, plain C#, tested in
+  tools/plugin-shipreport-tests); default 0, the shipped file and a missing key: it answers "off" and SCANsat is not
+  touched. HMI side (same branch): the SCANSAT flight scene, between MAP VIEW and GLANCE, in every skin and on the
+  touch screen's MAIN SCREEN sheet; kspsim serves synthetic SCANsat data. Needs a game check with SCANsat installed.
 * **0.19.40.0**: 20261212
   The editor ship report carries a pre-launch checklist and the facility limits (VAB phase 2, docs/hmi.rst
   "Pre-launch checklist"; user, 2026-12-12: checklist on both screens). `EditorChecks` runs KSP's own Engineer's

@@ -522,6 +522,91 @@ class BoardLinkTest(unittest.TestCase):
         self.assertTrue(link.send_display(0).startswith("not sent"))
 
 
+class ScansatSimTest(unittest.TestCase):
+    """KSPHMIFlight.Scansat* as kspsim serves them (tools/kspsim/scansat.py) for hmi-cpp's ScansatPoller: the
+    shared fixture byte for byte, maps drawn while ScansatMap answers pending and served in GameArtPart parts, the
+    plugin's request checks and target actions."""
+
+    def test_report_map_site_actions(self):
+        import base64
+        from kspsim.bodies import fnv1a
+        from kspsim.scansat import ScansatSim, parse_request, unproject
+
+        sim = ScansatSim()
+        with open(os.path.join(ROOT, "hmi-cpp", "tests", "data", "scansat_report_v1.txt"), encoding="utf-8") as f:
+            fixture = f.read().replace("\r\n", "\n")
+        self.assertEqual(sim.report(), fixture)
+        request = ("body=Kerbin type=altimetry projection=rect width=360 height=180 color=1 resource= lat=0 lon=0 "
+                   "zoom=1")
+        self.assertEqual(parse_request(request)[1], request)  # hmi-cpp's ScansatMapRequest::text() is the plugin's key
+        self.assertEqual(sim.map(request), "v1 pending progress=0.5")
+        sim.wait_drawn()
+        reply = sim.map(request)
+        m = re.fullmatch(r"v1 map hash=([0-9a-f]{8}) width=360 height=180 bytes=(\d+) projection=rect scale=1 "
+                         r"lon_offset=0 lat_offset=0", reply)
+        self.assertIsNotNone(m, reply)
+        data = b""
+        while len(data) < int(m.group(2)):
+            version, hash_, total, offset, chunk = sim.map_part(m.group(1), len(data)).split(" ")
+            self.assertEqual((version, hash_, int(total), int(offset)), ("v1", m.group(1), int(m.group(2)), len(data)))
+            data += base64.b64decode(chunk)
+        self.assertEqual(fnv1a(data), m.group(1))
+        self.assertTrue(data.startswith(b"\x89PNG"))
+        self.assertEqual(sim.map_part("00000000", 0), "")
+        self.assertTrue(sim.map(request.replace("width=360", "width=8")).startswith("v1 none reason="))
+        self.assertTrue(sim.map(request.replace("zoom=1", "zoom=0.5")).startswith("v1 none reason="))
+        zoom, key = parse_request(request.replace("lat=0 lon=0 zoom=1", "lat=-0.0972 lon=-74.5577 zoom=8"))
+        self.assertEqual(key.split()[-3:], ["lat=-0.097", "lon=-74.558", "zoom=8"])
+        self.assertEqual(unproject("polar", 90, 0), (90.0, 0.0))  # the north pole at the right disc's centre
+        self.assertIsNone(unproject("polar", 0, 0))  # between the discs
+        self.assertIsNone(unproject("kavrayskiy", 179, 89))
+        site = sim.site(-0.0972, -74.5577)
+        self.assertTrue(site.startswith("v1 site lat=-0.0972 lon=-74.5577 covered=alt_lo,"), site)
+        self.assertIn(" covered=-", sim.site(0, 35))  # a strip no scanner passed over
+        rev = sim.revision
+        self.assertEqual(sim.action("target.set 1.5 -70"), "ok")
+        self.assertEqual(sim.revision, rev + 1)
+        report = sim.report()
+        self.assertIn("\nwaypoint name=HMI%20target lat=1.5 lon=-70 target=1\n", report)
+        self.assertEqual(report.count("target=1"), 1)
+        self.assertEqual(sim.action("target.clear"), "ok")
+        self.assertNotIn("target=1", sim.report())
+        self.assertEqual(sim.action("target.set 95 0"), "invalid")
+        self.assertEqual(sim.action("rm -rf"), "invalid")
+        sim.target_enabled = False
+        self.assertEqual(sim.action("target.clear"), "off")  # the plugin's HmiScansatTarget=0
+        sim.missing = True
+        self.assertEqual(sim.report(), "v1 scansat state=missing\n")
+
+    def test_scansat_procedures(self):
+        """The same over kRPC (hmi-cpp/src/telemetry.cpp ScansatPoller, send_scansat)."""
+        krpc = krpc_client(self)
+        from kspsim.krpcserver import KrpcServer
+
+        sim = Simulator("orbit")
+        server = KrpcServer(sim, "127.0.0.1", 0, 0, context_port=0)
+        server.start()
+        conn = krpc.connect(name="test", address="127.0.0.1", rpc_port=server.rpc_port, stream_port=server.stream_port)
+        try:
+            flight = conn.ksphmi_flight
+            self.assertEqual(flight.scansat_revision(), 7)
+            self.assertTrue(flight.scansat_report().startswith("v1 scansat state=ok version=22.1 body=Kerbin "))
+            self.assertTrue(flight.scansat_site(-0.0972, -74.5577).startswith("v1 site lat=-0.0972 lon=-74.5577 "))
+            request = ("body=Kerbin type=slope projection=kavrayskiy width=64 height=32 color=0 resource= lat=0 lon=0 "
+                       "zoom=1")
+            self.assertEqual(flight.scansat_map(request), "v1 pending progress=0.5")
+            sim.scansat.wait_drawn()
+            reply = flight.scansat_map(request)
+            self.assertIn(" projection=kavrayskiy ", reply)
+            hash_ = reply.split()[2][len("hash="):]
+            self.assertTrue(flight.scansat_map_part(hash_, 0).startswith("v1 " + hash_ + " "))
+            self.assertEqual(flight.scansat_action("target.clear"), "ok")
+            self.assertEqual(flight.scansat_revision(), 8)
+        finally:
+            conn.close()
+            server.stop()
+
+
 class KrpcTest(unittest.TestCase):
     """The stand-in server against the stock krpc 0.7 Python client: the procedures and streams the C++ HMI reads
     (hmi-cpp/src/telemetry.cpp). The C++ client itself runs against kspsim in ./ci test_hmi --sim (Linux/WSL)."""

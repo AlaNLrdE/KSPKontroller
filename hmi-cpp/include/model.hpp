@@ -19,6 +19,7 @@
 #include "contracts.hpp"
 #include "mechjeb.hpp"
 #include "mapview.hpp"
+#include "scansat.hpp"
 #include "shipreport.hpp"
 #include "vec.hpp"
 #include "vesselmodel.hpp"
@@ -143,6 +144,14 @@ struct Cockpit {
 struct MechJebReply {
     uint32_t seq = 0;
     std::string target;  ///< the key or action it answers
+    std::string reply;
+};
+
+/// The plugin's reply to the last SCANsat action the HMI sent (KSPHMIFlight.ScansatAction: "ok", "off" while the
+/// plugin's HmiScansatTarget setting is 0, "unavailable", "invalid" or a kRPC error); `seq` grows with every reply.
+struct ScansatReply {
+    uint32_t seq = 0;
+    std::string command;
     std::string reply;
 };
 
@@ -474,6 +483,20 @@ struct Snapshot {
     /// target in the own port's frame; empty = no data yet, `docking_problem` says why when kRPC refused it.
     std::optional<Docking> docking;
     std::string docking_problem;
+    /// Flight only (KSP 1 kRPC, scansat.hpp): KSPHMIFlight.ScansatReport, read every few seconds in every flight scene
+    /// and every second while the SCANSAT scene is shown (null = no data: an older plugin, a kRPC error; a report with
+    /// status Missing = SCANsat is not installed, and the scene's tab is hidden); `scansat_problem` says why.
+    std::shared_ptr<const ScansatReport> scansat;
+    std::string scansat_problem;
+    /// While the SCANSAT scene is shown: the last maps SCANsat drew for ScansatWants::map / zoom (kept while a newer
+    /// one renders; null before the first), how far the one rendering is (0-1; -1 = none rendering) and why there is
+    /// none (the plugin's "none" reason or a kRPC error).
+    std::shared_ptr<const ScansatMap> scansat_map, scansat_zoom;
+    double scansat_map_progress = -1, scansat_zoom_progress = -1;
+    std::string scansat_map_problem;
+    /// The readout of ScansatWants' site (empty = none asked or none yet).
+    std::optional<ScansatSite> scansat_site;
+    std::optional<ScansatReply> scansat_reply;
     std::optional<MechJebReply> mechjeb_reply;
     std::optional<FacilityReply> facility_reply;
     double received = 0;  ///< monotonic seconds when the sample was taken

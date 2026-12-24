@@ -133,6 +133,16 @@ KSPHMI_FORWARD_FLAG(set_map, map_)
 KSPHMI_FORWARD_FLAG(set_docking, docking_)
 #undef KSPHMI_FORWARD_FLAG
 
+void SwitchSource::set_scansat(const ScansatWants& wants) {
+    std::shared_ptr<Source> inner;
+    {
+        std::lock_guard<std::mutex> lock(mutex_);
+        scansat_ = wants;
+        inner = inner_;
+    }
+    if (inner) inner->set_scansat(wants);
+}
+
 std::string SwitchSource::game_address() {
     std::shared_ptr<Source> inner;
     {
@@ -187,6 +197,7 @@ void SwitchSource::switch_to(ScreenTarget t, const char* why) {
         fresh->set_contracts(contracts_);
         fresh->set_map(map_);
         fresh->set_docking(docking_);
+        fresh->set_scansat(scansat_);
         fresh->hold(Held{});  // held keys never carry over to another target
         fresh->start();
         old.swap(inner_);

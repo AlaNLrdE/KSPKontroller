@@ -70,6 +70,7 @@
     <Compile Include="HmiSceneCommand.cs" />
     <Compile Include="HmiNumpadRemote.cs" />
     <Compile Include="SerialPortList.cs" />
+    <Compile Include="HmiScansatTarget.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />

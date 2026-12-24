@@ -61,6 +61,7 @@ const char* flight_scene_name(FlightScene s) {
            : s == FlightScene::Vessel  ? "vessel"
            : s == FlightScene::Contracts ? "contracts"
            : s == FlightScene::Map     ? "map"
+           : s == FlightScene::Scansat ? "scansat"
            : s == FlightScene::Glance  ? "glance"
                                        : "instruments";
 }
@@ -75,6 +76,7 @@ std::optional<FlightScene> parse_flight_scene(const std::string& name) {
     if (name == "vessel") return FlightScene::Vessel;
     if (name == "contracts") return FlightScene::Contracts;
     if (name == "map" || name == "mapview") return FlightScene::Map;
+    if (name == "scansat") return FlightScene::Scansat;
     if (name == "glance") return FlightScene::Glance;
     return std::nullopt;
 }
@@ -169,6 +171,7 @@ const char* ctl_legend(Ctl c) {
         case Ctl::TabVessel: return "VESSEL";
         case Ctl::TabContracts: return "CONTRACTS";
         case Ctl::TabMap: return "MAP VIEW";
+        case Ctl::TabScansat: return "SCANSAT";
         case Ctl::TabGlance: return "GLANCE";
         default: return "?";
     }
@@ -246,6 +249,7 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
     if (c == Ctl::TabVessel) return r.scene = FlightScene::Vessel, r;
     if (c == Ctl::TabContracts) return r.scene = FlightScene::Contracts, r;
     if (c == Ctl::TabMap) return r.scene = FlightScene::Map, r;
+    if (c == Ctl::TabScansat) return r.scene = FlightScene::Scansat, r;
     if (c == Ctl::TabGlance) return r.scene = FlightScene::Glance, r;
     if (between(c, Ctl::Mode0, Ctl::Mode9)) {
         send({Command::SasMode, SAS_MODES_HMI[ctl_offset(c, Ctl::Mode0)].krpc});

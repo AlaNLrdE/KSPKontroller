@@ -100,6 +100,11 @@ Scenes. In flight there are ten scenes; the order is the ribbon's on one display
      - main
      - KSP's map view: planets with the game's own colours, relief and clouds, patched conics, nodes, vessels;
        it can follow the game's camera (:ref:`MAP VIEW <hmi-map-view>`)
+   * - SCANSAT
+     - main
+     - SCANsat's own map of the body, as the game draws it, with anomalies, waypoints, the landing target and the
+       vessel's track; points of interest nearest first, a zoom inset and what SCANsat knows of a site; only with
+       SCANsat installed (:ref:`SCANSAT <hmi-scansat>`)
    * - GLANCE
      - main
      - the few values read in a glance at hero sizes (`GLANCE scene`_)
@@ -705,7 +710,7 @@ reconnects. Before this check every pause reconnected the Pi every ~6 s (2026-12
 GLANCE scene
 ------------
 
-The tenth and last flight scene (style review S-031, ``docs/design-reviews/approved-20261205-3.md``; ``src/glancescene.cpp``):
+The eleventh and last flight scene (style review S-031, ``docs/design-reviews/approved-20261205-3.md``; ``src/glancescene.cpp``):
 the few numbers needed at a distance during ascent, burns and landings, at the type ramp's HERO and CRITICAL sizes,
 from the same data as INSTRUMENTS. Rows: a caution band (the top caution and ``+N`` on its colour, 6.4u), NEXT EVENT
 (name, an m:ss countdown, delta-v and burn time) beside ALTITUDE and VERTICAL speed (6.4u), APOAPSIS / PERIAPSIS /
@@ -1822,7 +1827,7 @@ MAP VIEW scene
    with the bundled body illustrations; ``--dual --flight-scene map --touch-sheet controls``).
 
 The ninth flight scene (user, 2026-12-04: "a MAP VIEW scene that can rotate and shows exactly what the game's
-map view shows"), after CONTRACTS and before GLANCE; ``--flight-scene map``. With two displays its camera keys
+map view shows"), after CONTRACTS and before SCANSAT; ``--flight-scene map``. With two displays its camera keys
 (FOLLOW GAME / FREE, FOCUS, RESET VIEW, ZOOM and an arrow pad instead of the drag) are on the touch screen's MAIN
 SCREEN sheet. A perspective 3D view like KSP's map, drawn with the same colours and markers
 in every skin (the skin only frames it and letters the MAP CAMERA column):
@@ -2054,6 +2059,60 @@ and custom waypoints) are drawn on their body's surface, turning with it, in eve
 faded behind a body like every map icon. ksp1 uses the game's own icons; the other skins a drawn tower / strip /
 roofed block, or a pin in the waypoint's colour. ``MapFrameInfo::sites`` counts them. Flags and landed vessels are
 vessels of the report. Anomalies are not shown (KSP's map does not show them either).
+
+
+.. _hmi-scansat:
+
+SCANSAT scene
+-------------
+
+The tenth flight scene (user, 2026-12-11: "a Scansat Screen with all of its features to discover points of interest
+in the map ... the map rendered in the HMI screen, similar to how Scan sat map is displayed in game"), after MAP VIEW
+and before GLANCE; ``--flight-scene scansat``; ``src/scansatscene.cpp`` (layout, hits, paint) and
+``src/scansatcontrol.cpp`` (what the keys change). It needs the SCANsat mod and plugin 0.19.41.0: the tab, its
+ribbon key and its step in the scene order are there only while the report says SCANsat is installed
+(``scansat_available``), so a game without SCANsat, KSP 2 and an older plugin never show it. With two displays it
+is a main-screen scene and its keys are on the touch screen's MAIN SCREEN sheet.
+
+**The map is SCANsat's own.** The plugin asks SCANsat to draw the map with its own ``SCANmap`` (the code path of its
+cockpit-screen maps), reads the finished texture back in strips and sends it as a PNG (``KSPHMIFlight.ScansatMap`` /
+``ScansatMapPart``), so colours, palettes, the grey of what no scanner has seen and the projections are the game's.
+The HMI only scales it (letterboxed 2:1) and draws its overlays on top:
+
+* **Map keys:** ALTIMETRY, SLOPE, BIOME, VISUAL; RECT, KAV-VII (Kavrayskiy VII), POLAR; the resource overlay (the first resource
+  of the report, ``ORE`` in stock) and COLOUR / grey, as SCANsat's big map window offers.
+* **Overlays**, the same in every skin: anomalies (``!`` identified, ``?`` only detected), waypoints (diamonds, the
+  landing target as a crosshair), the vessel and its name, and TRACK: the vessel's past ground positions that the
+  HMI itself recorded while in flight (up to 600 points, a new one every quarter degree, cleared on a body change;
+  not a prediction). TRACK, SITES and WAYPOINTS switch each overlay.
+* **Legend:** the altimetry palette from the report's legend with its height range, and the share of the body the
+  shown type has scanned.
+
+**Zoom inset.** A rect map of 5X to 80X (20X first, ZOOM - / ZOOM +) around the focus, drawn by SCANsat too, with a
+scale bar and ``DRAWING %`` while SCANsat composes it. The focus is the selected point of interest, a point pressed
+on the big map (MAP POINT), the arrow pad's pan, or VESSEL, which follows the vessel on a grid of a sixteenth of the
+inset so it is redrawn only now and then. The line under it says what is locked on.
+
+**POINTS OF INTEREST.** Anomalies, waypoints and the landing target of the body, nearest the vessel first, each with
+its state (IDENTIFIED, DETECTED, WAYPOINT, TARGET), great-circle distance and bearing; < PREV and NEXT > step the
+list (and wrap), a row selects one. **SELECTED SITE** shows what SCANsat knows of the focus
+(``KSPHMIFlight.ScansatSite``): position, biome, elevation, slope, the resource's abundance and whether it is the
+target, each only where it has been scanned. **SCANNERS** lists the vessel's SCANsat parts, their scan types and
+their altitude band with the best altitude and the vessel's own; **COVERAGE** a bar per scan type.
+
+**SET TARGET / CLEAR TARGET** sets SCANsat's landing target on the focus (or clears it when the focus is the target)
+through ``KSPHMIFlight.ScansatAction``. It changes the game, so like the HMI's other control switches it is off by
+default: only with ``<int name="HmiScansatTarget">1</int>`` in the plugin's config.xml (:doc:`plugin`) does SCANsat
+change; otherwise the key answers ``SET TARGET IS OFF`` for a few seconds and nothing is touched.
+
+**Polling** (``ScansatPoller``). In flight the report's revision is checked once a second while the scene shows and
+every 5 s while it is hidden (to know whether to show the tab), and the report (coverage, scanners, points of
+interest) is read only when it moves; maps and the site are asked only while the scene shows, a map again when its
+request changes (body, type, projection, resource, colour, zoom focus) and every 30 s so new coverage appears. While SCANsat draws, the scene shows the last picture or ``DRAWING``. Report
+format v1 is shared by the plugin (``ScansatFormat``), the HMI (``src/scansat.cpp``) and kspsim
+(``tools/kspsim/scansat.py``) and tested by all three against ``tests/data/scansat_report_v1.txt`` (synthetic,
+never game data); ``tools/verify.py`` checks the contract. kspsim draws its maps from made-up terrain;
+``--no-scansat`` and ``--scansat-target-off`` show the hidden tab and the off answer.
 
 
 .. _hmi-game-icons:

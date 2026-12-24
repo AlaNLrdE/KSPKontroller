@@ -16,6 +16,8 @@
 #include "cockpitinput.hpp"
 #include "contractpopup.hpp"
 #include "contractscene.hpp"
+#include "scansatcontrol.hpp"
+#include "scansatscene.hpp"
 #include "glancescene.hpp"
 #include "labelplace.hpp"
 #include "dockingscene.hpp"
@@ -324,6 +326,25 @@ public:
     int contracts_page() const { return contracts_page_; }
     /// Classic skin's CONTRACTS scene.
     void contracts_classic(const Snapshot& s, double now);
+    /// True when `s` is drawn as the SCANSAT scene (in flight with that scene chosen).
+    bool scansat_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Scansat; }
+    /// Whether the last draw() showed the SCANSAT scene: only then do clicks hit its map, keys and list.
+    bool scansat_shown() const { return scansat_shown_; }
+    /// The SCANSAT scene's tab, key, list row or map point under canvas pixel (x, y) of the last frame, if shown.
+    std::optional<ScansatHit> scansat_hit(int x, int y) const;
+    /// The scene's state (map type, zoom focus, track, SET TARGET's answer), shared with the other screen and the
+    /// touch sheet: main() owns it, as MAP VIEW's MapControl.
+    void set_scansat_control(ScansatControl* control) { scansat_control_ = control; }
+    ScansatControl& scansat_control() { return scansat_control_ ? *scansat_control_ : own_scansat_control_; }
+    const ScansatControl& scansat_control() const { return scansat_control_ ? *scansat_control_ : own_scansat_control_; }
+    /// What the skins paint the scene with: notes the vessel's track and the plugin's last answer first.
+    ScansatView scansat_view(const Snapshot& s, double now);
+    /// SCANsat's picture `map` in `r` (slot 0 the map, 1 the zoom inset): one streaming texture per slot, uploaded
+    /// only when the picture changes and freed when the scene is left; shown as SCANsat drew it in every skin (never
+    /// dithered: user, 2026-12-12, "similar to how SCANsat map is displayed in game").
+    void scansat_image(int slot, const Rect& r, const ScansatMap& map);
+    /// Classic skin's SCANSAT scene.
+    void scansat_classic(const Snapshot& s, double now);
     /// True when `s` is drawn as the GLANCE scene (style review S-031: in flight with that scene chosen).
     bool glance_scene(const Snapshot& s) const { return s.state == State::Flight && flight_scene_ == FlightScene::Glance; }
     bool glance_shown() const { return glance_shown_; }
@@ -686,6 +707,17 @@ private:
     bool vessel_scene_shown_ = false;
     bool map_shown_ = false;
     bool cameras_shown_ = false;
+    bool scansat_shown_ = false;
+    ScansatControl* scansat_control_ = nullptr;
+    ScansatControl own_scansat_control_;
+    std::array<SDL_Texture*, 2> scansat_texture_{};
+    std::array<int, 2> scansat_tw_{}, scansat_th_{};
+    std::array<std::string, 2> scansat_uploaded_;  ///< the request and hash of the picture each texture holds
+    bool scansat_drawn_ = false;  ///< drawn since the last draw(): else release_unused() frees the textures
+    /// What the last frame showed, for scansat_hit (the list's rows and the map's framing).
+    std::shared_ptr<const ScansatReport> scansat_report_;
+    std::shared_ptr<const ScansatMap> scansat_map_;
+    double scansat_radius_ = 0;
     std::shared_ptr<const CameraFeedState> cameras_;
     SDL_Texture* camera_texture_ = nullptr;
     int camera_tw_ = 0, camera_th_ = 0, camera_uploads_ = 0;

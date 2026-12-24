@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -1316,6 +1317,7 @@ std::string send_command(Client& c, const Command& cmd, uint64_t vessel, const s
         }
         case Command::MechJebSet:
         case Command::MechJebAction: return name + ": " + send_mechjeb(c, cmd);
+        case Command::ScansatAction: return name + ": " + send_scansat(c, cmd);
         case Command::GoFacility: return name + " ignored (UDP 50002, not kRPC)";
         case Command::ToggleMap: {  // kRPC: Map enters the map view, any other mode only leaves it
             const uint64_t camera = object(c, sc("get_Camera"));
@@ -1576,6 +1578,191 @@ std::shared_ptr<const MechJebReport> MechJebPoller::poll(Client& c, double now) 
         fail(std::string("bad reply: ") + e.what(), now, true);
     }
     return report_;
+}
+
+// ================================================================================================ ScansatPoller
+std::string send_scansat(Client& c, const Command& cmd) {
+    return get_string(c, Call{"KSPHMIFlight", "ScansatAction", {pb::enc_string(cmd.key)}});
+}
+
+void ScansatPoller::reset() {
+    report_.reset();
+    revision_.reset();
+    next_ = -1e9;
+    problem_.clear();
+    main_ = Slot{};
+    zoom_ = Slot{};
+    site_.reset();
+    site_at_ = -1e9;
+}
+
+void ScansatPoller::fail(const std::string& why, double now) {
+    if (why != problem_) log::info(LOG, "scansat: no data (" + why + ")");
+    problem_ = why;
+    report_.reset();
+    revision_.reset();
+    next_ = now + retry_seconds_;
+}
+
+void ScansatPoller::poll_report(Client& c, double now, bool shown) {
+    if (now < next_) return;
+    next_ = now + (shown ? period_ : idle_period_);
+    try {
+        const uint32_t revision = pb::dec_uint32(c.invoke(Call{"KSPHMIFlight", "ScansatRevision", {}}).data);
+        if (report_ && revision_ && *revision_ == revision) return;
+        ++fetches;
+        const std::string text = get_string(c, Call{"KSPHMIFlight", "ScansatReport", {}});
+        std::string error;
+        auto parsed = parse_scansat_report(text, &error);
+        if (!parsed) return fail("report rejected: " + error, now);
+        if (!report_ || report_->status != parsed->status || report_->body != parsed->body || !problem_.empty()) {
+            static const char* const states[] = {"ok", "missing", "nobody", "error"};
+            log::info(LOG, fmt::str("scansat: %s%s%s%s%s", states[static_cast<int>(parsed->status)],
+                                    parsed->version.empty() ? "" : ", SCANsat ", parsed->version.c_str(),
+                                    parsed->body.empty() ? "" : ", ", parsed->body.c_str()));
+        }
+        problem_.clear();
+        revision_ = revision;
+        report_ = std::make_shared<const ScansatReport>(std::move(*parsed));
+    } catch (const RpcError& e) {  // no such procedure (KSPSerialIO.Hmi.dll without SCANsat support), scene changing
+        fail(short_error(e), now);
+    } catch (const pb::DecodeError& e) {
+        fail(std::string("bad reply: ") + e.what(), now);
+    }
+}
+
+void ScansatPoller::poll_slot(Client& c, double now, double deadline, const std::optional<ScansatMapRequest>& request,
+                              Slot& slot) {
+    if (!request) {
+        slot = Slot{};
+        return;
+    }
+    const std::string text = request->text();
+    const bool fresh = slot.map && slot.map->request == text && now - slot.got_at < refresh_;
+    if (fresh && slot.asked.empty()) return;
+    if (slot.asked != text) {  // a new request (or a refresh of the one held): ask at once
+        slot.asked = text;
+        slot.ready.reset();
+        slot.bytes.clear();
+        slot.next = now;
+        slot.progress = 0;
+    }
+    try {
+        if (!slot.ready) {
+            if (now < slot.next) return;
+            ++map_calls;
+            const auto reply = parse_scansat_map_reply(get_string(c, Call{"KSPHMIFlight", "ScansatMap", {pb::enc_string(text)}}));
+            if (!reply) throw pb::DecodeError("KSPHMIFlight.ScansatMap is not format v1");
+            if (reply->kind == ScansatMapReply::Kind::Pending) {
+                slot.progress = reply->progress;
+                slot.next = now + 0.5;
+                return;
+            }
+            if (reply->kind == ScansatMapReply::Kind::None) {
+                if (reply->reason != slot.problem) log::info(LOG, "scansat: no map (" + reply->reason + ")");
+                slot.problem = reply->reason;
+                slot.progress = -1;  // the map held (if any) stays; the same request is asked again after a while
+                slot.next = now + retry_seconds_;
+                return;
+            }
+            if (slot.map && slot.map->request == text && slot.map->hash == reply->hash) {  // SCANsat drew the same
+                slot.problem.clear();
+                slot.asked.clear();
+                slot.progress = -1;
+                slot.got_at = now;
+                return;
+            }
+            slot.ready = reply;
+            slot.bytes.clear();
+        }
+        while (slot.bytes.size() < slot.ready->bytes) {
+            ++parts;
+            const auto part = parse_game_art_part(get_string(
+                c, Call{"KSPHMIFlight", "ScansatMapPart",
+                        {pb::enc_string(slot.ready->hash), pb::enc_sint32(int32_t(slot.bytes.size()))}}));
+            if (!part || part->hash != slot.ready->hash || part->offset != slot.bytes.size() ||
+                part->total != slot.ready->bytes) {  // the plugin dropped it (served 20 s, then replaced): ask again
+                slot.ready.reset();
+                slot.bytes.clear();
+                slot.next = now + 0.5;
+                return;
+            }
+            slot.bytes.insert(slot.bytes.end(), part->bytes.begin(), part->bytes.end());
+            slot.progress = 1;
+            if (monotonic() >= deadline) break;
+        }
+        if (slot.bytes.size() < slot.ready->bytes) return;
+        std::string why;
+        auto map = make_scansat_map(*slot.ready, text, slot.bytes, &why);
+        if (!map) {
+            if (why != slot.problem) log::warning(LOG, "scansat: map rejected: " + why);
+            slot.problem = why;
+            slot.ready.reset();
+            slot.bytes.clear();
+            slot.progress = -1;
+            slot.next = now + retry_seconds_;
+            return;
+        } else {
+            if (!slot.problem.empty() || !slot.map)
+                log::info(LOG, fmt::str("scansat: map %dx%d (%zu bytes) for %s", map->width, map->height,
+                                        slot.bytes.size(), text.c_str()));
+            slot.problem.clear();
+            slot.map = std::move(map);
+            slot.got_at = now;
+        }
+        slot.asked.clear();
+        slot.ready.reset();
+        slot.bytes.clear();
+        slot.progress = -1;
+    } catch (const RpcError& e) {
+        slot.problem = short_error(e);
+        slot.ready.reset();  // kept asked: the same request again after a while
+        slot.bytes.clear();
+        slot.progress = -1;
+        slot.next = now + retry_seconds_;
+    } catch (const pb::DecodeError& e) {
+        slot.problem = std::string("bad reply: ") + e.what();
+        slot.ready.reset();  // kept asked: the same request again after a while
+        slot.bytes.clear();
+        slot.progress = -1;
+        slot.next = now + retry_seconds_;
+    }
+}
+
+void ScansatPoller::poll(Client& c, double now, const ScansatWants& wants, Snapshot& s) {
+    poll_report(c, now, wants.shown);
+    s.scansat = report_;
+    s.scansat_problem = problem_;
+    const bool usable = report_ && report_->ok() && wants.shown && png_supported();
+    if (!usable) {  // nothing to draw: drop the maps (a body change must not show the old body's)
+        main_ = Slot{}, zoom_ = Slot{};
+        site_.reset();
+        return;
+    }
+    const double deadline = monotonic() + budget_;
+    poll_slot(c, now, deadline, wants.map, main_);
+    poll_slot(c, now, deadline, wants.zoom, zoom_);
+    s.scansat_map = main_.map;
+    s.scansat_zoom = zoom_.map;
+    s.scansat_map_progress = main_.progress;
+    s.scansat_zoom_progress = zoom_.progress;
+    s.scansat_map_problem = !main_.problem.empty() ? main_.problem : zoom_.problem;
+    if (!wants.site) {
+        site_.reset();
+    } else if (!site_ || wants.site_lat != site_lat_ || wants.site_lon != site_lon_ || now - site_at_ >= 2) {
+        try {
+            ++site_calls;
+            site_at_ = now;
+            site_lat_ = wants.site_lat, site_lon_ = wants.site_lon;
+            site_ = parse_scansat_site(get_string(c, Call{"KSPHMIFlight", "ScansatSite",
+                                                          {pb::enc_double(wants.site_lat), pb::enc_double(wants.site_lon)}}));
+        } catch (const RpcError&) {
+            site_.reset();
+        } catch (const pb::DecodeError&) {
+            site_.reset();
+        }
+    }
+    s.scansat_site = site_;
 }
 
 // ================================================================================================ ShipReportPoller
@@ -2472,6 +2659,11 @@ void KrpcSource::command(const Command& c) {
 
 void KrpcSource::send_one(Client& conn, const Command& cmd, uint64_t vessel, const std::string& scene, uint64_t control) {
     if (cmd.kind == Command::GoFacility) return go_one(cmd);
+    if (cmd.kind == Command::ScansatAction) {
+        if (vessel) send_scansat_one(conn, cmd);
+        else log::info(LOG, "key " + command_name(cmd) + " ignored in scene '" + scene + "'");
+        return;
+    }
     if (cmd.kind == Command::MechJebSet || cmd.kind == Command::MechJebAction) {
         if (vessel) send_mechjeb_one(conn, cmd);
         else log::info(LOG, "key " + command_name(cmd) + " ignored in scene '" + scene + "'");
@@ -2535,6 +2727,29 @@ void KrpcSource::send_mechjeb_one(Client& conn, const Command& cmd) {
     mechjeb_reply_ = r;
 }
 
+void KrpcSource::send_scansat_one(Client& conn, const Command& cmd) {
+    const double start = monotonic();
+    std::string reply;
+    try {
+        reply = send_scansat(conn, cmd);
+        log::info(LOG, fmt::str("scansat: %s -> %s (queued %.0f ms, kRPC %.0f ms)", command_name(cmd).c_str(),
+                                reply.c_str(), cmd.queued > 0 ? (start - cmd.queued) * 1000 : 0.0,
+                                (monotonic() - start) * 1000));
+    } catch (const RpcError& e) {  // no such procedure (older KSPSerialIO.Hmi.dll), scene changing
+        reply = short_error(e);
+        log::warning(LOG, "scansat: " + command_name(cmd) + " not applied: " + reply);
+    } catch (const pb::DecodeError& e) {
+        reply = short_error(e);
+        log::warning(LOG, "scansat: " + command_name(cmd) + " not applied: " + reply);
+    }
+    std::lock_guard<std::mutex> lock(input_mutex_);
+    ScansatReply r;
+    r.seq = scansat_reply_ ? scansat_reply_->seq + 1 : 1;
+    r.command = cmd.key;
+    r.reply = reply;
+    scansat_reply_ = r;
+}
+
 void KrpcSource::command_loop(Client& conn, uint64_t vessel, uint64_t control, const std::atomic<bool>& stop) {
     try {
         while (true) {
@@ -2576,6 +2791,16 @@ void KrpcSource::set_map(bool shown) {
 
 void KrpcSource::set_docking(bool shown) {
     if (docking_.exchange(shown) != shown) wake();
+}
+
+void KrpcSource::set_scansat(const ScansatWants& wants) {
+    bool changed;
+    {
+        std::lock_guard<std::mutex> lock(input_mutex_);
+        changed = scansat_ != wants;
+        scansat_ = wants;
+    }
+    if (changed) wake();
 }
 
 void KrpcSource::set_contracts(bool shown) {
@@ -2872,6 +3097,7 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
     vessel_wire_.reset();
     vessel_model_.reset();
     mechjeb_poller_.reset();  // the contracts poller is not: a vessel or SOI change must not hide a popup
+    scansat_poller_.reset();
     auto d = [&](const std::string& key) { return pb::dec_double(c.stream(streams.id(key)).data); };
     while (!stopping()) {
         // Also a liveness probe: throws when the socket is gone (0 = left flight).
@@ -2995,6 +3221,15 @@ void KrpcSource::follow(Client& c, uint64_t vessel) {
             s.mechjeb_reply = mechjeb_reply_;
         } else {
             mechjeb_poller_.reset();
+        }
+        {  // every flight scene (the tab shows only with SCANsat); maps and a site only while SCANSAT is shown. Read only.
+            ScansatWants wants;
+            {
+                std::lock_guard<std::mutex> lock(input_mutex_);
+                wants = scansat_;
+                s.scansat_reply = scansat_reply_;
+            }
+            scansat_poller_.poll(c, monotonic(), wants, s);
         }
         // Every flight scene (the popups); every second while CONTRACTS is shown, else every two. Read only.
         if (map_.load()) map_poller_.poll(c, monotonic(), s);  // twice a second, the camera every sample; read only
@@ -3140,6 +3375,7 @@ Snapshot DemoSource::sample(double ut) const {
     s.map_at = monotonic();
     s.contracts = demo_contracts_report(s.ut);  // the shared fixture, moved to this UT (--flight-scene contracts)
     s.docking = demo_docking(ut / std::max(1.0, speed_));  // a synthetic approach in real seconds (--flight-scene docking)
+    s.scansat = std::make_shared<const ScansatReport>(demo_scansat_report());  // the shared fixture (--flight-scene scansat)
     s.orbit_state = OrbitState{position, velocity, mu, Axes{{1, 0, 0}, {0, 0, 1}}};
     s.maneuver_orbit = demo_maneuver(a, e, mu);
     // ORBIT's context: Kerbin's moons on circular orbits (Minmus tilted 6 degrees), the Sun off to one side.
@@ -3423,7 +3659,52 @@ Snapshot demo_waiting(const std::string& kind) {
     return s;
 }
 
+void demo_scansat(Snapshot& s, const ScansatWants& wants) {
+    if (!s.scansat) s.scansat = std::make_shared<const ScansatReport>(demo_scansat_report());
+    if (!wants.shown) return;
+    // A few maps kept, so a scene that alternates between two requests (main map and zoom) never redraws them.
+    static std::mutex mutex;
+    static std::vector<std::shared_ptr<const ScansatMap>> kept;
+    auto get = [&](const std::optional<ScansatMapRequest>& q) -> std::shared_ptr<const ScansatMap> {
+        if (!q) return nullptr;
+        const std::string text = q->text();
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const auto& m : kept)
+            if (m->request == text) return m;
+        auto m = demo_scansat_map(*q);
+        kept.push_back(m);
+        if (kept.size() > 4) kept.erase(kept.begin());
+        return m;
+    };
+    s.scansat_map = get(wants.map);
+    s.scansat_zoom = get(wants.zoom);
+    if (wants.site) s.scansat_site = demo_scansat_site(wants.site_lat, wants.site_lon);
+}
+
+void DemoSource::set_scansat(const ScansatWants& wants) {
+    std::lock_guard<std::mutex> lock(demo_mutex_);
+    demo_scansat_ = wants;
+}
+
 void DemoSource::command(const Command& c) {
+    if (c.kind == Command::ScansatAction) {  // the plugin's answers with HmiScansatTarget on
+        std::lock_guard<std::mutex> lock(demo_mutex_);
+        ScansatReply r;
+        r.command = c.key;
+        r.reply = "invalid";
+        double lat = 0, lon = 0;
+        char extra = 0;
+        if (c.key == scansat_clear_command()) {
+            demo_target_.reset(), demo_target_cleared_ = true, r.reply = "ok";
+        } else if (std::sscanf(c.key.c_str(), "target.set %lf %lf %c", &lat, &lon, &extra) == 2 && std::abs(lat) <= 90 &&
+                   std::abs(lon) <= 360) {
+            demo_target_ = std::make_pair(lat, lon), demo_target_cleared_ = false, r.reply = "ok";
+        }
+        r.seq = demo_scansat_reply_ ? demo_scansat_reply_->seq + 1 : 1;
+        demo_scansat_reply_ = r;
+        log::info(LOG, "demo scansat: " + command_name(c) + " -> " + r.reply);
+        return;
+    }
     if (c.kind != Command::GoFacility && !(c.kind == Command::ToggleSas || c.kind == Command::ToggleRcs)) {
         return Source::command(c);
     }
@@ -3506,6 +3787,22 @@ void DemoSource::run() {
         s.map_at = start;
         contracts.feed(s.contracts);
         s.contract_events = contracts.recent();
+        {  // SCANSAT: the target the scene set or cleared, then its maps and site
+            ScansatWants wants;
+            ScansatReport report = s.scansat ? *s.scansat : demo_scansat_report();
+            {
+                std::lock_guard<std::mutex> lock(demo_mutex_);
+                wants = demo_scansat_;
+                s.scansat_reply = demo_scansat_reply_;
+                if (demo_target_ || demo_target_cleared_) {
+                    auto& w = report.waypoints;
+                    w.erase(std::remove_if(w.begin(), w.end(), [](const ScansatWaypoint& p) { return p.target; }), w.end());
+                    if (demo_target_) w.insert(w.begin(), ScansatWaypoint{"HMI target", demo_target_->first, demo_target_->second, true});
+                }
+            }
+            s.scansat = std::make_shared<const ScansatReport>(std::move(report));
+            demo_scansat(s, wants);
+        }
         publish(std::move(s));
         wait(period_s_);
     }
