@@ -83,10 +83,11 @@ const std::vector<FleetContract>& touch_contracts(const Snapshot& s);
 /// answers, at most PENDING s) and the last answer as a line of text. An editor craft with unsaved changes answers
 /// "unsaved": a second SPACE CENTER within CONFIRM s sends the confirmation (KSP's own exit dialog then asks on the PC).
 /// LAUNCH! takes two presses (user, 2026-12-05): the first arms it for ARM s (hazard state and countdown on the key),
-/// the second sends the confirmed launch; nothing is sent by the first.
+/// the second sends the confirmed launch; nothing is sent by the first, nor by a double tap (SETTLE).
 class FacilityInput {
 public:
     static constexpr double PENDING = 2.5, NOTICE = 8.0, CONFIRM = 8.0, ARM = 5.0;
+    static constexpr double SETTLE = 0.4;  ///< a LAUNCH! press this soon after the arming one is the same tap: ignored
     std::vector<Command> press(TouchKey k, const Snapshot& s, double now);
     /// Take a new reply from the snapshot (Snapshot::facility_reply); the first snapshot only sets the baseline.
     void update(const Snapshot& s, double now);

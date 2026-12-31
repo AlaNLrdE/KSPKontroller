@@ -265,6 +265,7 @@ CockpitPress CockpitInput::press(Ctl c, const Snapshot& s, double now) {
     }
     auto guarded = [&](Command cmd) {  // first click opens the guard, the second one within the window acts
         if (cover_open(c, now)) {
+            if (now - (covers_[c] - COVER_WINDOW) < GUARD_SETTLE) return;  // the double tap that opened it
             covers_.erase(c);
             send(cmd, c != Ctl::Quickload);
         } else {

@@ -22,7 +22,7 @@ struct CautionFlags {
     bool no_link = false;    ///< no game link (State::Connecting): SEARCHING, or LINK LOST once a link existed
     bool link_lost = false;  ///< no_link after a link had been up (Snapshot::link_lost): red, not amber
     bool no_data = false;    ///< a flight snapshot not refreshed for 3 s
-    bool pe_surf = false;    ///< in flight, off the ground, periapsis below the surface (red)
+    bool pe_surf = false;    ///< falling() with the periapsis below the surface (red)
     bool pe_atmo = false;    ///< in flight, off the ground, periapsis in the atmosphere
     bool low_power = false;  ///< in flight, ElectricCharge at or below gauges::WARN_BELOW
     bool low_fuel = false;   ///< in flight, the skin's fuel fraction at or below gauges::WARN_BELOW
@@ -36,6 +36,12 @@ std::optional<double> resource_fraction(const Snapshot& s, const char* name);
 /// The fuel fraction a skin's LOW FUEL judges: LiquidFuel, or with `lowest_native` (the KSP1 / KSP2 skins) the lowest
 /// of KSP's native propellants when the report lists them (ElectricCharge aside).
 std::optional<double> caution_fuel(const Snapshot& s, bool lowest_native);
+
+/// Coming down faster than FALLING_SPEED. A periapsis below the surface warns only then: every ascent has one until it
+/// is nearly in orbit, and a red caution all the way up hid LOW PWR and LOW FUEL. The margin keeps level flight and
+/// the end of a circularization burn from flickering.
+constexpr double FALLING_SPEED = 10;  // m/s
+bool falling(const Snapshot& s);
 
 /// The shared inputs; `fuel` is the skin's fuel fraction (LiquidFuel, or KSP's lowest native resource).
 /// Periapsis cautions are off on the ground: a ballistic arc there means nothing.
@@ -53,7 +59,8 @@ std::string caution_text(const std::string& legend, int others);
 /// How a value is coloured where it is shown, apart from the caution window (R-001c, R-020).
 enum class Level { Normal, Warn, Bad };
 
-/// PERIAPSIS: Bad below the surface, Warn inside the atmosphere; Normal on the ground, like the cautions.
+/// PERIAPSIS: Bad below the surface while falling(), Warn inside the atmosphere; Normal on the ground and while
+/// climbing out with the periapsis still below the surface, like the cautions.
 Level periapsis_level(const Snapshot& s);
 
 /// A resource fraction: Bad at or below gauges::BAD_BELOW, Warn at or below WARN_BELOW, Normal otherwise or unknown.

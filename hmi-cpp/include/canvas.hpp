@@ -155,13 +155,15 @@ public:
     /// The main screen of two displays (not touchable; the touch screen picks its scene): flight scenes draw no scene
     /// indicator and no ribbon (ribbon_layout(), scene_indicator()), so nothing there takes a click as a scene change.
     bool main_of_two = false;
+    /// The HMI's own Ctrl shortcuts work here ([input] hmi_shortcuts and one display): only then are they printed.
+    bool shortcut_hints = false;
     /// Copy u and the screen's role (above) from the live canvas into an art canvas of the same size.
     void same_screen_as(const Canvas& o) {
         u = o.u, scene_mask = o.scene_mask, touch_panel = o.touch_panel, main_portrait = o.main_portrait;
         retro = o.retro;
         if (retro) retro->halo = false;  // cached art gets its glow baked in instead
         on_box = o.on_box, on_layout_text = o.on_layout_text;  // layout tests see the cached art too
-        main_of_two = o.main_of_two;
+        main_of_two = o.main_of_two, shortcut_hints = o.shortcut_hints;
     }
 
     void clear(Color c);

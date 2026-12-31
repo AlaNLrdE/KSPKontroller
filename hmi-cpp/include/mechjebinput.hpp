@@ -83,6 +83,9 @@ struct MjActionInfo {
     bool arm;
     const char* confirm;
     double expect;
+    /// The report's `confirm` value names this very action, so its lamp may be lit from it. Off for the timed launches:
+    /// ascent.enabled only says the autopilot is engaged, which ENGAGE AUTOPILOT shows.
+    bool lit = true;
 };
 const std::vector<MjActionInfo>& mj_actions();
 /// The index of an action name, -1 when unknown.

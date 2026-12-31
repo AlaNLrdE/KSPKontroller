@@ -2053,8 +2053,8 @@ void paint_map_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& p, 
         for (const auto& [r, legend] : {std::pair<Rect, const char*>{l.focus, "FOCUS"}, {l.reset, "RESET VIEW"},
                                         {l.zoom_in, "ZOOM IN"}, {l.zoom_out, "ZOOM OUT"}})
             if (r.w > 0) p.lamp(c, r, legend, Lamp::Off, true);
-        p.keycap(c, l.follow_key, "Ctrl+6");
-        p.keycap(c, l.focus_key, "Ctrl+7");
+        p.shortcut_cap(c, l.follow_key, "Ctrl+6");
+        p.shortcut_cap(c, l.focus_key, "Ctrl+7");
         // S-019: the data rows under the buttons on the skin's data module (Apollo's charcoal module, as ORBIT DATA);
         // on the portrait canvas a second module holds the right-hand column from the frame's title down.
         const double top = l.zoom_in.bottom() + 1.0 * u;

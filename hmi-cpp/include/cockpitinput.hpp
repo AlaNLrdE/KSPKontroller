@@ -5,7 +5,7 @@
 // thread. The lamps never show a state the game has not reported: a pressed control shows "sent" until the
 // snapshot confirms the change, and "rejected" for a moment when the game did not change within CONFIRM_TIMEOUT.
 // STAGE needs ARM first (ARM_WINDOW); ABORT, CUT and QUICKLOAD open a guard on the first click and act on the
-// second one within COVER_WINDOW. The keyboard keys (Space, Backspace, F9) are unchanged: they act at once.
+// second one within COVER_WINDOW, but not before GUARD_SETTLE: a double tap only opens the guard. The keyboard keys (Space, Backspace, F9) are unchanged: they act at once.
 #pragma once
 
 #include <map>
@@ -97,6 +97,8 @@ struct CockpitPress {
 class CockpitInput {
 public:
     static constexpr double ARM_WINDOW = 5.0, COVER_WINDOW = 5.0;
+    /// A press this soon after the one that opened the guard is the same (double) tap: ignored, the guard stays open.
+    static constexpr double GUARD_SETTLE = 0.4;
     static constexpr double CONFIRM_TIMEOUT = 2.5, SENT_FLASH = 0.6, REJECT_FLASH = 1.2;
 
     enum class Feedback { None, Sent, Rejected };
