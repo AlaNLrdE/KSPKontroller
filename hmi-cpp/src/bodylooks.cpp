@@ -15,6 +15,7 @@
 namespace ksphmi {
 namespace {
 
+constexpr int64_t MAX_PNG_PIXELS = int64_t(8192) * 4096;  // the largest body map (2:1): memory stays bounded
 constexpr double PI_ = 3.14159265358979323846;
 
 std::string unescape(const std::string& s) {
@@ -179,7 +180,7 @@ std::optional<PngImage> decode_png(const std::vector<uint8_t>& png) {
             img.width = int(be32(data)), img.height = int(be32(data + 4));
             const int depth = data[8], colour = data[9], interlace = data[12];
             if (depth != 8 || (colour != 2 && colour != 6) || interlace != 0 || img.width <= 0 || img.height <= 0 ||
-                img.width > 8192 || img.height > 8192)
+                img.width > 8192 || img.height > 8192 || int64_t(img.width) * img.height > MAX_PNG_PIXELS)
                 return std::nullopt;
             img.channels = colour == 6 ? 4 : 3;
             header = true;

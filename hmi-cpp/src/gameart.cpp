@@ -12,6 +12,8 @@
 namespace ksphmi {
 namespace {
 
+constexpr long long MAX_ATLAS_BYTES = 64ll << 20;  // an atlas PNG: more is a malformed description
+
 std::string unescape(const std::string& s) {
     if (s == "-") return "";
     std::string out;
@@ -65,7 +67,8 @@ std::optional<GameArtList> parse_game_art(const std::string& text) {
             a.hash = w[4];
             a.source = unescape(w[8]);
             if (!integer(w[2], &n[0]) || !integer(w[3], &n[1]) || !integer(w[5], &n[2]) || !integer(w[6], &n[3]) ||
-                !integer(w[7], &n[4]) || n[0] <= 0 || n[1] <= 0 || n[0] > 8192 || n[1] > 8192 || n[2] <= 0 || a.name.empty())
+                !integer(w[7], &n[4]) || n[0] <= 0 || n[1] <= 0 || n[0] > 8192 || n[1] > 8192 || n[2] <= 0 || n[2] > MAX_ATLAS_BYTES ||
+                a.name.empty())
                 return std::nullopt;
             a.width = int(n[0]), a.height = int(n[1]), a.bytes = size_t(n[2]), a.cell_w = int(n[3]), a.cell_h = int(n[4]);
             list.atlases[a.name] = a;
@@ -77,6 +80,8 @@ std::optional<GameArtList> parse_game_art(const std::string& text) {
             for (int i = 0; i < 5; ++i)
                 if (!integer(w[size_t(3 + i)], &n[i])) return std::nullopt;
             if (!hex_rgba(w[8], s.tint) || n[2] <= 0 || n[3] <= 0 || s.key.empty()) return std::nullopt;
+            for (int i = 0; i < 5; ++i)
+                if (n[i] < -65536 || n[i] > 65536) return std::nullopt;  // atlases are at most 8192 px
             s.x = int(n[0]), s.y = int(n[1]), s.w = int(n[2]), s.h = int(n[3]), s.index = int(n[4]);
             list.sprites[s.key] = s;
         }
@@ -133,7 +138,7 @@ std::shared_ptr<const GameArt> make_game_art(const std::string& description, con
         const auto atlas = art->atlases.find(s.atlas);
         if (atlas == art->atlases.end()) continue;
         const GameAtlasInfo& info = atlas->second->info;
-        if (s.x < 0 || s.y < 0 || s.x + s.w > info.width || s.y + s.h > info.height) continue;
+        if (s.x < 0 || s.y < 0 || s.w > info.width - s.x || s.h > info.height - s.y) continue;
         GameSprite sprite = s;
         // Coloured when a tenth of its visible pixels are clearly not grey (a NavBall marker; map icons are white).
         size_t visible = 0, tinted = 0;

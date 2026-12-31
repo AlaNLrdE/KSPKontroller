@@ -202,6 +202,16 @@ void compare_golden(int w, int h, Tier tier) {
 
 // ------------------------------------------------------------------------------------------------- golden frames
 
+TEST(control_characters_in_names_never_reach_the_terminal) {
+    Buffer b(40, 1, tui::Rgb{255, 255, 255}, tui::Rgb{0, 0, 0});
+    b.text(0, 0, "Kerbal\x1b]52;c;QUJD\x07 X\xc2\x9b" "2J\x7f");  // OSC 52 (clipboard), BEL, C1 CSI, DEL
+    for (int x = 0; x < 40; ++x) {
+        const char32_t ch = b.at(x, 0).ch;
+        CHECK(ch >= 0x20 && !(ch >= 0x7F && ch < 0xA0));
+    }
+    CHECK(b.at(6, 0).ch == U'?');
+}
+
 TEST(golden_120x40_t3) { compare_golden(120, 40, Tier::T3); }
 TEST(golden_120x40_t2) { compare_golden(120, 40, Tier::T2); }
 TEST(golden_120x40_t1) { compare_golden(120, 40, Tier::T1); }

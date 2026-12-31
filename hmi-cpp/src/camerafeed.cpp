@@ -408,6 +408,7 @@ bool TcpCameraFeed::session(const std::string& host) {
         if (const int pe = net::pending_error(fd.get())) return failed(fmt::str("TCP %d: ", options_.port) + net::error_text(pe)), false;
     }
     net::set_no_delay(fd.get());
+    net::set_keepalive(fd.get());  // the plugin sends nothing while no camera changes: silence alone is no fault
     log::info(LOG, fmt::str("cameras: linked to %s:%d", host.c_str(), options_.port));
 #ifdef KSPHMI_HAVE_ZLIB
     const bool zlib = true;
