@@ -1515,7 +1515,7 @@ TEST(caution_order_screenshots_on_request) {
         Screen s(2520, 1680, skin);
         for (const char* state : {"a", "b", "c"}) {
             Snapshot snap = demo(1200);
-            snap.eccentricity = 1.2;
+            snap.eccentricity = 1.2, snap.vertical_speed = -200;  // falling: PE SURF warns only then
             snap.periapsis = state[0] == 'a' ? -50000 : state[0] == 'b' ? 250000 : 40000;
             for (auto& r : snap.systems->resources)
                 if (r.name == "LiquidFuel" || r.name == "Oxidizer") r.amount = *r.capacity * .18;
@@ -1534,7 +1534,7 @@ TEST(apollo_and_steampunk_report_pe_surf_red_and_status_lamps_green) {
     for (const char* skin : {"apollo", "steampunk"}) {
         Screen s(1260, 840, skin);
         Snapshot snap = demo(1200);
-        snap.eccentricity = 1.2, snap.periapsis = -50000;
+        snap.eccentricity = 1.2, snap.periapsis = -50000, snap.vertical_speed = -200;
         for (auto& r : snap.systems->resources)
             if (r.name == "LiquidFuel") r.amount = *r.capacity * .18;
         double now = monotonic();
@@ -1573,7 +1573,7 @@ namespace {
 // `power`; `stale` makes the sample 10 s old (NO DATA).
 Snapshot caution_snapshot(double now, bool stale_sample, double periapsis, double power, double fuel) {
     Snapshot snap = demo(1200);
-    snap.eccentricity = 1.2, snap.periapsis = periapsis;
+    snap.eccentricity = 1.2, snap.periapsis = periapsis, snap.vertical_speed = -200;
     for (auto& r : snap.systems->resources)
         if (r.name == "ElectricCharge") r.amount = *r.capacity * power;
         else if (r.name == "LiquidFuel" || r.name == "Oxidizer") r.amount = *r.capacity * fuel;
@@ -4389,7 +4389,7 @@ TEST(touch_status_bar_shows_the_header_caution_and_link) {
     CHECK(t.link_level == Level::Normal);
     CHECK(t.caution.empty() && t.notice.empty() && !t.vessel.empty());
     Snapshot surf = live;
-    surf.periapsis = -50000;
+    surf.periapsis = -50000, surf.vertical_speed = -200;
     t = touch_status(surf, now, "ksp1", nullptr);
     CHECK_EQ(t.caution, std::string("PE SURFACE"));
     CHECK(t.caution_red);
@@ -6993,12 +6993,13 @@ TEST(main_portrait_buttons_are_lamps_and_no_indicator_or_ribbon_in_every_skin) {
 TEST(main_portrait_controls_are_status_lamps_without_key_hints_in_every_skin) {
     // D-007 (dual-display review 2026-12-05): the main screen has no touch and the Pi no keyboard, so its scenes letter
     // no key caps (Ctrl+...) or touch / numpad hints, and draw their controls as lamps: unlit Classic faces are the
-    // dark well (theme::BG), not the raised slate; KSP1 / KSP2's unlit faces have no rail rim. One screen keeps both.
+    // dark well (theme::BG), not the raised slate; KSP1 / KSP2's unlit faces have no rail rim. One screen with the shortcuts on keeps both.
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
         const std::string sk = skin;
         PortraitMain m(skin);
         Screen& s = m.screen;
         Screen flat(2520, 1680, skin);
+        flat.canvas->shortcut_hints = true;  // [input] hmi_shortcuts on: only then are the Ctrl caps drawn
         auto hints = [](Screen& screen, FlightScene scene) {
             std::vector<std::string> found;
             screen.canvas->on_text = [&](const std::string& t, const Rect&) {
@@ -8101,6 +8102,7 @@ TEST(touch_editor_panel_lists_contracts_and_launch_takes_two_presses) {
     // LAUNCH!: first press arms, nothing sent; the second within ARM s sends launch confirm.
     CHECK(touch_key_enabled(TouchKey::Launch, vab) && !touch_key_enabled(TouchKey::Launch, demo_facility("space_center")));
     CHECK(input.press(TouchKey::Launch, vab, 10).empty() && input.launch_armed(10.5));
+    CHECK(input.press(TouchKey::Launch, vab, 10.05).empty() && input.launch_armed(10.5));  // a double tap only arms it
     texts.clear();
     s.display->draw(vab, 10.5);
     bool armed_drawn = false;
@@ -8140,11 +8142,75 @@ TEST(touch_editor_panel_lists_contracts_and_launch_takes_two_presses) {
     if (const char* dir = std::getenv("KSPHMI_SHOTS")) CHECK(save_png(s.surface, std::string(dir) + "/touch_editor_contracts.png"));
 }
 
+TEST(ctrl_hints_are_drawn_only_where_the_shortcuts_work) {
+    // [input] hmi_shortcuts is off by default: one screen names no Ctrl key; with the shortcuts on it does. Apollo and
+    // Steampunk engrave their lettering without reporting it, so the ribbon's left end is compared as pixels too.
+    for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"}) {
+        const bool lettered = std::string(skin) == "apollo" || std::string(skin) == "steampunk";
+        std::map<FlightScene, std::vector<uint32_t>> without;
+        for (bool on : {false, true}) {
+            Screen s(1920, 1080, skin);
+            s.canvas->shortcut_hints = on;
+            std::set<std::string> hints;
+            s.canvas->on_layout_text = [&](const std::string& t, const Rect&, const Canvas::LayoutBox*) {
+                if (t.rfind("Ctrl", 0) == 0 || t.find("CTRL") != std::string::npos || t.rfind("^", 0) == 0) hints.insert(t);
+            };
+            const RibbonLayout r = ribbon_layout(*s.canvas);
+            for (const FlightScene scene : scenes_except({FlightScene::Instruments})) {
+                const std::string who = std::string(skin) + " " + flight_scene_name(scene);
+                hints.clear();
+                s.display->set_flight_scene(scene);
+                s.display->draw(demo(600), 100);
+                if (!on && !hints.empty()) check::fail(__FILE__, __LINE__, who + ": Ctrl hint " + *hints.begin());
+                if (on && !lettered && hints.empty()) check::fail(__FILE__, __LINE__, who + ": no Ctrl hint");
+                std::vector<uint32_t> px;
+                for (int y = r.ribbon.y; y < r.ribbon.bottom(); ++y)
+                    for (int x = r.ribbon.x; x < r.tabs[0].x; ++x) px.push_back(s.pixel(x, y));
+                if (!on) without[scene] = px;
+                else if (px == without[scene]) check::fail(__FILE__, __LINE__, who + ": the ribbon caption stays the same");
+            }
+        }
+    }
+}
+
+TEST(mechjeb_engaged_ascent_lights_only_engage_autopilot) {
+    // ascent.enabled says the autopilot runs, not which launch started it: only ENGAGE AUTOPILOT turns green.
+    int engage = 0;
+    for (const MjActionInfo& a : mj_actions())
+        if (std::string(a.confirm) == "ascent.enabled" && a.expect == 1 && a.lit) ++engage;
+    CHECK_EQ(engage, 1);
+    CHECK(mj_actions()[size_t(MjAction::Engage)].lit);
+    for (const char* skin : {"classic", "ksp1"}) {
+        Screen s(1920, 1080, skin);
+        MechJebInput input;
+        input.set_page(MjPage::Ascent);
+        s.display->set_flight_scene(FlightScene::MechJeb);
+        s.display->set_mechjeb_input(&input);
+        Snapshot off = demo(30), on = off;
+        auto r = std::make_shared<MechJebReport>(*off.mechjeb);
+        r->values["ascent.enabled"] = "0";
+        off.mechjeb = r;
+        const MechJebLayout l = mechjeb_layout(*s.canvas, MjPage::Ascent, mechjeb_path(on));
+        std::map<int, std::vector<uint32_t>> before;
+        for (const Snapshot* snap : {&off, &on}) {
+            s.display->draw(*snap, 1);
+            for (const MjItem& item : l.items) {
+                if (item.ctl.kind != MjControl::Action || item.ctl.index > int(MjAction::LaunchTargetPlane)) continue;
+                std::vector<uint32_t> px;
+                for (int y = item.face.y; y < item.face.bottom(); ++y)
+                    for (int x = item.face.x; x < item.face.right(); ++x) px.push_back(s.pixel(x, y));
+                if (snap == &off) before[item.ctl.index] = px;
+                else CHECK_EQ(before[item.ctl.index] != px, item.ctl.index == int(MjAction::Engage));
+            }
+        }
+    }
+}
+
 TEST(main_screen_of_two_draws_no_action_keys_and_no_key_hints) {
     // User, 2026-12-05: the main screen of two displays has no touch and no keyboard: action keys without a state
     // (CAMERAS PREV / NEXT, CONTRACTS NEXT PAGE, MAP VIEW FOCUS / RESET VIEW / ZOOM) and every key hint chip (Ctrl+6,
     // CTRL -, Alt+n) are gone on every main scene in every skin; mode lamps (FOLLOW GAME / FREE) stay. One landscape
-    // screen keeps them all.
+    // screen keeps the action keys (its Ctrl hints: ctrl_hints_are_drawn_only_where_the_shortcuts_work).
     const std::set<std::string> actions = {"PREV", "NEXT", "NEXTPAGE", "FOCUS", "RESETVIEW", "ZOOMIN", "ZOOMOUT"};
     for (const char* skin : {"classic", "apollo", "steampunk", "ksp1", "ksp2", "terminal", "bit8", "bit16"})
         for (const FlightScene scene : scenes_except({FlightScene::Cockpit, FlightScene::MechJeb})) {
@@ -8569,7 +8635,7 @@ TEST(terminal_skin_is_one_hue_on_every_scene_with_rain_and_flicker) {
             if (!(s.canvas->scene_mask & (1u << int(scene)))) continue;
             s.display->set_flight_scene(scene);
             Snapshot snap = demo(30);
-            snap.periapsis = -5000;  // a warning (PE SURFACE): red in the other skins
+            snap.periapsis = -5000, snap.vertical_speed = -200;  // a warning (PE SURFACE): red in the other skins
             s.display->draw(snap, snap.received + .2);
             check(s, name + "_" + flight_scene_name(scene));
             // stale data: the amber STALE tags and the dimmed values of the other skins
@@ -8791,7 +8857,7 @@ void pixel_tour(const char* skin, const std::function<void(Screen&, const std::s
             if (kind == 3 && scene != FlightScene::Instruments) continue;
             s.display->set_flight_scene(scene);
             Snapshot snap = demo(30);
-            snap.periapsis = -5000;  // a warning (PE SURFACE)
+            snap.periapsis = -5000, snap.vertical_speed = -200;  // a warning (PE SURFACE)
             s.display->draw(snap, snap.received + .2);
             frame(s, name + "_" + flight_scene_name(scene));
             s.display->draw(snap, snap.received + 10.7);  // stale data

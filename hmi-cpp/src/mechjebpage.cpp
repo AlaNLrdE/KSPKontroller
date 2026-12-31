@@ -863,12 +863,12 @@ void paint_mechjeb(Canvas& c, bool art, const Snapshot& s, const MechJebView& v,
                     break;
                 }
                 // An action that starts something is lit green while the report says it runs (white while armed);
-                // ABORT TIMED LAUNCH amber while a countdown runs.
+                // the timed launches are never green (MjActionInfo::lit), ABORT TIMED LAUNCH amber while a countdown runs.
                 Lamp lit = Lamp::Off;
                 if (k.index >= 0 && k.index < int(mj_actions().size())) {
                     const MjActionInfo& a = mj_actions()[size_t(k.index)];
                     const std::optional<double> v = mj && *a.confirm ? mj->number(a.confirm) : std::nullopt;
-                    const bool on = a.arm && a.expect != 0 && v && *v == a.expect;
+                    const bool on = a.lit && a.arm && a.expect != 0 && v && *v == a.expect;
                     if (on) lit = Lamp::Green;
                     else if (a.arm && armed && a.expect != 0 && std::string(a.confirm) != "translatron.mode") lit = Lamp::White;
                 }

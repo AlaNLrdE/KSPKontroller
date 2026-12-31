@@ -85,7 +85,7 @@ void paint_vessel_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter& 
             // A skin without a 3D model (CockpitPainter::vessel_3d, the pixel skins) has no REAL key and no 3D switch.
             for (int i = p.vessel_3d() ? 0 : 1; i < VESSEL_MODES; ++i)
                 p.lamp(c, l.modes[size_t(i)], vessel_mode_name(static_cast<VesselMode>(i)), Lamp::Off, true);
-            p.keycap(c, l.key, "Ctrl+0");
+            p.shortcut_cap(c, l.key, "Ctrl+0");
             if (p.vessel_3d()) p.lamp(c, l.view3d, "3D", Lamp::Off, true);
             c.rounded_rect(l.drawing, float(.6 * u), p.well());  // the view's dark well, as the VESSEL panel's
         }

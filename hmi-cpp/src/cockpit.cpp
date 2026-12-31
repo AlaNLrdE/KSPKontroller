@@ -159,10 +159,12 @@ void paint_ribbon(Canvas& c, bool art, FlightScene shown, CockpitPainter& p) {
     const double u = c.u;
     if (art) {
         c.rounded_rect(r.ribbon, float(.5 * u), p.ribbon_fill());
-        // a pixel skin's smallest readable face can be wider than the caption's 13u at a small pixel size: fitted there
-        const double room = c.retro && c.retro->flat ? 11.4 * u : 0;
-        p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft, room);
-        p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight, room);
+        if (c.shortcut_hints) {
+            // a pixel skin's smallest readable face can be wider than the caption's 13u at a small pixel size: fitted there
+            const double room = c.retro && c.retro->flat ? 11.4 * u : 0;
+            p.text(c, "< CTRL -", 1.5f, p.key_ink(), r.ribbon.x + 1.2 * u, r.ribbon.centery(), Anchor::MidLeft, room);
+            p.text(c, "CTRL + >", 1.5f, p.key_ink(), r.ribbon.right() - 1.2 * u, r.ribbon.centery(), Anchor::MidRight, room);
+        }
     }
     // S-009: one legend size for the whole ribbon, the largest at which its longest legend still fits.
     float units = 1e9f;

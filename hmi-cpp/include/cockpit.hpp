@@ -216,6 +216,10 @@ public:
     virtual void readout(Canvas& c, const Rect& r, const std::string& pattern, const std::string& text, bool art);
     /// The key cap under a control (art).
     virtual void keycap(Canvas& c, const Rect& r, const std::string& key);
+    /// The key cap of one of the HMI's own Ctrl shortcuts: only where they work (Canvas::shortcut_hints).
+    void shortcut_cap(Canvas& c, const Rect& r, const std::string& key) {
+        if (c.shortcut_hints) keycap(c, r, key);
+    }
     /// A horizontal bar (throttle): art the track, live the fill.
     virtual void bar(Canvas& c, const Rect& r, double fraction, bool art);
     /// The guard over ABORT / CUT / QUICK LOAD: striped when closed (paint_guarded lays the plate inside), a thin

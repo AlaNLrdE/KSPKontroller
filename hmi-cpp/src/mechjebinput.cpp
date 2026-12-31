@@ -335,8 +335,8 @@ const std::vector<MjActionInfo>& mj_actions() {
         // Ascent Guidance (MjAction order)
         {"ascent.engage", "ENGAGE AUTOPILOT", true, "ascent.enabled", 1},
         {"ascent.disengage", "DISENGAGE", false, "ascent.enabled", 0},
-        {"ascent.launch_rendezvous", "LAUNCH TO RENDEZVOUS", true, "ascent.enabled", 1},
-        {"ascent.launch_target_plane", "LAUNCH TO TARGET PLANE", true, "ascent.enabled", 1},
+        {"ascent.launch_rendezvous", "LAUNCH TO RENDEZVOUS", true, "ascent.enabled", 1, false},
+        {"ascent.launch_target_plane", "LAUNCH TO TARGET PLANE", true, "ascent.enabled", 1, false},
         {"ascent.abort_timed_launch", "ABORT TIMED LAUNCH", false, "", 0},
         // Node executor and planner
         {"node.execute_one", "EXECUTE NEXT NODE", true, "node.enabled", 1},

@@ -110,8 +110,8 @@ void paint_cameras_scene(Canvas& c, bool art, const Snapshot& s, CockpitPainter&
         p.frame(c, l.side, "VESSEL CAMERAS");
         if (l.prev.w > 0) p.lamp(c, l.prev, "PREV", Lamp::Off, true);
         if (l.next.w > 0) p.lamp(c, l.next, "NEXT", Lamp::Off, true);
-        p.keycap(c, l.prev_key, "Ctrl+6");
-        p.keycap(c, l.next_key, "Ctrl+7");
+        p.shortcut_cap(c, l.prev_key, "Ctrl+6");
+        p.shortcut_cap(c, l.next_key, "Ctrl+7");
         // S-019: the facts on the skin's data module (Apollo's charcoal module, as ORBIT DATA).
         p.data_module(c, Rect::f(l.info.x + .8 * u, l.info.y, l.info.w - 1.6 * u, l.info.h - 1.0 * u), true);
         return;

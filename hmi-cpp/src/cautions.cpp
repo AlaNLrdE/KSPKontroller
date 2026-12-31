@@ -36,6 +36,8 @@ std::optional<double> caution_fuel(const Snapshot& s, bool lowest_native) {
     return ff;
 }
 
+bool falling(const Snapshot& s) { return s.vertical_speed < -FALLING_SPEED; }
+
 CautionFlags caution_flags(const Snapshot& s, double now, std::optional<double> fuel) {
     CautionFlags f;
     const bool flight = s.state == State::Flight, orbit = flight && !s.on_ground();
@@ -43,7 +45,7 @@ CautionFlags caution_flags(const Snapshot& s, double now, std::optional<double> 
     f.no_link = s.state == State::Connecting;
     f.link_lost = f.no_link && s.link_lost;
     f.no_data = stale(s, now);
-    f.pe_surf = orbit && s.periapsis < 0;
+    f.pe_surf = orbit && s.periapsis < 0 && falling(s);
     f.pe_atmo = orbit && s.periapsis >= 0 && s.periapsis < s.atmosphere_depth;
     f.low_power = flight && power && *power <= gauges::WARN_BELOW;
     f.low_fuel = flight && fuel && *fuel <= gauges::WARN_BELOW;
@@ -69,7 +71,8 @@ std::string caution_text(const std::string& legend, int others) {
 
 Level periapsis_level(const Snapshot& s) {
     if (s.on_ground()) return Level::Normal;
-    return s.periapsis < 0 ? Level::Bad : s.periapsis < s.atmosphere_depth ? Level::Warn : Level::Normal;
+    if (s.periapsis < 0) return falling(s) ? Level::Bad : Level::Normal;
+    return s.periapsis < s.atmosphere_depth ? Level::Warn : Level::Normal;
 }
 
 Level resource_level(std::optional<double> fraction) {

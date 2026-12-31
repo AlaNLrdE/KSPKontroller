@@ -301,6 +301,9 @@ unit may do without root is used (negative `Nice=` needs CAP_SYS_NICE, a lower `
   COCKPIT / MECHJEB (now 1080x1700): link lamp, the header's caution, vessel or the main screen's contract popup line.
   Contract popups never draw or queue on a `touch_panel` canvas. Logs: `click: strip sheet open`, `click: sheet ...`.
   Render the sheet with `--touch-sheet controls|scenes`; a caution state with `--demo-descent` (PE SURFACE).
+  PE SURFACE needs a falling vessel (`falling()`, under -10 m/s): a test that sets `periapsis < 0` must set
+  `vertical_speed = -200` too. Two presses on a guard (ABORT, CUT, LOAD, LAUNCH!) must be 0.4 s apart in a test.
+  Run `ksphmi_render_tests` by hand from `hmi-cpp/` (it finds `./assets` there).
 - Touch screen outside flight (2026-12-05, docs/hmi.rst "Facility commands"): no control strip (it and its picker
   exist only in flight); `facilitytouch.hpp` panel over the whole 1080x1920 canvas in every skin (KSC keys, editor
   pages + craft, or a status), no header and no popup. Keys -> `Command::GoFacility` -> `KrpcSource::go_one` ->

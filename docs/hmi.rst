@@ -474,7 +474,7 @@ skin's materials (all five skins; ``facilitytouch.hpp``, drawn by each skin thro
   CREW & CARGO in one row (the current page lit; a press sends the board's SAS / RCS editor step through
   ``KSPHMI.Press``, one step forward or back as ``EditorPages`` counts, S-030; the SPH has no pages, as for the
   board), and at the bottom **LAUNCH!** beside SPACE CENTER. LAUNCH! takes two presses: the first arms it (red,
-  ARMED: PRESS AGAIN with a 5 s countdown, nothing sent), the second within those 5 s sends ``launch confirm``
+  ARMED: PRESS AGAIN with a 5 s countdown, nothing sent; a double tap within 0.4 s only arms), the second within those 5 s sends ``launch confirm``
   (`Launch from the editor`_); a late second press arms it again.
 * Anywhere else (LINK SEARCH, LINK LOST, NOT IN FLIGHT): a readable status with a LINK lamp, the server and the
   reason, never a letterboxed copy of the main screen.
@@ -688,17 +688,18 @@ before the first link, ``LINK LOST`` in red only after a link dropped (``Snapsho
 ``Source::publish``; the link-lost sound plays then), ``NO DATA 10s`` in amber (connected, but no new sample for
 3 s: the game froze or the link stalled), ``LIVE`` in green in flight and ``CONNECTED`` in green outside flight.
 Apollo's engraved ``NO LINK`` lamp lights amber while searching and red only for a lost link. A periapsis inside the atmosphere is
-orange and one below the surface red (plain on the ground).
+orange and one below the surface red while falling (plain on the ground and climbing out).
 
 Every skin has one caution window (owner, 2026-12-05): Apollo's fourth header lamp (unlit it reads ``CAUTION``),
 Steampunk's CAUTION jewel, the KSP1/KSP2 status button and, in Classic, the header word, which shows the top
 caution in place of ``LIVE``. All follow one order (``include/cautions.hpp``): NO LINK > NO DATA > PE SURF >
 PE ATMO > LOW PWR > LOW FUEL > ESCAPE; NO LINK reads SEARCHING (amber) or LINK LOST (red), PE SURF is red, the
 rest amber; the periapsis cautions are off
-on the ground. The legend carries the count of the other active cautions (``NO DATA +3``), shrunk to fit its
+on the ground, and PE SURF warns only while the vessel falls faster than 10 m/s (``falling()``): every ascent has a
+periapsis below the surface, and a red caution all the way up hid LOW PWR and LOW FUEL. The legend carries the count of the other active cautions (``NO DATA +3``), shrunk to fit its
 window. Each skin keeps its own words (KSP1/KSP2: PE SURFACE, LOW POWER) and fuel measure (KSP1/KSP2
 the lowest native propellant, the others LiquidFuel). PERIAPSIS readouts are amber inside the atmosphere and red
-below the surface in every skin; Apollo and Steampunk resource readouts take their threshold colour; Steampunk's
+below the surface while falling in every skin; Apollo and Steampunk resource readouts take their threshold colour; Steampunk's
 lit UPLINK/SAS/RCS jewels are green, amber and red belong to the caution jewel.
 
 kRPC updates streams from ``FixedUpdate``, which stops while the game is paused (Esc menu), so a paused game
@@ -788,7 +789,8 @@ blinks the control amber for 1.2 s (for example a SAS mode KSP refused); the log
 applied``). Controls whose result the game does not report (throttle, warp, map, saves) only flash "sent".
 
 **Dangerous controls.** STAGE needs ARM first (a 5 s window, one stage per arming; STAGE without ARM blinks the
-ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts. A closed guard
+ARM lamp). ABORT, CUT and QUICK LOAD have a guard: the first click lifts it, the second within 5 s acts,
+but a press in the first 0.4 s is taken as the same double tap and ignored (``CockpitInput::GUARD_SETTLE``). A closed guard
 shows ARM's pattern (R-027): a solid plate in the skin's key cap colour 0.8u inside the stripes, the legend on it
 (QUICK LOAD reads LOAD over its F9 cap) and the cover's glint only across the plate's top-left corner. The keys
 (``Space``, ``Backspace``, ``F9``) act exactly as in KSP.
@@ -1128,6 +1130,8 @@ veiled and no value is drawn. Apollo and the KSP skins cache the static art per 
 (``MjControl::Choice``: a lamp that writes one value of an integer setting) and read-only windows
 (``MjReadout``). Actions come from one table, ``mj_actions()`` (its first five are Ascent Guidance's): an action that
 starts an autopilot needs ARM first and is lit green while the report says it runs (``confirm`` key and value).
+LAUNCH TO RENDEZVOUS and LAUNCH TO TARGET PLANE never turn green (``MjActionInfo::lit``): the report only has
+``ascent.enabled``, which ENGAGE AUTOPILOT shows, not which launch started the autopilot.
 ``mechjeb_status`` builds each page's STATUS line. Menu tiles light their state lamp from ``mj_module_engaged``
 and show up to four live lines of their module (``mj_module_lines``: target orbit and status, the planner's
 operation and next node, the landing target, the rendezvous target and distance, the Translatron mode, the
@@ -1560,7 +1564,9 @@ only INSTRUMENTS reads well"). Every scene drawn through a ``CockpitPainter`` (c
 DOCKING, VESSEL, CONTRACTS, the Tracking Station) letters text at ``readable_units(units)``: under 2.8u it is 40 % larger,
 at least 1.95u and at most 2.8u. Each painter's ``text()`` and ``measure()`` apply it (and the Apollo / Steampunk
 lamp legends), so layouts keep their order of sizes and text with a room still shrinks to fit it. The scene
-ribbon is 4.4u tall with 3.6u tabs, as wide as the ribbon allows (at most 17u).
+ribbon is 4.4u tall with 3.6u tabs, as wide as the ribbon allows (at most 17u). Its ``< CTRL -`` / ``CTRL + >`` captions
+and the scenes' Ctrl+n key caps are drawn only where those shortcuts work (``Canvas::shortcut_hints``: ``[input]
+hmi_shortcuts`` on and one display).
 
 
 .. _hmi-docking-scene:

@@ -67,8 +67,8 @@ void paint_orbit_scene(Canvas& c, bool art, const Snapshot& s, Display& d, Cockp
         p.frame(c, l.data, "ORBIT DATA");
         p.lamp(c, l.side, "SIDE VIEW", Lamp::Off, true);
         p.lamp(c, l.system, "SYSTEM", Lamp::Off, true);
-        p.keycap(c, l.side_key, "Ctrl+8");
-        p.keycap(c, l.system_key, "Ctrl+9");
+        p.shortcut_cap(c, l.side_key, "Ctrl+8");
+        p.shortcut_cap(c, l.system_key, "Ctrl+9");
         return;
     }
     p.lamp(c, l.side, "SIDE VIEW", d.orbit_side ? Lamp::White : Lamp::Off, false);

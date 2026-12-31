@@ -412,8 +412,9 @@ Message Controller::guarded(bool abort, const Snapshot* s, double now, const std
                 Message::Warn};
     }
     std::vector<Command> cmds;
-    if (abort) {  // the cockpit's guarded control: the first press opens the cover, the second acts
-        ui_.cockpit.press(Ctl::Abort, *s, now);
+    if (abort) {  // the cockpit's guarded control: the first press opens the cover, the second acts. F12 / typing the
+                  // word already confirmed it, so the first press is dated before the guard's double-tap time.
+        ui_.cockpit.press(Ctl::Abort, *s, now - 2 * CockpitInput::GUARD_SETTLE);
         cmds = ui_.cockpit.press(Ctl::Abort, *s, now).commands;
     } else {
         ui_.cockpit.press(Ctl::Arm, *s, now);

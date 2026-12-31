@@ -4354,10 +4354,15 @@ TEST(cockpit_stage_needs_arm_and_guards_need_two_clicks) {
     for (auto [ctl, cmd] : {std::pair<Ctl, Command::Kind>{Ctl::Abort, Command::Abort}, {Ctl::Cut, Command::CutChutes},
                             {Ctl::Quickload, Command::Quickload}}) {
         CHECK(in.press(ctl, s, 30).commands.empty());
+        // an accidental double tap (50 ms, or both taps in one frame) only opens the guard; the time is not extended
+        CHECK(in.press(ctl, s, 30).commands.empty() && in.press(ctl, s, 30.05).commands.empty());
+        CHECK(in.press(ctl, s, 30 + CockpitInput::GUARD_SETTLE - .01).commands.empty());
         CHECK(in.cover_open(ctl, 30.5));
         auto act = in.press(ctl, s, 31).commands;
         CHECK(act.size() == 1 && act[0].kind == cmd);
         CHECK(!in.cover_open(ctl, 31));
+        in.press(ctl, s, 35);
+        CHECK(in.press(ctl, s, 35 + CockpitInput::GUARD_SETTLE + .01).commands.size() == 1);
         in.press(ctl, s, 40);
         in.update(s, 40 + CockpitInput::COVER_WINDOW + .1);
         CHECK(!in.cover_open(ctl, 40 + CockpitInput::COVER_WINDOW + .1));
@@ -7434,7 +7439,7 @@ TEST(top_caution_follows_the_shared_priority_order) {
     CHECK(caution_red(Caution::PeSurf) && caution_red(Caution::NoLink, true) && !caution_red(Caution::NoLink));
     CHECK(!caution_red(Caution::PeAtmo) && !caution_red(Caution::LowFuel) && !caution_red(Caution::Escape));
     // From a snapshot: an impact on a hyperbolic arc with little fuel shows PE SURF; above the air, LOW FUEL.
-    s.eccentricity = 1.3, s.periapsis = -40000;
+    s.eccentricity = 1.3, s.periapsis = -40000, s.vertical_speed = -200;
     s.systems->resources[1].amount = 10.0;
     CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::PeSurf);
     s.periapsis = 40000;
@@ -7446,6 +7451,22 @@ TEST(top_caution_follows_the_shared_priority_order) {
     // A stale sample: NO DATA over everything in flight.
     s.received = now - 10;
     CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::NoData);
+    // Climbing out (every ascent) or level with the periapsis still below the surface is no caution, so LOW PWR and
+    // LOW FUEL show; falling is. A periapsis in the air warns both ways.
+    s = flight();
+    s.situation = "flying", s.periapsis = -550000;
+    s.systems->resources[1].amount = 10.0;
+    for (double speed : {300.0, 0.0, -FALLING_SPEED}) {
+        s.vertical_speed = speed;
+        const auto up = caution_flags(s, now, resource_fraction(s, "LiquidFuel"));
+        CHECK(!up.pe_surf && top_caution(up) == Caution::LowFuel && other_cautions(up) == 0);
+        CHECK(periapsis_level(s) == Level::Normal);
+    }
+    s.vertical_speed = -FALLING_SPEED - 1;
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::PeSurf);
+    CHECK(periapsis_level(s) == Level::Bad);
+    s.vertical_speed = 300, s.periapsis = 40000;
+    CHECK(top_caution(caution_flags(s, now, resource_fraction(s, "LiquidFuel"))) == Caution::PeAtmo);
     // On the ground the periapsis cautions are off: a ballistic arc means nothing there.
     for (const char* situation : {"landed", "splashed", "pre_launch", "PreLaunch"}) {
         Snapshot g = flight();
@@ -7543,7 +7564,7 @@ TEST(link_status_maps_every_state_to_one_vocabulary) {
 TEST(periapsis_and_resource_levels_follow_the_approved_thresholds) {
     Snapshot s;
     s.state = State::Flight, s.situation = "orbiting", s.atmosphere_depth = 70000;
-    s.periapsis = -1;
+    s.periapsis = -1, s.vertical_speed = -200;
     CHECK(periapsis_level(s) == Level::Bad);
     s.periapsis = 0;
     CHECK(periapsis_level(s) == Level::Warn);

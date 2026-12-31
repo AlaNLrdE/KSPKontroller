@@ -252,6 +252,7 @@ std::vector<Command> FacilityInput::press(TouchKey k, const Snapshot& s, double 
         armed_until_ = now + ARM;
         return {};
     }
+    if (k == TouchKey::Launch && now - (armed_until_ - ARM) < SETTLE) return {};  // the double tap that armed it
     if (is_page(k)) {
         // The board's editor step (KSPSerialIO EditorPages): SAS next page, RCS previous; BUILD -> ACTIONS -> CREW.
         const int from = page_index(s.ship ? s.ship->editor_mode : ""), to = page_index(page_mode(k));
