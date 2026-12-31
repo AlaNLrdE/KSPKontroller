@@ -614,6 +614,24 @@ class ConsentedTest(ConsentFixture):
                 self.assertTrue(self.unused(seq), action)
         runner.assert_not_called()
 
+    def test_merge_names_the_consented_commit_not_a_tag_called_like_the_branch(self):
+        root = self.root / 'merge'
+        def git(*args):
+            return subprocess.run(['git', '-C', str(root), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid']
+                                  + list(args), check=True, capture_output=True, text=True).stdout.strip()
+        root.mkdir()
+        git('init', '-q', '-b', 'main')
+        git('commit', '-q', '--allow-empty', '-m', 'one')
+        git('checkout', '-q', '-b', 'topic')
+        git('commit', '-q', '--allow-empty', '-m', 'wanted')
+        sha = git('rev-parse', 'HEAD')
+        git('checkout', '-q', 'main')
+        git('commit', '-q', '--allow-empty', '-m', 'other')
+        git('tag', 'topic')
+        values = dict(branch='topic', sha=sha, into='main')
+        argv, _locks, _info = consented.plan('merge', values, root)
+        self.assertEqual(argv[-2:], ['topic', sha])
+
     def test_deploy_hmi_checks_head_and_announces_to_all_under_pi_deploy(self):
         runner = mock.Mock(return_value=0)
         stale = self.consent_for('deploy_hmi', 'KSPKontroller@%s' % ('e' * 40))

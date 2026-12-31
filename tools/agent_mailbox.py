@@ -538,7 +538,7 @@ class Journal:
             raise ValueError('unknown record kind')
 
     def _open(self):
-        self._fh = self.path.open('ab')
+        self._fh = self.path.open('ab', buffering=0)  # a buffer would keep the tail of a failed write
         try:
             os.chmod(self.path, 0o600)
         except OSError:
@@ -556,8 +556,9 @@ class Journal:
         fd = self._fh.fileno()
         size = os.fstat(fd).st_size
         try:
-            self._fh.write(data)
-            self._fh.flush()
+            left = memoryview(data)
+            while left:
+                left = left[self._fh.write(left):]
             os.fsync(fd)
         except OSError:
             try:
@@ -612,7 +613,7 @@ class Journal:
             print('MAILBOX backup rotation failed: %s' % error, file=sys.stderr, flush=True)
 
     def _after_change(self, now):
-        if self._records > COMPACT_AFTER:
+        if self._records > COMPACT_AFTER + len(self.messages):  # a snapshot has one record per open message
             self.compact()
         self._daily_backup(now)
 
@@ -1471,7 +1472,8 @@ def make_server(host, port, journal, token, artifact_dir=None):
                 pass
 
         def authorized(self):
-            if hmac.compare_digest(self.headers.get('Authorization', ''), 'Bearer ' + token):
+            given = self.headers.get('Authorization', '').encode('utf-8', 'surrogateescape')
+            if hmac.compare_digest(given, ('Bearer ' + token).encode('utf-8')):
                 return True
             self.reply(401, {'error': 'unauthorized'})
             return False

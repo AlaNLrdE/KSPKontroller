@@ -263,6 +263,9 @@ def recv_exact(sock: socket.socket, n: int) -> bytes:
     return bytes(data)
 
 
+MAX_MESSAGE = 4 << 20  # client requests are small
+
+
 def recv_message(sock: socket.socket, typ):
     prefix = bytearray()
     while True:
@@ -270,8 +273,13 @@ def recv_message(sock: socket.socket, typ):
         prefix += b
         if not b[0] & 0x80:
             break
+        if len(prefix) >= 10:
+            raise ConnectionError("message length too long")
+    size = read_varint(prefix)
+    if size > MAX_MESSAGE:
+        raise ConnectionError("message of %d bytes refused" % size)
     msg = typ()
-    msg.ParseFromString(recv_exact(sock, read_varint(prefix)))
+    msg.ParseFromString(recv_exact(sock, size))
     return msg
 
 

@@ -1033,7 +1033,8 @@ def select(items, state, identity):
 
 # -- notifications and health -----------------------------------------------------------------------------------
 def ps_quote(text):
-    return "'" + text.replace("'", "''") + "'"
+    """A PowerShell single-quoted string; PowerShell also ends one at the typographic quotes U+2018 to U+201B."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r'\1\1', text) + "'"
 
 
 def applescript_quote(text):

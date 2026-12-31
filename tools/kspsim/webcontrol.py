@@ -16,8 +16,10 @@ form cannot send one). There is no PIN: the page only drives the simulator, neve
 """
 from __future__ import annotations
 
+import ipaddress
 import json
 import logging
+import math
 import os
 import socket
 import threading
@@ -150,7 +152,7 @@ class Control:
             sim.set_time_warp(rails=int(value))
             return "time warp %gx" % sim.warp
         if action == "throttle":
-            t = max(0.0, min(1.0, float(value)))
+            t = max(0.0, min(1.0, _finite(value)))
             sim.set_manual(throttle=t)
             return "throttle %d%%" % round(t * 100)
         if action == "stage":
@@ -176,7 +178,7 @@ class Control:
             if value is None:
                 sim.set_node(None)
                 return "node deleted"
-            sim.set_node(float(value), float(request.get("seconds", 300)))
+            sim.set_node(_finite(value), _finite(request.get("seconds", 300)))
             return "node %.0f m/s" % float(value)
         if action == "contract":
             cid, state = str(request.get("id", "")), str(value)
@@ -206,9 +208,21 @@ class Control:
         raise ValueError("unknown action %r" % action)
 
 
+def _no_constant(name: str):
+    raise ValueError("%s is not a number here" % name)
+
+
+def _finite(value) -> float:
+    number = float(value)
+    if not math.isfinite(number):
+        raise ValueError("a finite number is expected")
+    return number
+
+
 class _Handler(BaseHTTPRequestHandler):
     control: Control = None  # set per server
     server_version = "kspsim-web"
+    timeout = 15  # seconds without data: an idle connection must not keep its thread
 
     def log_message(self, fmt, *args):  # the access log goes to debug, actions to info
         log.debug("%s " + fmt, self.client_address[0], *args)
@@ -233,6 +247,17 @@ class _Handler(BaseHTTPRequestHandler):
             return host.split("]")[0] + "]"
         return host.rsplit(":", 1)[0] if ":" in host else host
 
+    def _local_name(self) -> bool:
+        """False for a public name in Host: a hostile web page can point its own domain at this address (DNS
+        rebinding) and would then pass the Origin check."""
+        host = self._host().strip("[]").rstrip(".").lower()
+        try:
+            ipaddress.ip_address(host.split("%", 1)[0])
+            return True
+        except ValueError:
+            return "." not in host or host.endswith((".local", ".lan", ".home", ".internal", ".home.arpa")) \
+                or host == socket.getfqdn().lower()
+
     def do_GET(self):  # noqa: N802
         path = urlsplit(self.path).path
         if path in ("/", "/index.html"):
@@ -247,20 +272,27 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self):  # noqa: N802
         if urlsplit(self.path).path != "/api/action":
             return self._send(404, b"not found\n", "text/plain")
+        if not self._local_name():
+            return self._json(403, {"error": "open this page by its address or .local name"})
         origin = self.headers.get("Origin")
         if origin and urlsplit(origin).netloc != self.headers.get("Host", ""):
             return self._json(403, {"error": "cross-origin request refused"})
         if "application/json" not in self.headers.get("Content-Type", ""):
             return self._json(415, {"error": "JSON only"})
-        length = int(self.headers.get("Content-Length", "0") or 0)
+        try:
+            length = int(self.headers.get("Content-Length", "0") or 0)
+        except ValueError:
+            length = -1
+        if length < 0:
+            return self._json(400, {"error": "bad Content-Length"})
         if length > 4096:
             return self._json(413, {"error": "too large"})
         try:
-            request = json.loads(self.rfile.read(length) or b"{}")
+            request = json.loads(self.rfile.read(length) or b"{}", parse_constant=_no_constant)
             if not isinstance(request, dict):
                 raise ValueError("a JSON object is expected")
             message = self.control.act(request)
-        except (ValueError, TypeError) as e:
+        except (ValueError, TypeError, OverflowError) as e:
             return self._json(400, {"error": str(e)})
         log.info("web %s: %s", self.client_address[0], message)
         self._json(200, {"ok": True, "message": message})

@@ -632,7 +632,7 @@ Wrapper ``tools/consented.py --consent N [--config ...]``
    then uses the consent and runs the fixed template, and prints
    ``RESULT #<re> done under consent #N: <command>, exit <code>, <result>``. Templates: ``push``
    (``git push <remote> <sha>:<ref>`` after checking the repo, the remote and the local commit; ``push-main``
-   lock for ``refs/heads/main``; the remote ref is read back), ``merge`` (``tools/merge_agent.py <branch>``
+   lock for ``refs/heads/main``; the remote ref is read back), ``merge`` (``tools/merge_agent.py <branch> <sha>``
    when the checkout is on ``<into>``, clean, and the branch is at the consented sha), ``deploy_hmi``
    (PC/Mac) and ``install_hmi`` (Pi) (``./ci`` target when HEAD is the consented sha and the tree is clean,
    ``pi-deploy`` lock, INFO to all before and after) and ``display_restart`` (on the Pi,

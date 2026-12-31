@@ -111,6 +111,7 @@ HMI_REFASM_DIR="$BUILD/refasm-net471"
 
 log() { printf '==> %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
+sha256_of() { if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d' ' -f1; }
 
 is_windows() { case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) return 0 ;; *) return 1 ;; esac; }
 # WSL: Linux tools, but the game is the Windows install under /mnt/<drive> and runs as a Windows process that
@@ -521,7 +522,10 @@ docs() {
 }
 
 PLANTUML_JAR="${PLANTUML_JAR:-$BUILD/tools/plantuml.jar}"
-PLANTUML_URL="https://github.com/plantuml/plantuml/releases/latest/download/plantuml.jar"
+# Pinned (Maven Central): this jar runs on developer machines and in the job that publishes the docs.
+PLANTUML_VERSION="1.2026.10"
+PLANTUML_SHA256="71972b58fe9208a78bbed614c806042b8404ca5f24022581d986bd9a1cc9463e"
+PLANTUML_URL="https://repo1.maven.org/maven2/net/sourceforge/plantuml/plantuml/$PLANTUML_VERSION/plantuml-$PLANTUML_VERSION.jar"
 
 ensure_plantuml() {
   # On macOS /usr/bin/java may be a stub, while Homebrew's JDK is installed but keg-only.
@@ -534,7 +538,10 @@ ensure_plantuml() {
   if [ ! -f "$PLANTUML_JAR" ]; then
     log "Downloading plantuml.jar"
     mkdir -p "$(dirname "$PLANTUML_JAR")"
-    curl -fsSL -o "$PLANTUML_JAR" "$PLANTUML_URL"
+    curl -fsSL -o "$PLANTUML_JAR.part" "$PLANTUML_URL"
+    [ "$(sha256_of "$PLANTUML_JAR.part")" = "$PLANTUML_SHA256" ] \
+      || { rm -f "$PLANTUML_JAR.part"; die "plantuml.jar does not match its SHA-256: download refused"; }
+    mv "$PLANTUML_JAR.part" "$PLANTUML_JAR"
   fi
   export PLANTUML_JAR
 }
