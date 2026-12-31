@@ -55,6 +55,7 @@ namespace KSPSerialIO.Hmi
         }
 
         private Job job;
+        private static volatile string encoding;  // the request whose PNG a pool thread is making
         private readonly List<ScansatFormat.MapRequest> queue = new List<ScansatFormat.MapRequest>();
         private object map;
         private CelestialBody mapBody;
@@ -451,6 +452,7 @@ namespace KSPSerialIO.Hmi
             if (ready != null) return ready;
             string failed = ScansatCache.FailedFor(req.Key);
             if (failed != null) return ScansatFormat.None(failed);
+            if (encoding == req.Key) return ScansatFormat.Pending(0.99);
             return instance.Request(req);
         }
 
@@ -574,6 +576,7 @@ namespace KSPSerialIO.Hmi
                 }
                 ReadStrips(j);
                 if (j.Row < j.H) return;
+                encoding = j.Request.Key;
                 job = null;
                 Release(j);
                 ThreadPool.QueueUserWorkItem(_ => Encode(j));
@@ -630,6 +633,10 @@ namespace KSPSerialIO.Hmi
             catch (Exception e)
             {
                 ScansatCache.Fail(j.Request.Key, e.Message);
+            }
+            finally
+            {
+                if (encoding == j.Request.Key) encoding = null;  // after Finish / Fail: a poll finds one or the other
             }
         }
 

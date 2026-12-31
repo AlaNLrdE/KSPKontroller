@@ -260,7 +260,9 @@ namespace KSPSerialIO.Hmi
             {
                 string file = Path.Combine(Folder, job.Key + ".txt");
                 Directory.CreateDirectory(Path.GetDirectoryName(file));
-                File.WriteAllText(file, text, Encoding.ASCII);
+                File.WriteAllText(file + ".tmp", text, Encoding.ASCII);  // a cut write must not leave a half tile
+                if (File.Exists(file)) File.Delete(file);
+                File.Move(file + ".tmp", file);
             }
             catch (Exception e)
             {

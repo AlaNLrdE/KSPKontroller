@@ -1,5 +1,14 @@
 # Changelog
 
+* **0.19.43.0**: 20261231
+  Review fixes. Axes: after docking (the active vessel absorbed by the other one) or after the active vessel was
+  destroyed, the board's and the HMI keyboard's axes stayed disconnected; the hook now follows the vessel by reference,
+  since a destroyed Unity object compares equal to null. Loading a flight with the board connected no longer switches
+  gear, brakes, lights, abort and groups 1-10 off: only a switch that is ON is applied at start. Linux and macOS: the
+  serial reader no longer spins on a tty that hung up. Cameras (TCP 50004): a connection reset before it was accepted no
+  longer ends the listener. Hmi: `SetThrottle` / `NudgeThrottle` ignore NaN; terrain tiles and reliefs are written to a
+  temporary file first; a SCANsat map being encoded is not drawn a second time.
+  Needs a game check: dock with the board connected, and load a landed vessel with its gear down.
 * **0.19.42.0**: 20261213
   Linux PC host (the PC moves from Windows 11 + WSL2 to Kubuntu 26.04; KSP runs mostly under Steam Proton, sometimes
   native). Port discovery: under Proton wine may create `HKLM\HARDWARE\DEVICEMAP\SERIALCOMM` without any value, which
