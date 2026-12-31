@@ -83,6 +83,9 @@ long send_some(socket_t fd, const char* data, size_t size);
 long recv_some(socket_t fd, char* data, size_t size);
 /// shutdown(SHUT_RDWR): wakes a thread blocked on the socket.
 void shutdown_both(socket_t fd);
+/// TCP keepalive: a peer that lost power or network without closing ends the connection after about 25 s.
+void set_keepalive(socket_t fd);
+
 /// connect(): 0, or -1 with last_error() (connect_pending() for a non-blocking socket).
 int connect_to(socket_t fd, const sockaddr_in& to);
 /// sendto() one datagram; recvfrom() one (`from` may be null). Byte counts, or < 0 on error (last_error()).

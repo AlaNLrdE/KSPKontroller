@@ -575,7 +575,7 @@ work. Remind them the board and the HMI only get data once a vessel is **in flig
   Git Bash `sed -i` rewrites CRLF files as LF: edit docs with Python only.
 - Pi IP changed after a reboot (2026-12-05: .56 -> .48 via DHCP): Windows kept the old address for
   kspKontrollerPi.local, so `ssh ksphmi` and ping failed while the Pi was up. Find the Pi by its MAC
-  (DC-A6-32-E8-F2-4C) with PowerShell `Get-NetNeighbor`, connect by IP with `-o HostKeyAlias=kspKontrollerPi.local`;
+  (never written here, the repo is public: the router's client list, or `ip link` on the Pi) with PowerShell `Get-NetNeighbor`, connect by IP with `-o HostKeyAlias=kspKontrollerPi.local`;
   the name resolves again shortly after. A DHCP reservation in the router avoids it. Replugging the
   15.6in monitor's HDMI can reboot the Pi; with no monitor at boot ksphmi falls back to fbdev 1024x768.
 - Dual-homed PC (2026-11-18): a PC on Ethernet and Wi-Fi answers its mDNS name with one address at a time, so

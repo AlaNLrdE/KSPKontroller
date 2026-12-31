@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Merge an agent's worktree branch into the current branch, then run the static checks.
 
-    build/venv/Scripts/python.exe tools/merge_agent.py <branch>
+    build/venv/Scripts/python.exe tools/merge_agent.py <branch> [<full sha>]
 
+With a sha, exactly that commit is merged and the branch only names it in the merge message (tools/consented.py).
 Stops with exit code 1 on a merge conflict (resolve by hand, `git add`, `git commit`, then run
 `tools/verify.py`) or when the working tree has uncommitted changes. Never pushes, deploys or flashes.
 """
@@ -19,7 +20,7 @@ def git(*args):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) not in (2, 3):
         print(__doc__)
         return 2
     branch = sys.argv[1]
@@ -27,7 +28,13 @@ def main():
     if out:
         print("working tree has uncommitted changes: commit or stash first\n" + out)
         return 1
-    rc, out = git("merge", "--no-ff", branch, "-m", "Merge " + branch)
+    # The commit, never the bare name: git prefers a tag called like the branch.
+    commit = sys.argv[2] if len(sys.argv) == 3 else ""
+    if not commit:
+        rc, commit = git("rev-parse", "--verify", "--quiet", "refs/heads/" + branch + "^{commit}")
+        if rc != 0:
+            commit = branch  # origin/... or a sha
+    rc, out = git("merge", "--no-ff", commit, "-m", "Merge " + branch)
     if rc != 0:
         rc2, conflicts = git("diff", "--name-only", "--diff-filter=U")
         print("merge stopped; conflicting files:\n" + (conflicts or out))

@@ -844,6 +844,8 @@ namespace KSPSerialIO
                     // the shared buffer and the parser state are only touched by this thread.
                     IAsyncResult ar = p.BaseStream.BeginRead(buffer, 0, buffer.Length, null, null);
                     int actualLength = p.BaseStream.EndRead(ar);
+                    // An unplugged board's tty (Linux, macOS) answers 0 bytes at once, without an exception
+                    if (actualLength <= 0 && !st.stop) Thread.Sleep(50);
                     if (actualLength > 0 && !st.stop)
                     {
                         Interlocked.Add(ref RxBytes, actualLength);
@@ -1804,6 +1806,13 @@ namespace KSPSerialIO
             catch (Exception e) { KSPLogQueue.Log("KSPSerialIO: SetGroup " + group + " failed: " + e.Message); }
         }
 
+        /// @brief Initial sync of one switch: only an ON switch is applied. OFF is also what a board without that switch
+        /// (or before its first packet) reports, and applying it retracted the gear and released the brakes of a landed vessel.
+        private static void SyncGroupOn(KSPActionGroup group, bool on)
+        {
+            if (on) SafeSetGroup(group, true);
+        }
+
         /**
          * @brief Unity Start: opens the port, hooks AxisInput into the active vessel and syncs the initial control state.
          *
@@ -1845,22 +1854,22 @@ namespace KSPSerialIO
                 ActiveVessel.OnPostAutopilotUpdate += AxisInput;
                 KSPSerialPort.Buttons.Reset();
 
-                //sync inputs at start (SAS and RCS are toggle buttons on the board: their bit is not a state to copy)
-                SafeSetGroup(KSPActionGroup.Light, KSPSerialPort.VControls.Lights);
-                SafeSetGroup(KSPActionGroup.Gear, KSPSerialPort.VControls.Gear);
-                SafeSetGroup(KSPActionGroup.Brakes, KSPSerialPort.VControls.Brakes);
-                SafeSetGroup(KSPActionGroup.Abort, KSPSerialPort.VControls.Abort);
+                //sync the switches that are on (SAS and RCS are toggle buttons on the board: their bit is not a state to copy)
+                SyncGroupOn(KSPActionGroup.Light, KSPSerialPort.VControls.Lights);
+                SyncGroupOn(KSPActionGroup.Gear, KSPSerialPort.VControls.Gear);
+                SyncGroupOn(KSPActionGroup.Brakes, KSPSerialPort.VControls.Brakes);
+                SyncGroupOn(KSPActionGroup.Abort, KSPSerialPort.VControls.Abort);
 
-                SafeSetGroup(KSPActionGroup.Custom01, KSPSerialPort.VControls.ControlGroup[1]);
-                SafeSetGroup(KSPActionGroup.Custom02, KSPSerialPort.VControls.ControlGroup[2]);
-                SafeSetGroup(KSPActionGroup.Custom03, KSPSerialPort.VControls.ControlGroup[3]);
-                SafeSetGroup(KSPActionGroup.Custom04, KSPSerialPort.VControls.ControlGroup[4]);
-                SafeSetGroup(KSPActionGroup.Custom05, KSPSerialPort.VControls.ControlGroup[5]);
-                SafeSetGroup(KSPActionGroup.Custom06, KSPSerialPort.VControls.ControlGroup[6]);
-                SafeSetGroup(KSPActionGroup.Custom07, KSPSerialPort.VControls.ControlGroup[7]);
-                SafeSetGroup(KSPActionGroup.Custom08, KSPSerialPort.VControls.ControlGroup[8]);
-                SafeSetGroup(KSPActionGroup.Custom09, KSPSerialPort.VControls.ControlGroup[9]);
-                SafeSetGroup(KSPActionGroup.Custom10, KSPSerialPort.VControls.ControlGroup[10]);
+                SyncGroupOn(KSPActionGroup.Custom01, KSPSerialPort.VControls.ControlGroup[1]);
+                SyncGroupOn(KSPActionGroup.Custom02, KSPSerialPort.VControls.ControlGroup[2]);
+                SyncGroupOn(KSPActionGroup.Custom03, KSPSerialPort.VControls.ControlGroup[3]);
+                SyncGroupOn(KSPActionGroup.Custom04, KSPSerialPort.VControls.ControlGroup[4]);
+                SyncGroupOn(KSPActionGroup.Custom05, KSPSerialPort.VControls.ControlGroup[5]);
+                SyncGroupOn(KSPActionGroup.Custom06, KSPSerialPort.VControls.ControlGroup[6]);
+                SyncGroupOn(KSPActionGroup.Custom07, KSPSerialPort.VControls.ControlGroup[7]);
+                SyncGroupOn(KSPActionGroup.Custom08, KSPSerialPort.VControls.ControlGroup[8]);
+                SyncGroupOn(KSPActionGroup.Custom09, KSPSerialPort.VControls.ControlGroup[9]);
+                SyncGroupOn(KSPActionGroup.Custom10, KSPSerialPort.VControls.ControlGroup[10]);
 
             }
             else
@@ -1900,17 +1909,15 @@ namespace KSPSerialIO
                 //KSPLogQueue.Log("KSPSerialIO: 1");
                 //If the current active vessel is not what we were using, we need to remove controls from the old 
                 //vessel and attache it to the current one
-                if (ActiveVessel != null && ActiveVessel.id != FlightGlobals.ActiveVessel.id)
+                //Reference comparison: a destroyed vessel (absorbed when docking, crashed) compares == null in Unity
+                if (!object.ReferenceEquals(ActiveVessel, FlightGlobals.ActiveVessel))
                 {
-                    ActiveVessel.OnPostAutopilotUpdate -= AxisInput;
+                    if (!object.ReferenceEquals(ActiveVessel, null)) ActiveVessel.OnPostAutopilotUpdate -= AxisInput;
                     ActiveVessel = FlightGlobals.ActiveVessel;
+                    ActiveVessel.OnPostAutopilotUpdate -= AxisInput;
                     ActiveVessel.OnPostAutopilotUpdate += AxisInput;
                     //SAS and RCS are not synced on a vessel switch: the board's bits are toggle presses, not states
                     KSPLogQueue.Log("KSPSerialIO: ActiveVessel changed");
-                }
-                else
-                {
-                    ActiveVessel = FlightGlobals.ActiveVessel;
                 }
 
                 #region outputs

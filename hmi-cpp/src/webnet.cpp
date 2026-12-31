@@ -279,6 +279,8 @@ void shutdown_both(socket_t fd) {
 }
 
 void set_no_delay(socket_t) {}
+
+void set_keepalive(socket_t) {}  // the browser owns the connection
 void set_broadcast(socket_t) {}
 bool local_address(socket_t, sockaddr_in&) { return false; }
 

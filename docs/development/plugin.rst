@@ -32,8 +32,8 @@ thread. ``KSPLogQueue`` marshals worker log messages back to Unity's thread.
 
 #. ``KSPSerialPort.Awake`` stops an obsolete supervisor, resets static link flags, initializes or
    recreates the port, attempts initial discovery where necessary, and starts supervision.
-#. ``KSPSerialIO.Start`` opens the selected port if necessary, hooks ``AxisInput`` and synchronizes
-   level-based switches. Initial loading can include synchronous waits.
+#. ``KSPSerialIO.Start`` opens the selected port if necessary, hooks ``AxisInput`` and applies the
+   level-based switches that are ON (OFF is also what a board without the switch reports: it changes nothing). Initial loading can include synchronous waits.
 #. Per-frame ``Update`` runs packet dispatch, guarded telemetry sampling and control application.
    A late reconnect idempotently attaches the axis hook to the active vessel.
 #. Vessel changes move control handling to the current vessel; settings are not reloaded per packet.

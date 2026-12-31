@@ -158,6 +158,23 @@ void set_timeout(socket_t fd, double seconds) {
 
 #if !defined(__EMSCRIPTEN__)
 
+void set_keepalive(socket_t fd) {
+    int yes = 1;
+    setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, reinterpret_cast<const char*>(&yes), sizeof yes);
+#if defined(TCP_KEEPINTVL) && defined(TCP_KEEPCNT)
+    int idle = 10, interval = 5, count = 3;
+#if defined(TCP_KEEPIDLE)
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, reinterpret_cast<const char*>(&idle), sizeof idle);
+#elif defined(TCP_KEEPALIVE)  // macOS, iOS
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPALIVE, reinterpret_cast<const char*>(&idle), sizeof idle);
+#else
+    (void)idle;
+#endif
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, reinterpret_cast<const char*>(&interval), sizeof interval);
+    setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, reinterpret_cast<const char*>(&count), sizeof count);
+#endif
+}
+
 int connect_to(socket_t fd, const sockaddr_in& to) {
     return connect(fd, reinterpret_cast<const sockaddr*>(&to), sizeof to);
 }

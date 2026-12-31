@@ -26,6 +26,7 @@ namespace KSPSerialIO.Hmi
         [KRPCProcedure]
         public static void SetThrottle(float value)
         {
+            if (float.IsNaN(value)) return;  // Clamp01 keeps NaN
             FlightInputHandler.state.mainThrottle = Mathf.Clamp01(value);
         }
 
@@ -238,6 +239,7 @@ namespace KSPSerialIO.Hmi
         [KRPCProcedure]
         public static void NudgeThrottle(float delta)
         {
+            if (float.IsNaN(delta)) return;
             FlightInputHandler.state.mainThrottle = Mathf.Clamp01(FlightInputHandler.state.mainThrottle + delta);
         }
     }

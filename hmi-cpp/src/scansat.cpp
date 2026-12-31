@@ -13,6 +13,7 @@ namespace ksphmi {
 namespace {
 
 constexpr double PI = 3.14159265358979323846;
+constexpr size_t MAX_MAP_BYTES = size_t(64) << 20;  // a PNG of at most 8192 x 8192: more is a malformed reply
 constexpr double D2R = PI / 180.0, R2D = 180.0 / PI;
 
 const char* const TYPE_WORDS[SCAN_TYPES] = {"alt_lo",         "alt_hi",    "visual_lo",   "biome",      "anomaly",
@@ -290,6 +291,8 @@ std::optional<ScansatMapReply> parse_scansat_map_reply(const std::string& text) 
         else if (k == "lat_offset") r.lat_offset = number_or(val, 0);
     }
     if (r.hash.empty() || r.width <= 0 || r.height <= 0 || r.bytes == 0) return std::nullopt;
+    if (r.width > 8192 || r.height > 8192 || r.bytes > MAX_MAP_BYTES) return std::nullopt;
+    if (!(std::abs(r.lon_offset) <= 720) || !(std::abs(r.lat_offset) <= 720) || r.scale > 1e6) return std::nullopt;
     if (r.scale <= 0) r.scale = r.width / 360.0;  // the whole body, as SCANsat's setSize frames it
     return r;
 }
@@ -383,8 +386,8 @@ bool ScansatMap::to_pixel(double lat, double lon, double& x, double& y) const {
     x = (px + 180 - lon_offset) * scale;
     const double turn = 360 * scale;
     if (projection == ScansatProjection::Rect) {  // the map's left edge may sit anywhere in longitude
-        while (x < 0) x += turn;
-        while (x >= turn) x -= turn;
+        x = std::fmod(x, turn);
+        if (x < 0) x += turn;
     }
     y = height - (py + 90 - lat_offset) * scale;
     return x >= 0 && x <= width && y >= 0 && y <= height;

@@ -1939,6 +1939,29 @@ class WebControlTest(unittest.TestCase):
     WITHOUT site-packages (-S: no krpc / protobuf, as on the Pi), driven over HTTP; the stock krpc client checks
     what the scenario switch changed in the kRPC answers and the UDP context."""
 
+    def test_public_host_names_and_non_finite_numbers_are_refused(self):
+        import http.client
+        import json
+        from kspsim.webcontrol import WebControl
+        web = WebControl(Simulator("orbit"), None, "127.0.0.1", 0)
+        web.start()
+        self.addCleanup(web.stop)
+
+        def post(body, host):
+            c = http.client.HTTPConnection("127.0.0.1", web.port, timeout=5)
+            self.addCleanup(c.close)
+            c.request("POST", "/api/action", body, {"Content-Type": "application/json", "Host": host,
+                                                    "Origin": "http://" + host})
+            return c.getresponse().status
+
+        pause = json.dumps({"action": "pause", "value": True})
+        for host in ("127.0.0.1:8090", "[::1]:8090", "localhost", "cockpit.local:8090", "cockpit"):
+            self.assertEqual(post(pause, host), 200, host)
+        self.assertEqual(post(pause, "evil.example"), 403)  # DNS rebinding
+        for bad in ('{"action":"node","value":NaN}', '{"action":"warp","value":1e999}',
+                    '{"action":"node","value":1e999}', '{"action":"throttle","value":"nan"}'):
+            self.assertEqual(post(bad, "localhost"), 400, bad)
+
     def test_page_sends_every_skin_by_name_on_the_context_channel(self):
         """The eight skin buttons and 'config' all use the 'skin' action (the context reply's skin field), never the
         numpad remote's skin key: the HMI lets the latest request win, and a remote key holds until the context

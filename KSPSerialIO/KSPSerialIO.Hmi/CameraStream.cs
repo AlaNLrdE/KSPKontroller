@@ -153,9 +153,18 @@ namespace KSPSerialIO.Hmi
                     Thread.Sleep(1000);
                     continue;
                 }
-                tcp.NoDelay = true;
-                tcp.SendTimeout = 5000;
-                var c = new Client { Tcp = tcp, Peer = Convert.ToString(tcp.Client.RemoteEndPoint) };
+                Client c;
+                try
+                {
+                    tcp.NoDelay = true;
+                    tcp.SendTimeout = 5000;
+                    c = new Client { Tcp = tcp, Peer = Convert.ToString(tcp.Client.RemoteEndPoint) };
+                }
+                catch (Exception)  // reset by the peer before it was accepted: this thread must outlive it
+                {
+                    try { tcp.Close(); } catch (Exception) { }
+                    continue;
+                }
                 int count;
                 lock (Gate)
                 {

@@ -205,6 +205,8 @@ void Client::close() noexcept {
 
 Value Client::invoke(const Call& call) {
     std::lock_guard<std::mutex> lock(rpc_mutex_);
+    // After a timeout the late reply is still on its way: the next call would read it as its own answer.
+    if (broken_) throw ConnectionError("the RPC connection already failed");
     try {
         return invoke_once(call);
     } catch (const RpcError&) {

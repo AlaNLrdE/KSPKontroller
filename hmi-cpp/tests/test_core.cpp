@@ -2355,6 +2355,30 @@ TEST(a_server_that_never_answers_does_not_hang_the_hmi) {
     src.stop();
 }
 
+TEST(after_a_timeout_the_late_reply_is_not_taken_for_the_next_answer) {
+    FakeServer server([](const std::string& procedure, const std::vector<std::string>&) {
+        if (procedure == "First") std::this_thread::sleep_for(std::chrono::milliseconds(600));
+        return FakeResult{"reply-" + procedure};
+    });
+    krpc::Client::Options o;
+    o.address = "127.0.0.1", o.rpc_port = server.rpc_port, o.stream_port = server.stream_port;
+    o.tcp_timeout = 0.3;
+    krpc::Client c(o);
+    bool timed_out = false, refused = false;
+    try {
+        c.invoke({"T", "First", {}});
+    } catch (const krpc::ConnectionError&) {
+        timed_out = true;
+    }
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));  // the reply to First arrives now
+    try {
+        c.invoke({"T", "Second", {}});
+    } catch (const krpc::ConnectionError&) {
+        refused = true;
+    }
+    CHECK(timed_out && refused);
+}
+
 namespace {
 class ReconnectProbe : public KrpcSource {
 public:
@@ -4993,6 +5017,20 @@ TEST(scansat_site_and_map_replies_parse) {
     CHECK_EQ(scansat_clear_command(), "target.clear");
 }
 
+TEST(scansat_maps_with_absurd_frames_are_refused_and_never_loop) {
+    const std::string map = "v1 map hash=0a1b2c3d projection=rect scale=2 ";
+    CHECK(parse_scansat_map_reply(map + "width=720 height=360 bytes=51234 lon_offset=0.5").has_value());
+    CHECK(!parse_scansat_map_reply(map + "width=720 height=360 bytes=51234 lon_offset=1e20"));
+    CHECK(!parse_scansat_map_reply(map + "width=720 height=360 bytes=51234 lat_offset=-1e20"));
+    CHECK(!parse_scansat_map_reply(map + "width=720 height=360 bytes=99999999999"));
+    CHECK(!parse_scansat_map_reply(map + "width=720000 height=360 bytes=51234"));
+    ScansatMap m;  // adding one turn at a time to 1e20 never changed it: the drawing thread hung
+    m.width = 720, m.height = 360, m.projection = ScansatProjection::Rect, m.scale = 2, m.lon_offset = 1e20;
+    double x = 0, y = 0;
+    m.to_pixel(0, 0, x, y);
+    CHECK(x >= 0 && x <= 720);
+}
+
 TEST(scansat_projections_and_map_framing_round_trip) {
     for (auto p : {ScansatProjection::Rect, ScansatProjection::Kavrayskiy, ScansatProjection::Polar}) {
         ScansatMap m;
@@ -6932,6 +6970,15 @@ TEST(game_art_fixture_parses_and_decodes_the_synthetic_atlases) {
     CHECK(!parse_game_art("v1 gameart\nsprite k a 0 0 0 4 1 ffffffff -\n"));  // zero width
     CHECK(!parse_game_art_part("") && !parse_game_art_part("v1 abc 10 10 AAAA"));
 #endif
+}
+
+TEST(game_art_with_sizes_out_of_range_is_refused) {
+    const std::string head = "v1 gameart\n";
+    CHECK(parse_game_art(head + "sprite k a 1 0 4 4 1 ffffffff -\n").has_value());
+    CHECK(!parse_game_art(head + "sprite k a 1 0 2147483647 4 1 ffffffff -\n"));  // x + w overflowed int
+    CHECK(!parse_game_art(head + "sprite k a 1 0 4294967300 4 1 ffffffff -\n"));
+    CHECK(parse_game_art(head + "atlas a 256 256 0a1b2c3d 5000 32 32 -\n").has_value());
+    CHECK(!parse_game_art(head + "atlas a 256 256 0a1b2c3d 99999999999 32 32 -\n"));  // a download without end
 }
 
 TEST(game_art_poller_downloads_once_then_reads_the_disk_cache) {

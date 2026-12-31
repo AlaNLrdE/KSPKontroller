@@ -406,7 +406,7 @@ public:
             }, [&] { controls_.remove("warp"); });
         unsigned states = 0;
         int worst = -1;
-        for (const uint64_t chute : chute_ids_) {
+        for (const uint64_t chute : std::vector<uint64_t>(chute_ids_)) {  // a copy: a failure clears the list
             const std::string key = std::to_string(chute);
             if (!chutes_.has(key + ".state")) continue;  // its streams are still queued
             optional_step([&] {
@@ -1377,6 +1377,8 @@ std::shared_ptr<const VesselView> VesselViewPoller::poll(Client& c, double now) 
         view_ = std::make_shared<const VesselView>(std::move(view));
     } catch (const RpcError& e) {  // no KSPHMIFlight service (older KSPSerialIO.Hmi.dll), scene changing
         fail(short_error(e), now);
+    } catch (const pb::DecodeError& e) {
+        fail(short_error(e), now);
     }
     return view_;
 }
@@ -1423,6 +1425,8 @@ std::shared_ptr<const VesselWire> VesselWirePoller::poll(Client& c, double now) 
         problem_.clear();
         wire_ = std::make_shared<const VesselWire>(std::move(wire));
     } catch (const RpcError& e) {  // no such procedure (older KSPSerialIO.Hmi.dll), scene changing
+        fail(short_error(e), now);
+    } catch (const pb::DecodeError& e) {
         fail(short_error(e), now);
     }
     return wire_;
@@ -1474,7 +1478,8 @@ std::shared_ptr<const VesselModel> VesselModelPoller::poll(Client& c, double now
                 continue;
             }
             std::optional<std::string> text = disk_.get(key, texture);
-            if (text) ++disk_hits;
+            const bool from_disk = text.has_value();
+            if (from_disk) ++disk_hits;
             else {
                 ++key_fetches;
                 text = get_string(c, Call{"KSPHMIFlight", texture ? "VesselModelTexture" : "VesselModelMesh", {pb::enc_string(key)}});
@@ -1501,7 +1506,7 @@ std::shared_ptr<const VesselModel> VesselModelPoller::poll(Client& c, double now
                 stored_bytes_ += m->pos.size() * 32 + m->triangles() * 12;
                 meshes_[key] = std::make_shared<const ModelMesh>(std::move(*m));
             }
-            disk_.put(key, texture, *text);
+            if (!from_disk) disk_.put(key, texture, *text);  // never rewrite the SD card with what it just gave
         }
         if (missing) {
             next_ = now;  // the rest next poll
@@ -1522,6 +1527,8 @@ std::shared_ptr<const VesselModel> VesselModelPoller::poll(Client& c, double now
         model_ = model;
         return model_;
     } catch (const RpcError& e) {  // no such procedure (KSPSerialIO.Hmi.dll older than 0.19.13.0), scene changing
+        fail(short_error(e), now, 30);
+    } catch (const pb::DecodeError& e) {
         fail(short_error(e), now, 30);
     }
     return nullptr;
@@ -1806,6 +1813,8 @@ std::shared_ptr<const ContractsReport> ContractsPoller::poll(Client& c, double n
         }
     } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.9.0, or the scene is changing
         why = short_error(e);
+    } catch (const pb::DecodeError& e) {
+        why = short_error(e);
     }
     if (why != problem_) log::info(LOG, "contracts unavailable: " + why);
     problem_ = why;
@@ -1840,6 +1849,8 @@ void MapPoller::poll(Client& c, double now, Snapshot& s) {
                 why = "report does not parse: " + why;
             }
         } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.14.0, or the scene is changing
+            why = short_error(e);
+        } catch (const pb::DecodeError& e) {
             why = short_error(e);
         }
         if (why.empty() && !problem_.empty()) log::info(LOG, "map view: KSPHMIFlight.MapView answers again");
@@ -1884,6 +1895,12 @@ DescentPoller::Result DescentPoller::poll(Client& c, double now, bool wanted) {
     if (now < retry_) return {};
     if (now < next_) return last_;
     next_ = now + .5;
+    auto failed = [&](const std::exception& e) {
+        if (short_error(e) != problem_) log::info(LOG, "descent path unavailable (sea-level conic): " + short_error(e));
+        problem_ = short_error(e);
+        retry_ = now + 30;
+        last_ = {};
+    };
     try {
         ++calls;
         const std::string text = get_string(c, Call{"KSPHMIFlight", "Descent", {}});
@@ -1894,10 +1911,9 @@ DescentPoller::Result DescentPoller::poll(Client& c, double now, bool wanted) {
         if (!problem_.empty()) log::info(LOG, "descent: KSPHMIFlight.Descent answers again");
         problem_.clear();
     } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.8.5: the conic to sea level stands in
-        if (short_error(e) != problem_) log::info(LOG, "descent path unavailable (sea-level conic): " + short_error(e));
-        problem_ = short_error(e);
-        retry_ = now + 30;
-        last_ = {};
+        failed(e);
+    } catch (const pb::DecodeError& e) {
+        failed(e);
     }
     return last_;
 }
@@ -1925,6 +1941,11 @@ std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, con
         ++next->revision;
     };
     int reads = 0, asks = 0;
+    auto failed = [&](const std::exception& e) {
+        if (problem_ != "rpc") log::info(LOG, "terrain tiles unavailable (plain ground map): " + short_error(e));
+        problem_ = "rpc";
+        retry_ = now + 30;
+    };
     try {
         for (const TileId& id : wanted) {
             if (set_->tiles.count(id) || none_.count(id)) continue;
@@ -1956,9 +1977,9 @@ std::shared_ptr<const TerrainSet> TerrainPoller::poll(Client& c, double now, con
         }
         if (problem_ == "rpc") log::info(LOG, "terrain: KSPHMIFlight.TerrainTile answers again"), problem_.clear();
     } catch (const RpcError& e) {  // KSPSerialIO.Hmi older than 0.19.12.0: the plain map stays
-        if (problem_ != "rpc") log::info(LOG, "terrain tiles unavailable (plain ground map): " + short_error(e));
-        problem_ = "rpc";
-        retry_ = now + 30;
+        failed(e);
+    } catch (const pb::DecodeError& e) {
+        failed(e);
     }
     if (next) {
         if (next->tiles.size() > 160) {  // keep memory bounded: drop what the window no longer needs
@@ -2454,7 +2475,9 @@ std::shared_ptr<const Fleet> FleetPoller::read(Client& c) {
             v.periapsis = get_double(c, sc("Orbit_get_PeriapsisAltitude", {obj(orbit)}));
             const Body& b = body(c, at);
             v.body = b.name, v.atmosphere = b.atmosphere;
-            for (uint64_t up = at; up && !star;) {  // the star: the body without a parent
+            // The star is the body without a parent; the depth limit ends a malformed (cyclic) chain.
+            uint64_t up = at;
+            for (int depth = 0; up && !star && depth < 32; ++depth) {
                 const uint64_t parent = body(c, up).parent;
                 if (!parent) star = up;
                 up = parent;

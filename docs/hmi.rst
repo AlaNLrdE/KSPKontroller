@@ -3996,7 +3996,10 @@ request order, never reaches the game and is logged (``refused KSPHMIFlight.SetT
 TAG``). The stream connection forwards nothing after its handshake; the context bridge forwards only the
 ``KSPHMI/1`` query. The READ-ONLY badge (top right) opens a PIN box; ``POST /api/unlock`` (same-origin JSON only)
 compares the PIN with ``[web] pin`` (at least 4 characters) from ``~/dev/run/ksphmi/config.local.toml``, read at
-every attempt; five wrong PINs from one address lock it out for 5 minutes. Control is then unlocked for that
+every attempt; five wrong PINs from one address (IPv6: one /64), or 20 from all addresses together, lock unlocking
+out for 5 minutes. A longer PIN is still the better defence: use 6 characters or more. A request the game's protobuf
+could read differently from the filter (tags above 32 bits, repeated names or argument positions, no call at all, more
+than 256 calls) ends the connection. Control is then unlocked for that
 page's session only, for 120 minutes (``--unlock-minutes``) or until its badge is clicked again. Without a PIN on
 the Pi, control can never be unlocked. Plain HTTP (``--no-tls``) is for tests on localhost only.
 

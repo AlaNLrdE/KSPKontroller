@@ -80,6 +80,40 @@ class PolicyTest(unittest.TestCase):
         # RFC 6455 section 1.3's example: a wrong GUID (2026-12-04) made every browser refuse the handshake.
         self.assertEqual(kw.ws_accept("dGhlIHNhbXBsZSBub25jZQ=="), "s3pPLMBiTxaQ9kYGzzhZRbK+xOo=")
 
+    def test_tags_the_game_would_read_differently_are_refused(self):
+        # C# protobuf keeps 32 bits of a tag: field 1 + (1 << 29) here was field 1 (the call) in the game.
+        stage = call("SpaceCenter", "Control_ActivateNextStage")
+        hidden = kw.varint((1 << 3 | 2) + (1 << 32)) + kw.varint(len(stage)) + stage
+        with self.assertRaises(ValueError):
+            list(kw.fields(hidden))
+        for doubled in (call("KRPC", "GetStatus") + kw.field_bytes(2, b"set_Paused"),
+                        call("KRPC", "AddStream", {0: b"a"}) + call("", "", {1 << 32: b"b"})[4:]):
+            with self.assertRaises(ValueError):
+                kw.Call(doubled)
+
+    def test_wrong_pins_from_many_addresses_count_together(self):
+        s = kw.Sessions(1)
+        for i in range(kw.UNLOCK_FAILURES):
+            s.failed(f"2001:db8::{i + 1:x}")
+        self.assertGreater(s.locked_out("2001:db8::ffff"), 0)  # the same /64
+        self.assertEqual(s.locked_out("192.0.2.1"), 0)
+        for i in range(kw.UNLOCK_FAILURES_ALL):
+            s.failed(f"192.0.2.{i + 1}")
+        self.assertGreater(s.locked_out("198.51.100.7"), 0)
+        for peer in s.failures:
+            s.failures[peer] = [t - kw.UNLOCK_LOCKOUT for t in s.failures[peer]]
+        self.assertEqual(s.locked_out("198.51.100.7"), 0)
+        self.assertEqual(s.failures, {})  # forgotten, not kept for ever
+
+    def test_an_unlocked_session_is_never_evicted(self):
+        s = kw.Sessions(1)
+        mine = s.new()
+        mine.unlocked_until, mine.seen = time.time() + 60, 0
+        for _ in range(1200):
+            s.new()
+        self.assertIs(s.get(mine.token), mine)
+        self.assertLess(len(s.by_token), 600)
+
     def test_calls_by_id_are_refused(self):
         by_id = kw.varint(4 << 3) + kw.varint(3) + kw.varint(5 << 3) + kw.varint(7)
         self.assertFalse(kw.read_only(kw.Call(by_id)))
@@ -304,6 +338,18 @@ class ServiceTest(unittest.TestCase):
         time.sleep(0.2)
         self.assertNotIn(throttle, self.game.received)
         ws.close()
+
+    def test_malformed_requests_end_the_bridge_and_never_reach_the_game(self):
+        stage = call("SpaceCenter", "Control_ActivateNextStage")
+        hidden = kw.varint((1 << 3 | 2) + (1 << 32)) + kw.varint(len(stage)) + stage
+        for bad in (hidden, b"", request(*[b""] * (kw.MAX_CALLS + 1))):
+            ws = self.rpc()
+            ws.send(framed(bad))
+            with self.assertRaises((ConnectionError, EOFError, AssertionError, OSError, IndexError)):
+                while True:
+                    self.assertTrue(ws.recv())
+            self.assertNotIn(bad, self.game.received)
+            ws.close()
 
     def test_the_pin_unlocks_control_for_that_session_only(self):
         cookie = self.session()

@@ -98,6 +98,8 @@ Buffer::Buffer(int w, int h, Rgb fg, Rgb bg)
 void Buffer::put(int x, int y, char32_t ch, std::optional<Rgb> fg, std::optional<Rgb> bg, uint8_t attr) {
     if (!inside(x, y)) return;
     Cell& c = at(x, y);
+    // Names come from the game (a downloaded craft too): a control character must never reach the terminal.
+    if (ch < 0x20 || (ch >= 0x7F && ch < 0xA0)) ch = U'?';
     c.ch = ch;
     if (fg) c.fg = *fg;
     if (bg) c.bg = *bg;

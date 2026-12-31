@@ -141,7 +141,7 @@ def plan(action, values, root=None):
         if rc or tip != values['sha']:
             raise NeedsUser('branch %s is at %s, not the consented %s' % (values['branch'], tip or '?', values['sha']))
         clean_tree(root)
-        return [sys.executable, str(root / 'tools' / 'merge_agent.py'), values['branch']], [], False
+        return [sys.executable, str(root / 'tools' / 'merge_agent.py'), values['branch'], values['sha']], [], False
     if action == 'deploy_hmi':
         if on_pi():
             raise NeedsUser('deploy_hmi runs from the PC or the Mac; on the Pi the action is install_hmi')
@@ -231,14 +231,17 @@ def run(seq, config, config_path, root=None, runner=None):
         except agent_mailbox.MailboxError as error:
             print('CONSENT #%d refused: %s' % (seq, error))
             return 1
+        def tell(text):  # the consent is used by now: a mailbox failure must not stop the action or its RESULT
+            try:
+                agent_mailbox.send_message(config, config_path, 'all', text)
+            except (agent_mailbox.MailboxError, OSError) as error:
+                print('WARNING: INFO not sent: %s' % error, file=sys.stderr)
         if info:
-            agent_mailbox.send_message(config, config_path, 'all', 'INFO: %s starts %s under consent #%d (%s)' % (
-                config['peer'], command, seq, target))
+            tell('INFO: %s starts %s under consent #%d (%s)' % (config['peer'], command, seq, target))
         code = runner(argv, str(root))
         ok, result = outcome(action, values, root)  # read back even after a failure: a merge may have landed
         if info:
-            agent_mailbox.send_message(config, config_path, 'all', 'INFO: %s finished %s under consent #%d: exit %d'
-                                       % (config['peer'], command, seq, code))
+            tell('INFO: %s finished %s under consent #%d: exit %d' % (config['peer'], command, seq, code))
         print('RESULT #%d %s under consent #%d: %s, exit %d, %s' % (
             re_seq, 'done' if code == 0 and ok else 'FAILED', seq, command, code, result))
         return 0 if code == 0 and ok else 1

@@ -44,8 +44,12 @@ LOG = logging.getLogger("ksphmi-web")
 HOME = Path.home()
 WS_GUID = b"258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_CLIENT_MESSAGE = 1 << 20  # kRPC requests are small; the replies (server -> page) are not limited
+MAX_CALLS = 256                # calls in one kRPC request (the HMI sends one)
 MAX_WEBSOCKETS = 48
-UNLOCK_FAILURES = 5            # wrong PINs per address before a lockout
+MAX_CONNECTIONS = 192          # HTTP and WebSocket connections together
+BODY_TIMEOUT = 10.0            # seconds to receive the body of a POST
+UNLOCK_FAILURES = 5            # wrong PINs per address (IPv6: per /64) before a lockout
+UNLOCK_FAILURES_ALL = 20       # the same from all addresses together: many addresses cannot guess a PIN faster
 UNLOCK_LOCKOUT = 300.0         # seconds
 HMI_CONTEXT_PORT = 50002       # the scene-context port the HMI asks for (scenes.hpp)
 
@@ -175,6 +179,10 @@ def fields(data: bytes):
     while at < len(data):
         key, at = read_varint(data, at)
         number, wire = key >> 3, key & 7
+        # The game's protobuf reads tags as 32 bits: a longer one would be another field there than here, and the
+        # read-only filter would judge a different request from the one KSP runs.
+        if key > 0xFFFFFFFF or not number:
+            raise ValueError("invalid tag")
         if wire == 0:
             value, at = read_varint(data, at)
         elif wire == 2:
@@ -195,7 +203,7 @@ def field_bytes(number: int, value: bytes) -> bytes:
     return varint(number << 3 | 2) + varint(len(value)) + value
 
 
-def take_message(buffer: bytearray) -> bytes | None:
+def take_message(buffer: bytearray, limit: int = 64 << 20) -> bytes | None:
     """One varint-length-prefixed message from the front of `buffer`, or None until it is complete."""
     try:
         size, at = read_varint(bytes(buffer[:10]), 0)
@@ -203,7 +211,7 @@ def take_message(buffer: bytearray) -> bytes | None:
         if len(buffer) >= 10:
             raise
         return None
-    if size > 64 << 20:
+    if size > limit:
         raise ValueError("message too large")
     if len(buffer) < at + size:
         return None
@@ -213,11 +221,16 @@ def take_message(buffer: bytearray) -> bytes | None:
 
 
 class Call:
+    """A kRPC ProcedureCall. Repeated names or argument positions raise ValueError: how the game would merge them
+    must not matter for the read-only filter."""
+
     def __init__(self, data: bytes):
         self.service = self.procedure = ""
         self.ids = False
         self.args: dict[int, bytes] = {}
         for number, wire, value in fields(data):
+            if (number == 1 and self.service) or (number == 2 and self.procedure):
+                raise ValueError("repeated name")
             if number == 1 and wire == 2:
                 self.service = value.decode("utf-8", "replace")
             elif number == 2 and wire == 2:
@@ -226,9 +239,11 @@ class Call:
                 position, arg = 0, b""
                 for n, w, v in fields(value):
                     if n == 1 and w == 0:
-                        position = v
+                        position = v & 0xFFFFFFFF  # a uint32 in the game
                     elif n == 2 and w == 2:
                         arg = v
+                if position in self.args:
+                    raise ValueError("repeated argument")
                 self.args[position] = arg
             elif number in (4, 5) and wire == 0 and value:
                 self.ids = True
@@ -297,12 +312,12 @@ def describe(call: Call) -> str:
 
 def refusal(calls: list[Call]) -> bytes:
     """A kRPC Response with one error per call (Response.results[i].error), as kRPC answers a failed call."""
-    results = b""
+    results = []
     for c in calls:
         error = (field_bytes(1, c.service.encode()) + field_bytes(2, c.procedure.encode()) +
                  field_bytes(3, f"read-only web session: {c.name} refused (unlock with the PIN)".encode()))
-        results += field_bytes(2, field_bytes(1, error))
-    return results
+        results.append(field_bytes(2, field_bytes(1, error)))
+    return b"".join(results)
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -338,20 +353,41 @@ class Sessions:
 
     def new(self) -> Session:
         if len(self.by_token) > 500:  # forget the oldest idle ones
-            for t, _ in sorted(self.by_token.items(), key=lambda kv: kv[1].seen)[:250]:
-                del self.by_token[t]
+            # Never an unlocked one: its page could no longer lock it.
+            idle = [s for s in self.by_token.values() if not s.unlocked]
+            for old in sorted(idle, key=lambda s: s.seen)[:250]:
+                del self.by_token[old.token]
         s = Session(secrets.token_urlsafe(24))
         self.by_token[s.token] = s
         return s
 
+    @staticmethod
+    def source(peer: str) -> str:
+        """Whom a wrong PIN is counted against: an IPv6 host can pick any address of its /64."""
+        try:
+            address = ipaddress.ip_address(peer.split("%", 1)[0])
+        except ValueError:
+            return peer
+        if address.version == 6:
+            if address.ipv4_mapped:
+                return str(address.ipv4_mapped)
+            return str(ipaddress.ip_network((address, 64), strict=False))
+        return str(address)
+
     def locked_out(self, peer: str) -> float:
         now = time.time()
-        recent = [t for t in self.failures.get(peer, []) if now - t < UNLOCK_LOCKOUT]
-        self.failures[peer] = recent
-        return UNLOCK_LOCKOUT - (now - recent[-UNLOCK_FAILURES]) if len(recent) >= UNLOCK_FAILURES else 0.0
+        self.failures = {k: recent for k, times in self.failures.items()
+                         if (recent := [t for t in times if now - t < UNLOCK_LOCKOUT])}
+        everyone = sorted(t for times in self.failures.values() for t in times)
+        wait = 0.0
+        for times, most in ((self.failures.get(self.source(peer), []), UNLOCK_FAILURES),
+                            (everyone, UNLOCK_FAILURES_ALL)):
+            if len(times) >= most:
+                wait = max(wait, UNLOCK_LOCKOUT - (now - times[-most]))
+        return wait
 
     def failed(self, peer: str) -> None:
-        self.failures.setdefault(peer, []).append(time.time())
+        self.failures.setdefault(self.source(peer), []).append(time.time())
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -383,14 +419,15 @@ class WebSocket:
                 await self.close(1009 if masked else 1002)
                 return None
             mask = await self.reader.readexactly(4)
-            data = bytearray(await self.reader.readexactly(size))
-            for i in range(size):
-                data[i] ^= mask[i & 3]
+            data = await self.reader.readexactly(size)
+            if size:  # XOR as one integer: byte by byte, a large message would hold up every other page
+                pad = (mask * (size // 4 + 1))[:size]
+                data = (int.from_bytes(data, "big") ^ int.from_bytes(pad, "big")).to_bytes(size, "big")
             if opcode == 8:
                 await self.close(1000)
                 return None
             if opcode == 9:
-                await self.send(bytes(data), opcode=10)
+                await self.send(data, opcode=10)
                 continue
             if opcode == 10:
                 continue
@@ -432,6 +469,7 @@ class Service:
         self.settings = Settings(args)
         self.sessions = Sessions(args.unlock_minutes)
         self.sockets = 0
+        self.connections = 0
         self.discovered = ""  # the game PC found by a UDP 50002 broadcast after the configured address failed
         self.tls = not args.no_tls
 
@@ -495,7 +533,11 @@ class Service:
 
     async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         peer = (writer.get_extra_info("peername") or ("?", 0))[0]
+        self.connections += 1
         try:
+            if self.connections > MAX_CONNECTIONS:
+                await self.respond(writer, 503, b"busy\n")
+                return
             while True:
                 try:
                     head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 30)
@@ -512,12 +554,18 @@ class Service:
                         k, v = line.split(":", 1)
                         headers[k.strip().lower()] = v.strip()
                 body = b""
-                length = int(headers.get("content-length", "0") or 0)
+                try:
+                    length = int(headers.get("content-length", "0") or 0)
+                except ValueError:
+                    length = -1
+                if length < 0:
+                    await self.respond(writer, 400, b"bad content-length\n")
+                    return
                 if length > 4096:
                     await self.respond(writer, 413, b"too large\n")
                     return
                 if length:
-                    body = await reader.readexactly(length)
+                    body = await asyncio.wait_for(reader.readexactly(length), BODY_TIMEOUT)
                 path, _, query = target.partition("?")
                 if headers.get("upgrade", "").lower() == "websocket":
                     await self.websocket(reader, writer, path, headers, peer)
@@ -525,11 +573,12 @@ class Service:
                 keep = await self.http(writer, method, path, headers, body, peer, query)
                 if not keep or headers.get("connection", "").lower() == "close":
                     return
-        except (ConnectionError, OSError, asyncio.IncompleteReadError, ssl.SSLError):
+        except (ConnectionError, OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, ssl.SSLError):
             pass
         except Exception:  # noqa: BLE001 - one bad request never stops the service
             LOG.exception("request from %s failed", peer)
         finally:
+            self.connections -= 1
             try:
                 writer.close()
             except (ConnectionError, OSError):
@@ -750,7 +799,7 @@ class Service:
                     return
                 buffer += data
                 while True:
-                    message = take_message(buffer)
+                    message = take_message(buffer, MAX_CLIENT_MESSAGE)
                     if message is None:
                         break
                     if handshake:
@@ -767,16 +816,19 @@ class Service:
                         continue
                     if not rpc:
                         continue  # a stream connection carries nothing from the client after its handshake
-                    calls = [Call(v) for n, w, v in fields(message) if n == 1 and w == 2]
+                    parts = [v for n, w, v in fields(message) if n == 1 and w == 2]
+                    if not 1 <= len(parts) <= MAX_CALLS:
+                        raise ValueError(f"{len(parts)} calls in one request")
+                    calls = [Call(v) for v in parts]
                     if free or self.unlocked(session) or all(read_only(c) for c in calls):
                         async with lock:
                             pending.append(None)
                         g_writer.write(varint(len(message)) + message)
                         await g_writer.drain()
                         continue
-                    for c in calls:
-                        if not read_only(c):
-                            LOG.warning("refused %s from %s (read-only)", describe(c), who)
+                    refused = [c for c in calls if not read_only(c)]
+                    LOG.warning("refused %s%s from %s (read-only)", describe(refused[0])[:200],
+                                f" and {len(refused) - 1} more" if len(refused) > 1 else "", who)
                     reply = refusal(calls)
                     async with lock:
                         if pending:
@@ -812,8 +864,10 @@ class Service:
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for t in done:
-                if t.exception() and not isinstance(t.exception(), (ConnectionError, asyncio.IncompleteReadError,
-                                                                    OSError, ValueError)):
+                if isinstance(t.exception(), ValueError):
+                    LOG.warning("%s: malformed request on port %d: %s", who, port, t.exception())
+                elif t.exception() and not isinstance(t.exception(), (ConnectionError, asyncio.IncompleteReadError,
+                                                                      OSError)):
                     LOG.warning("%s: bridge to port %d: %r", who, port, t.exception())
         finally:
             for t in tasks:

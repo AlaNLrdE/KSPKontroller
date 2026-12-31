@@ -422,7 +422,7 @@ std::optional<MapReport> parse_map_report(const std::string& text, std::string* 
             fade_of(w, &b.fade_lower, &b.fade_upper);
             b.orbit = orbit_of(w, 0, &ok);
             if (b.name.empty()) ok = false;
-            r.bodies.push_back(std::move(b));
+            if (r.bodies.size() < 512) r.bodies.push_back(std::move(b));  // body_position recurses up the chain
         } else if (w.kind == "vessel") {
             MapVessel v;
             v.name = w.text("name", &ok);

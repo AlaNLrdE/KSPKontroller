@@ -4,6 +4,8 @@ import io
 import json
 import os
 import socket
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import threading
@@ -1298,6 +1300,36 @@ branch = "agent/redux-*"  # a pattern
 host = "mac"
 identity = "mac-claude"
 """
+
+
+class JournalWriteFailureTest(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'needs RLIMIT_FSIZE')
+    def test_a_write_cut_by_a_full_disk_leaves_no_tail_behind(self):
+        """A buffered file kept the unwritten tail and put it before the next record: the journal no longer opened."""
+        code = """
+import resource, signal, sys
+sys.path.insert(0, sys.argv[1])
+from pathlib import Path
+from agent_mailbox import Journal
+signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+j = Journal(Path(sys.argv[2]))
+j.append(dict(sender='pc', to='pi', text='first', id='a'))
+size = Path(sys.argv[2]).stat().st_size
+resource.setrlimit(resource.RLIMIT_FSIZE, (size + 40, resource.RLIM_INFINITY))
+try:
+    j.append(dict(sender='pc', to='pi', text='second', id='b'))
+    sys.exit('the write should have failed')
+except OSError:
+    pass
+resource.setrlimit(resource.RLIMIT_FSIZE, (resource.RLIM_INFINITY, resource.RLIM_INFINITY))
+j.append(dict(sender='pc', to='pi', text='third', id='c'))
+j.close()
+print(sorted(Journal(Path(sys.argv[2])).messages))
+"""
+        with tempfile.TemporaryDirectory() as folder:
+            done = subprocess.run([sys.executable, '-c', code, str(Path(__file__).resolve().parent),
+                                   str(Path(folder) / 'shared.jsonl')], capture_output=True, text=True, timeout=30)
+        self.assertEqual((done.returncode, done.stdout.strip()), (0, "['a', 'c']"), done.stderr)
 
 
 class IdentityResolutionTest(unittest.TestCase):
