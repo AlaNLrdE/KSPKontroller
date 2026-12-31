@@ -360,3 +360,15 @@ lessons and agent-branch housekeeping:
   retain a local bundle if redundant commit hashes would otherwise be discarded.
 - verify checks that repository SKILL.md files match between .claude/skills and .agents/skills, including
   documentation-only CI. Resolve mirrored skill conflicts once in the canonical file and copy the result.
+
+## Lessons of the 2026-12-31 review
+
+- A destroyed Unity object equals `null` but is not a null reference: to notice "the vessel changed" (or was destroyed) use
+  `ReferenceEquals`, never `==`, or the event hooks of the old vessel stay attached.
+- A protobuf filter must read tags the way the real parser does: reject tags above 32 bits and field 0, mask positions to
+  uint32 and refuse repeated fields that must be unique. Otherwise the filter approves one message and the game runs another.
+- An append-only journal is written unbuffered (`open(..., "ab", buffering=0)`): after a failed write (disk full), a buffered
+  file still holds the bytes and writes them later, in the middle of another record.
+- A merge or a release names a commit, not a branch: pass the consented sha to `tools/merge_agent.py`.
+- Sanitizer run of the HMI: configure in `build/hmi-asan` (inside the repo's `build/`, or the tests do not find the fonts) with
+  `-fsanitize=address,undefined`, then `ctest -j3` there. `render` alone takes several minutes.
